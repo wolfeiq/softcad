@@ -1,4 +1,10 @@
-import type { ProjectSummary } from './types'
+import type { MaterialPreset, ProjectSummary } from './types'
+
+export async function listMaterials(): Promise<MaterialPreset[]> {
+  const resp = await fetch('/materials')
+  if (!resp.ok) throw new Error(`GET /materials: ${resp.status}`)
+  return resp.json()
+}
 
 export async function listProjects(): Promise<ProjectSummary[]> {
   const resp = await fetch('/projects')

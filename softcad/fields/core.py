@@ -1,16 +1,19 @@
-"""The `Field` type: a JAX-traceable signed-distance (+ future material)
-function wrapper. This is the compiled layer's atomic unit — every
-primitive, op, transform, and sweep in this package takes and returns a
-`Field`. Operator/method overloads exist purely for ergonomics; they
-delegate to the free functions in `ops.py`/`transform.py` (imported lazily
-inside the methods to avoid a circular import at module load time).
+"""The `Field` type: a JAX-traceable signed-distance + material function
+wrapper. This is the compiled layer's atomic unit — every primitive, op,
+transform, and sweep in this package takes and returns a `Field`.
+Operator/method overloads exist purely for ergonomics; they delegate to the
+free functions in `ops.py`/`transform.py` (imported lazily inside the
+methods to avoid a circular import at module load time).
 """
 
 from __future__ import annotations
 
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 import jax.numpy as jnp
+
+if TYPE_CHECKING:
+    from ..materials.field import MaterialField
 
 
 class Field:
@@ -20,17 +23,31 @@ class Field:
     this field, if any — set by the tree layer via `with_provenance`, and
     left `None` for fields built directly through this module's functional
     API (as in the M0 demo, which doesn't go through a `Document`).
+
+    `material` is the co-located second field evaluated at the same points
+    (see `softcad.materials.field`). `None` means "no material authored
+    yet" — geometry-only work (M0/M1) never has to care, and ops propagate
+    whatever material their operands carry.
     """
 
-    def __init__(self, fn: Callable[[jnp.ndarray], jnp.ndarray], provenance: Optional[str] = None):
+    def __init__(
+        self,
+        fn: Callable[[jnp.ndarray], jnp.ndarray],
+        provenance: Optional[str] = None,
+        material: Optional["MaterialField"] = None,
+    ):
         self.fn = fn
         self.provenance = provenance
+        self.material = material
 
     def __call__(self, points) -> jnp.ndarray:
         return self.fn(jnp.asarray(points, dtype=jnp.float32))
 
     def with_provenance(self, node_id: str) -> "Field":
-        return Field(self.fn, provenance=node_id)
+        return Field(self.fn, provenance=node_id, material=self.material)
+
+    def with_material(self, material: "MaterialField") -> "Field":
+        return Field(self.fn, provenance=self.provenance, material=material)
 
     # --- CSG operators -----------------------------------------------
     def __or__(self, other: "Field") -> "Field":

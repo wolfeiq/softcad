@@ -1,10 +1,26 @@
-"""Material fields — stub, fleshed out in M2.
+"""Material as a co-located second field, not a mesh attribute.
 
-Will define `Material: (x, y, z) -> (E, nu, rho, hyperelastic model+coeffs)`
-co-located with the geometry SDF (not bolted on as a mesh attribute), plus
-a preset library (Ecoflex/Dragon Skin/TPU/PLA with literature hyperelastic
-coefficients) and a material-combining rule matched to every geometry op in
-`fields/ops.py` — critically, `smooth_union`'s blend weight is reused to
-lerp materials, so a rigid mount grading into a silicone tip is one
-continuous field operation. Nothing here yet.
+`model.py` holds the `Material` value type (E/nu/rho + hyperelastic model
+and coefficients) and the preset library of literature values.
+`field.py` holds `MaterialField`, which evaluates at the same points as the
+geometry SDF, and the combining rules the geometry ops in
+`softcad.fields.ops` use to keep material blending locked to geometry
+blending.
 """
+
+from .model import DEFAULT_MATERIAL, PRESETS, Material, blend, preset, stiffness_range
+from .field import MaterialField, combine, gradient, uniform, warp
+
+__all__ = [
+    "Material",
+    "MaterialField",
+    "PRESETS",
+    "DEFAULT_MATERIAL",
+    "preset",
+    "blend",
+    "stiffness_range",
+    "uniform",
+    "gradient",
+    "combine",
+    "warp",
+]

@@ -7,11 +7,22 @@ import json
 
 from fastapi import APIRouter, HTTPException
 
+from ..materials.model import PRESETS
 from .schemas import ProjectCreate, ProjectSummary
-from .seeds import SEEDS
 from .store import store
+from .seeds import SEEDS
 
 router = APIRouter(prefix="/projects", tags=["projects"])
+materials_router = APIRouter(prefix="/materials", tags=["materials"])
+
+
+@materials_router.get("")
+def list_materials():
+    """The preset library, for material-picker dropdowns in the UI."""
+    return [
+        {"key": key, "name": m.name, "E": m.E, "nu": m.nu, "rho": m.rho, "model": m.model}
+        for key, m in sorted(PRESETS.items(), key=lambda kv: kv[1].E)
+    ]
 
 
 @router.get("", response_model=list[ProjectSummary])

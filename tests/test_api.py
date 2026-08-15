@@ -45,6 +45,37 @@ def test_seeded_project_has_gripper_finger_nodes(tmp_path, monkeypatch):
     assert node_types == {"Box", "SketchExtrude", "SmoothUnion"}
 
 
+def test_materials_endpoint_lists_presets_softest_first(tmp_path, monkeypatch):
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+
+    materials = client.get("/materials").json()
+    keys = [m["key"] for m in materials]
+    assert "ecoflex_00_30" in keys and "pla" in keys
+    moduli = [m["E"] for m in materials]
+    assert moduli == sorted(moduli)
+
+
+def test_ws_streams_stiffness_only_when_material_is_authored(tmp_path, monkeypatch):
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+
+    plain = client.post("/projects", json={"name": "plain", "seed": "gripper_finger"}).json()
+    with client.websocket_connect(f"/ws/{plain['id']}") as ws:
+        ws.receive_json()  # document
+        mesh = ws.receive_json()
+        assert mesh["stiffness"] == []
+
+    graded = client.post("/projects", json={"name": "graded", "seed": "graded_finger"}).json()
+    with client.websocket_connect(f"/ws/{graded['id']}") as ws:
+        ws.receive_json()  # document
+        mesh = ws.receive_json()
+        assert len(mesh["stiffness"]) == len(mesh["vertices"]) // 3
+        assert all(0.0 <= s <= 1.0 for s in mesh["stiffness"])
+        # a graded part must actually span a range of stiffness, not be flat
+        assert max(mesh["stiffness"]) - min(mesh["stiffness"]) > 0.1
+
+
 def test_ws_live_edit_loop_streams_mesh_and_persists_on_commit(tmp_path, monkeypatch):
     _fresh_store(tmp_path, monkeypatch)
     client = TestClient(app)

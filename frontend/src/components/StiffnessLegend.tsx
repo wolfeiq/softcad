@@ -1,0 +1,27 @@
+import { useDocStore } from '../store'
+
+// Endpoints of the backend's log-normalized stiffness scale, which spans the
+// preset library from the softest elastomer to the stiffest metal. A ramp
+// without labeled ends is just decoration — these make it readable.
+const SOFT_END = '69 kPa'
+const RIGID_END = '69 GPa'
+
+export default function StiffnessLegend() {
+  const viewMode = useDocStore((s) => s.viewMode)
+  const hasStiffness = useDocStore((s) => !!s.mesh?.stiffness)
+
+  if (viewMode !== 'stiffness') return null
+
+  if (!hasStiffness) {
+    return <div className="legend legend-empty">no material authored — add a Material or Gradient feature</div>
+  }
+
+  return (
+    <div className="legend">
+      <span className="legend-title">Young's modulus (log)</span>
+      <span className="legend-end">{SOFT_END}</span>
+      <span className="legend-ramp" />
+      <span className="legend-end">{RIGID_END}</span>
+    </div>
+  )
+}

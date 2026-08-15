@@ -1,20 +1,39 @@
 """Rigid transforms (translate/rotate/scale) and the soft-robotics-specific
 domain warps (bend/twist/taper) — coordinate-space remaps applied *before*
 evaluating the child field, so they're free previews with no extra solve.
+
+Each is a domain remap plus (for the non-isometric ones) a distance rescale.
+Material follows the same remap, so a twisted or tapered part's material
+grading twists and tapers with the geometry rather than staying stuck to
+world axes.
 """
 
 from __future__ import annotations
 
+from typing import Callable, Optional
+
 import jax.numpy as jnp
 
+from ..materials.field import warp
 from .core import Field
 
 _AXES = {"x": 0, "y": 1, "z": 2}
 
 
+def _remapped(
+    field: Field,
+    remap: Callable[[jnp.ndarray], jnp.ndarray],
+    distance_scale: Optional[Callable[[jnp.ndarray], jnp.ndarray]] = None,
+) -> Field:
+    material = warp(field.material, remap) if field.material is not None else None
+    if distance_scale is None:
+        return Field(lambda p: field(remap(p)), material=material)
+    return Field(lambda p: field(remap(p)) * distance_scale(p), material=material)
+
+
 def translate(field: Field, offset) -> Field:
     offset = jnp.asarray(offset, dtype=jnp.float32)
-    return Field(lambda p: field(p - offset))
+    return _remapped(field, lambda p: p - offset)
 
 
 def scale(field: Field, factor) -> Field:
@@ -22,10 +41,8 @@ def scale(field: Field, factor) -> Field:
     distance metric — fine for meshing, not exact for downstream offset/shell
     ops applied after it."""
     factor = jnp.asarray(factor, dtype=jnp.float32)
-    if factor.ndim == 0:
-        return Field(lambda p: field(p / factor) * factor)
-    min_factor = jnp.min(factor)
-    return Field(lambda p: field(p / factor) * min_factor)
+    conservative = factor if factor.ndim == 0 else jnp.min(factor)
+    return _remapped(field, lambda p: p / factor, lambda p: conservative)
 
 
 def rotate(field: Field, axis: str, angle_deg: float, center=(0.0, 0.0, 0.0)) -> Field:
@@ -34,15 +51,14 @@ def rotate(field: Field, axis: str, angle_deg: float, center=(0.0, 0.0, 0.0)) ->
     theta = jnp.deg2rad(angle_deg)
     center = jnp.asarray(center, dtype=jnp.float32)
 
-    def fn(p):
+    def remap(p):
         rel = p - center
         cos, sin = jnp.cos(-theta), jnp.sin(-theta)
         x0 = rel[..., i0] * cos - rel[..., i1] * sin
         x1 = rel[..., i0] * sin + rel[..., i1] * cos
-        q = rel.at[..., i0].set(x0).at[..., i1].set(x1) + center
-        return field(q)
+        return rel.at[..., i0].set(x0).at[..., i1].set(x1) + center
 
-    return Field(fn)
+    return _remapped(field, remap)
 
 
 def twist(field: Field, rate: float, axis: str = "z") -> Field:
@@ -50,15 +66,14 @@ def twist(field: Field, rate: float, axis: str = "z") -> Field:
     axis_idx = _AXES[axis]
     i0, i1 = [i for i in range(3) if i != axis_idx]
 
-    def fn(p):
+    def remap(p):
         t = p[..., axis_idx] * rate
         cos, sin = jnp.cos(-t), jnp.sin(-t)
         x0 = p[..., i0] * cos - p[..., i1] * sin
         x1 = p[..., i0] * sin + p[..., i1] * cos
-        q = p.at[..., i0].set(x0).at[..., i1].set(x1)
-        return field(q)
+        return p.at[..., i0].set(x0).at[..., i1].set(x1)
 
-    return Field(fn)
+    return _remapped(field, remap)
 
 
 def bend(field: Field, k: float, axis: str = "x", bend_toward: str = "y") -> Field:
@@ -67,16 +82,15 @@ def bend(field: Field, k: float, axis: str = "x", bend_toward: str = "y") -> Fie
     axis_idx = _AXES[axis]
     bend_idx = _AXES[bend_toward]
 
-    def fn(p):
+    def remap(p):
         a = p[..., axis_idx]
         b = p[..., bend_idx]
         cos, sin = jnp.cos(k * a), jnp.sin(k * a)
         new_a = cos * a - sin * b
         new_b = sin * a + cos * b
-        q = p.at[..., axis_idx].set(new_a).at[..., bend_idx].set(new_b)
-        return field(q)
+        return p.at[..., axis_idx].set(new_a).at[..., bend_idx].set(new_b)
 
-    return Field(fn)
+    return _remapped(field, remap)
 
 
 def taper(field: Field, axis: str = "z", start: float = 0.0, end: float = 1.0, angle_deg: float = 0.0) -> Field:
@@ -89,11 +103,12 @@ def taper(field: Field, axis: str = "z", start: float = 0.0, end: float = 1.0, a
     i0, i1 = [i for i in range(3) if i != axis_idx]
     shrink = jnp.sin(jnp.deg2rad(angle_deg))
 
-    def fn(p):
-        t = p[..., axis_idx]
-        u = jnp.clip((t - start) / (end - start), 0.0, 1.0)
-        s = jnp.maximum(1.0 - shrink * u, 1e-4)
-        q = p.at[..., i0].set(p[..., i0] / s).at[..., i1].set(p[..., i1] / s)
-        return field(q) * s
+    def _scale_at(p):
+        u = jnp.clip((p[..., axis_idx] - start) / (end - start), 0.0, 1.0)
+        return jnp.maximum(1.0 - shrink * u, 1e-4)
 
-    return Field(fn)
+    def remap(p):
+        s = _scale_at(p)
+        return p.at[..., i0].set(p[..., i0] / s).at[..., i1].set(p[..., i1] / s)
+
+    return _remapped(field, remap, _scale_at)

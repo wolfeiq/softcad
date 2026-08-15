@@ -1,7 +1,119 @@
-import type { ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import Slider from './Slider'
+import { listMaterials } from '../api'
 import { useDocStore } from '../store'
-import type { FeatureNodeData, ParamValue } from '../types'
+import type { FeatureNodeData, MaterialPreset, ParamValue } from '../types'
+
+// The preset library is static for a session; fetch once and share.
+let materialsPromise: Promise<MaterialPreset[]> | null = null
+
+function useMaterials(): MaterialPreset[] {
+  const [materials, setMaterials] = useState<MaterialPreset[]>([])
+  useEffect(() => {
+    if (!materialsPromise) materialsPromise = listMaterials()
+    let cancelled = false
+    materialsPromise.then((m) => {
+      if (!cancelled) setMaterials(m)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  return materials
+}
+
+function formatModulus(E: number): string {
+  if (E >= 1e9) return `${(E / 1e9).toFixed(1)} GPa`
+  if (E >= 1e6) return `${(E / 1e6).toFixed(1)} MPa`
+  return `${(E / 1e3).toFixed(1)} kPa`
+}
+
+function MaterialSelect({
+  label,
+  value,
+  materials,
+  onChange,
+}: {
+  label: string
+  value: string
+  materials: MaterialPreset[]
+  onChange: (key: string) => void
+}) {
+  return (
+    <label className="select-row">
+      <span>{label}</span>
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        {materials.map((m) => (
+          <option key={m.key} value={m.key}>
+            {m.name} — {formatModulus(m.E)}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+function MaterialAssignParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  const materials = useMaterials()
+  const current = (node.params.preset as string) ?? 'ecoflex_00_30'
+  return <MaterialSelect label="material" value={current} materials={materials} onChange={(k) => setParam('preset', k, true)} />
+}
+
+function MaterialGradientParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  const materials = useMaterials()
+  const axis = (node.params.axis as string) ?? 'z'
+  return (
+    <>
+      <MaterialSelect
+        label="from"
+        value={(node.params.from_preset as string) ?? 'pla'}
+        materials={materials}
+        onChange={(k) => setParam('from_preset', k, true)}
+      />
+      <MaterialSelect
+        label="to"
+        value={(node.params.to_preset as string) ?? 'ecoflex_00_30'}
+        materials={materials}
+        onChange={(k) => setParam('to_preset', k, true)}
+      />
+      <label className="select-row">
+        <span>axis</span>
+        <select value={axis} onChange={(e) => setParam('axis', e.target.value, true)}>
+          <option value="x">x</option>
+          <option value="y">y</option>
+          <option value="z">z</option>
+        </select>
+      </label>
+      <Slider
+        label="start"
+        value={(node.params.start as number) ?? 0}
+        min={-50}
+        max={50}
+        step={0.5}
+        onChange={(v, c) => setParam('start', v, c)}
+      />
+      <Slider
+        label="end"
+        value={(node.params.end as number) ?? 40}
+        min={-50}
+        max={100}
+        step={0.5}
+        onChange={(v, c) => setParam('end', v, c)}
+      />
+      <label className="select-row">
+        <span>mixing</span>
+        <select value={(node.params.mixing as string) ?? 'voigt'} onChange={(e) => setParam('mixing', e.target.value, true)}>
+          <option value="voigt">Voigt (stiff-dominated)</option>
+          <option value="reuss">Reuss (compliance-dominated)</option>
+        </select>
+      </label>
+      <p className="param-note">
+        The volume fraction always grades linearly. Voigt and Reuss are the upper and lower bounds on the resulting
+        stiffness — real graded prints fall between them.
+      </p>
+    </>
+  )
+}
 
 function VectorField({
   label,
@@ -110,6 +222,8 @@ const FORMS: Record<string, (props: { node: FeatureNodeData; setParam: SetParamF
   SketchExtrude: SketchExtrudeParams,
   SmoothUnion: SmoothUnionParams,
   Boolean: BooleanParams,
+  MaterialAssign: MaterialAssignParams,
+  MaterialGradient: MaterialGradientParams,
 }
 
 export default function ParamPanel() {

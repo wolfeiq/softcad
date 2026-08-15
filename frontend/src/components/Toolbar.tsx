@@ -17,6 +17,8 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
   const addNode = useDocStore((s) => s.addNode)
   const nodes = useDocStore((s) => s.nodes)
   const order = useDocStore((s) => s.order)
+  const viewMode = useDocStore((s) => s.viewMode)
+  const setViewMode = useDocStore((s) => s.setViewMode)
 
   const lastId = order[order.length - 1]
 
@@ -62,6 +64,40 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
         title="Smooth-union the last two features in the tree"
       >
         + Smooth Union (last 2)
+      </button>
+
+      <span className="divider" />
+
+      <button
+        disabled={!lastId}
+        onClick={() => lastId && addNode('MaterialAssign', { preset: 'ecoflex_00_30' }, [lastId])}
+        title="Assign a material to the last feature"
+      >
+        + Material
+      </button>
+      <button
+        disabled={!lastId}
+        onClick={() =>
+          lastId &&
+          addNode(
+            'MaterialGradient',
+            { from_preset: 'pla', to_preset: 'ecoflex_00_30', start: 0, end: 40, axis: 'z', mixing: 'voigt' },
+            [lastId],
+          )
+        }
+        title="Grade one material into another across the last feature"
+      >
+        + Gradient
+      </button>
+
+      <span className="divider" />
+
+      <button
+        className={viewMode === 'stiffness' ? 'active' : ''}
+        onClick={() => setViewMode(viewMode === 'stiffness' ? 'solid' : 'stiffness')}
+        title="Color the model by stiffness (log-scaled Young's modulus)"
+      >
+        {viewMode === 'stiffness' ? '● Stiffness' : '○ Stiffness'}
       </button>
 
       <span className="spacer" />

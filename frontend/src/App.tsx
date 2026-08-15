@@ -7,6 +7,7 @@ import Toolbar from './components/Toolbar'
 import FeatureTreePanel from './components/FeatureTreePanel'
 import ParamPanel from './components/ParamPanel'
 import Viewport from './components/Viewport'
+import StiffnessLegend from './components/StiffnessLegend'
 
 // Module-level, not component state: React 18 StrictMode dev-mounts every
 // effect twice, and both invocations' async work can interleave before
@@ -68,7 +69,10 @@ export default function App() {
       <Toolbar projects={projects} onNewProject={handleNewProject} onSwitchProject={handleSwitchProject} />
       <div className="main">
         <FeatureTreePanel />
-        <Viewport />
+        <div className="viewport-wrap">
+          <Viewport />
+          <StiffnessLegend />
+        </div>
         <ParamPanel />
       </div>
     </div>

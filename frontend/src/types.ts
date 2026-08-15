@@ -20,6 +20,17 @@ export interface MeshMessage {
   type: 'mesh'
   vertices: number[]
   faces: number[]
+  /** Per-vertex log-normalized stiffness in [0,1]; empty when no material is authored. */
+  stiffness: number[]
+}
+
+export interface MaterialPreset {
+  key: string
+  name: string
+  E: number
+  nu: number
+  rho: number
+  model: string
 }
 
 export interface ErrorMessage {

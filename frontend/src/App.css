@@ -44,6 +44,11 @@
   cursor: not-allowed;
 }
 
+.toolbar button.active {
+  background: #2c4a6b;
+  border-color: #3f6a97;
+}
+
 .toolbar .divider {
   width: 1px;
   align-self: stretch;
@@ -101,6 +106,58 @@
   display: grid;
   grid-template-columns: 220px 1fr 280px;
   min-height: 0;
+}
+
+.viewport-wrap {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+
+.legend {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(27, 30, 36, 0.9);
+  border: 1px solid #333740;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #b7bcc6;
+  pointer-events: none;
+}
+
+.legend-empty {
+  color: #8b93a3;
+}
+
+.legend-title {
+  margin-right: 4px;
+  color: #9aa0ab;
+}
+
+.legend-ramp {
+  width: 140px;
+  height: 10px;
+  border-radius: 2px;
+  /* matches the viridis ramp used for vertex colors in Viewport.tsx */
+  background: linear-gradient(
+    to right,
+    #440154,
+    #482475,
+    #414487,
+    #355f8d,
+    #2a788e,
+    #21918c,
+    #22a884,
+    #44bf70,
+    #7ad151,
+    #bddf26,
+    #fde725
+  );
 }
 
 .panel {
@@ -245,11 +302,21 @@
   font-size: 12px;
 }
 
+.param-note {
+  font-size: 11px;
+  line-height: 1.5;
+  color: #8b93a3;
+  margin: 10px 0 0 0;
+  padding-top: 8px;
+  border-top: 1px solid #2b2f37;
+}
+
 .select-row {
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 12px;
+  margin-bottom: 8px;
 }
 
 .select-row select {

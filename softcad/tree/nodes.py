@@ -1,8 +1,8 @@
-"""Concrete M0 feature-tree nodes: enough to round-trip the gripper-finger
-pipeline (box, sketch+extrude, boolean/smooth-union) through a `Document`.
+"""Concrete feature-tree nodes: geometry (box, sphere, sketch+extrude,
+boolean/smooth-union) and material (`MaterialAssign`, `MaterialGradient`).
 More nodes (`Revolve`, `Loft`, `Pattern`, `Fillet/Blend`, `Shell`,
-`MaterialAssign`, `MaterialGradient`, boundary-condition nodes) land as the
-ops/materials/sim layers they wrap are built out in M2+.
+boundary-condition nodes) land as the ops/sim layers they wrap are built
+out in M3+.
 """
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ from typing import Any, Dict, List
 
 from ..fields import primitives, ops
 from ..fields.core import Field
+from ..materials import field as material_field
+from ..materials.model import preset
 from ..sketch.profile import Sketch
 from .node import FeatureNode
 from .provenance import tag
@@ -75,10 +77,42 @@ class SmoothUnionNode(FeatureNode):
         return tag(ops.smooth_union(a, b, self.params["k"]), self.id)
 
 
+class MaterialAssignNode(FeatureNode):
+    """Attach one material to everything its input describes."""
+
+    node_type = "MaterialAssign"
+
+    def compile(self, input_fields: List[Field]) -> Field:
+        (geometry,) = input_fields
+        material = material_field.uniform(preset(self.params["preset"]))
+        return tag(geometry.with_material(material), self.id)
+
+
+class MaterialGradientNode(FeatureNode):
+    """Grade one material into another along an axis — the rigid-base-into-
+    silicone-tip case that motivates material-as-a-field."""
+
+    node_type = "MaterialGradient"
+
+    def compile(self, input_fields: List[Field]) -> Field:
+        (geometry,) = input_fields
+        material = material_field.gradient(
+            preset(self.params["from_preset"]),
+            preset(self.params["to_preset"]),
+            start=self.params["start"],
+            end=self.params["end"],
+            axis=self.params.get("axis", "z"),
+            mixing=self.params.get("mixing", "voigt"),
+        )
+        return tag(geometry.with_material(material), self.id)
+
+
 NODE_TYPES = {
     "Box": BoxNode,
     "Sphere": SphereNode,
     "SketchExtrude": SketchExtrudeNode,
     "Boolean": BooleanNode,
     "SmoothUnion": SmoothUnionNode,
+    "MaterialAssign": MaterialAssignNode,
+    "MaterialGradient": MaterialGradientNode,
 }

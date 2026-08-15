@@ -1,9 +1,10 @@
 """softcad — a general-purpose CAD tool for soft robotics.
 
-M0 public API: parametric feature-tree authoring (`fields`, `sketch`) over
-a JAX-compiled implicit-field kernel, meshed via `mesh.marching_cubes` and
-exported through `mesh.repair` (Trimesh). See README.md for the full
-architecture and roadmap.
+Public API: parametric feature-tree authoring (`fields`, `sketch`) over a
+JAX-compiled implicit-field kernel, with material as a co-located second
+field (`materials`), meshed via `mesh.marching_cubes` and exported through
+`mesh.repair` (Trimesh). See README.md for the full architecture and
+roadmap.
 """
 
 from .fields.core import Field
@@ -25,6 +26,8 @@ from .fields.transform import translate, rotate, scale, bend, twist, taper
 from .fields.sweep import extrude, revolve, loft, sweep_along_path
 from .sketch.profile import Sketch
 from .tree.document import Document
+from .materials.model import Material, PRESETS, preset
+from .materials.field import MaterialField
 from . import mesh, materials
 
 __all__ = [
@@ -36,5 +39,6 @@ __all__ = [
     "translate", "rotate", "scale", "bend", "twist", "taper",
     "extrude", "revolve", "loft", "sweep_along_path",
     "Sketch", "Document",
+    "Material", "MaterialField", "PRESETS", "preset",
     "mesh", "materials",
 ]

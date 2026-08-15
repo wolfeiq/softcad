@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import json
 
+import numpy as np
 from fastapi import WebSocket, WebSocketDisconnect
 
+from ..materials.model import stiffness_range
 from ..mesh.marching_cubes import marching_cubes
 from ..tree.nodes import NODE_TYPES
 from .store import ProjectRecord, store
@@ -94,20 +96,53 @@ async def _send_document(websocket: WebSocket, record: ProjectRecord) -> None:
     await websocket.send_text(json.dumps(payload))
 
 
+_EMPTY_MESH = {"type": "mesh", "vertices": [], "faces": [], "stiffness": []}
+
+
 async def _send_mesh(websocket: WebSocket, record: ProjectRecord) -> None:
     if record.document.is_empty:
-        await websocket.send_json({"type": "mesh", "vertices": [], "faces": []})
+        await websocket.send_json(_EMPTY_MESH)
         return
     field = record.document.compile()
     try:
         mesh = marching_cubes(field, resolution=LIVE_RESOLUTION)
     except ValueError:
-        await websocket.send_json({"type": "mesh", "vertices": [], "faces": []})
+        # degenerate geometry (a zero-size feature mid-drag) has no surface
+        await websocket.send_json(_EMPTY_MESH)
         return
-    await websocket.send_json(
-        {
-            "type": "mesh",
-            "vertices": mesh.vertices.reshape(-1).round(5).tolist(),
-            "faces": mesh.faces.reshape(-1).tolist(),
-        }
-    )
+
+    # Python's json emits bare `NaN`/`Infinity`, which is invalid JSON and
+    # kills the client's parser mid-stream — so a non-finite mesh must never
+    # reach the socket. Degenerate parameter combinations are reachable by
+    # ordinary slider dragging, so this is a real boundary, not a
+    # can't-happen check.
+    if not np.isfinite(mesh.vertices).all():
+        await websocket.send_json(
+            {**_EMPTY_MESH, "warning": "field evaluated to non-finite values; check for degenerate parameters"}
+        )
+        return
+
+    payload = {
+        "type": "mesh",
+        "vertices": mesh.vertices.reshape(-1).round(5).tolist(),
+        "faces": mesh.faces.reshape(-1).tolist(),
+        "stiffness": [],
+    }
+    if field.material is not None:
+        stiffness = _stiffness_per_vertex(field, mesh)
+        payload["stiffness"] = stiffness if stiffness is not None else []
+    await websocket.send_json(payload)
+
+
+def _stiffness_per_vertex(field, mesh) -> list:
+    """Per-vertex log-normalized stiffness in [0, 1] for the viewport's
+    stiffness-color mode. Log scale because the preset library spans ~6
+    orders of magnitude (Ecoflex ~69 kPa to aluminium ~69 GPa) — on a linear
+    scale every elastomer would collapse into the same color."""
+    E = np.asarray(field.material.youngs_modulus(mesh.vertices))
+    if not np.isfinite(E).all():
+        return None
+    lo, hi = stiffness_range()
+    log_E = np.log10(np.clip(E, lo, hi))
+    normalized = (log_E - np.log10(lo)) / (np.log10(hi) - np.log10(lo))
+    return np.round(normalized, 4).tolist()

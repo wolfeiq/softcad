@@ -5,9 +5,11 @@ import type { FeatureNodeData, ParamValue, ServerMessage } from './types'
 interface MeshData {
   vertices: Float32Array
   faces: Uint32Array
+  stiffness: Float32Array | null
 }
 
 type Status = 'disconnected' | 'connecting' | 'connected' | 'error'
+export type ViewMode = 'solid' | 'stiffness'
 
 interface DocState {
   projectId: string | null
@@ -19,9 +21,11 @@ interface DocState {
   mesh: MeshData | null
   status: Status
   errorMessage: string | null
+  viewMode: ViewMode
 
   connect: (projectId: string) => void
   disconnect: () => void
+  setViewMode: (mode: ViewMode) => void
   selectNode: (id: string | null) => void
   setParam: (nodeId: string, key: string, value: ParamValue, commit: boolean) => void
   addNode: (nodeType: string, params: Record<string, ParamValue>, inputIds: string[], name?: string) => void
@@ -48,6 +52,7 @@ export const useDocStore = create<DocState>((set, get) => ({
   mesh: null,
   status: 'disconnected',
   errorMessage: null,
+  viewMode: 'solid',
 
   connect: (projectId: string) => {
     get().disconnect()
@@ -77,6 +82,7 @@ export const useDocStore = create<DocState>((set, get) => ({
           mesh: {
             vertices: Float32Array.from(msg.vertices),
             faces: Uint32Array.from(msg.faces),
+            stiffness: msg.stiffness?.length ? Float32Array.from(msg.stiffness) : null,
           },
         })
       } else if (msg.type === 'error') {
@@ -89,6 +95,8 @@ export const useDocStore = create<DocState>((set, get) => ({
     socket?.close()
     socket = null
   },
+
+  setViewMode: (mode) => set({ viewMode: mode }),
 
   selectNode: (id) => set({ selectedNodeId: id }),
 

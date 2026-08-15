@@ -8,7 +8,7 @@ from __future__ import annotations
 from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 
-from .routes import router
+from .routes import materials_router, router
 from .ws import handle_ws
 
 app = FastAPI(title="softcad API")
@@ -23,6 +23,7 @@ app.add_middleware(
 )
 
 app.include_router(router)
+app.include_router(materials_router)
 
 
 @app.websocket("/ws/{project_id}")
