@@ -1,0 +1,38 @@
+"""`FeatureNode`: base class for one node in the authoring-layer DAG.
+Subclasses implement `compile()`, lowering the node's params + upstream
+inputs into a `Field` (see `nodes.py`)."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any, Dict, List, Optional
+
+from ..fields.core import Field
+
+
+class FeatureNode:
+    node_type: str = "FeatureNode"
+
+    def __init__(
+        self,
+        name: Optional[str] = None,
+        params: Optional[Dict[str, Any]] = None,
+        inputs: Optional[List["FeatureNode"]] = None,
+        id: Optional[str] = None,
+    ):
+        self.id = id or uuid.uuid4().hex[:12]
+        self.name = name or self.node_type
+        self.params: Dict[str, Any] = dict(params or {})
+        self.inputs: List["FeatureNode"] = list(inputs or [])
+
+    def compile(self, input_fields: List[Field]) -> Field:
+        raise NotImplementedError
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "type": self.node_type,
+            "name": self.name,
+            "params": self.params,
+            "inputs": [n.id for n in self.inputs],
+        }

@@ -1,0 +1,75 @@
+import { useDocStore } from '../store'
+import type { ProjectSummary } from '../types'
+
+interface ToolbarProps {
+  projects: ProjectSummary[]
+  onNewProject: () => void
+  onSwitchProject: (id: string) => void
+}
+
+export default function Toolbar({ projects, onNewProject, onSwitchProject }: ToolbarProps) {
+  const projectId = useDocStore((s) => s.projectId)
+  const projectName = useDocStore((s) => s.projectName)
+  const status = useDocStore((s) => s.status)
+  const errorMessage = useDocStore((s) => s.errorMessage)
+  const undo = useDocStore((s) => s.undo)
+  const redo = useDocStore((s) => s.redo)
+  const addNode = useDocStore((s) => s.addNode)
+  const nodes = useDocStore((s) => s.nodes)
+  const order = useDocStore((s) => s.order)
+
+  const lastId = order[order.length - 1]
+
+  return (
+    <div className="toolbar">
+      <span className="brand">softcad</span>
+
+      <select value={projectId ?? ''} onChange={(e) => onSwitchProject(e.target.value)}>
+        {projects.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+      <button onClick={onNewProject}>New</button>
+
+      <span className="divider" />
+
+      <button onClick={undo} title="Undo">
+        ↶ Undo
+      </button>
+      <button onClick={redo} title="Redo">
+        ↷ Redo
+      </button>
+
+      <span className="divider" />
+
+      <button onClick={() => addNode('Box', { size: [10, 10, 10] }, [])}>+ Box</button>
+      <button onClick={() => addNode('Sphere', { radius: 5 }, [])}>+ Sphere</button>
+      <button
+        onClick={() =>
+          addNode('SketchExtrude', { sketch: { kind: 'rectangle', width: 10, height: 10 }, distance: 20, taper_angle: 0 }, [])
+        }
+      >
+        + Extrude
+      </button>
+      <button
+        disabled={!lastId || order.length < 2}
+        onClick={() => {
+          const ids = order.slice(-2)
+          if (ids.length === 2) addNode('SmoothUnion', { k: 2.0 }, ids)
+        }}
+        title="Smooth-union the last two features in the tree"
+      >
+        + Smooth Union (last 2)
+      </button>
+
+      <span className="spacer" />
+
+      <span className="project-name">{projectName}</span>
+      <span className={`status status-${status}`}>{status}</span>
+      {errorMessage && <span className="error">{errorMessage}</span>}
+      <span className="node-count">{Object.keys(nodes).length} features</span>
+    </div>
+  )
+}

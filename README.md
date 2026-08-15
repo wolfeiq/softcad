@@ -1,6 +1,21 @@
 # softcad — a general-purpose CAD tool for soft robotics
 
-Status: **planning only** — no code yet. This document is the architecture and roadmap agreed on before implementation starts. Pick up at M0 in the Roadmap section below.
+Status: **M0 and M1 complete** — the kernel, feature tree, meshing/export pipeline, FastAPI backend, and React/Three.js interactive editor all work and are verified. Pick up at M2 (material fields) in the Roadmap section below.
+
+## Running it
+
+```bash
+# backend (kernel + solve + export; owns all physics)
+uv venv && uv pip install -e ".[dev]"
+.venv/Scripts/python.exe -m uvicorn softcad.api.app:app --reload --port 8000
+
+# frontend (in a second terminal)
+cd frontend && npm install && npm run dev   # http://localhost:5173
+
+# tests + the M0 scripted demo
+.venv/Scripts/python.exe -m pytest tests/
+.venv/Scripts/python.exe examples/gripper_finger.py   # writes a watertight gripper_finger.stl
+```
 
 ## Context
 
@@ -50,19 +65,19 @@ Material `M(x,y,z) -> (E, ν, ρ, hyperelastic model+coeffs)` evaluated at the s
 
 ## Roadmap
 
-- **M0 — Pipeline proof, no material/sim.** Sketch (literal coords, no constraint solver yet) → Extrude/Loft/taper → CSG/`smooth_union` → field graph compiles/evaluates in JAX → marching-cubes mesh → Trimesh export. No UI beyond a scripted demo. **Demo**: `examples/gripper_finger.py` builds a tapered gripper finger, exports a watertight STL, `tests/test_mesh_export.py` asserts `mesh.is_watertight`.
-- **M1 — Interactive web editing, still no material/sim.** FastAPI + React/Three.js, feature-tree panel, live raymarched/remeshed viewport, WebSocket edit loop, undo/redo, save/load JSON. **Demo**: build the same finger interactively, drag the taper slider live, reload the saved project.
+- ~~**M0 — Pipeline proof, no material/sim.**~~ **Done.** Sketch (literal coords, no constraint solver yet) → Extrude/Loft/taper → CSG/`smooth_union` → field graph compiles/evaluates in JAX → marching-cubes mesh → Trimesh export. No UI beyond a scripted demo. **Demo**: `examples/gripper_finger.py` builds a tapered gripper finger, exports a watertight STL, `tests/test_mesh_export.py` asserts `mesh.is_watertight`.
+- ~~**M1 — Interactive web editing, still no material/sim.**~~ **Done.** FastAPI + React/Three.js, feature-tree panel, live remeshed viewport, WebSocket edit loop, undo/redo, save/load JSON. **Demo**: build the same finger interactively, drag the taper slider live, reload the saved project. Shader raymarching during drag is deferred — mid-drag remeshing at a reduced grid resolution is already interactive at this model size, so it isn't yet the bottleneck it was scoped to solve.
 - **M2 — Material fields.** `MaterialAssign`/`MaterialGradient`, material-aware `smooth_union`, preset library, stiffness-color viewport mode. **Demo**: finger with rigid base grading into Ecoflex-00-30 tip.
 - **M3 — Tier 1 real-time solve.** Coarse tet + PBD/XPBD, BC nodes authored via viewport face-picking (built on M0's provenance tagging). **Demo**: fix the base, apply a load, watch it bend live.
 - **M4 — Tier 2 accurate solve + fabrication export.** `tetgen`/`fTetWild` + warp/SOFA hyperelastic backend, mold generator with parting-surface authoring + undercut warnings, multi-material/grayscale export. **Demo**: accurately solve the finger's pneumatic-pressure-actuated bend, export both an STL and a two-part mold.
 - **M5 — Soft-robotics feature library.** `PneumaticChannel`, `BellowsPattern`, `CompliantHinge`/`Flexure`, `FingerActuator` template; Cosserat rod-mode toggle. **Demo**: build a 3-finger pneumatic gripper + rigid palm entirely from the feature library, solve, export STL + molds.
 
-## M0 repo scaffold (target layout, not yet created)
+## Repo layout (as built through M1)
 
 ```
 softcad/
-├── pyproject.toml        # jax, jaxlib, numpy, trimesh, scikit-image, pyvista(dev)
-├── LICENSE                # MIT/Apache-2.0 (community-tool intent)
+├── pyproject.toml        # jax, jaxlib, numpy, trimesh, scikit-image, fastapi, uvicorn
+├── LICENSE                # MIT (community-tool intent)
 ├── softcad/
 │   ├── fields/
 │   │   ├── core.py         # Field class: JAX-traceable fn wrapper, CSG ops as overloaded operators
@@ -79,12 +94,23 @@ softcad/
 │   │   ├── document.py     # Document: dirty-tracking recompile, to/from_json — the linchpin file
 │   │   └── provenance.py   # tags field nodes with originating FeatureNode id
 │   ├── mesh/
-│   │   ├── marching_cubes.py  # skimage wrapper (M0)
-│   │   ├── dual_contour.py    # stub, lands M1
+│   │   ├── marching_cubes.py  # skimage wrapper + auto bounds detection
+│   │   ├── dual_contour.py    # stub, still pending
 │   │   └── repair.py          # trimesh repair + STL export — M0 success criterion lives here
+│   ├── api/                # M1 backend
+│   │   ├── app.py          # FastAPI app: REST router + WebSocket endpoint
+│   │   ├── routes.py       # project CRUD
+│   │   ├── ws.py           # live edit loop: set_param -> recompile -> stream mesh
+│   │   ├── store.py        # file-backed projects + undo/redo snapshot stack
+│   │   └── seeds.py        # demo documents a new project can start from
 │   └── materials/          # stub, fleshed out M2
+├── frontend/               # M1 UI: React + Three.js (@react-three/fiber), zustand, Vite
+│   └── src/
+│       ├── store.ts        # WebSocket client + document/mesh state
+│       ├── api.ts          # REST calls
+│       └── components/     # Viewport, FeatureTreePanel, ParamPanel, Toolbar, Slider
 ├── examples/gripper_finger.py   # M0 demo, defines "done"
-├── tests/{test_fields,test_sweep,test_mesh_export}.py
+├── tests/{test_fields,test_sweep,test_mesh_export,test_tree,test_api}.py
 └── scripts/view_stl.py     # pyvista dev viewer
 ```
 
@@ -108,7 +134,8 @@ assert mesh.is_watertight
 
 ## Verification (per milestone)
 
-- M0: run `pytest tests/`, plus `python examples/gripper_finger.py` then open `gripper_finger.stl` in an external viewer (or `scripts/view_stl.py`) to visually confirm a sane, watertight tapered-finger shape.
+- M0 (done): `pytest tests/`, plus `python examples/gripper_finger.py` then open `gripper_finger.stl` in an external viewer (or `scripts/view_stl.py`) to visually confirm a sane, watertight tapered-finger shape. Verified: exports watertight (Euler number 2) at a 21.5 x 11.5 x 44 bounding box.
+- M1 (done): start both servers, open the app, and confirm the seeded finger renders, the taper slider reshapes it live mid-drag, undo reverts it, and a reload restores the saved project. Verified in-browser end to end.
 - Each later milestone's own demo (above) is its verification — e.g. M3 verified by watching the live-preview deformation respond to a dragged load parameter; M4 verified by comparing Tier-2 solved deflection against a hand-computed or literature-benchmark cantilever-bend sanity check before trusting mold output.
 
 ## Notes for continuing on a CUDA machine

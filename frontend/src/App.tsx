@@ -1,0 +1,76 @@
+import { useEffect, useState } from 'react'
+import './App.css'
+import { createProject, listProjects } from './api'
+import { useDocStore } from './store'
+import type { ProjectSummary } from './types'
+import Toolbar from './components/Toolbar'
+import FeatureTreePanel from './components/FeatureTreePanel'
+import ParamPanel from './components/ParamPanel'
+import Viewport from './components/Viewport'
+
+// Module-level, not component state: React 18 StrictMode dev-mounts every
+// effect twice, and both invocations' async work can interleave before
+// either sees the other's result — a per-render `cancelled` flag stops a
+// discarded invocation from acting on stale data, but doesn't stop two
+// invocations from both racing past an empty `listProjects()` and each
+// seeding a duplicate project. Caching the bootstrap promise at module
+// scope means every invocation (across remounts, not just within one)
+// awaits the same in-flight/completed call instead of starting a new one.
+let bootstrapPromise: Promise<ProjectSummary[]> | null = null
+
+async function ensureProjectExists(): Promise<ProjectSummary[]> {
+  if (!bootstrapPromise) {
+    bootstrapPromise = (async () => {
+      let list = await listProjects()
+      if (list.length === 0) {
+        await createProject('gripper finger', 'gripper_finger')
+        list = await listProjects()
+      }
+      return list
+    })()
+  }
+  return bootstrapPromise
+}
+
+export default function App() {
+  const [projects, setProjects] = useState<ProjectSummary[]>([])
+  const connect = useDocStore((s) => s.connect)
+  const disconnect = useDocStore((s) => s.disconnect)
+
+  useEffect(() => {
+    let cancelled = false
+    ensureProjectExists().then((list) => {
+      if (cancelled) return
+      setProjects(list)
+      connect(list[0].id)
+    })
+    return () => {
+      cancelled = true
+      disconnect()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  async function handleNewProject() {
+    const name = window.prompt('Project name?', 'untitled') ?? 'untitled'
+    const project = await createProject(name)
+    const list = await listProjects()
+    setProjects(list)
+    connect(project.id)
+  }
+
+  function handleSwitchProject(id: string) {
+    if (id) connect(id)
+  }
+
+  return (
+    <div className="app">
+      <Toolbar projects={projects} onNewProject={handleNewProject} onSwitchProject={handleSwitchProject} />
+      <div className="main">
+        <FeatureTreePanel />
+        <Viewport />
+        <ParamPanel />
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,35 @@
+"""FastAPI app: REST project CRUD + the WebSocket live-edit loop.
+
+Run: .venv/Scripts/python.exe -m uvicorn softcad.api.app:app --reload --port 8000
+"""
+
+from __future__ import annotations
+
+from fastapi import FastAPI, WebSocket
+from fastapi.middleware.cors import CORSMiddleware
+
+from .routes import router
+from .ws import handle_ws
+
+app = FastAPI(title="softcad API")
+
+# M1 dev convenience: the Vite dev server runs on a different port. Tighten
+# this before any real deployment.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(router)
+
+
+@app.websocket("/ws/{project_id}")
+async def ws_endpoint(websocket: WebSocket, project_id: str):
+    await handle_ws(websocket, project_id)
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}

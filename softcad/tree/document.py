@@ -1,0 +1,108 @@
+"""`Document`: the feature-tree source of truth — an ordered DAG of
+`FeatureNode`s, serialized to/from JSON, supporting dirty-propagation
+recompile (edit a node's params, only that node and everything downstream
+of it recompiles) and undo/redo (a `Document` is just data, so snapshot
+`to_json()` around any mutation to get undo for free).
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Dict, List, Optional, Set
+
+from ..fields.core import Field
+from .node import FeatureNode
+from .nodes import NODE_TYPES
+
+
+class Document:
+    def __init__(self):
+        self._nodes: Dict[str, FeatureNode] = {}
+        self._order: List[str] = []
+        self._cache: Dict[str, Field] = {}
+        self._dirty: Set[str] = set()
+        self._root_id: Optional[str] = None
+
+    @property
+    def root_id(self) -> Optional[str]:
+        return self._root_id
+
+    @property
+    def is_empty(self) -> bool:
+        return not self._order
+
+    @property
+    def node_ids(self) -> List[str]:
+        return list(self._order)
+
+    def get_node(self, node_id: str) -> FeatureNode:
+        return self._nodes[node_id]
+
+    def add(self, node: FeatureNode, set_root: bool = True) -> str:
+        self._nodes[node.id] = node
+        self._order.append(node.id)
+        self._dirty.add(node.id)
+        if set_root:
+            self._root_id = node.id
+        return node.id
+
+    def set_root(self, node_id: str) -> None:
+        if node_id not in self._nodes:
+            raise KeyError(node_id)
+        self._root_id = node_id
+
+    def set_param(self, node_id: str, key: str, value) -> None:
+        self._nodes[node_id].params[key] = value
+        self._mark_dirty(node_id)
+
+    def _mark_dirty(self, node_id: str) -> None:
+        stack = [node_id]
+        while stack:
+            nid = stack.pop()
+            if nid in self._dirty:
+                continue
+            self._dirty.add(nid)
+            for other in self._nodes.values():
+                if any(inp.id == nid for inp in other.inputs):
+                    stack.append(other.id)
+
+    def compile(self, node_id: Optional[str] = None) -> Field:
+        node_id = node_id or self._root_id
+        if node_id is None:
+            raise ValueError("document has no nodes")
+        return self._compile(node_id)
+
+    def _compile(self, node_id: str) -> Field:
+        if node_id not in self._dirty and node_id in self._cache:
+            return self._cache[node_id]
+        node = self._nodes[node_id]
+        input_fields = [self._compile(inp.id) for inp in node.inputs]
+        field = node.compile(input_fields)
+        self._cache[node_id] = field
+        self._dirty.discard(node_id)
+        return field
+
+    def to_json(self) -> str:
+        return json.dumps(
+            {
+                "root": self._root_id,
+                "order": self._order,
+                "nodes": [self._nodes[nid].to_dict() for nid in self._order],
+            },
+            indent=2,
+        )
+
+    @classmethod
+    def from_json(cls, text: str) -> "Document":
+        data = json.loads(text)
+        doc = cls()
+        by_id: Dict[str, FeatureNode] = {}
+        for raw in data["nodes"]:
+            node_cls = NODE_TYPES[raw["type"]]
+            by_id[raw["id"]] = node_cls(name=raw["name"], params=raw["params"], id=raw["id"])
+        for raw in data["nodes"]:
+            by_id[raw["id"]].inputs = [by_id[iid] for iid in raw["inputs"]]
+        for nid in data["order"]:
+            doc.add(by_id[nid], set_root=False)
+        doc._root_id = data["root"]
+        return doc
