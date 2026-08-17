@@ -11,12 +11,17 @@
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  /* wrap rather than overflow: the control count grew past one row at
+     laptop widths, and an overflowing toolbar silently hides its
+     rightmost buttons (Solve among them) with no scroll affordance */
+  flex-wrap: wrap;
+  gap: 6px;
   padding: 8px 12px;
   background: #21242b;
   border-bottom: 1px solid #33373f;
   flex-shrink: 0;
 }
+
 
 .toolbar .brand {
   font-weight: 700;
@@ -51,7 +56,9 @@
 
 .toolbar .divider {
   width: 1px;
-  align-self: stretch;
+  /* fixed height, not align-self: stretch — once the toolbar wraps, a
+     stretched divider grows to the height of the tallest wrapped row */
+  height: 22px;
   background: #3d4149;
   margin: 0 4px;
 }
@@ -99,6 +106,19 @@
   margin-left: 8px;
   font-size: 12px;
   color: #9aa0ab;
+}
+
+.toolbar .solve-readout {
+  font-size: 12px;
+  color: #cfd3db;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: #2c303a;
+  white-space: nowrap;
+}
+
+.toolbar .solve-readout .warn {
+  color: #e0c97b;
 }
 
 .main {
@@ -158,6 +178,11 @@
     #bddf26,
     #fde725
   );
+}
+
+/* matches deformationColor() in Viewport.tsx */
+.legend-ramp-deformation {
+  background: linear-gradient(to right, #3b5ea6, #59aec7, #b8d68c, #edb352, #d44a3d);
 }
 
 .panel {

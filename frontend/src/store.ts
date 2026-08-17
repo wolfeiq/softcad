@@ -8,8 +8,19 @@ interface MeshData {
   stiffness: Float32Array | null
 }
 
+interface SolveData {
+  vertices: Float32Array
+  faces: Uint32Array
+  displacementNormalized: Float32Array
+  maxDisplacement: number
+  converged: boolean
+  steps: number
+  quality: string
+}
+
 type Status = 'disconnected' | 'connecting' | 'connected' | 'error'
 export type ViewMode = 'solid' | 'stiffness'
+export type Quality = 'preview' | 'accurate'
 
 interface DocState {
   projectId: string | null
@@ -22,10 +33,15 @@ interface DocState {
   status: Status
   errorMessage: string | null
   viewMode: ViewMode
+  solve: SolveData | null
+  solving: boolean
+  showSolved: boolean
 
   connect: (projectId: string) => void
   disconnect: () => void
   setViewMode: (mode: ViewMode) => void
+  requestSolve: (quality: Quality) => void
+  setShowSolved: (show: boolean) => void
   selectNode: (id: string | null) => void
   setParam: (nodeId: string, key: string, value: ParamValue, commit: boolean) => void
   addNode: (nodeType: string, params: Record<string, ParamValue>, inputIds: string[], name?: string) => void
@@ -53,6 +69,9 @@ export const useDocStore = create<DocState>((set, get) => ({
   status: 'disconnected',
   errorMessage: null,
   viewMode: 'solid',
+  solve: null,
+  solving: false,
+  showSolved: true,
 
   connect: (projectId: string) => {
     get().disconnect()
@@ -85,8 +104,24 @@ export const useDocStore = create<DocState>((set, get) => ({
             stiffness: msg.stiffness?.length ? Float32Array.from(msg.stiffness) : null,
           },
         })
+      } else if (msg.type === 'solve_started') {
+        set({ solving: true, errorMessage: null })
+      } else if (msg.type === 'solve') {
+        set({
+          solving: false,
+          showSolved: true,
+          solve: {
+            vertices: Float32Array.from(msg.vertices),
+            faces: Uint32Array.from(msg.faces),
+            displacementNormalized: Float32Array.from(msg.displacementNormalized),
+            maxDisplacement: msg.maxDisplacement,
+            converged: msg.converged,
+            steps: msg.steps,
+            quality: msg.quality,
+          },
+        })
       } else if (msg.type === 'error') {
-        set({ errorMessage: msg.message })
+        set({ errorMessage: msg.message, solving: false })
       }
     }
   },
@@ -98,12 +133,22 @@ export const useDocStore = create<DocState>((set, get) => ({
 
   setViewMode: (mode) => set({ viewMode: mode }),
 
+  requestSolve: (quality) => {
+    set({ solving: true, errorMessage: null })
+    send({ type: 'solve', quality })
+  },
+
+  setShowSolved: (show) => set({ showSolved: show }),
+
   selectNode: (id) => set({ selectedNodeId: id }),
 
   setParam: (nodeId, key, value, commit) => {
     // optimistic local update so the param panel feels responsive even
-    // before the recompiled mesh streams back
+    // before the recompiled mesh streams back. The solve result is dropped
+    // because it describes the pre-edit geometry — keeping it on screen
+    // would show a deflection that belongs to a shape no longer displayed.
     set((state) => ({
+      solve: null,
       nodes: {
         ...state.nodes,
         [nodeId]: { ...state.nodes[nodeId], params: { ...state.nodes[nodeId].params, [key]: value } },
@@ -113,14 +158,21 @@ export const useDocStore = create<DocState>((set, get) => ({
   },
 
   addNode: (nodeType, params, inputIds, name) => {
+    set({ solve: null })
     send({ type: 'add_node', node_type: nodeType, params, input_ids: inputIds, name, set_root: true })
   },
 
   setRootNode: (nodeId) => {
-    set({ rootId: nodeId })
+    set({ rootId: nodeId, solve: null })
     send({ type: 'set_root', node_id: nodeId })
   },
 
-  undo: () => send({ type: 'undo' }),
-  redo: () => send({ type: 'redo' }),
+  undo: () => {
+    set({ solve: null })
+    send({ type: 'undo' })
+  },
+  redo: () => {
+    set({ solve: null })
+    send({ type: 'redo' })
+  },
 }))

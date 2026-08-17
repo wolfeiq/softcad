@@ -29,6 +29,58 @@ function viridis(t: number): [number, number, number] {
   return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]
 }
 
+// Deformation ramp: calm blue at rest through to warm red at peak
+// displacement. Distinct from the stiffness ramp on purpose — the two modes
+// answer different questions and should never be confused for each other.
+function deformationColor(t: number): [number, number, number] {
+  const x = Math.min(Math.max(t, 0), 1)
+  const stops: [number, number, number][] = [
+    [0.23, 0.37, 0.65],
+    [0.35, 0.68, 0.78],
+    [0.72, 0.84, 0.55],
+    [0.93, 0.7, 0.32],
+    [0.83, 0.29, 0.24],
+  ]
+  const s = x * (stops.length - 1)
+  const i = Math.min(Math.floor(s), stops.length - 2)
+  const f = s - i
+  const a = stops[i]
+  const b = stops[i + 1]
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]
+}
+
+function SolvedView() {
+  const solve = useDocStore((s) => s.solve)
+
+  const geometry = useMemo(() => {
+    if (!solve || solve.vertices.length === 0) return null
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(solve.vertices, 3))
+    geo.setIndex(new THREE.BufferAttribute(solve.faces, 1))
+
+    const colors = new Float32Array(solve.displacementNormalized.length * 3)
+    const c = new THREE.Color()
+    for (let i = 0; i < solve.displacementNormalized.length; i++) {
+      const [r, g, b] = deformationColor(solve.displacementNormalized[i])
+      c.setRGB(r, g, b, THREE.SRGBColorSpace)
+      colors[i * 3] = c.r
+      colors[i * 3 + 1] = c.g
+      colors[i * 3 + 2] = c.b
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+    geo.computeVertexNormals()
+    return geo
+  }, [solve])
+
+  if (!geometry) return null
+
+  return (
+    <mesh geometry={geometry}>
+      <meshStandardMaterial vertexColors side={THREE.DoubleSide} roughness={0.55} metalness={0.05} />
+    </mesh>
+  )
+}
+
 function MeshView() {
   const mesh = useDocStore((s) => s.mesh)
   const viewMode = useDocStore((s) => s.viewMode)
@@ -80,23 +132,48 @@ function MeshView() {
   )
 }
 
+function Scene() {
+  const solve = useDocStore((s) => s.solve)
+  const showSolved = useDocStore((s) => s.showSolved)
+  const solved = showSolved && solve
+
+  // When a solved result is displayed the undeformed surface is hidden
+  // rather than drawn alongside it: the two overlap closely and z-fight,
+  // which reads as rendering corruption rather than as a comparison.
+  return solved ? <SolvedView /> : <MeshView />
+}
+
 export default function Viewport() {
   return (
-    <Canvas camera={{ position: [60, 45, 60], fov: 45, near: 0.1, far: 2000 }}>
+    <Canvas
+      camera={{ position: [70, -70, 55], up: [0, 0, 1], fov: 45, near: 0.1, far: 2000 }}
+      // Z-up, matching the kernel and every parametric CAD tool's
+      // convention. Three.js defaults to Y-up, which silently laid every
+      // part on its side: a finger extruded along +z read as lying flat on
+      // the ground plane instead of standing up, and gravity's default
+      // (0, 0, -1) pointed sideways on screen.
+      onCreated={({ camera }) => {
+        camera.up.set(0, 0, 1)
+        camera.lookAt(0, 0, 10)
+      }}
+    >
       <color attach="background" args={['#1b1e24']} />
       <ambientLight intensity={0.6} />
-      <directionalLight position={[50, 80, 30]} intensity={1.0} castShadow />
-      <directionalLight position={[-40, 20, -30]} intensity={0.3} />
+      <directionalLight position={[50, -30, 80]} intensity={1.0} castShadow />
+      <directionalLight position={[-40, 30, 20]} intensity={0.3} />
+      {/* Grid is authored in the XZ plane, so rotate it onto XY to become
+          the Z-up ground plane. */}
       <Grid
         args={[200, 200]}
         cellColor="#3a3f4a"
         sectionColor="#565d6b"
         fadeDistance={250}
         infiniteGrid
-        position={[0, -0.01, 0]}
+        rotation={[Math.PI / 2, 0, 0]}
+        position={[0, 0, -0.01]}
       />
-      <MeshView />
-      <OrbitControls makeDefault />
+      <Scene />
+      <OrbitControls makeDefault target={[0, 0, 10]} />
       <GizmoHelper alignment="bottom-right" margin={[70, 70]}>
         <GizmoViewport axisColors={['#e05a5a', '#5ac25a', '#5a8ce0']} labelColor="white" />
       </GizmoHelper>

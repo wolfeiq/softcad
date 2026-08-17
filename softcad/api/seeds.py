@@ -6,7 +6,9 @@ from __future__ import annotations
 
 from ..tree.document import Document
 from ..tree.nodes import (
+    AppliedLoadNode,
     BoxNode,
+    FixedSupportNode,
     MaterialAssignNode,
     SketchExtrudeNode,
     SmoothUnionNode,
@@ -74,7 +76,38 @@ def graded_finger() -> Document:
     return doc
 
 
+def loaded_finger() -> Document:
+    """The M3 demo: the soft finger anchored at its base with a sideways tip
+    load, ready to solve."""
+    doc = graded_finger()
+    root = doc.get_node(doc.root_id)
+    anchored = doc.add(
+        FixedSupportNode(
+            name="Fixed Base",
+            params={
+                "selector_kind": "half_space",
+                "selector_params": {"axis": "z", "value": 2.0, "side": "below"},
+            },
+            inputs=[root],
+        ),
+        set_root=False,
+    )
+    doc.add(
+        AppliedLoadNode(
+            name="Tip Load",
+            params={
+                "selector_kind": "half_space",
+                "selector_params": {"axis": "z", "value": 32.0, "side": "above"},
+                "force": [0.05, 0.0, 0.0],
+            },
+            inputs=[doc.get_node(anchored)],
+        )
+    )
+    return doc
+
+
 SEEDS = {
     "gripper_finger": gripper_finger,
     "graded_finger": graded_finger,
+    "loaded_finger": loaded_finger,
 }

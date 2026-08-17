@@ -76,6 +76,46 @@ def test_ws_streams_stiffness_only_when_material_is_authored(tmp_path, monkeypat
         assert max(mesh["stiffness"]) - min(mesh["stiffness"]) > 0.1
 
 
+def test_solve_requires_an_anchor(tmp_path, monkeypatch):
+    """An unanchored body just accelerates as a rigid body, so its
+    'deflection' is meaningless — refuse rather than return a number."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+
+    project = client.post("/projects", json={"name": "loose", "seed": "graded_finger"}).json()
+    with client.websocket_connect(f"/ws/{project['id']}") as ws:
+        ws.receive_json()  # document
+        ws.receive_json()  # mesh
+        ws.send_json({"type": "solve"})
+        msg = ws.receive_json()
+        assert msg["type"] == "error"
+        assert "FixedSupport" in msg["message"]
+
+
+def test_solve_streams_a_deformed_surface(tmp_path, monkeypatch):
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+
+    project = client.post("/projects", json={"name": "loaded", "seed": "loaded_finger"}).json()
+    with client.websocket_connect(f"/ws/{project['id']}") as ws:
+        doc = ws.receive_json()
+        assert {"FixedSupport", "AppliedLoad"} <= {n["type"] for n in doc["nodes"]}
+        ws.receive_json()  # mesh
+
+        ws.send_json({"type": "solve", "quality": "preview", "resolution": 6, "max_steps": 12})
+        started = ws.receive_json()
+        assert started["type"] == "solve_started"
+
+        result = ws.receive_json()
+        assert result["type"] == "solve"
+        assert len(result["vertices"]) > 0
+        assert len(result["faces"]) > 0
+        assert len(result["displacement"]) == len(result["vertices"]) // 3
+        assert result["maxDisplacement"] > 0
+        assert all(0.0 <= d <= 1.0 for d in result["displacementNormalized"])
+        assert all(f < len(result["vertices"]) // 3 for f in result["faces"])
+
+
 def test_ws_live_edit_loop_streams_mesh_and_persists_on_commit(tmp_path, monkeypatch):
     _fresh_store(tmp_path, monkeypatch)
     client = TestClient(app)

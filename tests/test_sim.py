@@ -1,0 +1,293 @@
+"""M3 Tier-1 solve: tetrahedralization, boundary conditions, and the XPBD
+constitutive behaviour.
+
+The load cases here have closed-form answers, which is the point: a soft-body
+solver will happily produce smooth, plausible-looking motion while being
+wrong by an order of magnitude, so "it looked like it bent" is not a test.
+"""
+
+import numpy as np
+import pytest
+
+import softcad as sc
+from softcad.materials import field as mfield
+from softcad.materials.model import Material, preset
+from softcad.sim import (
+    AppliedLoad,
+    FixedSupport,
+    Gravity,
+    Selector,
+    tetrahedralize,
+)
+from softcad.sim.tetmesh import largest_face_connected_component, tet_volumes, tight_bounds
+from softcad.sim.xpbd import XPBDSolver
+
+
+def _sample(E=593000.0, nu=0.45):
+    return Material(name="test", E=E, nu=nu, rho=1080.0)
+
+
+def _cube(size=20.0, material=None):
+    return sc.box((size, size, size)).with_material(mfield.uniform(material or _sample()))
+
+
+def _finger():
+    """The gripper finger from the demos, in uniform Ecoflex."""
+    soft = mfield.uniform(preset("ecoflex_00_30"))
+    base = sc.box((20, 10, 8)).with_material(soft)
+    tip = sc.Sketch.rectangle(20, 10).extrude(distance=40, taper_angle=15).with_material(soft)
+    return sc.smooth_union(base, tip, k=3.0)
+
+
+# --- tetrahedralization -------------------------------------------------
+
+
+def test_tetmesh_captures_volume_and_stays_inside():
+    part = _cube(20.0)
+    mesh = tetrahedralize(part, resolution=8)
+    volume = np.abs(tet_volumes(mesh.vertices, mesh.tets)).sum()
+    # A cell is kept whole whenever its centroid is inside, so a stair-stepped
+    # mesh slightly overshoots the true volume rather than matching it. What
+    # matters is that it stays close: a coarse mesh off by a fifth would badly
+    # misstate the part's stiffness.
+    assert volume == pytest.approx(8000.0, rel=0.15)
+    assert mesh.n_tets > 0
+    assert mesh.tets.max() < mesh.n_verts
+
+
+def test_slender_parts_keep_elements_through_the_thin_direction():
+    """A single element through the thickness cannot represent a bending
+    strain gradient, which made a beam read ~30x too compliant."""
+    beam = sc.box((100, 10, 10), center=(50, 0, 0)).with_material(mfield.uniform(_sample()))
+    mesh = tetrahedralize(beam, resolution=16)
+    for axis in (1, 2):
+        distinct = np.unique(np.round(mesh.vertices[:, axis], 6))
+        assert len(distinct) >= 5  # >= 4 cells across
+
+
+def test_tetmesh_has_no_debris_attached_only_by_a_vertex_or_edge():
+    """Cells kept by a centroid test leave tets joined to the body by a
+    single vertex or edge. Those hinge freely, so a load flings them off and
+    — since callers read a max over vertices — they dominate the reported
+    deflection. On this finger they reported 12mm while the structure bent
+    1.7mm."""
+    finger = _finger()
+    mesh = tetrahedralize(finger, resolution=8)
+    assert len(largest_face_connected_component(mesh.tets)) == mesh.n_tets
+
+
+def test_finger_bending_is_near_analytic_beam_theory():
+    """The M3 claim worth defending: the solved deflection is the structure's,
+    not an artifact. A uniform-section Euler-Bernoulli estimate for this
+    finger is ~1.0mm and ~1.4mm once shear is included; the real part tapers,
+    which is more compliant still, so the truth sits a little above that."""
+    finger = _finger()
+    bcs = [
+        FixedSupport(Selector("half_space", {"axis": "z", "value": 2.0, "side": "below"})),
+        AppliedLoad(Selector("half_space", {"axis": "z", "value": 32.0, "side": "above"}), force=(0.05, 0, 0)),
+    ]
+    mesh = tetrahedralize(finger, resolution=8)
+    solver = XPBDSolver(mesh, bcs)
+    solver.field = finger
+    result = solver.solve_to_rest(max_steps=60)
+
+    assert result.converged
+    assert 0.8 < result.max_displacement < 4.0
+    # and it must be a smooth cantilever arc, not a few flung vertices:
+    # displacement should grow monotonically with height
+    z = mesh.vertices[:, 2]
+    bands = [result.displacement[(z > lo) & (z <= lo + 8), 0].mean() for lo in (2, 10, 18, 26)]
+    assert bands == sorted(bands)
+
+
+def test_tight_bounds_exclude_the_padding_meshing_needs():
+    part = _cube(20.0)
+    lo, hi = tight_bounds(part)
+    assert np.all(np.asarray(lo) > -13.0)
+    assert np.all(np.asarray(hi) < 13.0)
+
+
+def test_material_is_sampled_per_tet_from_the_field():
+    graded = sc.box((20, 10, 40), center=(0, 0, 20)).with_material(
+        mfield.gradient(preset("pla"), preset("ecoflex_00_30"), start=0.0, end=40.0)
+    )
+    mesh = tetrahedralize(graded, resolution=10)
+    centroid_z = mesh.vertices[mesh.tets].mean(axis=1)[:, 2]
+    low = mesh.youngs_modulus[centroid_z < 10]
+    high = mesh.youngs_modulus[centroid_z > 30]
+    # Only several-fold, not the ~50000x ratio of the endpoint materials:
+    # under Voigt mixing even a mostly-elastomer blend is dominated by its
+    # stiff phase, so the graded end is still hundreds of MPa.
+    assert low.mean() > high.mean() * 5
+
+
+# --- selectors ----------------------------------------------------------
+
+
+def test_selectors_are_predicates_that_survive_remeshing():
+    """Selectors must re-evaluate against whatever mesh exists, since the
+    tet mesh is rebuilt on every parameter edit and vertex indices from a
+    previous build are meaningless."""
+    part = _cube(20.0)
+    sel = Selector("half_space", {"axis": "z", "value": -5.0, "side": "below"})
+
+    coarse = tetrahedralize(part, resolution=6)
+    fine = tetrahedralize(part, resolution=12)
+
+    for mesh in (coarse, fine):
+        mask = sel.mask(mesh.vertices)
+        assert mask.any() and not mask.all()
+        assert mesh.vertices[mask][:, 2].max() <= -5.0 + 1e-9
+
+
+def test_box_and_sphere_selectors():
+    pts = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 0.0, 30.0]])
+    assert Selector("box", {"lo": [-1, -1, -1], "hi": [1, 1, 1]}).mask(pts).tolist() == [True, False, False]
+    assert Selector("sphere", {"center": [0, 0, 0], "radius": 11.0}).mask(pts).tolist() == [True, True, False]
+    assert Selector("all", {}).mask(pts).all()
+
+
+# --- constitutive behaviour --------------------------------------------
+
+
+def _uniaxial_strain(E, force, nu=0.45, quality="accurate"):
+    """Pull a cube along z and measure the interior axial strain, away from
+    the clamped and loaded slabs."""
+    size = 20.0
+    part = _cube(size, _sample(E=E, nu=nu))
+    mesh = tetrahedralize(part, resolution=5)
+    width = mesh.vertices[:, 0].max() - mesh.vertices[:, 0].min()
+    area = (width * 1e-3) ** 2
+
+    bcs = [
+        FixedSupport(Selector("half_space", {"axis": "z", "value": -8.0, "side": "below"})),
+        AppliedLoad(Selector("half_space", {"axis": "z", "value": 8.0, "side": "above"}), force=(0, 0, force)),
+    ]
+    solver = XPBDSolver(mesh, bcs, quality=quality)
+    result = solver.solve_to_rest(max_steps=60)
+
+    z = mesh.vertices[:, 2]
+    interior = (z > -6) & (z < 6)
+    measured = np.polyfit(z[interior], result.displacement[interior, 2], 1)[0]
+    expected = (force / area) / E
+    return measured, expected, result
+
+
+def test_uniaxial_tension_matches_analytic_stiffness():
+    measured, expected, _ = _uniaxial_strain(E=593000.0, force=2.0)
+    assert measured / expected == pytest.approx(1.0, abs=0.15)
+
+
+def test_stiffness_tracks_youngs_modulus():
+    """The property the whole tool depends on: a stiffer material must
+    actually deform proportionally less, or materials cannot be compared."""
+    soft, soft_exp, _ = _uniaxial_strain(E=300000.0, force=2.0)
+    stiff, stiff_exp, _ = _uniaxial_strain(E=1200000.0, force=2.0)
+    assert soft > stiff
+    assert (soft / stiff) == pytest.approx(4.0, rel=0.35)
+    for measured, expected in ((soft, soft_exp), (stiff, stiff_exp)):
+        assert measured / expected == pytest.approx(1.0, abs=0.2)
+
+
+def test_deformation_is_proportional_to_load():
+    small, _, _ = _uniaxial_strain(E=593000.0, force=1.0)
+    large, _, _ = _uniaxial_strain(E=593000.0, force=2.0)
+    assert (large / small) == pytest.approx(2.0, rel=0.2)
+
+
+def test_elements_never_invert():
+    """Inversion is unrecoverable, so it must not happen even under a load
+    heavy enough to be well outside the small-strain regime."""
+    part = _cube(20.0)
+    mesh = tetrahedralize(part, resolution=5)
+    bcs = [
+        FixedSupport(Selector("half_space", {"axis": "z", "value": -8.0, "side": "below"})),
+        AppliedLoad(Selector("half_space", {"axis": "z", "value": 8.0, "side": "above"}), force=(6.0, 0, 20.0)),
+    ]
+    solver = XPBDSolver(mesh, bcs)
+    solver.solve_to_rest(max_steps=60)
+    F = solver._deformation_gradient(solver.positions, np.arange(mesh.n_tets))
+    assert np.isfinite(F).all()
+    assert np.linalg.det(F).min() > 0.0
+
+
+def test_unloaded_body_stays_at_rest():
+    part = _cube(20.0)
+    mesh = tetrahedralize(part, resolution=5)
+    solver = XPBDSolver(mesh, [FixedSupport(Selector("half_space", {"axis": "z", "value": -8.0, "side": "below"}))])
+    result = solver.solve_to_rest(max_steps=30)
+    assert result.max_displacement < 0.05
+
+
+def test_fixed_vertices_do_not_move():
+    part = _cube(20.0)
+    mesh = tetrahedralize(part, resolution=5)
+    support = FixedSupport(Selector("half_space", {"axis": "z", "value": -8.0, "side": "below"}))
+    bcs = [
+        support,
+        AppliedLoad(Selector("half_space", {"axis": "z", "value": 8.0, "side": "above"}), force=(2.0, 0, 4.0)),
+    ]
+    solver = XPBDSolver(mesh, bcs)
+    result = solver.solve_to_rest(max_steps=40)
+    pinned = support.selector.mask(mesh.vertices)
+    # 1e-4 mm, not 0: the default backend solves in float32, so a pinned
+    # vertex round-trips to within ~1e-7 mm of its rest position. That is
+    # precision noise, not motion — a support that had actually failed would
+    # move by a visible fraction of the part, orders of magnitude above this.
+    assert np.abs(result.displacement[pinned]).max() < 1e-4
+
+
+def test_gravity_pulls_along_its_direction():
+    part = _cube(20.0, _sample(E=80000.0))
+    mesh = tetrahedralize(part, resolution=5)
+    bcs = [
+        FixedSupport(Selector("half_space", {"axis": "z", "value": 8.0, "side": "above"})),
+        Gravity(magnitude=9.81, direction=(0.0, 0.0, -1.0)),
+    ]
+    solver = XPBDSolver(mesh, bcs)
+    result = solver.solve_to_rest(max_steps=40)
+    free = mesh.vertices[:, 2] < -8.0
+    assert result.displacement[free, 2].mean() < 0
+
+
+def test_jax_and_numpy_backends_agree():
+    """The JAX kernel is an execution-speed change only, so it has to produce
+    the numpy reference's answer — otherwise the fast path everyone actually
+    runs would be unvalidated."""
+    part = _cube(20.0)
+    mesh = tetrahedralize(part, resolution=5)
+    bcs = [
+        FixedSupport(Selector("half_space", {"axis": "z", "value": -8.0, "side": "below"})),
+        AppliedLoad(Selector("half_space", {"axis": "z", "value": 8.0, "side": "above"}), force=(0.5, 0, 2.0)),
+    ]
+    results = {}
+    for backend in ("numpy", "jax"):
+        solver = XPBDSolver(mesh, bcs, substeps=8, iterations=6, backend=backend)
+        results[backend] = solver.solve_to_rest(max_steps=10)
+
+    # ~1e-4 relative, which is float32 agreement: the JAX path runs in
+    # single precision by choice (see its module docstring). Tighter than
+    # this would only be testing the float width; looser would let a real
+    # divergence in the physics slip through.
+    assert results["jax"].max_displacement == pytest.approx(results["numpy"].max_displacement, rel=1e-3)
+    np.testing.assert_allclose(results["jax"].positions, results["numpy"].positions, rtol=1e-3, atol=1e-5)
+
+
+def test_graph_coloring_never_puts_two_neighbours_in_one_color():
+    """Colored Gauss-Seidel is only equivalent to the sequential solve if no
+    color contains tets sharing a vertex. If it did, those corrections would
+    overshoot and the material's stiffness would track mesh valence, not E."""
+    mesh = tetrahedralize(_finger(), resolution=6)
+    solver = XPBDSolver(mesh, [])
+    seen = 0
+    for group in solver.color_groups:
+        verts = mesh.tets[group].reshape(-1)
+        assert len(np.unique(verts)) == len(verts)
+        seen += len(group)
+    assert seen == mesh.n_tets  # every tet is colored exactly once
+
+
+def test_unknown_quality_is_rejected():
+    mesh = tetrahedralize(_cube(20.0), resolution=5)
+    with pytest.raises(ValueError, match="quality"):
+        XPBDSolver(mesh, [], quality="instant")

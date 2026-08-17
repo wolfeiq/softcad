@@ -1,4 +1,5 @@
-import { useDocStore } from '../store'
+import { useState } from 'react'
+import { useDocStore, type Quality } from '../store'
 import type { ProjectSummary } from '../types'
 
 interface ToolbarProps {
@@ -19,6 +20,12 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
   const order = useDocStore((s) => s.order)
   const viewMode = useDocStore((s) => s.viewMode)
   const setViewMode = useDocStore((s) => s.setViewMode)
+  const requestSolve = useDocStore((s) => s.requestSolve)
+  const solving = useDocStore((s) => s.solving)
+  const solve = useDocStore((s) => s.solve)
+  const showSolved = useDocStore((s) => s.showSolved)
+  const setShowSolved = useDocStore((s) => s.setShowSolved)
+  const [quality, setQuality] = useState<Quality>('preview')
 
   const lastId = order[order.length - 1]
 
@@ -93,6 +100,60 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
       <span className="divider" />
 
       <button
+        disabled={!lastId}
+        onClick={() =>
+          lastId &&
+          addNode(
+            'FixedSupport',
+            { selector_kind: 'half_space', selector_params: { axis: 'z', value: 2.0, side: 'below' } },
+            [lastId],
+          )
+        }
+        title="Anchor a region — required before solving"
+      >
+        + Fix
+      </button>
+      <button
+        disabled={!lastId}
+        onClick={() =>
+          lastId &&
+          addNode(
+            'AppliedLoad',
+            {
+              selector_kind: 'half_space',
+              selector_params: { axis: 'z', value: 32.0, side: 'above' },
+              force: [0.05, 0, 0],
+            },
+            [lastId],
+          )
+        }
+        title="Apply a force to a region"
+      >
+        + Load
+      </button>
+
+      <span className="divider" />
+
+      <select value={quality} onChange={(e) => setQuality(e.target.value as Quality)} title="Solve quality">
+        <option value="preview">preview (~20%)</option>
+        <option value="accurate">accurate (~5%)</option>
+      </select>
+      <button onClick={() => requestSolve(quality)} disabled={solving} title="Run the Tier-1 solve">
+        {solving ? '… Solving' : '▶ Solve'}
+      </button>
+      {solve && (
+        <button
+          className={showSolved ? 'active' : ''}
+          onClick={() => setShowSolved(!showSolved)}
+          title="Toggle between the solved and undeformed shape"
+        >
+          {showSolved ? '● Deformed' : '○ Deformed'}
+        </button>
+      )}
+
+      <span className="divider" />
+
+      <button
         className={viewMode === 'stiffness' ? 'active' : ''}
         onClick={() => setViewMode(viewMode === 'stiffness' ? 'solid' : 'stiffness')}
         title="Color the model by stiffness (log-scaled Young's modulus)"
@@ -101,6 +162,13 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
       </button>
 
       <span className="spacer" />
+
+      {solve && (
+        <span className="solve-readout" title={`${solve.steps} steps, ${solve.quality} quality`}>
+          max {solve.maxDisplacement.toFixed(2)} mm
+          {!solve.converged && <span className="warn"> (not converged)</span>}
+        </span>
+      )}
 
       <span className="project-name">{projectName}</span>
       <span className={`status status-${status}`}>{status}</span>

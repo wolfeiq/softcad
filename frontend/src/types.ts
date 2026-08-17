@@ -38,7 +38,30 @@ export interface ErrorMessage {
   message: string
 }
 
-export type ServerMessage = DocumentMessage | MeshMessage | ErrorMessage
+export interface SolveMessage {
+  type: 'solve'
+  vertices: number[]
+  faces: number[]
+  displacement: number[]
+  displacementNormalized: number[]
+  maxDisplacement: number
+  converged: boolean
+  steps: number
+  quality: string
+}
+
+export interface SolveStartedMessage {
+  type: 'solve_started'
+  quality: string
+  resolution: number
+}
+
+export type ServerMessage =
+  | DocumentMessage
+  | MeshMessage
+  | ErrorMessage
+  | SolveMessage
+  | SolveStartedMessage
 
 export interface ProjectSummary {
   id: string

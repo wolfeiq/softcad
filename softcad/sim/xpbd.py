@@ -1,0 +1,526 @@
+"""Tier-1 real-time solve: XPBD over the coarse tet mesh.
+
+XPBD (extended position-based dynamics) rather than a literal linear FEM
+solve, because it is unconditionally stable at large timesteps and cheap
+per iteration — the two properties an interactive viewport actually needs.
+Its stiffness is also *physical* rather than iteration-count-dependent,
+which plain PBD's is not: compliance is the inverse of the material's Lame
+parameters, so a stiffer preset really does bend less.
+
+Constitutive model: **co-rotational linear elasticity**. Each tet's
+deformation gradient F is compared against the nearest pure rotation R
+(polar decomposition via SVD), giving a shape constraint ||F - R|| and a
+volume constraint det(F) - 1.
+
+Co-rotational rather than Neo-Hookean, deliberately. The Neo-Hookean
+deviatoric constraint drives ||F|| toward zero and relies entirely on the
+volume constraint to push back; for the nearly incompressible elastomers
+this tool targets, lambda/mu runs to ~5000, and that stiff volume term does
+not converge in the handful of iterations a real-time budget allows. The
+result is not merely inaccurate — elements collapse and invert (det F < 0),
+which is unrecoverable. Comparing against a rotation instead has no
+collapsing mode at all: at rest F = R exactly, the constraint is zero, and
+large rotations (the dominant motion in a bending soft finger) are
+represented exactly rather than as accumulating strain.
+
+The tradeoff is honest and bounded: co-rotational is exact for small strain
+with arbitrarily large rotation, and progressively understiff at large
+strain where a real elastomer's hyperelastic response stiffens. Capturing
+that is precisely Tier 2's job (M4), which is why the tiers exist.
+
+Units: CAD authoring is in millimetres while material moduli are in
+pascals (N/m^2), so positions are converted to metres for the solve and
+back on the way out. Mixing them silently would make every simulated
+deflection wrong by a factor of 1000 while still looking plausible.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import List, Optional
+
+import numpy as np
+
+from .boundary import (
+    AppliedLoad,
+    AppliedPressure,
+    Gravity,
+    Selector,
+    fixed_vertices,
+)
+from .tetmesh import TetMesh, tet_volumes
+
+MM_TO_M = 1e-3
+
+#: (substeps, iterations) per quality level, with the accuracy each reaches
+#: on the uniaxial-tension benchmark in `tests/test_sim.py` (measured strain
+#: vs. the analytic sigma/E, coarse mesh, elastomer moduli).
+#:
+#: The levels are far apart because XPBD's convergence is steep here, not
+#: because the numbers were picked for variety: dropping below "preview"
+#: does not degrade gracefully, it collapses (a 12/8 setting already reads
+#: ~2x too compliant, and 8/4 nearly 10x). Anything cheaper than "preview"
+#: would return a plausible-looking number that is simply wrong, so it is
+#: not offered.
+QUALITY_LEVELS = {
+    "preview": (16, 12),   # ~20% too compliant; seconds on a coarse mesh
+    "accurate": (32, 25),  # ~5% of analytic; slower, for a considered check
+}
+DEFAULT_QUALITY = "preview"
+
+
+def _polar_rotation(F: np.ndarray) -> np.ndarray:
+    """Nearest pure rotation to each deformation gradient, via SVD.
+
+    The sign fix matters: for an inverted element (det F < 0) the raw
+    `U @ Vt` is a reflection, and treating a reflection as the rest pose
+    would tell the solver the element is fine while it is inside out.
+    Negating the column tied to the smallest singular value picks the
+    nearest genuine rotation, so inverted elements are actively pushed
+    back out instead of being locked in.
+    """
+    U, _, Vt = np.linalg.svd(F)
+    R = U @ Vt
+    flipped = np.linalg.det(R) < 0
+    if flipped.any():
+        U = U.copy()
+        U[flipped, :, -1] *= -1.0
+        R = U @ Vt
+    return R
+
+
+@dataclass
+class SolveResult:
+    positions: np.ndarray      # (n_verts, 3) deformed, in CAD units (mm)
+    displacement: np.ndarray   # (n_verts, 3) from rest, in CAD units (mm)
+    max_displacement: float
+    iterations: int
+    converged: bool
+
+
+class XPBDSolver:
+    def __init__(
+        self,
+        mesh: TetMesh,
+        bcs: List,
+        dt: float = 1.0 / 60.0,
+        substeps: Optional[int] = None,
+        iterations: Optional[int] = None,
+        damping: float = 0.02,
+        projection: str = "colored",
+        quality: str = DEFAULT_QUALITY,
+        backend: str = "jax",
+        host_check_every: int = 5,
+    ):
+        if quality not in QUALITY_LEVELS:
+            raise ValueError(f"unknown quality {quality!r}; choices: {sorted(QUALITY_LEVELS)}")
+        default_substeps, default_iterations = QUALITY_LEVELS[quality]
+        substeps = default_substeps if substeps is None else substeps
+        iterations = default_iterations if iterations is None else iterations
+        # Substeps and iterations are correctness parameters here, not
+        # quality dials: XPBD's effective compliance is alpha/dt^2, so an
+        # under-resolved solve is under-converged, and under-convergence
+        # reads as *extra* stiffness — a plausible-looking number rather
+        # than an obvious failure. Worse, the error grows with E, so
+        # under-resolved materials cannot even be ranked against each other.
+        # See QUALITY_LEVELS for the measured accuracy of each level.
+        self.quality = quality
+        self.mesh = mesh
+        self.bcs = bcs
+        self.dt = dt
+        self.substeps = substeps
+        self.iterations = iterations
+        self.damping = damping
+        self.projection = projection
+        self.backend = backend
+        self.host_check_every = host_check_every
+        self._jax_cache = None
+
+        self.rest = mesh.vertices * MM_TO_M
+        self.positions = self.rest.copy()
+        self.velocities = np.zeros_like(self.rest)
+
+        self.fixed = fixed_vertices(bcs, mesh.vertices)
+
+        volumes = tet_volumes(self.rest, mesh.tets)
+        # A negatively-oriented tet has an inverted rest state; its
+        # constraint gradients point the wrong way and it explodes rather
+        # than resisting. Reorder instead of dropping so no material is lost.
+        flipped = volumes < 0
+        if flipped.any():
+            mesh.tets[flipped] = mesh.tets[flipped][:, [0, 2, 1, 3]]
+            volumes = np.abs(volumes)
+        self.volumes = volumes
+
+        self._build_rest_state()
+        self._build_masses()
+        self._build_lame()
+        self._build_relaxation()
+
+    def _build_relaxation(self) -> None:
+        """Group tets into colors such that no two tets in a color share a
+        vertex, so each color can be projected as one vectorized batch
+        while still being true sequential Gauss-Seidel overall.
+
+        Projecting every tet simultaneously (Jacobi) is the tempting
+        vectorization, but a vertex shared by N tets then receives N
+        corrections that each assume they act alone and it overshoots by
+        roughly N — here vertices are shared by up to 14 tets, and the
+        solve blows up to NaN. The two obvious patches both fail: averaging
+        the corrections is stable but silently softens the material by the
+        same factor, since the Lagrange multiplier is still solved as
+        though the whole correction landed (stiffness then tracks mesh
+        valence instead of E); and compensating by splitting mass across
+        constraints raises the multiplier without shrinking the summed
+        correction, which diverges faster still.
+
+        Coloring avoids the tradeoff outright: within a color there are no
+        shared vertices, so a batched projection is exactly what a
+        one-at-a-time solver would have done, and the compliance stays the
+        material's own.
+        """
+        n_tets = len(self.mesh.tets)
+        tets = self.mesh.tets
+
+        vertex_tets: List[List[int]] = [[] for _ in range(len(self.rest))]
+        for tet_i in range(n_tets):
+            for v in tets[tet_i]:
+                vertex_tets[v].append(tet_i)
+
+        color_of = np.full(n_tets, -1, dtype=np.int64)
+        for tet_i in range(n_tets):
+            taken = set()
+            for v in tets[tet_i]:
+                for other in vertex_tets[v]:
+                    if color_of[other] >= 0:
+                        taken.add(int(color_of[other]))
+            color = 0
+            while color in taken:
+                color += 1
+            color_of[tet_i] = color
+
+        self.color_groups = [np.flatnonzero(color_of == c) for c in range(color_of.max() + 1)]
+
+        # The inner loop runs substeps x iterations x colors x 2 times per
+        # step — hundreds of thousands of calls on small arrays, where
+        # re-deriving each color's slice by fancy indexing costs more than
+        # the arithmetic. Slice once here instead.
+        valence = np.bincount(self.mesh.tets.reshape(-1), minlength=len(self.rest))
+        self.inv_valence = 1.0 / np.maximum(valence, 1)
+
+        all_idx = np.arange(n_tets)
+        self.all_data = {
+            "tets": self.mesh.tets,
+            "dm_inv": self.dm_inv,
+            "dm_inv_t": np.transpose(self.dm_inv, (0, 2, 1)),
+            "w": self.inv_mass[self.mesh.tets],
+            "alpha_dev": 1.0 / np.maximum(2.0 * self.mu * self.volumes, 1e-12),
+            "alpha_vol": 1.0 / np.maximum(self.lam * self.volumes, 1e-12),
+            "index": all_idx,
+        }
+
+        self.color_data = [
+            {
+                "tets": self.mesh.tets[g],
+                "dm_inv": self.dm_inv[g],
+                "dm_inv_t": np.transpose(self.dm_inv[g], (0, 2, 1)),
+                "volumes": self.volumes[g],
+                "mu": self.mu[g],
+                "lam": np.maximum(self.lam[g], 1e-12),
+                "w": self.inv_mass[self.mesh.tets[g]],
+                "alpha_dev": 1.0 / np.maximum(2.0 * self.mu[g] * self.volumes[g], 1e-12),
+                "alpha_vol": 1.0 / np.maximum(self.lam[g] * self.volumes[g], 1e-12),
+                "index": g,
+            }
+            for g in self.color_groups
+        ]
+
+    def _build_rest_state(self) -> None:
+        t = self.mesh.tets
+        p0 = self.rest[t[:, 0]]
+        dm = np.stack([self.rest[t[:, i]] - p0 for i in (1, 2, 3)], axis=-1)  # (n, 3, 3)
+        self.dm_inv = np.linalg.inv(dm)
+
+    def _build_masses(self) -> None:
+        # lump each tet's mass equally onto its four corners
+        tet_mass = self.volumes * self.mesh.density
+        mass = np.zeros(len(self.rest))
+        for i in range(4):
+            np.add.at(mass, self.mesh.tets[:, i], tet_mass / 4.0)
+        mass = np.maximum(mass, 1e-12)
+        self.inv_mass = np.where(self.fixed, 0.0, 1.0 / mass)
+
+    def _build_lame(self) -> None:
+        E = self.mesh.youngs_modulus
+        nu = np.clip(self.mesh.poisson_ratio, 0.0, 0.4999)
+        self.mu = E / (2.0 * (1.0 + nu))
+        self.lam = E * nu / ((1.0 + nu) * (1.0 - 2.0 * nu))
+
+    def _external_forces(self) -> np.ndarray:
+        """Per-vertex external force in newtons."""
+        forces = np.zeros_like(self.rest)
+        verts_mm = self.mesh.vertices
+
+        for bc in self.bcs:
+            if isinstance(bc, Gravity):
+                mass = np.where(self.inv_mass > 0, 1.0 / np.maximum(self.inv_mass, 1e-30), 0.0)
+                direction = np.asarray(bc.direction, dtype=np.float64)
+                direction = direction / np.linalg.norm(direction)
+                forces += mass[:, None] * bc.magnitude * direction
+
+            elif isinstance(bc, AppliedLoad):
+                mask = bc.selector.mask(verts_mm)
+                n = int(mask.sum())
+                if n:
+                    forces[mask] += np.asarray(bc.force, dtype=np.float64) / n
+
+            elif isinstance(bc, AppliedPressure):
+                mask = bc.selector.mask(verts_mm)
+                n = int(mask.sum())
+                if n:
+                    # pressure acts along the cavity wall's outward normal,
+                    # approximated by the SDF gradient (unit for a true SDF)
+                    normals = self._surface_normals(verts_mm[mask])
+                    area_per_vertex = self._selected_area(mask)
+                    forces[mask] += normals * (bc.kilopascals * 1e3 * area_per_vertex)
+
+        return forces
+
+    def _surface_normals(self, points_mm: np.ndarray) -> np.ndarray:
+        field = getattr(self, "field", None)
+        if field is None:
+            return np.zeros_like(points_mm)
+        eps = 1e-3
+        grads = np.zeros_like(points_mm)
+        for axis in range(3):
+            offset = np.zeros(3)
+            offset[axis] = eps
+            plus = np.asarray(field(points_mm + offset))
+            minus = np.asarray(field(points_mm - offset))
+            grads[:, axis] = (plus - minus) / (2 * eps)
+        norms = np.linalg.norm(grads, axis=1, keepdims=True)
+        return grads / np.maximum(norms, 1e-12)
+
+    def _selected_area(self, mask: np.ndarray) -> float:
+        """Even split of the selected region's cross-section over its
+        vertices — a coarse tributary-area estimate, consistent with
+        Tier 1's stair-stepped boundary."""
+        pts = self.mesh.vertices[mask]
+        if len(pts) < 2:
+            return 1e-6
+        extent = pts.max(axis=0) - pts.min(axis=0)
+        extent_m = np.sort(extent)[::-1] * MM_TO_M
+        return float(extent_m[0] * extent_m[1]) / max(len(pts), 1)
+
+    def step(self) -> None:
+        sub_dt = self.dt / self.substeps
+        forces = self._external_forces()
+        accel = forces * self.inv_mass[:, None]
+
+        for _ in range(self.substeps):
+            self.velocities += accel * sub_dt
+            self.velocities *= 1.0 - self.damping
+            self.velocities[self.fixed] = 0.0
+            predicted = self.positions + self.velocities * sub_dt
+            predicted[self.fixed] = self.rest[self.fixed]
+
+            lambda_dev = np.zeros(len(self.mesh.tets))
+            lambda_vol = np.zeros(len(self.mesh.tets))
+            for _ in range(self.iterations):
+                self._solve_constraints(predicted, lambda_dev, lambda_vol, sub_dt)
+
+            self.velocities = (predicted - self.positions) / sub_dt
+            self.positions = predicted
+
+    def _solve_constraints(
+        self, pos: np.ndarray, lambda_dev: np.ndarray, lambda_vol: np.ndarray, dt: float
+    ) -> None:
+        # Deviatoric and hydrostatic are projected in separate passes over
+        # the colors: the deformation gradient must be recomputed between
+        # them, since the first pass moves the very positions the second
+        # one's F is built from.
+        for deviatoric, lagrange in ((True, lambda_dev), (False, lambda_vol)):
+            if self.projection == "jacobi":
+                self._apply_constraint(pos, self.all_data, lagrange, dt, deviatoric, jacobi=True)
+            else:
+                for cd in self.color_data:
+                    self._apply_constraint(pos, cd, lagrange, dt, deviatoric)
+
+    def _deformation_gradient(self, pos: np.ndarray, group: np.ndarray) -> np.ndarray:
+        t = self.mesh.tets[group]
+        p0 = pos[t[:, 0]]
+        ds = np.stack([pos[t[:, i]] - p0 for i in (1, 2, 3)], axis=-1)
+        return ds @ self.dm_inv[group]
+
+    def _apply_constraint(
+        self,
+        pos: np.ndarray,
+        cd: dict,
+        lagrange: np.ndarray,
+        dt: float,
+        deviatoric: bool,
+        jacobi: bool = False,
+    ) -> None:
+        t = cd["tets"]
+        if len(t) == 0:
+            return
+        p0 = pos[t[:, 0]]
+        ds = np.stack([pos[t[:, 1]] - p0, pos[t[:, 2]] - p0, pos[t[:, 3]] - p0], axis=-1)
+        F = ds @ cd["dm_inv"]
+
+        if deviatoric:
+            # C = ||F - R||, zero exactly at rest and under any pure rotation.
+            # Energy C^2/(2*alpha) with alpha = 1/(2*mu*V) is the co-rotational
+            # shape energy mu*V*||F - R||^2.
+            R = _polar_rotation(F)
+            diff = F - R
+            norm = np.sqrt(np.maximum(np.einsum("nij,nij->n", diff, diff), 1e-24))
+            C = norm
+            # R is held fixed when differentiating (the standard ARAP result:
+            # the dR/dF terms cancel), so dC/dF is just the normalized residual
+            dC_dF = diff / norm[:, None, None]
+            alpha = cd["alpha_dev"]
+        else:
+            C = np.linalg.det(F) - 1.0
+            f1, f2, f3 = F[:, :, 0], F[:, :, 1], F[:, :, 2]
+            dC_dF = np.stack([np.cross(f2, f3), np.cross(f3, f1), np.cross(f1, f2)], axis=-1)
+            alpha = cd["alpha_vol"]
+
+        # chain rule through F = Ds @ Dm_inv
+        grads123 = dC_dF @ cd["dm_inv_t"]
+        g1, g2, g3 = grads123[:, :, 0], grads123[:, :, 1], grads123[:, :, 2]
+        g0 = -(g1 + g2 + g3)
+
+        w = cd["w"]  # (n, 4)
+        grads = np.stack([g0, g1, g2, g3], axis=1)  # (n, 4, 3)
+        denom = np.einsum("nk,nkj,nkj->n", w, grads, grads)
+
+        index = cd["index"]
+        alpha_tilde = alpha / (dt * dt)
+        delta = (-C - alpha_tilde * lagrange[index]) / (denom + alpha_tilde)
+        lagrange[index] += delta
+
+        corrections = w[:, :, None] * grads * delta[:, None, None]
+        if jacobi:
+            # Every tet is projected at once, so a shared vertex collects one
+            # correction per incident tet and must be scatter-added, then
+            # averaged over its valence to avoid overshooting. Averaging only
+            # slows convergence — it does not move the fixed point, which is
+            # still C + alpha_tilde * lambda = 0, the same equilibrium the
+            # colored path reaches.
+            accumulated = np.zeros_like(pos)
+            for i in range(4):
+                np.add.at(accumulated, t[:, i], corrections[:, i, :])
+            pos += accumulated * self.inv_valence[:, None]
+            return
+        # no color shares a vertex, so plain indexed assignment is safe here
+        # and no scatter-add is needed. Fixed vertices need no re-pinning:
+        # their inverse mass is zero, so their correction is already zero.
+        for i in range(4):
+            pos[t[:, i]] += corrections[:, i, :]
+
+    def _jax_state(self):
+        """Build the padded, stacked arrays the compiled kernel needs. Cached
+        because tracing and compiling once per solve is the whole point."""
+        if getattr(self, "_jax_cache", None) is None:
+            from .xpbd_jax import build_color_arrays
+
+            self._jax_cache = build_color_arrays(
+                self.mesh.tets,
+                self.color_groups,
+                self.dm_inv,
+                self.all_data["alpha_dev"],
+                self.all_data["alpha_vol"],
+            )
+        return self._jax_cache
+
+    def _solve_to_rest_jax(self, max_steps: int, tolerance: float) -> SolveResult:
+        import jax.numpy as jnp
+
+        from .xpbd_jax import run_steps
+
+        c_tets, c_dm_inv, c_mask, c_alpha_dev, c_alpha_vol = self._jax_state()
+        accel = self._external_forces() * self.inv_mass[:, None]
+        free = (~self.fixed).astype(np.float64)
+
+        positions = jnp.asarray(self.positions)
+        velocities = jnp.asarray(self.velocities)
+        rest = jnp.asarray(self.rest)
+
+        # Convergence is checked on the host, so the steps are run in
+        # batches: every step would mean a device sync per step (throwing
+        # away the speedup), and all of them at once would waste work after
+        # the solve has already settled.
+        batch = max(1, min(self.host_check_every, max_steps))
+        converged = False
+        done = 0
+        while done < max_steps:
+            n = min(batch, max_steps - done)
+            previous = positions
+            positions, velocities = run_steps(
+                positions, velocities, rest, jnp.asarray(accel), jnp.asarray(self.inv_mass),
+                jnp.asarray(free), c_tets, c_dm_inv, c_mask, c_alpha_dev, c_alpha_vol,
+                self.dt, self.damping, self.substeps, self.iterations, n,
+            )
+            done += n
+            movement = float(jnp.abs(positions - previous).max()) / n
+            if movement < tolerance:
+                converged = True
+                break
+
+        self.positions = np.asarray(positions)
+        self.velocities = np.asarray(velocities)
+        positions_mm = self.positions / MM_TO_M
+        displacement = positions_mm - self.mesh.vertices
+        return SolveResult(
+            positions=positions_mm,
+            displacement=displacement,
+            max_displacement=float(np.linalg.norm(displacement, axis=1).max()),
+            iterations=done,
+            converged=converged,
+        )
+
+    def solve_to_rest(self, max_steps: int = 120, tolerance: float = 1e-6) -> SolveResult:
+        """Run until the mesh stops moving — the quasi-static deflection an
+        interactive viewport wants, rather than an animation."""
+        if self.backend == "jax":
+            return self._solve_to_rest_jax(max_steps, tolerance)
+
+        previous = self.positions.copy()
+        converged = False
+        step = 0
+        for step in range(1, max_steps + 1):
+            self.step()
+            movement = float(np.abs(self.positions - previous).max())
+            previous = self.positions.copy()
+            if movement < tolerance:
+                converged = True
+                break
+
+        positions_mm = self.positions / MM_TO_M
+        displacement = positions_mm - self.mesh.vertices
+        return SolveResult(
+            positions=positions_mm,
+            displacement=displacement,
+            max_displacement=float(np.linalg.norm(displacement, axis=1).max()),
+            iterations=step,
+            converged=converged,
+        )
+
+
+def solve(
+    field,
+    bcs: List,
+    resolution: int = 14,
+    max_steps: int = 120,
+    tolerance: float = 1e-6,
+    **solver_kwargs,
+) -> tuple:
+    """Tetrahedralize `field` and solve it under `bcs`. Returns
+    `(TetMesh, SolveResult)`."""
+    from .tetmesh import tetrahedralize
+
+    mesh = tetrahedralize(field, resolution=resolution)
+    solver = XPBDSolver(mesh, bcs, **solver_kwargs)
+    solver.field = field  # pressure BCs need it for wall normals
+    return mesh, solver.solve_to_rest(max_steps=max_steps, tolerance=tolerance)

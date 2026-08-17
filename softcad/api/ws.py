@@ -7,6 +7,7 @@ undo snapshot and disk save; `commit: true` (drag release) persists.
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import numpy as np
@@ -14,10 +15,14 @@ from fastapi import WebSocket, WebSocketDisconnect
 
 from ..materials.model import stiffness_range
 from ..mesh.marching_cubes import marching_cubes
+from ..sim.boundary import FixedSupport
+from ..sim.tetmesh import surface_faces, tetrahedralize
+from ..sim.xpbd import DEFAULT_QUALITY, XPBDSolver
 from ..tree.nodes import NODE_TYPES
 from .store import ProjectRecord, store
 
 LIVE_RESOLUTION = (48, 48, 48)
+SOLVE_RESOLUTION = 8
 
 
 async def handle_ws(websocket: WebSocket, project_id: str) -> None:
@@ -84,6 +89,9 @@ async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict
         elif mtype == "request_mesh":
             await _send_mesh(websocket, record)
 
+        elif mtype == "solve":
+            await _send_solve(websocket, record, msg)
+
         else:
             await websocket.send_json({"type": "error", "message": f"unknown message type {mtype!r}"})
 
@@ -132,6 +140,64 @@ async def _send_mesh(websocket: WebSocket, record: ProjectRecord) -> None:
         stiffness = _stiffness_per_vertex(field, mesh)
         payload["stiffness"] = stiffness if stiffness is not None else []
     await websocket.send_json(payload)
+
+
+async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
+    """Run the Tier-1 solve and stream back the deformed tet mesh.
+
+    This is request/response rather than part of the live edit loop: the
+    solve takes seconds, not the ~16ms a drag frame allows, so driving it
+    from every slider movement would just queue up stale work.
+    """
+    if record.document.is_empty:
+        await websocket.send_json({"type": "solve", "vertices": [], "tets": [], "displacement": []})
+        return
+
+    field = record.document.compile()
+    bcs = record.document.boundary_conditions()
+    if not any(isinstance(bc, FixedSupport) for bc in bcs):
+        # Without an anchor the body is unconstrained: any load accelerates
+        # it as a rigid body forever and the "deflection" is meaningless.
+        await websocket.send_json(
+            {"type": "error", "message": "add a FixedSupport before solving — nothing is anchored"}
+        )
+        return
+
+    quality = msg.get("quality", DEFAULT_QUALITY)
+    resolution = int(msg.get("resolution", SOLVE_RESOLUTION))
+    await websocket.send_json({"type": "solve_started", "quality": quality, "resolution": resolution})
+
+    try:
+        mesh = tetrahedralize(field, resolution=resolution)
+        solver = XPBDSolver(mesh, bcs, quality=quality)
+        solver.field = field
+        result = await asyncio.to_thread(solver.solve_to_rest, msg.get("max_steps", 60))
+    except (ValueError, KeyError) as exc:
+        await websocket.send_json({"type": "error", "message": f"solve failed: {exc}"})
+        return
+
+    if not np.isfinite(result.positions).all():
+        await websocket.send_json({"type": "error", "message": "solve diverged; try a coarser load or finer quality"})
+        return
+
+    magnitude = np.linalg.norm(result.displacement, axis=1)
+    faces = surface_faces(mesh.tets)
+    peak = float(magnitude.max())
+    await websocket.send_json(
+        {
+            "type": "solve",
+            "vertices": result.positions.reshape(-1).round(4).tolist(),
+            "faces": faces.reshape(-1).tolist(),
+            "displacement": magnitude.round(4).tolist(),
+            # normalized for coloring; guard the all-zero case so an
+            # unloaded solve doesn't divide by zero
+            "displacementNormalized": (magnitude / peak).round(4).tolist() if peak > 1e-12 else magnitude.tolist(),
+            "maxDisplacement": round(float(result.max_displacement), 4),
+            "converged": bool(result.converged),
+            "steps": int(result.iterations),
+            "quality": quality,
+        }
+    )
 
 
 def _stiffness_per_vertex(field, mesh) -> list:

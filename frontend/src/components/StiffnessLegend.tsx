@@ -9,6 +9,22 @@ const RIGID_END = '69 GPa'
 export default function StiffnessLegend() {
   const viewMode = useDocStore((s) => s.viewMode)
   const hasStiffness = useDocStore((s) => !!s.mesh?.stiffness)
+  const solve = useDocStore((s) => s.solve)
+  const showSolved = useDocStore((s) => s.showSolved)
+
+  // The solved view carries its own coloring, so its legend takes priority —
+  // showing the stiffness scale next to deformation colors would mislabel
+  // what the viewport is actually displaying.
+  if (solve && showSolved) {
+    return (
+      <div className="legend">
+        <span className="legend-title">displacement</span>
+        <span className="legend-end">0</span>
+        <span className="legend-ramp legend-ramp-deformation" />
+        <span className="legend-end">{solve.maxDisplacement.toFixed(2)} mm</span>
+      </div>
+    )
+  }
 
   if (viewMode !== 'stiffness') return null
 

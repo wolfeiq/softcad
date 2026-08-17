@@ -216,6 +216,132 @@ function BooleanParams({ node, setParam }: { node: FeatureNodeData; setParam: Se
 
 type SetParamFn = (key: string, value: ParamValue, commit: boolean) => void
 
+/** Half-space selector editor, shared by every boundary-condition node. */
+function SelectorFields({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  const kind = (node.params.selector_kind as string) ?? 'half_space'
+  const sel = (node.params.selector_params as Record<string, ParamValue>) ?? {}
+
+  const setSel = (key: string, value: ParamValue, commit: boolean) =>
+    setParam('selector_params', { ...sel, [key]: value }, commit)
+
+  if (kind !== 'half_space') {
+    return <p className="param-note">region: {kind} (edit via the API)</p>
+  }
+
+  return (
+    <>
+      <div className="param-group-label">region</div>
+      <label className="select-row">
+        <span>axis</span>
+        <select value={(sel.axis as string) ?? 'z'} onChange={(e) => setSel('axis', e.target.value, true)}>
+          <option value="x">x</option>
+          <option value="y">y</option>
+          <option value="z">z</option>
+        </select>
+      </label>
+      <label className="select-row">
+        <span>side</span>
+        <select value={(sel.side as string) ?? 'below'} onChange={(e) => setSel('side', e.target.value, true)}>
+          <option value="below">below</option>
+          <option value="above">above</option>
+        </select>
+      </label>
+      <Slider
+        label="at"
+        value={(sel.value as number) ?? 0}
+        min={-50}
+        max={100}
+        step={0.5}
+        onChange={(v, c) => setSel('value', v, c)}
+      />
+    </>
+  )
+}
+
+function FixedSupportParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  return (
+    <>
+      <SelectorFields node={node} setParam={setParam} />
+      <p className="param-note">Every vertex in this region is pinned. A solve needs at least one of these.</p>
+    </>
+  )
+}
+
+function AppliedLoadParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  const force = (node.params.force as number[]) ?? [0, 0, -0.05]
+  return (
+    <>
+      <SelectorFields node={node} setParam={setParam} />
+      <div className="param-group-label">force (N)</div>
+      {['x', 'y', 'z'].map((axis, i) => (
+        <Slider
+          key={axis}
+          label={axis}
+          value={force[i]}
+          min={-1}
+          max={1}
+          step={0.005}
+          onChange={(v, c) => {
+            const next = force.slice()
+            next[i] = v
+            setParam('force', next, c)
+          }}
+        />
+      ))}
+      <p className="param-note">Spread evenly over the selected vertices.</p>
+    </>
+  )
+}
+
+function AppliedPressureParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  return (
+    <>
+      <SelectorFields node={node} setParam={setParam} />
+      <Slider
+        label="kPa"
+        value={(node.params.kilopascals as number) ?? 10}
+        min={0}
+        max={200}
+        step={1}
+        onChange={(v, c) => setParam('kilopascals', v, c)}
+      />
+      <p className="param-note">Acts along the cavity wall's outward normal — the actuation input for pneumatics.</p>
+    </>
+  )
+}
+
+function GravityParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  const dir = (node.params.direction as number[]) ?? [0, 0, -1]
+  return (
+    <>
+      <Slider
+        label="m/s²"
+        value={(node.params.magnitude as number) ?? 9.81}
+        min={0}
+        max={30}
+        step={0.01}
+        onChange={(v, c) => setParam('magnitude', v, c)}
+      />
+      <div className="param-group-label">direction</div>
+      {['x', 'y', 'z'].map((axis, i) => (
+        <Slider
+          key={axis}
+          label={axis}
+          value={dir[i]}
+          min={-1}
+          max={1}
+          step={0.1}
+          onChange={(v, c) => {
+            const next = dir.slice()
+            next[i] = v
+            setParam('direction', next, c)
+          }}
+        />
+      ))}
+    </>
+  )
+}
+
 const FORMS: Record<string, (props: { node: FeatureNodeData; setParam: SetParamFn }) => ReactElement> = {
   Box: BoxParams,
   Sphere: SphereParams,
@@ -224,6 +350,10 @@ const FORMS: Record<string, (props: { node: FeatureNodeData; setParam: SetParamF
   Boolean: BooleanParams,
   MaterialAssign: MaterialAssignParams,
   MaterialGradient: MaterialGradientParams,
+  FixedSupport: FixedSupportParams,
+  AppliedLoad: AppliedLoadParams,
+  AppliedPressure: AppliedPressureParams,
+  Gravity: GravityParams,
 }
 
 export default function ParamPanel() {

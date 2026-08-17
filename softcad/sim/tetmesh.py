@@ -1,0 +1,219 @@
+"""Tier-1 tetrahedralization: a coarse tet mesh sampled straight off the
+SDF, with no meshing library in the loop.
+
+Method: lay a regular background grid over the field's bounds, split each
+cell into 6 tets (the standard Freudenthal/Kuhn subdivision, which tiles
+without cracks between neighbouring cells), and keep the tets whose
+centroid is inside the field. Material is sampled per-tet at the centroid,
+from the same co-located field the geometry came from.
+
+This is deliberately crude — it stair-steps the boundary rather than
+conforming to it. That is the accepted Tier-1 tradeoff: it answers
+"roughly how does this bend" in milliseconds and never blocks on a mesher.
+Tier 2 (M4) uses a real conforming tet mesh when accuracy matters.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional
+
+import numpy as np
+
+from ..mesh.marching_cubes import _auto_bounds
+
+# The 6-tet split of a unit cube. Vertices are indexed by their (i,j,k)
+# corner offsets flattened as i*4 + j*2 + k. Every tet includes the cube's
+# main diagonal (corner 0 to corner 7), which is what makes the split
+# consistent across shared faces.
+_CUBE_TETS = np.array(
+    [
+        [0, 1, 3, 7],
+        [0, 1, 5, 7],
+        [0, 4, 5, 7],
+        [0, 4, 6, 7],
+        [0, 2, 6, 7],
+        [0, 2, 3, 7],
+    ],
+    dtype=np.int64,
+)
+
+
+@dataclass
+class TetMesh:
+    vertices: np.ndarray          # (n_verts, 3)
+    tets: np.ndarray              # (n_tets, 4) indices into vertices
+    youngs_modulus: np.ndarray    # (n_tets,) Pa, sampled at each tet centroid
+    density: np.ndarray           # (n_tets,) kg/m^3
+    poisson_ratio: np.ndarray     # (n_tets,)
+
+    @property
+    def n_verts(self) -> int:
+        return len(self.vertices)
+
+    @property
+    def n_tets(self) -> int:
+        return len(self.tets)
+
+
+def tight_bounds(field, samples: int = 64) -> tuple:
+    """The field's actual extent, without the margin `_auto_bounds` adds.
+
+    Meshing wants padding so the surface isn't clipped; tetrahedralizing
+    wants the opposite, because padding is grid cells that fall outside the
+    solid. On a slender part those wasted cells come out of the thin
+    direction's budget, which is exactly where elements are needed most.
+    """
+    lo, hi = _auto_bounds(field)
+    axes = [np.linspace(lo[d], hi[d], samples) for d in range(3)]
+    grid = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1)
+    values = np.asarray(field(grid.reshape(-1, 3)))
+    inside = grid.reshape(-1, 3)[values < 0]
+    if len(inside) == 0:
+        raise ValueError("field has no interior to tetrahedralize")
+    spacing = np.array([axes[d][1] - axes[d][0] for d in range(3)])
+    return inside.min(axis=0) - spacing, inside.max(axis=0) + spacing
+
+
+def tetrahedralize(
+    field,
+    resolution: int = 16,
+    bounds=None,
+    default_E: float = 1.0e5,
+    min_cells: int = 4,
+) -> TetMesh:
+    """Build a coarse tet mesh of `field`'s interior.
+
+    `resolution` is the number of grid cells along the longest axis; the
+    other axes get proportional counts so cells stay near-cubic (anisotropic
+    cells would make the solve stiffer in one direction for no physical
+    reason).
+
+    `min_cells` floors every axis' count. Proportional counts alone starve
+    slender parts: a 100x10x10 beam at `resolution=20` gets a single element
+    through its thickness, and one layer of linear tets cannot represent the
+    through-thickness strain gradient that *is* bending — the beam then
+    reads as roughly 30x too compliant. A floor of 4 keeps thin directions
+    resolvable no matter the aspect ratio.
+    """
+    if bounds is None:
+        bounds = tight_bounds(field)
+    lo = np.asarray(bounds[0], dtype=np.float64)
+    hi = np.asarray(bounds[1], dtype=np.float64)
+
+    extent = hi - lo
+    longest = float(extent.max())
+    counts = np.maximum(np.round(extent / longest * resolution).astype(int), min_cells)
+
+    axes = [np.linspace(lo[d], hi[d], counts[d] + 1) for d in range(3)]
+    grid = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1)
+    grid_shape = grid.shape[:3]
+    vertices = grid.reshape(-1, 3)
+
+    # cell corner -> flat vertex index
+    strides = np.array([grid_shape[1] * grid_shape[2], grid_shape[2], 1])
+    cell_idx = np.stack(
+        np.meshgrid(*[np.arange(counts[d]) for d in range(3)], indexing="ij"), axis=-1
+    ).reshape(-1, 3)
+    corner_offsets = np.array([[i, j, k] for i in (0, 1) for j in (0, 1) for k in (0, 1)])
+    corners = (cell_idx[:, None, :] + corner_offsets[None, :, :]) @ strides  # (n_cells, 8)
+
+    tets = corners[:, _CUBE_TETS].reshape(-1, 4)
+
+    centroids = vertices[tets].mean(axis=1)
+    inside = np.asarray(field(centroids)) < 0
+    tets = tets[inside]
+    if len(tets) == 0:
+        raise ValueError("no tets inside the field — try a higher `resolution` or explicit `bounds`")
+    centroids = centroids[inside]
+
+    keep = largest_face_connected_component(tets)
+    tets = tets[keep]
+    centroids = centroids[keep]
+
+    # drop now-unreferenced grid vertices and reindex
+    used = np.unique(tets)
+    remap = np.full(len(vertices), -1, dtype=np.int64)
+    remap[used] = np.arange(len(used))
+    tets = remap[tets]
+    vertices = vertices[used]
+    if field.material is not None:
+        E = np.asarray(field.material.youngs_modulus(centroids), dtype=np.float64)
+        rho = np.asarray(field.material.density(centroids), dtype=np.float64)
+        nu = np.asarray(field.material.poisson_ratio(centroids), dtype=np.float64)
+    else:
+        E = np.full(len(tets), default_E)
+        rho = np.full(len(tets), 1000.0)
+        nu = np.full(len(tets), 0.45)
+
+    return TetMesh(vertices=vertices, tets=tets, youngs_modulus=E, density=rho, poisson_ratio=nu)
+
+
+def largest_face_connected_component(tets: np.ndarray) -> np.ndarray:
+    """Indices of the tets in the largest face-connected group.
+
+    Keeping a cell whenever its centroid is inside the field leaves debris
+    on the stair-stepped boundary: tets joined to the body by a single
+    vertex or edge rather than a shared face. Structurally those are
+    dangling appendages — their outer vertices belong to one tet only, so
+    almost nothing resists moving them, and any applied force flings them
+    away from the body. That does not merely look wrong; it silently
+    corrupts the reported result, because the deflection a caller reads is a
+    maximum over vertices and the debris dominates it. On a coarse gripper
+    finger these single-tet vertices reported 12mm of "deflection" while the
+    actual structure bent 1.7mm.
+
+    Face connectivity is the right criterion: two tets that share only a
+    vertex or an edge can hinge freely about it and transmit no bending, so
+    they are not one solid for simulation purposes even though they touch.
+    """
+    faces = np.concatenate(
+        [tets[:, [0, 1, 2]], tets[:, [0, 1, 3]], tets[:, [0, 2, 3]], tets[:, [1, 2, 3]]]
+    )
+    owner = np.tile(np.arange(len(tets)), 4)
+    keys = np.sort(faces, axis=1)
+
+    order = np.lexsort((keys[:, 2], keys[:, 1], keys[:, 0]))
+    keys, owner = keys[order], owner[order]
+    shared = np.all(keys[:-1] == keys[1:], axis=1)
+    pairs = np.stack([owner[:-1][shared], owner[1:][shared]], axis=1)
+
+    # union-find over tets, joined only through shared faces
+    parent = np.arange(len(tets))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b in pairs:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+
+    roots = np.array([find(i) for i in range(len(tets))])
+    labels, counts = np.unique(roots, return_counts=True)
+    return np.flatnonzero(roots == labels[np.argmax(counts)])
+
+
+def surface_faces(tets: np.ndarray) -> np.ndarray:
+    """Triangles on the tet mesh's boundary — those belonging to exactly one
+    tet. Interior faces are shared by two, so a simple occurrence count
+    separates them. Used to draw a solved result without shipping the whole
+    volumetric mesh to the viewport."""
+    faces = np.concatenate(
+        [
+            tets[:, [0, 2, 1]],
+            tets[:, [0, 1, 3]],
+            tets[:, [0, 3, 2]],
+            tets[:, [1, 2, 3]],
+        ]
+    )
+    _, index, counts = np.unique(np.sort(faces, axis=1), axis=0, return_index=True, return_counts=True)
+    return faces[index[counts == 1]]
+
+
+def tet_volumes(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
+    v0, v1, v2, v3 = (vertices[tets[:, i]] for i in range(4))
+    return np.einsum("ij,ij->i", np.cross(v1 - v0, v2 - v0), v3 - v0) / 6.0

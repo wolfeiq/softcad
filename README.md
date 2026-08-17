@@ -1,6 +1,6 @@
 # softcad — a general-purpose CAD tool for soft robotics
 
-Status: **M0–M2 complete** — the kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, and material fields all work and are verified. Pick up at M3 (real-time solve) in the Roadmap section below.
+Status: **M0–M3 complete** — the kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, and the Tier-1 XPBD solve all work and are verified against analytic load cases. Pick up at M4 (accurate solve + fabrication export) in the Roadmap section below.
 
 ## Running it
 
@@ -68,7 +68,12 @@ Material `M(x,y,z) -> (E, ν, ρ, hyperelastic model+coeffs)` evaluated at the s
 - ~~**M0 — Pipeline proof, no material/sim.**~~ **Done.** Sketch (literal coords, no constraint solver yet) → Extrude/Loft/taper → CSG/`smooth_union` → field graph compiles/evaluates in JAX → marching-cubes mesh → Trimesh export. No UI beyond a scripted demo. **Demo**: `examples/gripper_finger.py` builds a tapered gripper finger, exports a watertight STL, `tests/test_mesh_export.py` asserts `mesh.is_watertight`.
 - ~~**M1 — Interactive web editing, still no material/sim.**~~ **Done.** FastAPI + React/Three.js, feature-tree panel, live remeshed viewport, WebSocket edit loop, undo/redo, save/load JSON. **Demo**: build the same finger interactively, drag the taper slider live, reload the saved project. Shader raymarching during drag is deferred — mid-drag remeshing at a reduced grid resolution is already interactive at this model size, so it isn't yet the bottleneck it was scoped to solve.
 - ~~**M2 — Material fields.**~~ **Done.** `MaterialAssign`/`MaterialGradient`, material-aware `smooth_union`, preset library, stiffness-color viewport mode. **Demo**: finger with rigid base grading into Ecoflex-00-30 tip. Material is represented as blend *weights* over a palette rather than raw (E, nu, rho), so the discrete constitutive law (Yeoh vs. linear — not interpolable) stays recoverable alongside the continuously-graded scalars. The Voigt/Reuss mixing law is a user-facing parameter on `MaterialGradient`, not a hidden default: for the rigid/soft pairs this tool targets the two bounds differ by >100x, so picking one silently would misrepresent the design.
-- **M3 — Tier 1 real-time solve.** Coarse tet + PBD/XPBD, BC nodes authored via viewport face-picking (built on M0's provenance tagging). **Demo**: fix the base, apply a load, watch it bend live.
+- ~~**M3 — Tier 1 real-time solve.**~~ **Done.** Coarse tet + XPBD, boundary conditions as first-class feature-tree nodes. **Demo**: fix the base, apply a load, watch it bend. Solving the seeded `loaded_finger` gives a 1.59 mm tip deflection against ~1.0–1.4 mm from Euler–Bernoulli/Timoshenko for the equivalent uniform section (the real part tapers, so it is more compliant than that estimate), with a clean cantilever displacement field.
+  - **Co-rotational, not Neo-Hookean.** The Neo-Hookean deviatoric constraint drives `||F||` toward zero and leans entirely on the volume constraint to push back; at the `lambda/mu ~ 5000` of a near-incompressible elastomer that term does not converge in a real-time iteration budget, and elements invert irrecoverably. Comparing `F` against the nearest rotation has no collapsing mode and represents the large rotations of a bending finger exactly.
+  - **Colored Gauss–Seidel, not Jacobi.** Projecting all tets at once overshoots on shared vertices (up to 14 here) and diverges to NaN. Averaging the corrections is stable but silently softens the material by the valence factor — measured ~8.7x — making stiffness a function of the mesh rather than of `E`. Graph coloring keeps the batched projection exactly equivalent to a sequential solve.
+  - **Solver quality is a correctness parameter, not a quality dial** — under-convergence reads as extra stiffness, and the error grows with `E`, so under-resolved materials cannot even be ranked against each other. Hence the two explicit `QUALITY_LEVELS` with measured accuracy, and nothing cheaper than `preview` offered.
+  - **Accuracy caveat:** coarse linear tets shear-lock, so bending converges toward the analytic answer *from the stiff side* as the mesh refines. Tier 1 answers "roughly how does this bend", which is its stated job; M4 is where a number is meant to be trusted.
+  - Solves run on a JAX/XLA-compiled kernel (`sim/xpbd_jax.py`, ~4x the numpy reference, cross-checked against it in `tests/test_sim.py`). Still seconds rather than the milliseconds the architecture sketch hoped for — the colored projection serializes into many small kernels, so the remaining win is a better coloring or a GPU, not a different algorithm.
 - **M4 — Tier 2 accurate solve + fabrication export.** `tetgen`/`fTetWild` + warp/SOFA hyperelastic backend, mold generator with parting-surface authoring + undercut warnings, multi-material/grayscale export. **Demo**: accurately solve the finger's pneumatic-pressure-actuated bend, export both an STL and a two-part mold.
 - **M5 — Soft-robotics feature library.** `PneumaticChannel`, `BellowsPattern`, `CompliantHinge`/`Flexure`, `FingerActuator` template; Cosserat rod-mode toggle. **Demo**: build a 3-finger pneumatic gripper + rigid palm entirely from the feature library, solve, export STL + molds.
 
@@ -103,9 +108,14 @@ softcad/
 │   │   ├── ws.py           # live edit loop: set_param -> recompile -> stream mesh
 │   │   ├── store.py        # file-backed projects + undo/redo snapshot stack
 │   │   └── seeds.py        # demo documents a new project can start from
-│   └── materials/          # M2: material as a co-located second field
-│       ├── model.py        # Material value type + literature preset library
-│       └── field.py        # MaterialField: palette + per-point blend weights
+│   ├── materials/          # M2: material as a co-located second field
+│   │   ├── model.py        # Material value type + literature preset library
+│   │   └── field.py        # MaterialField: palette + per-point blend weights
+│   └── sim/                # M3: Tier-1 real-time solve
+│       ├── tetmesh.py      # coarse tets straight off the SDF + debris removal
+│       ├── boundary.py     # BCs as re-evaluatable region predicates
+│       ├── xpbd.py         # co-rotational XPBD (readable numpy reference)
+│       └── xpbd_jax.py     # the same solve, XLA-compiled (default backend)
 ├── frontend/               # M1 UI: React + Three.js (@react-three/fiber), zustand, Vite
 │   └── src/
 │       ├── store.ts        # WebSocket client + document/mesh state
@@ -139,6 +149,7 @@ assert mesh.is_watertight
 - M0 (done): `pytest tests/`, plus `python examples/gripper_finger.py` then open `gripper_finger.stl` in an external viewer (or `scripts/view_stl.py`) to visually confirm a sane, watertight tapered-finger shape. Verified: exports watertight (Euler number 2) at a 21.5 x 11.5 x 44 bounding box.
 - M1 (done): start both servers, open the app, and confirm the seeded finger renders, the taper slider reshapes it live mid-drag, undo reverts it, and a reload restores the saved project. Verified in-browser end to end.
 - M2 (done): open the `graded_finger` seed and toggle Stiffness view — the rigid base and soft tip read as distinct colors with a continuous grade across the geometric blend band. Switching a `MaterialGradient`'s mixing law between Voigt and Reuss visibly inverts which phase dominates. Verified in-browser.
+- M3 (done): `pytest tests/test_sim.py` checks the solve against closed-form load cases — uniaxial tension within 15% of `sigma/E`, deflection proportional to load, stiffness inversely proportional to `E`, no element inversion under heavy load, and the finger's bending deflection in the analytic band with a monotonic displacement profile. Then open the `loaded_finger` seed and press Solve. A soft-body solver will happily produce smooth, plausible-looking motion while being wrong by an order of magnitude, so the analytic comparisons — not the animation — are the verification.
 - Each later milestone's own demo (above) is its verification — e.g. M3 verified by watching the live-preview deformation respond to a dragged load parameter; M4 verified by comparing Tier-2 solved deflection against a hand-computed or literature-benchmark cantilever-bend sanity check before trusting mold output.
 
 ## Notes for continuing on a CUDA machine

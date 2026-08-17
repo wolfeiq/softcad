@@ -13,6 +13,13 @@ from ..fields import primitives, ops
 from ..fields.core import Field
 from ..materials import field as material_field
 from ..materials.model import preset
+from ..sim.boundary import (
+    AppliedLoad,
+    AppliedPressure,
+    FixedSupport,
+    Gravity,
+    Selector,
+)
 from ..sketch.profile import Sketch
 from .node import FeatureNode
 from .provenance import tag
@@ -88,6 +95,59 @@ class MaterialAssignNode(FeatureNode):
         return tag(geometry.with_material(material), self.id)
 
 
+class _BoundaryConditionNode(FeatureNode):
+    """Boundary conditions pass geometry through untouched — they attach a
+    simulation input to the model, not a shape change. Keeping them in the
+    same tree (rather than in a side channel) is what lets a selector be
+    re-evaluated after any upstream parameter edit, and what lets both
+    solver tiers read the same list."""
+
+    def compile(self, input_fields: List[Field]) -> Field:
+        (geometry,) = input_fields
+        return tag(geometry, self.id)
+
+    def selector(self) -> Selector:
+        return Selector(
+            kind=self.params.get("selector_kind", "half_space"),
+            params=self.params.get("selector_params", {}),
+        )
+
+    def boundary_condition(self):
+        raise NotImplementedError
+
+
+class FixedSupportNode(_BoundaryConditionNode):
+    node_type = "FixedSupport"
+
+    def boundary_condition(self):
+        return FixedSupport(self.selector(), name=self.name)
+
+
+class AppliedLoadNode(_BoundaryConditionNode):
+    node_type = "AppliedLoad"
+
+    def boundary_condition(self):
+        return AppliedLoad(self.selector(), force=tuple(self.params.get("force", (0.0, 0.0, -1.0))), name=self.name)
+
+
+class AppliedPressureNode(_BoundaryConditionNode):
+    node_type = "AppliedPressure"
+
+    def boundary_condition(self):
+        return AppliedPressure(self.selector(), kilopascals=self.params.get("kilopascals", 10.0), name=self.name)
+
+
+class GravityNode(_BoundaryConditionNode):
+    node_type = "Gravity"
+
+    def boundary_condition(self):
+        return Gravity(
+            magnitude=self.params.get("magnitude", 9.81),
+            direction=tuple(self.params.get("direction", (0.0, 0.0, -1.0))),
+            name=self.name,
+        )
+
+
 class MaterialGradientNode(FeatureNode):
     """Grade one material into another along an axis — the rigid-base-into-
     silicone-tip case that motivates material-as-a-field."""
@@ -115,4 +175,10 @@ NODE_TYPES = {
     "SmoothUnion": SmoothUnionNode,
     "MaterialAssign": MaterialAssignNode,
     "MaterialGradient": MaterialGradientNode,
+    "FixedSupport": FixedSupportNode,
+    "AppliedLoad": AppliedLoadNode,
+    "AppliedPressure": AppliedPressureNode,
+    "Gravity": GravityNode,
 }
+
+BOUNDARY_CONDITION_TYPES = ("FixedSupport", "AppliedLoad", "AppliedPressure", "Gravity")

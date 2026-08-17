@@ -82,6 +82,29 @@ class Document:
         self._dirty.discard(node_id)
         return field
 
+    def boundary_conditions(self, node_id: Optional[str] = None) -> List:
+        """Every boundary-condition node upstream of `node_id` (the root by
+        default). Scoped to the active branch so rolling the tree back to an
+        earlier feature also rolls back the loads applied after it, rather
+        than solving the old shape under the new loads."""
+        from .nodes import _BoundaryConditionNode
+
+        node_id = node_id or self._root_id
+        if node_id is None:
+            return []
+
+        collected, seen, stack = [], set(), [node_id]
+        while stack:
+            nid = stack.pop()
+            if nid in seen:
+                continue
+            seen.add(nid)
+            node = self._nodes[nid]
+            if isinstance(node, _BoundaryConditionNode):
+                collected.append(node.boundary_condition())
+            stack.extend(inp.id for inp in node.inputs)
+        return collected
+
     def to_json(self) -> str:
         return json.dumps(
             {
