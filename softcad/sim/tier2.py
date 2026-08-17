@@ -1,0 +1,430 @@
+"""Tier 2: the accurate solve.
+
+Where Tier 1 answers "roughly how does this bend" in seconds on a
+stair-stepped grid, Tier 2 answers "how much does it actually deflect" on a
+conforming tet mesh with the real hyperelastic law the material presets carry
+(Yeoh, Mooney-Rivlin, Neo-Hookean). The two tiers exist so that speed work on
+one never constrains correctness work on the other.
+
+**Method.** Static equilibrium is found by minimizing total potential energy
+`Pi(u) = sum_e V_e * psi(F_e(u)) - f . u` over the free degrees of freedom.
+Energy and gradient come from `jax.value_and_grad` of one expression, and
+curvature from forward-over-reverse `jax.jvp`, so forces and stiffness are
+consistent with the energy by construction and no stiffness matrix is ever
+formed or hand-derived. A hand-differentiated residual is the classic place
+for a sign or factor slip to hide, and that kind of error converges
+confidently to the wrong answer rather than failing outright.
+
+The minimization is SciPy's **Newton-CG**, on the same principle the
+architecture applies to meshing: reuse a solver that already handles line
+search and curvature. Quasi-Newton is not enough here — a nearly
+incompressible solid is stiff and badly conditioned, and L-BFGS-B was still
+40x short of the analytic cantilever deflection after 600 iterations where
+Newton-CG converges in about 30.
+
+Minimizing energy rather than root-finding a residual also buys robustness:
+an energy that increases is unambiguously a worse configuration, so the line
+search cannot wander into the inverted-element states that killed the naive
+Neo-Hookean formulation in Tier 1.
+
+**Accuracy limit.** These are linear (P1) tetrahedra, which shear-lock in
+bending: the tier reaches roughly 0.75 of the closed-form cantilever
+deflection where Tier 1 reaches 0.5, both approaching from the stiff side as
+the mesh refines. Quadratic elements are the fix and are not implemented, so
+treat the numbers as good for ranking designs rather than certifying one.
+
+**Incompressibility.** Silicones run at `nu ~ 0.499`, which makes the bulk
+modulus thousands of times the shear modulus and the energy badly scaled.
+Rather than pretend otherwise, `solve_static` takes `poisson_override` and
+defaults it to 0.45: nearly all of the compressibility error, none of the
+conditioning disaster, and the deflection of a bending part is governed by
+shear anyway. Passing the true 0.499 is allowed and simply costs iterations.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import List, Optional, Tuple
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+from scipy.optimize import minimize
+
+from .boundary import AppliedLoad, AppliedPressure, FixedSupport, Gravity
+from .tetmesh import TetMesh, tet_volumes
+from .xpbd import MM_TO_M
+
+# jax defaults to float32; a static energy minimization needs the extra
+# precision to resolve a gradient that vanishes at the solution
+jax.config.update("jax_enable_x64", True)
+
+DEFAULT_POISSON = 0.45
+
+
+@dataclass
+class Tier2Result:
+    positions: np.ndarray       # (n_nodes, 3) deformed, in mm
+    displacement: np.ndarray    # (n_nodes, 3) in mm
+    max_displacement: float
+    energy: float               # final total potential, J
+    gradient_norm: float        # residual force norm, N
+    iterations: int
+    converged: bool
+    model: str
+
+
+def conforming_tetmesh(
+    field,
+    surface_resolution: int = 64,
+    max_volume: Optional[float] = None,
+    target_elements: int = 6000,
+    quality: bool = True,
+) -> TetMesh:
+    """Mesh `field`'s surface, then fill it with a conforming tet mesh.
+
+    Unlike Tier 1's background grid, the elements here follow the boundary, so
+    a curved or tapered part is represented as such instead of as stair steps.
+
+    `target_elements` sets the *surface* budget: tetgen must conform to every
+    surface vertex, so the decimated surface's triangle count is what drives
+    mesh size, and `max_volume` had no further effect in testing.
+
+    `quality` enables tetgen's radius-edge refinement and defaults on. It is
+    expensive — on a gripper finger it turns a 363-element mesh into
+    38,205 — but it is not optional for this tier. Without it the fill is full
+    of slivers, and on the analytic cantilever the solve then reached 0.09-0.21
+    of the closed-form deflection and failed to converge, i.e. *worse than
+    Tier 1*, which would defeat the point of having a second tier. Turn it off
+    only for a fast mesh whose deflection you do not intend to believe.
+    """
+    import tetgen
+
+    from ..mesh import repair
+    from ..mesh.marching_cubes import marching_cubes
+
+    surface = repair.clean(marching_cubes(field, resolution=(surface_resolution,) * 3))
+    if not surface.is_watertight:
+        raise ValueError(
+            "surface mesh is not watertight, so it cannot be filled with tets; "
+            "raise surface_resolution or check the geometry for degenerate features"
+        )
+
+    # Decimate first. tetgen conforms to every surface vertex, so element
+    # count is driven by the surface's density and `maxvolume` can only
+    # refine further, never coarsen — meshing a marching-cubes surface
+    # directly yields six-figure element counts regardless of what size was
+    # asked for, which is enough to make the solve intractable rather than
+    # merely slow.
+    target_faces = max(int(target_elements * 0.6), 200)
+    if len(surface.faces) > target_faces:
+        decimated = repair.clean(surface.simplify_quadric_decimation(face_count=target_faces))
+        if decimated.is_watertight and decimated.volume > 0:
+            surface = decimated
+
+    if max_volume is None:
+        max_volume = float(abs(surface.volume) / max(target_elements, 1))
+
+    engine = tetgen.TetGen(np.asarray(surface.vertices), np.asarray(surface.faces))
+    if quality:
+        engine.tetrahedralize(order=1, quality=True, mindihedral=10, minratio=1.8, maxvolume=max_volume)
+    else:
+        engine.tetrahedralize(order=1, quality=False, maxvolume=max_volume)
+    nodes = np.asarray(engine.node, dtype=np.float64)
+    elements = np.asarray(engine.elem, dtype=np.int64)
+
+    volumes = tet_volumes(nodes, elements)
+    flipped = volumes < 0
+    if flipped.any():
+        elements[flipped] = elements[flipped][:, [0, 2, 1, 3]]
+        volumes = np.abs(volumes)
+
+    # Slivers of near-zero volume make the energy Hessian singular and stall
+    # the line search. They carry no material, so dropping them costs nothing.
+    keep = volumes > volumes.max() * 1e-8
+    elements, volumes = elements[keep], volumes[keep]
+
+    used = np.unique(elements)
+    remap = np.full(len(nodes), -1, dtype=np.int64)
+    remap[used] = np.arange(len(used))
+    elements = remap[elements]
+    nodes = nodes[used]
+
+    centroids = nodes[elements].mean(axis=1)
+    if field.material is not None:
+        E = np.asarray(field.material.youngs_modulus(centroids), dtype=np.float64)
+        rho = np.asarray(field.material.density(centroids), dtype=np.float64)
+        nu = np.asarray(field.material.poisson_ratio(centroids), dtype=np.float64)
+    else:
+        E = np.full(len(elements), 1.0e5)
+        rho = np.full(len(elements), 1000.0)
+        nu = np.full(len(elements), 0.45)
+
+    return TetMesh(vertices=nodes, tets=elements, youngs_modulus=E, density=rho, poisson_ratio=nu)
+
+
+def _invariants(F):
+    """Isochoric invariants of the deformation gradient."""
+    J = jnp.linalg.det(F)
+    # clamp away from inversion: J <= 0 makes J**(-2/3) complex/NaN, and the
+    # line search must be able to evaluate a bad step without producing NaN
+    J_safe = jnp.maximum(J, 1e-6)
+    C = jnp.einsum("nki,nkj->nij", F, F)
+    I1 = jnp.trace(C, axis1=1, axis2=2)
+    I2 = 0.5 * (I1 ** 2 - jnp.trace(jnp.einsum("nij,njk->nik", C, C), axis1=1, axis2=2))
+    scale = J_safe ** (-2.0 / 3.0)
+    return J, J_safe, I1 * scale, I2 * (scale ** 2)
+
+
+def _deviatoric_energy(model: str, coeffs: dict, mu, stiffness_scale, I1_bar, I2_bar):
+    """Strain-energy density of the isochoric part, per unit reference volume.
+
+    `coeffs` must already be resolved to concrete numbers — see
+    `_resolve_coefficients`. Defaulting a missing coefficient from `mu` here
+    would mean reading a value out of a traced array during compilation.
+
+    `stiffness_scale` is per element and is what keeps a *graded* part graded.
+    A named law's coefficients are single numbers measured on one material, so
+    applying them unscaled gives every element the same stiffness and silently
+    discards the material field — on a finger grading rigid PLA into soft
+    silicone that reported 0.002mm of deflection instead of ~1.5mm, because
+    the whole part inherited the average (nearly plastic) stiffness.
+    """
+    d = I1_bar - 3.0
+    if model == "yeoh":
+        density = coeffs["C10"] * d + coeffs["C20"] * d ** 2 + coeffs["C30"] * d ** 3
+    elif model == "mooney_rivlin":
+        density = coeffs["C10"] * d + coeffs["C01"] * (I2_bar - 3.0)
+    elif model == "neo_hookean":
+        density = coeffs["C10"] * d
+    else:
+        # "linear" and anything unrecognised: Neo-Hookean driven directly by
+        # each element's own mu, which reproduces linear elasticity at small
+        # strain rather than applying a rubber law to a rigid plastic
+        return (mu / 2.0) * d
+    return stiffness_scale * density
+
+
+def _resolve_coefficients(model: str, coeffs: Optional[dict], mu: np.ndarray) -> dict:
+    """Fill in a law's missing coefficients from the mesh's shear modulus.
+
+    `C10 = mu/2` is the small-strain match for every one of these laws, so a
+    preset that carries only some coefficients still behaves like its own
+    material rather than falling back to a hard-coded stiffness.
+    """
+    resolved = dict(coeffs or {})
+    default_c10 = float(np.mean(mu)) / 2.0
+    if model in ("yeoh", "mooney_rivlin", "neo_hookean"):
+        resolved.setdefault("C10", default_c10)
+    if model == "yeoh":
+        resolved.setdefault("C20", 0.0)
+        resolved.setdefault("C30", 0.0)
+    if model == "mooney_rivlin":
+        resolved.setdefault("C01", 0.0)
+    return resolved
+
+
+def solve_static(
+    mesh: TetMesh,
+    bcs: List,
+    model: str = "auto",
+    coeffs: Optional[dict] = None,
+    poisson_override: Optional[float] = DEFAULT_POISSON,
+    max_iterations: int = 400,
+    tolerance: float = 1e-8,
+) -> Tier2Result:
+    """Minimize total potential energy to find static equilibrium.
+
+    `model` selects the constitutive law; `"auto"` takes it from the mesh's
+    material where one is available. `coeffs` overrides the law's parameters.
+    """
+    rest = mesh.vertices * MM_TO_M
+    n = len(rest)
+
+    fixed = np.zeros(n, dtype=bool)
+    for bc in bcs:
+        if isinstance(bc, FixedSupport):
+            fixed |= bc.selector.mask(mesh.vertices)
+    if not fixed.any():
+        raise ValueError("no FixedSupport: an unanchored body has no static equilibrium")
+
+    volumes = np.abs(tet_volumes(rest, mesh.tets))
+    nu = np.full(len(mesh.tets), poisson_override) if poisson_override is not None else np.clip(
+        mesh.poisson_ratio, 0.0, 0.4995
+    )
+    mu = mesh.youngs_modulus / (2.0 * (1.0 + nu))
+    bulk = mesh.youngs_modulus / (3.0 * (1.0 - 2.0 * nu))
+
+    # external forces, in newtons per node
+    forces = np.zeros_like(rest)
+    node_mass = np.zeros(n)
+    tet_mass = volumes * mesh.density
+    for i in range(4):
+        np.add.at(node_mass, mesh.tets[:, i], tet_mass / 4.0)
+    for bc in bcs:
+        if isinstance(bc, Gravity):
+            direction = np.asarray(bc.direction, dtype=np.float64)
+            direction /= np.linalg.norm(direction)
+            forces += node_mass[:, None] * bc.magnitude * direction
+        elif isinstance(bc, AppliedLoad):
+            selected = bc.selector.mask(mesh.vertices)
+            count = int(selected.sum())
+            if count:
+                forces[selected] += np.asarray(bc.force, dtype=np.float64) / count
+        elif isinstance(bc, AppliedPressure):
+            selected = bc.selector.mask(mesh.vertices)
+            count = int(selected.sum())
+            if count:
+                normals = _node_normals(mesh, selected)
+                area = _selected_area(mesh, selected)
+                forces[selected] += normals * (bc.kilopascals * 1e3 * area)
+
+    if model == "auto":
+        model = "neo_hookean"
+    coeffs = _resolve_coefficients(model, coeffs, mu)
+
+    # Per-element factor that re-imposes the material field on a law whose
+    # coefficients are single measured numbers. `2*C10` is the shear modulus
+    # those coefficients imply at small strain, so the ratio is 1 for an
+    # element made of exactly that material and scales the whole energy
+    # density elsewhere.
+    if model in ("yeoh", "mooney_rivlin", "neo_hookean"):
+        reference_mu = max(2.0 * coeffs["C10"], 1e-12)
+        stiffness_scale = np.asarray(mu / reference_mu, dtype=np.float64)
+    else:
+        stiffness_scale = np.ones(len(mu))
+    stiffness_scale_j = jnp.asarray(stiffness_scale)
+
+    tets = jnp.asarray(mesh.tets)
+    rest_j = jnp.asarray(rest)
+    dm_inv = jnp.linalg.inv(
+        jnp.stack([rest_j[tets[:, i]] - rest_j[tets[:, 0]] for i in (1, 2, 3)], axis=-1)
+    )
+    volumes_j = jnp.asarray(volumes)
+    mu_j = jnp.asarray(mu)
+    bulk_j = jnp.asarray(bulk)
+    forces_j = jnp.asarray(forces)
+    free = ~fixed
+    free_idx = jnp.asarray(np.flatnonzero(free))
+
+    # Non-dimensionalize before optimizing. In SI a soft part's total strain
+    # energy is on the order of 1e-10 J, which is *smaller than the default
+    # convergence tolerances* — the optimizer then reports success after one
+    # iteration having moved nothing, and returns a confident zero. Scaling
+    # displacements by a characteristic deflection and energy by the
+    # corresponding work puts both near 1, so the tolerances mean what they
+    # say.
+    extent = float(np.linalg.norm(rest.max(axis=0) - rest.min(axis=0)))
+    u_scale = max(extent * 1e-2, 1e-9)
+    force_scale = float(np.abs(forces).sum())
+    energy_scale = max(force_scale * u_scale, 1e-18)
+
+    def positions_from(u_free):
+        u = jnp.zeros_like(rest_j).at[free_idx].set(u_free.reshape(-1, 3) * u_scale)
+        return rest_j + u, u
+
+    def total_potential(u_free):
+        pos, u = positions_from(u_free)
+        ds = jnp.stack([pos[tets[:, i]] - pos[tets[:, 0]] for i in (1, 2, 3)], axis=-1)
+        F = ds @ dm_inv
+        J, J_safe, I1_bar, I2_bar = _invariants(F)
+        psi = _deviatoric_energy(model, coeffs, mu_j, stiffness_scale_j, I1_bar, I2_bar)
+        psi = psi + 0.5 * bulk_j * (J_safe - 1.0) ** 2
+        # a barrier against inversion: without it the minimizer can find a
+        # lower "energy" by turning elements inside out
+        psi = psi + jnp.where(J < 1e-6, 1e6 * (1e-6 - J) ** 2, 0.0)
+        strain_energy = jnp.sum(psi * volumes_j)
+        work = jnp.sum(forces_j * u)
+        return (strain_energy - work) / energy_scale
+
+    value_and_grad = jax.jit(jax.value_and_grad(total_potential))
+    grad_only = jax.jit(jax.grad(total_potential))
+
+    @jax.jit
+    def hessian_vector(x, p):
+        # exact Hessian-vector product by forward-over-reverse autodiff, so
+        # curvature is consistent with the energy without ever forming (or
+        # hand-deriving) the stiffness matrix
+        return jax.jvp(grad_only, (x,), (p,))[1]
+
+    def objective(x):
+        value, grad = value_and_grad(jnp.asarray(x))
+        return float(value), np.asarray(grad, dtype=np.float64)
+
+    def hessp(x, p):
+        return np.asarray(hessian_vector(jnp.asarray(x), jnp.asarray(p)), dtype=np.float64)
+
+    x0 = np.zeros(int(free.sum()) * 3)
+    # Newton-CG rather than L-BFGS-B: a nearly incompressible solid is stiff
+    # and badly conditioned, and a quasi-Newton method crawls on it — measured
+    # on a cantilever, L-BFGS-B was still 40x short of the analytic deflection
+    # after 600 iterations. Newton-CG uses the true curvature and gets there
+    # in tens of iterations.
+    result = minimize(
+        objective,
+        x0,
+        jac=True,
+        hessp=hessp,
+        method="Newton-CG",
+        options={"maxiter": max_iterations, "xtol": tolerance},
+    )
+
+    positions, _ = positions_from(jnp.asarray(result.x))
+    positions_mm = np.asarray(positions) / MM_TO_M
+    displacement = positions_mm - mesh.vertices
+    return Tier2Result(
+        positions=positions_mm,
+        displacement=displacement,
+        max_displacement=float(np.linalg.norm(displacement, axis=1).max()),
+        # report in physical units, not the scaled ones the optimizer saw
+        energy=float(result.fun) * energy_scale,
+        gradient_norm=float(np.linalg.norm(result.jac)) * energy_scale / u_scale,
+        iterations=int(result.nit),
+        converged=bool(result.success),
+        model=model,
+    )
+
+
+def _node_normals(mesh: TetMesh, selected: np.ndarray) -> np.ndarray:
+    """Outward normals on the selected surface nodes, from the boundary
+    faces' area-weighted normals."""
+    from .tetmesh import surface_faces
+
+    faces = surface_faces(mesh.tets)
+    verts = mesh.vertices
+    tri = verts[faces]
+    face_normals = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+
+    normals = np.zeros_like(verts)
+    for i in range(3):
+        np.add.at(normals, faces[:, i], face_normals)
+    lengths = np.linalg.norm(normals, axis=1, keepdims=True)
+    normals = normals / np.maximum(lengths, 1e-12)
+    return normals[selected]
+
+
+def _selected_area(mesh: TetMesh, selected: np.ndarray) -> float:
+    points = mesh.vertices[selected]
+    if len(points) < 2:
+        return 1e-6
+    extent = np.sort(points.max(axis=0) - points.min(axis=0))[::-1] * MM_TO_M
+    return float(extent[0] * extent[1]) / max(len(points), 1)
+
+
+def solve_accurate(
+    field,
+    bcs: List,
+    surface_resolution: int = 64,
+    target_elements: int = 6000,
+    quality: bool = True,
+    **kwargs,
+):
+    """Build a conforming mesh of `field` and solve it. Returns
+    `(TetMesh, Tier2Result)`."""
+    mesh = conforming_tetmesh(
+        field,
+        surface_resolution=surface_resolution,
+        target_elements=target_elements,
+        quality=quality,
+    )
+    return mesh, solve_static(mesh, bcs, **kwargs)

@@ -15,6 +15,11 @@ dependencies = [
     "uvicorn[standard]",
     "websockets",
     "pydantic",
+    "scipy",
+    # Tier-2 accurate solve: conforming tet meshes, and the surface
+    # decimation that keeps their element count under control
+    "tetgen",
+    "fast-simplification",
 ]
 
 [project.optional-dependencies]
@@ -22,6 +27,17 @@ dev = [
     "pytest",
     "pyvista",
     "httpx",
+]
+
+[tool.pytest.ini_options]
+# Tier-2 solves take about a minute each by design — the tier's whole point
+# is accuracy over speed. They are excluded from the default run so the suite
+# stays usable, and are not deleted, because they are the only thing standing
+# between the accurate tier and a confidently wrong number.
+# Run them with:  pytest -m slow
+addopts = '-m "not slow"'
+markers = [
+    "slow: validation that needs a full Tier-2 solve (minutes)",
 ]
 
 [build-system]

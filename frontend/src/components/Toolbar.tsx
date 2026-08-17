@@ -172,11 +172,20 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
 
       <span className="divider" />
 
-      <select value={quality} onChange={(e) => setQuality(e.target.value as Quality)} title="Solve quality">
-        <option value="preview">preview (~20%)</option>
-        <option value="accurate">accurate (~5%)</option>
+      <select value={quality} onChange={(e) => setQuality(e.target.value as Quality)} title="Solve tier">
+        <option value="preview">Tier 1 preview</option>
+        <option value="accurate">Tier 1 refined</option>
+        <option value="tier2">Tier 2 hyperelastic</option>
       </select>
-      <button onClick={() => requestSolve(quality)} disabled={solving} title="Run the Tier-1 solve">
+      <button
+        onClick={() => requestSolve(quality)}
+        disabled={solving}
+        title={
+          quality === 'tier2'
+            ? 'Tier 2: conforming mesh + hyperelastic static solve (slow, accurate)'
+            : 'Tier 1: coarse tets + XPBD (fast estimate)'
+        }
+      >
         {solving ? '… Solving' : '▶ Solve'}
       </button>
       {solve && (

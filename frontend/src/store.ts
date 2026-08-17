@@ -20,7 +20,7 @@ interface SolveData {
 
 type Status = 'disconnected' | 'connecting' | 'connected' | 'error'
 export type ViewMode = 'solid' | 'stiffness'
-export type Quality = 'preview' | 'accurate'
+export type Quality = 'preview' | 'accurate' | 'tier2'
 
 interface DocState {
   projectId: string | null

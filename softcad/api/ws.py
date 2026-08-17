@@ -23,6 +23,8 @@ from .store import ProjectRecord, store
 
 LIVE_RESOLUTION = (48, 48, 48)
 SOLVE_RESOLUTION = 8
+TIER2_ELEMENTS = 500
+TIER2_MAX_ITERATIONS = 40
 
 
 async def handle_ws(websocket: WebSocket, project_id: str) -> None:
@@ -142,8 +144,40 @@ async def _send_mesh(websocket: WebSocket, record: ProjectRecord) -> None:
     await websocket.send_json(payload)
 
 
+def _run_tier2(field, bcs, target_elements: int, max_iterations: int = TIER2_MAX_ITERATIONS):
+    """Tier 2 is imported lazily: it pulls in tetgen and SciPy's optimizer,
+    which the interactive edit loop never needs.
+
+    `max_iterations` is capped for the interactive path. Newton-CG's cost
+    scales with the system's condition number, and a graded part spanning
+    rigid plastic to soft silicone is a ~10^4 stiffness ratio, which can take
+    many minutes. The result carries `converged`, so a capped solve returns a
+    partial answer explicitly flagged as such — which is more useful, and more
+    honest, than a UI that appears to hang. Call `sim.tier2.solve_accurate`
+    directly, without the cap, when the number has to be final.
+    """
+    from ..sim.tier2 import solve_accurate
+
+    model = "neo_hookean"
+    coeffs = None
+    if field.material is not None:
+        # use the dominant material's own constitutive law and coefficients
+        # rather than a generic default
+        dominant = field.material.palette[0]
+        if dominant.model in ("yeoh", "mooney_rivlin", "neo_hookean"):
+            model, coeffs = dominant.model, dominant.coeffs
+    return solve_accurate(
+        field,
+        bcs,
+        target_elements=target_elements,
+        model=model,
+        coeffs=coeffs,
+        max_iterations=max_iterations,
+    )
+
+
 async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
-    """Run the Tier-1 solve and stream back the deformed tet mesh.
+    """Run a solve and stream back the deformed surface.
 
     This is request/response rather than part of the live edit loop: the
     solve takes seconds, not the ~16ms a drag frame allows, so driving it
@@ -165,13 +199,25 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
 
     quality = msg.get("quality", DEFAULT_QUALITY)
     resolution = int(msg.get("resolution", SOLVE_RESOLUTION))
-    await websocket.send_json({"type": "solve_started", "quality": quality, "resolution": resolution})
+    tier = 2 if quality == "tier2" else 1
+    await websocket.send_json(
+        {"type": "solve_started", "quality": quality, "resolution": resolution, "tier": tier}
+    )
 
     try:
-        mesh = tetrahedralize(field, resolution=resolution)
-        solver = XPBDSolver(mesh, bcs, quality=quality)
-        solver.field = field
-        result = await asyncio.to_thread(solver.solve_to_rest, msg.get("max_steps", 60))
+        if tier == 2:
+            mesh, result = await asyncio.to_thread(
+                _run_tier2,
+                field,
+                bcs,
+                int(msg.get("target_elements", TIER2_ELEMENTS)),
+                int(msg.get("max_iterations", TIER2_MAX_ITERATIONS)),
+            )
+        else:
+            mesh = tetrahedralize(field, resolution=resolution)
+            solver = XPBDSolver(mesh, bcs, quality=quality)
+            solver.field = field
+            result = await asyncio.to_thread(solver.solve_to_rest, msg.get("max_steps", 60))
     except (ValueError, KeyError) as exc:
         await websocket.send_json({"type": "error", "message": f"solve failed: {exc}"})
         return
