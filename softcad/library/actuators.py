@@ -1,0 +1,232 @@
+"""Soft-robotics feature library: the parametric templates a researcher
+actually reaches for, built from the kernel's primitives and ops.
+
+These are functions returning `Field`s rather than a new node type each,
+because every one of them is a *composition* of existing ops — a bellows is a
+patterned torus subtraction, a flexure is a thinned web. Keeping them as
+compositions means they inherit material propagation, domain warps, meshing,
+solving and mold export with no per-feature plumbing, and a user can always
+drop to the underlying ops when a template does not fit.
+
+Dimensions are in millimetres throughout, matching the rest of the authoring
+layer.
+"""
+
+from __future__ import annotations
+
+from typing import Optional, Sequence, Tuple
+
+import jax.numpy as jnp
+import numpy as np
+
+from ..fields.core import Field
+from ..fields.ops import (
+    intersect,
+    linear_pattern,
+    smooth_subtract,
+    smooth_union,
+    subtract,
+    union,
+)
+from ..fields.primitives import box, cylinder, sphere, torus
+from ..fields.sweep import extrude, sweep_along_path
+from ..fields.transform import rotate, translate
+from ..sketch.profile import Sketch
+
+_AXES = {"x": 0, "y": 1, "z": 2}
+
+
+def pneumatic_channel(
+    path: Sequence[Tuple[float, float, float]],
+    radius: float = 2.0,
+    blend: float = 0.0,
+) -> Field:
+    """An internal air channel to be subtracted from a body.
+
+    Returned as a *solid* to subtract rather than as an already-hollow body,
+    so the caller controls whether it is cut before or after other features —
+    cutting a channel before a `shell` gives a very different part from
+    cutting it after, and only the caller knows which they meant.
+    """
+    if len(path) < 2:
+        raise ValueError("a channel needs at least two path points")
+    profile = Sketch.circle(radius, segments=24)
+    return sweep_along_path(profile, path, k=blend)
+
+
+def pneumatic_cavity(
+    length: float,
+    width: float,
+    height: float,
+    center=(0.0, 0.0, 0.0),
+    fillet: float = 1.0,
+) -> Field:
+    """A single inflatable chamber. Corners are rounded by `fillet` because a
+    sharp internal corner in an elastomer is a tear initiation site — the
+    chamber wall fails there first under repeated actuation."""
+    if fillet <= 0:
+        return box((length, width, height), center=center)
+    # a box grown from a smaller box by `fillet` has radiused edges
+    inner = box((max(length - 2 * fillet, 1e-3), max(width - 2 * fillet, 1e-3), max(height - 2 * fillet, 1e-3)),
+                center=center)
+    return Field(lambda p: inner(p) - fillet, material=inner.material)
+
+
+def bellows(
+    length: float,
+    radius: float,
+    count: int,
+    groove_radius: float = 1.5,
+    axis: str = "z",
+    center=(0.0, 0.0, 0.0),
+    blend: float = 0.5,
+) -> Field:
+    """A bellows tube: a cylinder with `count` circumferential grooves.
+
+    The grooves are what make a bellows extend far more readily than it
+    bulges — they locally remove hoop material, so pressure preferentially
+    lengthens the tube. Grooves are blended rather than sharp for the same
+    tear-initiation reason as `pneumatic_cavity`'s fillet.
+    """
+    if count < 1:
+        raise ValueError("a bellows needs at least one groove")
+    axis_idx = _AXES[axis]
+    center = np.asarray(center, dtype=np.float64)
+
+    tube = cylinder(radius, length, center=tuple(center), axis=axis)
+
+    spacing = length / count
+    grooves = None
+    for i in range(count):
+        offset = -length / 2.0 + spacing * (i + 0.5)
+        groove_center = center.copy()
+        groove_center[axis_idx] += offset
+        ring = torus(radius, groove_radius, center=tuple(groove_center), axis=axis)
+        grooves = ring if grooves is None else union(grooves, ring)
+
+    return smooth_subtract(tube, grooves, blend) if blend > 0 else subtract(tube, grooves)
+
+
+def compliant_hinge(
+    length: float,
+    width: float,
+    thickness: float,
+    web_thickness: float,
+    center=(0.0, 0.0, 0.0),
+    axis: str = "y",
+) -> Field:
+    """A living hinge: a block thinned to `web_thickness` across a line, so
+    bending localizes there instead of distributing along the part.
+
+    `web_thickness` is deliberately a separate parameter from a fillet radius.
+    Hinge stiffness scales with thickness cubed, so this is the number a user
+    tunes to hit a target bending moment, and burying it inside a blend radius
+    would make that relationship unavailable.
+    """
+    if web_thickness >= thickness:
+        raise ValueError("web_thickness must be less than the block thickness to form a hinge")
+    body = box((length, width, thickness), center=center)
+    # remove material from both faces along the hinge line
+    notch_depth = (thickness - web_thickness) / 2.0
+    notch_radius = max(notch_depth, 1e-3)
+    hinge_axis = "y" if axis == "y" else "x"
+    span = width * 2 if hinge_axis == "y" else length * 2
+
+    notches = None
+    for sign in (-1.0, 1.0):
+        pos = list(center)
+        pos[2] += sign * (thickness / 2.0 + notch_radius - notch_depth)
+        notch = cylinder(notch_radius, span, center=tuple(pos), axis=hinge_axis)
+        notches = notch if notches is None else union(notches, notch)
+    return subtract(body, notches)
+
+
+def finger_actuator(
+    length: float = 60.0,
+    width: float = 20.0,
+    height: float = 15.0,
+    wall: float = 2.5,
+    chamber_count: int = 5,
+    chamber_gap: float = 2.0,
+    strain_limiting_layer: float = 3.0,
+) -> Field:
+    """A PneuNet-style bending finger: a row of chambers over a thicker
+    inextensible base.
+
+    The asymmetry is the actuator. Pressurised chambers expand, the thick
+    base resists stretching, and the mismatch converts extension into
+    curl — so `strain_limiting_layer` is the parameter that decides whether
+    the finger bends or merely inflates. The chambers are separated rather
+    than one long void because the inter-chamber walls act as ribs, which is
+    what keeps the finger bending in-plane instead of ballooning.
+    """
+    if wall * 2 >= height:
+        raise ValueError("wall is too thick for the given height — no cavity would remain")
+
+    body = box((length, width, height))
+
+    usable = length - 2 * wall
+    pitch = usable / chamber_count
+    chamber_length = pitch - chamber_gap
+    if chamber_length <= 0:
+        raise ValueError("chamber_gap is too large for the chamber count and length")
+
+    cavity_height = height - wall - strain_limiting_layer
+    if cavity_height <= 0:
+        raise ValueError("wall plus strain_limiting_layer exceeds the finger height")
+    cavity_z = (strain_limiting_layer - wall) / 2.0
+
+    chambers = None
+    for i in range(chamber_count):
+        x = -length / 2.0 + wall + pitch * (i + 0.5)
+        chamber = pneumatic_cavity(
+            chamber_length,
+            width - 2 * wall,
+            cavity_height,
+            center=(x, 0.0, cavity_z),
+            fillet=min(1.0, cavity_height / 3.0),
+        )
+        chambers = chamber if chambers is None else union(chambers, chamber)
+
+    # a supply channel linking every chamber, so one inlet pressurises all
+    channel = cylinder(
+        max(wall / 2.0, 0.8), length, center=(0.0, 0.0, cavity_z), axis="x"
+    )
+    voids = union(chambers, channel)
+    return subtract(body, voids)
+
+
+def gripper(
+    finger_count: int = 3,
+    palm_radius: float = 25.0,
+    palm_thickness: float = 8.0,
+    finger_length: float = 60.0,
+    finger_width: float = 18.0,
+    finger_height: float = 14.0,
+    blend: float = 3.0,
+    **finger_kwargs,
+) -> Field:
+    """A radial gripper: `finger_count` actuators around a rigid palm.
+
+    Fingers are attached with `smooth_union` rather than a plain union so the
+    joint is a fillet, not a sharp step. That is not cosmetic — a sharp
+    re-entrant corner between a rigid palm and a compliant finger is exactly
+    where the part tears first, and it is also where a mold would trap.
+    """
+    if finger_count < 1:
+        raise ValueError("a gripper needs at least one finger")
+
+    palm = cylinder(palm_radius, palm_thickness, center=(0.0, 0.0, 0.0), axis="z")
+
+    result = palm
+    for i in range(finger_count):
+        angle = 360.0 * i / finger_count
+        finger = finger_actuator(
+            length=finger_length, width=finger_width, height=finger_height, **finger_kwargs
+        )
+        # stand the finger up along +z, then push it out to the palm rim
+        finger = rotate(finger, "y", -90.0)
+        finger = translate(finger, (palm_radius * 0.72, 0.0, finger_length / 2.0))
+        finger = rotate(finger, "z", angle)
+        result = smooth_union(result, finger, blend) if blend > 0 else union(result, finger)
+    return result

@@ -1,5 +1,5 @@
-import { useMemo } from 'react'
-import { Canvas } from '@react-three/fiber'
+import { useEffect, useMemo, useRef } from 'react'
+import { Canvas, useThree } from '@react-three/fiber'
 import { OrbitControls, GizmoHelper, GizmoViewport, Grid } from '@react-three/drei'
 import * as THREE from 'three'
 import { useDocStore } from '../store'
@@ -132,6 +132,57 @@ function MeshView() {
   )
 }
 
+/** Frame the model in view.
+ *
+ * Parts here span two orders of magnitude — a 10mm hinge web and a 130mm
+ * gripper — so a fixed camera either buries the small ones in the grid or
+ * puts the viewer inside the large ones. Fitting runs when a project's first
+ * mesh arrives and whenever the user asks, but not on every mesh: refitting
+ * mid-drag would swim the camera around while the user is trying to judge a
+ * parameter change.
+ */
+function FitCamera() {
+  const mesh = useDocStore((s) => s.mesh)
+  const fitToken = useDocStore((s) => s.fitToken)
+  const projectId = useDocStore((s) => s.projectId)
+  const { camera, controls } = useThree()
+  const fittedFor = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!mesh || mesh.vertices.length === 0) return
+    const isNewProject = fittedFor.current !== projectId
+    if (!isNewProject && fitToken === 0) return
+    fittedFor.current = projectId
+
+    const box = new THREE.Box3()
+    const point = new THREE.Vector3()
+    for (let i = 0; i < mesh.vertices.length; i += 3) {
+      box.expandByPoint(point.set(mesh.vertices[i], mesh.vertices[i + 1], mesh.vertices[i + 2]))
+    }
+    const centre = box.getCenter(new THREE.Vector3())
+    const radius = box.getSize(new THREE.Vector3()).length() / 2 || 1
+
+    const perspective = camera as THREE.PerspectiveCamera
+    const distance = (radius / Math.sin((perspective.fov * Math.PI) / 360)) * 1.15
+    const direction = new THREE.Vector3(0.75, -0.75, 0.5).normalize()
+    perspective.position.copy(centre).addScaledVector(direction, distance)
+    perspective.near = Math.max(distance / 1000, 0.01)
+    perspective.far = distance * 100
+    perspective.updateProjectionMatrix()
+
+    const orbit = controls as unknown as { target: THREE.Vector3; update: () => void } | null
+    if (orbit?.target) {
+      orbit.target.copy(centre)
+      orbit.update()
+    } else {
+      perspective.lookAt(centre)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mesh, fitToken, projectId])
+
+  return null
+}
+
 function Scene() {
   const solve = useDocStore((s) => s.solve)
   const showSolved = useDocStore((s) => s.showSolved)
@@ -173,6 +224,7 @@ export default function Viewport() {
         position={[0, 0, -0.01]}
       />
       <Scene />
+      <FitCamera />
       <OrbitControls makeDefault target={[0, 0, 10]} />
       <GizmoHelper alignment="bottom-right" margin={[70, 70]}>
         <GizmoViewport axisColors={['#e05a5a', '#5ac25a', '#5a8ce0']} labelColor="white" />

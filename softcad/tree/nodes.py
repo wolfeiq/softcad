@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from .. import library
 from ..fields import primitives, ops
 from ..fields.core import Field
 from ..materials import field as material_field
@@ -95,6 +96,73 @@ class MaterialAssignNode(FeatureNode):
         return tag(geometry.with_material(material), self.id)
 
 
+class _LibraryNode(FeatureNode):
+    """Base for the soft-robotics templates in `softcad.library`.
+
+    Each wraps a library function whose parameters are the node's params, so
+    the feature tree exposes the same knobs the Python API does and a template
+    stays editable after it is placed rather than being frozen into geometry.
+    """
+
+    builder = None
+    defaults: Dict[str, Any] = {}
+
+    def compile(self, input_fields: List[Field]) -> Field:
+        kwargs = {**self.defaults, **self.params}
+        field = type(self).builder(**kwargs)
+        if input_fields:
+            # a library feature placed on an input combines with it, so a
+            # template can be added to an existing body rather than replacing it
+            field = ops.union(input_fields[0], field)
+        return tag(field, self.id)
+
+
+class FingerActuatorNode(_LibraryNode):
+    node_type = "FingerActuator"
+    builder = staticmethod(library.finger_actuator)
+    defaults = {
+        "length": 60.0,
+        "width": 20.0,
+        "height": 15.0,
+        "wall": 2.5,
+        "chamber_count": 5,
+        "chamber_gap": 2.0,
+        "strain_limiting_layer": 3.0,
+    }
+
+
+class BellowsNode(_LibraryNode):
+    node_type = "Bellows"
+    builder = staticmethod(library.bellows)
+    defaults = {"length": 40.0, "radius": 8.0, "count": 4, "groove_radius": 1.5, "blend": 0.5}
+
+
+class CompliantHingeNode(_LibraryNode):
+    node_type = "CompliantHinge"
+    builder = staticmethod(library.compliant_hinge)
+    defaults = {"length": 40.0, "width": 20.0, "thickness": 8.0, "web_thickness": 1.5}
+
+
+class GripperNode(_LibraryNode):
+    node_type = "Gripper"
+    builder = staticmethod(library.gripper)
+    defaults = {
+        "finger_count": 3,
+        "palm_radius": 25.0,
+        "palm_thickness": 8.0,
+        "finger_length": 60.0,
+        "finger_width": 18.0,
+        "finger_height": 14.0,
+        "blend": 3.0,
+    }
+
+
+class PneumaticCavityNode(_LibraryNode):
+    node_type = "PneumaticCavity"
+    builder = staticmethod(library.pneumatic_cavity)
+    defaults = {"length": 20.0, "width": 10.0, "height": 10.0, "fillet": 1.0}
+
+
 class _BoundaryConditionNode(FeatureNode):
     """Boundary conditions pass geometry through untouched — they attach a
     simulation input to the model, not a shape change. Keeping them in the
@@ -179,6 +247,13 @@ NODE_TYPES = {
     "AppliedLoad": AppliedLoadNode,
     "AppliedPressure": AppliedPressureNode,
     "Gravity": GravityNode,
+    "FingerActuator": FingerActuatorNode,
+    "Bellows": BellowsNode,
+    "CompliantHinge": CompliantHingeNode,
+    "Gripper": GripperNode,
+    "PneumaticCavity": PneumaticCavityNode,
 }
+
+LIBRARY_TYPES = ("FingerActuator", "Bellows", "CompliantHinge", "Gripper", "PneumaticCavity")
 
 BOUNDARY_CONDITION_TYPES = ("FixedSupport", "AppliedLoad", "AppliedPressure", "Gravity")

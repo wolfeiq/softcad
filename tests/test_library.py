@@ -1,0 +1,194 @@
+"""M5: the soft-robotics feature library and rod mode."""
+
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import softcad as sc
+from softcad.library import (
+    bellows,
+    compliant_hinge,
+    finger_actuator,
+    gripper,
+    pneumatic_cavity,
+    pneumatic_channel,
+)
+from softcad.materials import field as mfield
+from softcad.materials.model import preset
+from softcad.mesh import repair
+from softcad.mesh.marching_cubes import marching_cubes
+
+
+def _at(field, point):
+    return float(field(jnp.asarray(point, dtype=float)))
+
+
+def _watertight(field, resolution=72):
+    mesh = repair.clean(marching_cubes(field, resolution=(resolution,) * 3))
+    return mesh
+
+
+# --- primitives of the library -----------------------------------------
+
+
+def test_pneumatic_channel_follows_its_path():
+    channel = pneumatic_channel([(0, 0, 0), (0, 0, 30), (25, 0, 30)], radius=2.0)
+    assert _at(channel, (0, 0, 15)) < 0     # along the first leg
+    assert _at(channel, (12, 0, 30)) < 0    # along the second
+    assert _at(channel, (12, 0, 5)) > 0     # off the path
+
+
+def test_pneumatic_cavity_rounds_its_corners():
+    """A sharp internal corner in an elastomer is a tear initiation site, so
+    the chamber corners must actually be radiused."""
+    sharp = pneumatic_cavity(20, 10, 10, fillet=0.0)
+    rounded = pneumatic_cavity(20, 10, 10, fillet=2.0)
+    corner = (9.5, 4.5, 4.5)
+    assert _at(sharp, corner) < 0     # square corner reaches into it
+    assert _at(rounded, corner) > 0   # radiused corner does not
+
+
+def test_bellows_grooves_thin_the_wall_where_they_sit():
+    tube = sc.cylinder(8.0, 40.0)
+    belw = bellows(length=40.0, radius=8.0, count=4, groove_radius=2.0, blend=0.0)
+    # sample the outer radius at a groove vs between grooves
+    groove_z = -20.0 + (40.0 / 4) * 0.5
+    between_z = groove_z + (40.0 / 4) * 0.5
+    at_groove = _at(belw, (7.5, 0.0, groove_z))
+    at_land = _at(belw, (7.5, 0.0, between_z))
+    assert at_groove > at_land        # material removed at the groove
+    assert _at(tube, (7.5, 0.0, groove_z)) < 0   # the plain tube is solid there
+
+
+def test_bellows_rejects_a_zero_groove_count():
+    with pytest.raises(ValueError, match="at least one groove"):
+        bellows(length=40.0, radius=8.0, count=0)
+
+
+def test_compliant_hinge_is_thinner_at_the_web():
+    hinge = compliant_hinge(length=40.0, width=20.0, thickness=8.0, web_thickness=1.5)
+    # solid away from the hinge line, thinned at it
+    assert _at(hinge, (15.0, 0.0, 3.0)) < 0    # away from the notch, near the face
+    assert _at(hinge, (0.0, 0.0, 3.0)) > 0     # notched away at the hinge
+    assert _at(hinge, (0.0, 0.0, 0.0)) < 0     # the web itself is still material
+
+
+def test_compliant_hinge_requires_a_web_thinner_than_the_block():
+    with pytest.raises(ValueError, match="web_thickness"):
+        compliant_hinge(length=40.0, width=20.0, thickness=5.0, web_thickness=5.0)
+
+
+# --- the finger actuator ------------------------------------------------
+
+
+def test_finger_actuator_has_chambers_over_a_solid_strain_limiting_layer():
+    """The asymmetry is the actuator: chambers expand, the thick base does
+    not, and the mismatch is what converts inflation into curl."""
+    finger = finger_actuator(length=60, width=20, height=15, wall=2.5,
+                             chamber_count=5, strain_limiting_layer=3.0)
+    # the strain-limiting layer at the bottom must stay solid
+    assert _at(finger, (0.0, 0.0, -6.0)) < 0
+    # and the outer skin
+    assert _at(finger, (0.0, 0.0, 7.0)) < 0
+    # somewhere inside there must be void (the chambers)
+    grid = np.stack(np.meshgrid(
+        np.linspace(-28, 28, 40), np.linspace(-8, 8, 12), np.linspace(-6, 6, 20), indexing="ij"
+    ), axis=-1).reshape(-1, 3)
+    values = np.asarray(finger(grid))
+    assert (values > 0).any()
+
+
+def test_finger_actuator_rejects_impossible_proportions():
+    with pytest.raises(ValueError, match="wall is too thick"):
+        finger_actuator(height=4.0, wall=3.0)
+    with pytest.raises(ValueError, match="chamber_gap"):
+        finger_actuator(length=20.0, chamber_count=10, chamber_gap=5.0)
+    with pytest.raises(ValueError, match="strain_limiting_layer"):
+        finger_actuator(height=10.0, wall=4.0, strain_limiting_layer=8.0)
+
+
+def test_finger_actuator_meshes_watertight():
+    finger = finger_actuator(length=50, width=18, height=14, chamber_count=4)
+    assert _watertight(finger, resolution=80).is_watertight
+
+
+# --- the gripper --------------------------------------------------------
+
+
+def _angular_occupancy(field, z_min, bins=36, extent=45.0, samples=64):
+    """Which angular sectors have material above `z_min`. Sampling sectors
+    rather than probing a point per finger matters because the fingers are
+    hollow — a probe aimed at a finger's centre lands in a chamber void and
+    reports empty space for a finger that is really there."""
+    axis = np.linspace(-extent, extent, samples)
+    z = np.linspace(z_min, z_min + 12.0, 12)
+    grid = np.stack(np.meshgrid(axis, axis, z, indexing="ij"), axis=-1).reshape(-1, 3)
+    solid = grid[np.asarray(field(grid)) < 0]
+    if len(solid) == 0:
+        return np.zeros(bins, dtype=int)
+    angles = np.degrees(np.arctan2(solid[:, 1], solid[:, 0]))
+    counts, _ = np.histogram(angles, bins=bins, range=(-180, 180))
+    return counts
+
+
+def _count_angular_groups(counts):
+    """Contiguous runs of occupied sectors, treating the histogram as a ring
+    so a group straddling +/-180 degrees counts once rather than twice."""
+    occupied = counts > counts.max() * 0.5
+    return int(np.sum(occupied & ~np.roll(occupied, 1)))
+
+
+def test_gripper_places_one_finger_per_index_around_the_palm():
+    three = gripper(finger_count=3, palm_radius=22.0, finger_length=45.0)
+
+    # the palm is solid at the centre
+    assert _at(three, (0.0, 0.0, 0.0)) < 0
+
+    # above the palm, material clusters into as many angular groups as fingers
+    counts = _angular_occupancy(three, z_min=18.0)
+    # Half of peak, not a small fraction: the fingers are joined by a
+    # smooth_union fillet, so a low threshold counts the webbing between them
+    # as occupied and reports one continuous ring instead of separate fingers.
+    assert _count_angular_groups(counts) == 3
+
+    four = gripper(finger_count=4, palm_radius=22.0, finger_length=45.0)
+    assert _count_angular_groups(_angular_occupancy(four, z_min=18.0)) == 4
+
+
+def test_gripper_needs_at_least_one_finger():
+    with pytest.raises(ValueError, match="at least one finger"):
+        gripper(finger_count=0)
+
+
+def test_library_templates_stay_editable_as_feature_tree_nodes():
+    """A template placed in the tree keeps its parameters rather than being
+    frozen into geometry, so it can be retuned after the fact — which is the
+    whole reason these are nodes and not a one-shot geometry generator."""
+    from softcad.tree import Document
+    from softcad.tree.nodes import GripperNode
+
+    doc = Document()
+    node_id = doc.add(GripperNode(name="Hand", params={"finger_count": 3, "palm_radius": 22.0}))
+    assert _at(doc.compile(), (0.0, 0.0, 0.0)) < 0
+
+    reloaded = Document.from_json(doc.to_json())
+    assert _at(reloaded.compile(), (0.0, 0.0, 0.0)) < 0
+
+    # retuning a parameter changes the geometry rather than being ignored
+    before = _angular_occupancy(doc.compile(), z_min=18.0)
+    doc.set_param(node_id, "finger_count", 4)
+    after = _angular_occupancy(doc.compile(), z_min=18.0)
+    assert _count_angular_groups(before) == 3
+    assert _count_angular_groups(after) == 4
+
+
+def test_library_features_carry_material_through():
+    """Templates are compositions of the kernel's ops, so they inherit
+    material propagation rather than needing per-feature plumbing."""
+    soft = mfield.uniform(preset("ecoflex_00_30"))
+    body = sc.box((40, 20, 15)).with_material(soft)
+    channel = pneumatic_channel([(-18, 0, 0), (18, 0, 0)], radius=2.0)
+    part = sc.subtract(body, channel)
+    assert part.material is not None
+    E = float(part.material.youngs_modulus(jnp.array([0.0, 8.0, 0.0])))
+    assert E == pytest.approx(preset("ecoflex_00_30").E, rel=1e-3)

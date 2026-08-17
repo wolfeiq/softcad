@@ -36,6 +36,9 @@ interface DocState {
   solve: SolveData | null
   solving: boolean
   showSolved: boolean
+  /** bumped to ask the viewport to reframe the model */
+  fitToken: number
+  fitView: () => void
 
   connect: (projectId: string) => void
   disconnect: () => void
@@ -72,6 +75,7 @@ export const useDocStore = create<DocState>((set, get) => ({
   solve: null,
   solving: false,
   showSolved: true,
+  fitToken: 0,
 
   connect: (projectId: string) => {
     get().disconnect()
@@ -132,6 +136,8 @@ export const useDocStore = create<DocState>((set, get) => ({
   },
 
   setViewMode: (mode) => set({ viewMode: mode }),
+
+  fitView: () => set((state) => ({ fitToken: state.fitToken + 1 })),
 
   requestSolve: (quality) => {
     set({ solving: true, errorMessage: null })

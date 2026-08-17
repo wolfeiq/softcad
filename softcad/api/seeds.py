@@ -8,8 +8,11 @@ from ..tree.document import Document
 from ..tree.nodes import (
     AppliedLoadNode,
     BoxNode,
+    FingerActuatorNode,
     FixedSupportNode,
+    GripperNode,
     MaterialAssignNode,
+    MaterialGradientNode,
     SketchExtrudeNode,
     SmoothUnionNode,
 )
@@ -106,8 +109,71 @@ def loaded_finger() -> Document:
     return doc
 
 
+def pneumatic_gripper() -> Document:
+    """The M5 demo: a 3-finger pneumatic gripper built entirely from the
+    feature library, graded from a rigid palm into soft fingers."""
+    doc = Document()
+    hand = doc.add(
+        GripperNode(
+            name="Gripper",
+            params={
+                "finger_count": 3,
+                "palm_radius": 25.0,
+                "palm_thickness": 8.0,
+                "finger_length": 60.0,
+                "finger_width": 18.0,
+                "finger_height": 14.0,
+                "blend": 3.0,
+            },
+        ),
+        set_root=False,
+    )
+    doc.add(
+        MaterialGradientNode(
+            name="Rigid Palm to Soft Fingers",
+            params={
+                "from_preset": "pla",
+                "to_preset": "ecoflex_00_50",
+                "start": 6.0,
+                "end": 30.0,
+                "axis": "z",
+            },
+            inputs=[doc.get_node(hand)],
+        )
+    )
+    return doc
+
+
+def pneunet_finger() -> Document:
+    """A single PneuNet bending finger from the library."""
+    doc = Document()
+    finger = doc.add(
+        FingerActuatorNode(
+            name="PneuNet Finger",
+            params={
+                "length": 60.0,
+                "width": 20.0,
+                "height": 15.0,
+                "wall": 2.5,
+                "chamber_count": 5,
+                "chamber_gap": 2.0,
+                "strain_limiting_layer": 3.0,
+            },
+        ),
+        set_root=False,
+    )
+    doc.add(
+        MaterialAssignNode(
+            name="Ecoflex 00-50", params={"preset": "ecoflex_00_50"}, inputs=[doc.get_node(finger)]
+        )
+    )
+    return doc
+
+
 SEEDS = {
     "gripper_finger": gripper_finger,
     "graded_finger": graded_finger,
     "loaded_finger": loaded_finger,
+    "pneunet_finger": pneunet_finger,
+    "pneumatic_gripper": pneumatic_gripper,
 }

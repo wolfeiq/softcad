@@ -28,7 +28,7 @@ from .sketch.profile import Sketch
 from .tree.document import Document
 from .materials.model import Material, PRESETS, preset
 from .materials.field import MaterialField
-from . import mesh, materials
+from . import mesh, materials, library, fab, sim
 
 __all__ = [
     "Field",
@@ -40,5 +40,5 @@ __all__ = [
     "extrude", "revolve", "loft", "sweep_along_path",
     "Sketch", "Document",
     "Material", "MaterialField", "PRESETS", "preset",
-    "mesh", "materials",
+    "mesh", "materials", "library", "fab", "sim",
 ]

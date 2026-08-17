@@ -15,6 +15,7 @@ from .boundary import (
     Gravity,
     Selector,
 )
+from .rod import RodProperties, RodResult, reduce_to_rod, solve_as_rod, solve_rod
 from .tetmesh import TetMesh, tetrahedralize
 from .xpbd import SolveResult, XPBDSolver, solve
 
@@ -29,4 +30,9 @@ __all__ = [
     "XPBDSolver",
     "SolveResult",
     "solve",
+    "RodProperties",
+    "RodResult",
+    "reduce_to_rod",
+    "solve_rod",
+    "solve_as_rod",
 ]

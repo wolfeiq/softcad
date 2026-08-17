@@ -20,6 +20,7 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
   const order = useDocStore((s) => s.order)
   const viewMode = useDocStore((s) => s.viewMode)
   const setViewMode = useDocStore((s) => s.setViewMode)
+  const fitView = useDocStore((s) => s.fitView)
   const requestSolve = useDocStore((s) => s.requestSolve)
   const solving = useDocStore((s) => s.solving)
   const solve = useDocStore((s) => s.solve)
@@ -71,6 +72,43 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
         title="Smooth-union the last two features in the tree"
       >
         + Smooth Union (last 2)
+      </button>
+
+      <span className="divider" />
+
+      <button
+        onClick={() =>
+          addNode('FingerActuator', {
+            length: 60, width: 20, height: 15, wall: 2.5,
+            chamber_count: 5, chamber_gap: 2, strain_limiting_layer: 3,
+          }, [])
+        }
+        title="PneuNet-style bending finger"
+      >
+        + Finger
+      </button>
+      <button
+        onClick={() =>
+          addNode('Gripper', {
+            finger_count: 3, palm_radius: 25, palm_thickness: 8,
+            finger_length: 60, finger_width: 18, finger_height: 14, blend: 3,
+          }, [])
+        }
+        title="Radial gripper: fingers around a palm"
+      >
+        + Gripper
+      </button>
+      <button
+        onClick={() => addNode('Bellows', { length: 40, radius: 8, count: 4, groove_radius: 1.5, blend: 0.5 }, [])}
+        title="Grooved extending tube"
+      >
+        + Bellows
+      </button>
+      <button
+        onClick={() => addNode('CompliantHinge', { length: 40, width: 20, thickness: 8, web_thickness: 1.5 }, [])}
+        title="Living hinge — a block thinned across a line"
+      >
+        + Hinge
       </button>
 
       <span className="divider" />
@@ -153,6 +191,9 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
 
       <span className="divider" />
 
+      <button onClick={fitView} title="Frame the model in the viewport">
+        ⤢ Fit
+      </button>
       <button
         className={viewMode === 'stiffness' ? 'active' : ''}
         onClick={() => setViewMode(viewMode === 'stiffness' ? 'solid' : 'stiffness')}

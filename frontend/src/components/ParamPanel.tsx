@@ -217,6 +217,94 @@ function BooleanParams({ node, setParam }: { node: FeatureNodeData; setParam: Se
 
 type SetParamFn = (key: string, value: ParamValue, commit: boolean) => void
 
+interface NumericSpec {
+  key: string
+  label: string
+  min: number
+  max: number
+  step: number
+  fallback: number
+  /** integers snap; used for counts like chamber_count */
+  integer?: boolean
+}
+
+/** Library templates are all plain numeric parameters, so one generic form
+ *  covers them — a bespoke component per template would add no information. */
+function numericForm(specs: NumericSpec[], note?: string) {
+  return function Form({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+    return (
+      <>
+        {specs.map((spec) => (
+          <Slider
+            key={spec.key}
+            label={spec.label}
+            value={(node.params[spec.key] as number) ?? spec.fallback}
+            min={spec.min}
+            max={spec.max}
+            step={spec.step}
+            onChange={(v, commit) => setParam(spec.key, spec.integer ? Math.round(v) : v, commit)}
+          />
+        ))}
+        {note && <p className="param-note">{note}</p>}
+      </>
+    )
+  }
+}
+
+const FingerActuatorParams = numericForm(
+  [
+    { key: 'length', label: 'length', min: 20, max: 150, step: 1, fallback: 60 },
+    { key: 'width', label: 'width', min: 8, max: 60, step: 1, fallback: 20 },
+    { key: 'height', label: 'height', min: 6, max: 40, step: 0.5, fallback: 15 },
+    { key: 'wall', label: 'wall', min: 1, max: 8, step: 0.1, fallback: 2.5 },
+    { key: 'chamber_count', label: 'chambers', min: 1, max: 16, step: 1, fallback: 5, integer: true },
+    { key: 'chamber_gap', label: 'gap', min: 0.5, max: 10, step: 0.5, fallback: 2 },
+    { key: 'strain_limiting_layer', label: 'strain layer', min: 0.5, max: 12, step: 0.5, fallback: 3 },
+  ],
+  'The strain-limiting layer is what turns inflation into curl: chambers expand, the thick base resists, and the mismatch bends the finger.',
+)
+
+const GripperParams = numericForm(
+  [
+    { key: 'finger_count', label: 'fingers', min: 1, max: 8, step: 1, fallback: 3, integer: true },
+    { key: 'palm_radius', label: 'palm r', min: 8, max: 60, step: 1, fallback: 25 },
+    { key: 'palm_thickness', label: 'palm t', min: 2, max: 25, step: 0.5, fallback: 8 },
+    { key: 'finger_length', label: 'finger L', min: 20, max: 120, step: 1, fallback: 60 },
+    { key: 'finger_width', label: 'finger W', min: 8, max: 40, step: 1, fallback: 18 },
+    { key: 'finger_height', label: 'finger H', min: 6, max: 30, step: 0.5, fallback: 14 },
+    { key: 'blend', label: 'joint blend', min: 0, max: 10, step: 0.5, fallback: 3 },
+  ],
+  'Fingers meet the palm through a blend rather than a step — a sharp rigid-to-compliant corner is where the part tears first, and where a mold traps.',
+)
+
+const BellowsParams = numericForm(
+  [
+    { key: 'length', label: 'length', min: 10, max: 150, step: 1, fallback: 40 },
+    { key: 'radius', label: 'radius', min: 3, max: 40, step: 0.5, fallback: 8 },
+    { key: 'count', label: 'grooves', min: 1, max: 20, step: 1, fallback: 4, integer: true },
+    { key: 'groove_radius', label: 'groove r', min: 0.3, max: 6, step: 0.1, fallback: 1.5 },
+    { key: 'blend', label: 'blend', min: 0, max: 3, step: 0.1, fallback: 0.5 },
+  ],
+  'Grooves remove hoop material, so pressure lengthens the tube instead of bulging it.',
+)
+
+const CompliantHingeParams = numericForm(
+  [
+    { key: 'length', label: 'length', min: 10, max: 120, step: 1, fallback: 40 },
+    { key: 'width', label: 'width', min: 5, max: 80, step: 1, fallback: 20 },
+    { key: 'thickness', label: 'thickness', min: 2, max: 30, step: 0.5, fallback: 8 },
+    { key: 'web_thickness', label: 'web', min: 0.3, max: 10, step: 0.1, fallback: 1.5 },
+  ],
+  'Hinge stiffness scales with web thickness cubed, so this is the number to tune for a target bending moment.',
+)
+
+const PneumaticCavityParams = numericForm([
+  { key: 'length', label: 'length', min: 2, max: 100, step: 1, fallback: 20 },
+  { key: 'width', label: 'width', min: 2, max: 60, step: 1, fallback: 10 },
+  { key: 'height', label: 'height', min: 2, max: 60, step: 1, fallback: 10 },
+  { key: 'fillet', label: 'fillet', min: 0, max: 6, step: 0.1, fallback: 1 },
+])
+
 /** Half-space selector editor, shared by every boundary-condition node. */
 function SelectorFields({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
   const kind = (node.params.selector_kind as string) ?? 'half_space'
@@ -355,6 +443,11 @@ const FORMS: Record<string, (props: { node: FeatureNodeData; setParam: SetParamF
   AppliedLoad: AppliedLoadParams,
   AppliedPressure: AppliedPressureParams,
   Gravity: GravityParams,
+  FingerActuator: FingerActuatorParams,
+  Gripper: GripperParams,
+  Bellows: BellowsParams,
+  CompliantHinge: CompliantHingeParams,
+  PneumaticCavity: PneumaticCavityParams,
 }
 
 export default function ParamPanel() {
