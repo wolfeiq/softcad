@@ -1,6 +1,6 @@
 # softcad — a general-purpose CAD tool for soft robotics
 
-Status: **M0–M3 complete** — the kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, and the Tier-1 XPBD solve all work and are verified against analytic load cases. Pick up at M4 (accurate solve + fabrication export) in the Roadmap section below.
+Status: **M0–M3 complete, M4's fabrication export complete.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, Tier-1 XPBD solve, and mold/volume export all work and are verified. Outstanding: M4's Tier-2 accurate solve, and M5's soft-robotics feature library.
 
 ## Running it
 
@@ -74,7 +74,11 @@ Material `M(x,y,z) -> (E, ν, ρ, hyperelastic model+coeffs)` evaluated at the s
   - **Solver quality is a correctness parameter, not a quality dial** — under-convergence reads as extra stiffness, and the error grows with `E`, so under-resolved materials cannot even be ranked against each other. Hence the two explicit `QUALITY_LEVELS` with measured accuracy, and nothing cheaper than `preview` offered.
   - **Accuracy caveat:** coarse linear tets shear-lock, so bending converges toward the analytic answer *from the stiff side* as the mesh refines. Tier 1 answers "roughly how does this bend", which is its stated job; M4 is where a number is meant to be trusted.
   - Solves run on a JAX/XLA-compiled kernel (`sim/xpbd_jax.py`, ~4x the numpy reference, cross-checked against it in `tests/test_sim.py`). Still seconds rather than the milliseconds the architecture sketch hoped for — the colored projection serializes into many small kernels, so the remaining win is a better coloring or a GPU, not a different algorithm.
-- **M4 — Tier 2 accurate solve + fabrication export.** `tetgen`/`fTetWild` + warp/SOFA hyperelastic backend, mold generator with parting-surface authoring + undercut warnings, multi-material/grayscale export. **Demo**: accurately solve the finger's pneumatic-pressure-actuated bend, export both an STL and a two-part mold.
+- **M4 — Tier 2 accurate solve + fabrication export.** *Fabrication export done; Tier-2 solve still outstanding.* **Demo**: `examples/gripper_finger_mold.py` solves the finger, then exports a watertight STL, both mold halves, and a grayscale-DLP volume.
+  - **Mold generation** is pure SDF-space work: each half is `block ∩ parting-side − part`, with `shrink` growing the cavity to compensate cure contraction, `smooth_union`'d registration pins (cut from the opposite half with clearance, since a zero-clearance socket is an interference fit that will not seat), and subtracted sprue/vent channels. Verified by sign-probing every region — the parting-side test is easy to invert, and inverting it yields two halves that are each their own complement: a hollow block around a solid cavity, which still meshes watertight and still looks plausible.
+  - **Undercut detection** compares the surface normal against each half's draw direction and reports a *fraction of sampled surface*, not a boolean: a discretely sampled surface always shows a few grazing-angle points near the parting line, so a hard zero would cry wolf on every part. It stays a warning — whether an undercut is fatal depends on the intended parting surface, how much the cured silicone can flex on demolding, and the user's tolerance for tearing, none of which geometry alone decides. The report is zipped alongside the STLs because an unmoldable part still exports perfectly valid files, and shipping those silently is how a user finds out at the casting bench.
+  - **Volume export** samples the co-located material field directly on the printer's voxel grid — no mesh attributes to interpolate. Grayscale-DLP output requires the printer's *measured* dose calibration and there is deliberately no default curve: a generic ramp produces plausible-looking slices that cure to the wrong stiffness on every real machine, and the mistake only surfaces after casting. Interpolation is in log-modulus, since cure-dose response spans orders of magnitude.
+  - Still to do for M4: `tetgen`/`fTetWild` conforming tet meshes and a nonlinear hyperelastic backend (NVIDIA `warp`, or SOFA on CPU) for the accurate tier, plus `AppliedPressure`-driven pneumatic actuation validated against a literature benchmark.
 - **M5 — Soft-robotics feature library.** `PneumaticChannel`, `BellowsPattern`, `CompliantHinge`/`Flexure`, `FingerActuator` template; Cosserat rod-mode toggle. **Demo**: build a 3-finger pneumatic gripper + rigid palm entirely from the feature library, solve, export STL + molds.
 
 ## Repo layout (as built through M1)
@@ -111,11 +115,14 @@ softcad/
 │   ├── materials/          # M2: material as a co-located second field
 │   │   ├── model.py        # Material value type + literature preset library
 │   │   └── field.py        # MaterialField: palette + per-point blend weights
-│   └── sim/                # M3: Tier-1 real-time solve
-│       ├── tetmesh.py      # coarse tets straight off the SDF + debris removal
-│       ├── boundary.py     # BCs as re-evaluatable region predicates
-│       ├── xpbd.py         # co-rotational XPBD (readable numpy reference)
-│       └── xpbd_jax.py     # the same solve, XLA-compiled (default backend)
+│   ├── sim/                # M3: Tier-1 real-time solve
+│   │   ├── tetmesh.py      # coarse tets straight off the SDF + debris removal
+│   │   ├── boundary.py     # BCs as re-evaluatable region predicates
+│   │   ├── xpbd.py         # co-rotational XPBD (readable numpy reference)
+│   │   └── xpbd_jax.py     # the same solve, XLA-compiled (default backend)
+│   └── fab/                # M4: fabrication export
+│       ├── mold.py         # two-part molds + undercut detection
+│       └── volume.py       # multi-material labels / grayscale-DLP doses
 ├── frontend/               # M1 UI: React + Three.js (@react-three/fiber), zustand, Vite
 │   └── src/
 │       ├── store.ts        # WebSocket client + document/mesh state
@@ -149,6 +156,7 @@ assert mesh.is_watertight
 - M0 (done): `pytest tests/`, plus `python examples/gripper_finger.py` then open `gripper_finger.stl` in an external viewer (or `scripts/view_stl.py`) to visually confirm a sane, watertight tapered-finger shape. Verified: exports watertight (Euler number 2) at a 21.5 x 11.5 x 44 bounding box.
 - M1 (done): start both servers, open the app, and confirm the seeded finger renders, the taper slider reshapes it live mid-drag, undo reverts it, and a reload restores the saved project. Verified in-browser end to end.
 - M2 (done): open the `graded_finger` seed and toggle Stiffness view — the rigid base and soft tip read as distinct colors with a continuous grade across the geometric blend band. Switching a `MaterialGradient`'s mixing law between Voigt and Reuss visibly inverts which phase dominates. Verified in-browser.
+- M4 fabrication (done): `pytest tests/test_fab.py tests/test_export_api.py`, then `python examples/gripper_finger_mold.py` — both mold halves come out watertight, and each half's volume matches half-the-block-minus-half-the-part (28177 / 27958 mm³ against ~28307 predicted), which is the check that actually catches an inverted parting side. In the app, the Fabrication panel's undercut check turns amber on a bad split (17.5% for the finger cut mid-tip, where the taper traps the lower half against the wider base) and green on a good one.
 - M3 (done): `pytest tests/test_sim.py` checks the solve against closed-form load cases — uniaxial tension within 15% of `sigma/E`, deflection proportional to load, stiffness inversely proportional to `E`, no element inversion under heavy load, and the finger's bending deflection in the analytic band with a monotonic displacement profile. Then open the `loaded_finger` seed and press Solve. A soft-body solver will happily produce smooth, plausible-looking motion while being wrong by an order of magnitude, so the analytic comparisons — not the animation — are the verification.
 - Each later milestone's own demo (above) is its verification — e.g. M3 verified by watching the live-preview deformation respond to a dragged load parameter; M4 verified by comparing Tier-2 solved deflection against a hand-computed or literature-benchmark cantilever-bend sanity check before trusting mold output.
 

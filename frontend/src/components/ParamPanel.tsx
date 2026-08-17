@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import Slider from './Slider'
+import ExportPanel from './ExportPanel'
 import { listMaterials } from '../api'
 import { useDocStore } from '../store'
 import type { FeatureNodeData, MaterialPreset, ParamValue } from '../types'
@@ -366,6 +367,7 @@ export default function ParamPanel() {
       <div className="panel param-panel">
         <h2>Parameters</h2>
         <p className="empty">select a feature</p>
+        <ExportPanel />
       </div>
     )
   }
@@ -380,6 +382,7 @@ export default function ParamPanel() {
         {node.type} — {node.name}
       </div>
       {Form ? <Form node={node} setParam={setParam} /> : <p className="empty">no editable params for {node.type}</p>}
+      <ExportPanel />
     </div>
   )
 }

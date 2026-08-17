@@ -24,6 +24,14 @@ export interface MeshMessage {
   stiffness: number[]
 }
 
+export interface UndercutReport {
+  fraction: number
+  worstDepth: number
+  isMoldable: boolean
+  summary: string
+  pointCount: number
+}
+
 export interface MaterialPreset {
   key: string
   name: string

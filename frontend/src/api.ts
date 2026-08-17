@@ -1,4 +1,4 @@
-import type { MaterialPreset, ProjectSummary } from './types'
+import type { MaterialPreset, ProjectSummary, UndercutReport } from './types'
 
 export async function listMaterials(): Promise<MaterialPreset[]> {
   const resp = await fetch('/materials')
@@ -25,4 +25,47 @@ export async function createProject(name: string, seed?: string): Promise<Projec
 export function wsUrl(projectId: string): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   return `${protocol}//${window.location.host}/ws/${projectId}`
+}
+
+export function downloadUrl(path: string): string {
+  return path
+}
+
+export async function checkUndercuts(projectId: string, body: unknown): Promise<UndercutReport> {
+  const resp = await fetch(`/export/${projectId}/undercuts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!resp.ok) throw new Error(await errorDetail(resp))
+  return resp.json()
+}
+
+/** POST an export request and hand the resulting blob to the browser. */
+export async function postDownload(path: string, body: unknown, filename: string): Promise<void> {
+  const resp = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!resp.ok) throw new Error(await errorDetail(resp))
+
+  const blob = await resp.blob()
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  // Revoking immediately can cancel the download in some browsers, so give
+  // the click a moment to be picked up first.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
+async function errorDetail(resp: Response): Promise<string> {
+  try {
+    const body = await resp.json()
+    return body.detail ?? `${resp.status}`
+  } catch {
+    return `request failed: ${resp.status}`
+  }
 }

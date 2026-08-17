@@ -1,0 +1,39 @@
+"""Fabrication export.
+
+`mold.py` generates two-part silicone casting molds in SDF space and reports
+undercuts. `volume.py` samples the co-located material field on a printer's
+voxel grid for multi-material or grayscale-DLP output. STL export itself
+lives in `softcad.mesh.repair`, since it is a meshing concern.
+"""
+
+from .mold import (
+    MoldHalves,
+    UndercutReport,
+    detect_undercuts,
+    parting_plane,
+    registration_pins,
+    two_part_mold,
+)
+from .volume import (
+    DoseCalibration,
+    VoxelGrid,
+    grayscale_doses,
+    material_labels,
+    sample_volume,
+    write_slice_stack,
+)
+
+__all__ = [
+    "MoldHalves",
+    "two_part_mold",
+    "parting_plane",
+    "registration_pins",
+    "UndercutReport",
+    "detect_undercuts",
+    "VoxelGrid",
+    "sample_volume",
+    "DoseCalibration",
+    "material_labels",
+    "grayscale_doses",
+    "write_slice_stack",
+]
