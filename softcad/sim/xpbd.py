@@ -279,17 +279,15 @@ class XPBDSolver:
                 mask = bc.selector.mask(verts_mm)
                 if mask.any():
                     # Pressure pushes the solid *away from the fluid*. The
-                    # field's gradient points out of the solid and therefore
-                    # toward the fluid — at a cavity wall it points into the
-                    # cavity — so the force is along the *negative* gradient.
-                    # The same sign is right for external pressure, where the
-                    # gradient points outward into the surrounding fluid.
-                    # Using +gradient collapses cavities instead of inflating
-                    # them, which is backwards for every pneumatic actuator
-                    # this tool exists to design.
-                    normals = -self._surface_normals(verts_mm[mask])
-                    areas = self._node_areas()[mask]
-                    forces[mask] += normals * (bc.kilopascals * 1e3 * areas)[:, None]
+                    # surface normals point out of the solid and therefore
+                    # toward the fluid — at a cavity wall, into the cavity —
+                    # so the force is along the *negative* area vector. The
+                    # same sign is right for external pressure. Using the
+                    # positive direction collapses cavities instead of
+                    # inflating them, which is backwards for every pneumatic
+                    # actuator this tool exists to design.
+                    area_vectors = self._node_area_vectors()[mask]
+                    forces[mask] -= area_vectors * (bc.kilopascals * 1e3)
 
         return forces
 
@@ -308,28 +306,33 @@ class XPBDSolver:
         norms = np.linalg.norm(grads, axis=1, keepdims=True)
         return grads / np.maximum(norms, 1e-12)
 
-    def _node_areas(self) -> np.ndarray:
-        """Each boundary node's share of the actual surface, in m^2.
+    def _node_area_vectors(self) -> np.ndarray:
+        """Each boundary node's tributary *area vector* (normal x area), m^2.
 
-        Pressure is a force *per unit area*, so turning it into nodal forces
-        needs each node's real tributary area — a third of every boundary
-        triangle it belongs to. The previous estimate divided the selection's
-        bounding box by its node count, which is wrong by the ratio between a
-        curved surface and the box around it: on a spherical cavity it
-        overstated the area enough to drive the wall clean through the
-        opposite side of the shell.
+        Pressure is a force per unit area, so nodal force is `P * A * n`. Both
+        factors must come from the *same* surface. Taking the area from this
+        mesh's stair-stepped boundary while taking the direction from the
+        exact SDF gradient mixes two different surfaces, and over-counts:
+        an axis-aligned staircase around a sphere has 1.5x the area of the
+        sphere, so the load came out about that much too high.
+
+        Using each facet's own normal weighted by its own area fixes it
+        exactly. Summed over a closed surface, `sum(A_i n_i)` depends only on
+        the enclosed volume's projected extent, so the staircase and the
+        smooth surface it approximates produce the *same* net pressure load —
+        the stair-stepping cancels instead of accumulating.
         """
         if getattr(self, "_node_area_cache", None) is None:
             from .tetmesh import surface_faces
 
             faces = surface_faces(self.mesh.tets)
             tri = self.mesh.vertices[faces] * MM_TO_M
-            areas = 0.5 * np.linalg.norm(
-                np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1
-            )
-            nodal = np.zeros(len(self.mesh.vertices))
+            # cross product magnitude is twice the triangle area, and its
+            # direction is the facet normal — one quantity, not two
+            doubled = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+            nodal = np.zeros_like(self.rest)
             for corner in range(3):
-                np.add.at(nodal, faces[:, corner], areas / 3.0)
+                np.add.at(nodal, faces[:, corner], doubled / 6.0)
             self._node_area_cache = nodal
         return self._node_area_cache
 

@@ -271,24 +271,69 @@ def test_internal_pressure_pushes_a_cavity_wall_outward():
     assert radial.mean() > 0
 
 
-def test_pressure_uses_real_tributary_area_not_a_bounding_box():
-    """Pressure is a force per unit area, so nodal force needs each node's
-    actual share of the surface. Dividing the selection's bounding box by its
-    node count is wrong by the ratio of that box to the curved surface inside
-    it — enough, on a sphere, to drive a cavity wall through the far side."""
+def test_pressure_area_vectors_come_from_the_mesh_itself():
+    """Nodal pressure force is `P * A * n`, and both factors have to come from
+    the *same* surface. Taking area from the stair-stepped mesh while taking
+    direction from the exact SDF gradient over-counts — a staircase around a
+    sphere has 1.5x its area — and measured 2.18x the closed-form answer.
+    Using each facet's own area-weighted normal makes the faceting cancel:
+    `sum(A_i n_i)` over a closed surface depends only on the enclosed volume.
+    """
     part = _cube(20.0)
     mesh = tetrahedralize(part, resolution=8)
     solver = XPBDSolver(mesh, [])
-    areas = solver._node_areas()
+    vectors = solver._node_area_vectors()
 
     boundary = np.unique(surface_faces(mesh.tets))
     interior = np.setdiff1d(np.arange(mesh.n_verts), boundary)
 
-    assert (areas[boundary] > 0).all()
+    assert np.linalg.norm(vectors[boundary], axis=1).min() > 0
     if len(interior):
-        assert np.allclose(areas[interior], 0.0)
-    # the shares must sum to the cube's real surface area, in m^2
-    assert areas.sum() == pytest.approx(6 * (20e-3) ** 2, rel=0.25)
+        assert np.allclose(vectors[interior], 0.0)
+
+    # magnitudes sum to the cube's real surface area, in m^2
+    assert np.linalg.norm(vectors, axis=1).sum() == pytest.approx(6 * (20e-3) ** 2, rel=0.25)
+    # and over a closed surface the vectors cancel, which is exactly the
+    # property that makes a faceted mesh carry the right total pressure load
+    assert np.linalg.norm(vectors.sum(axis=0)) < 1e-9
+
+
+@pytest.mark.slow
+def test_pressurized_shell_matches_lame_thick_wall_theory():
+    """The quantitative pressure check, against an exact elasticity solution.
+
+    A thick-walled sphere is used rather than a thin one on purpose: the first
+    attempt at this test used a 2mm wall on a grid whose cells were 2.75mm, so
+    there was *less than one element through the wall* and the geometry was
+    not represented at all. The test passed anyway, for the wrong reason.
+    """
+    inner, outer = 14.0, 20.0
+    E, nu, pressure_pa = 2.0e5, 0.45, 20.0e3
+
+    shell = sc.subtract(sc.sphere(outer), sc.sphere(inner)).with_material(
+        mfield.uniform(Material(name="shell", E=E, nu=nu, rho=1080.0))
+    )
+    mesh = tetrahedralize(shell, resolution=16)
+    radius = np.linalg.norm(mesh.vertices, axis=1)
+
+    a, b = inner * 1e-3, outer * 1e-3
+    expected_mm = (pressure_pa / E) * (a ** 3 * b / (b ** 3 - a ** 3)) * ((1 - 2 * nu) + (1 + nu) / 2) * 1000
+
+    bcs = [
+        FixedSupport(Selector("box", {"lo": [-30, -30, -30], "hi": [30, 30, -outer + 2.0]})),
+        AppliedPressure(Selector("sphere", {"center": [0, 0, 0], "radius": inner + 1.2}),
+                        kilopascals=pressure_pa / 1000),
+    ]
+    solver = XPBDSolver(mesh, bcs, quality="accurate")
+    solver.field = shell
+    result = solver.solve_to_rest(max_steps=120)
+
+    at_outer = radius > outer - 1.0
+    grew_by = float((np.linalg.norm(result.positions, axis=1)[at_outer] - radius[at_outer]).mean())
+
+    assert result.converged
+    assert grew_by > 0                                  # inflates, not collapses
+    assert grew_by / expected_mm == pytest.approx(1.0, abs=0.3)
 
 
 def test_gravity_pulls_along_its_direction():

@@ -275,13 +275,11 @@ def solve_static(
             selected = bc.selector.mask(mesh.vertices)
             if selected.any():
                 # Negative because pressure pushes the solid away from the
-                # fluid, while these normals point out of the solid and so
-                # toward it — at a cavity wall, into the cavity. See the same
-                # note in `xpbd.py`; getting it wrong collapses pneumatic
+                # fluid, while these area vectors point out of the solid and
+                # so toward it — at a cavity wall, into the cavity. See the
+                # same note in `xpbd.py`; the wrong sign collapses pneumatic
                 # chambers instead of inflating them.
-                normals = -_node_normals(mesh, selected)
-                areas = _node_areas(mesh)[selected]
-                forces[selected] += normals * (bc.kilopascals * 1e3 * areas)[:, None]
+                forces[selected] -= _node_area_vectors(mesh)[selected] * (bc.kilopascals * 1e3)
 
     if model == "auto":
         model = "neo_hookean"
@@ -407,19 +405,23 @@ def _node_normals(mesh: TetMesh, selected: np.ndarray) -> np.ndarray:
     return normals[selected]
 
 
-def _node_areas(mesh: TetMesh) -> np.ndarray:
-    """Each boundary node's share of the real surface, in m^2 — a third of
-    every boundary triangle it belongs to. Pressure is a force per unit area,
-    so anything cruder than the actual surface (a bounding box, say) is wrong
-    by the ratio between that box and the curved surface inside it."""
+def _node_area_vectors(mesh: TetMesh) -> np.ndarray:
+    """Each boundary node's tributary area vector (normal x area), in m^2.
+
+    Direction and magnitude come from the same facets, which is what keeps a
+    discretized surface's total pressure load equal to the smooth surface's:
+    `sum(A_i n_i)` over a closed surface depends only on the enclosed volume,
+    so faceting cancels rather than accumulating. Pairing a mesh's areas with
+    exact analytic normals does not have that property and over-counts.
+    """
     from .tetmesh import surface_faces
 
     faces = surface_faces(mesh.tets)
     tri = mesh.vertices[faces] * MM_TO_M
-    areas = 0.5 * np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1)
-    nodal = np.zeros(len(mesh.vertices))
+    doubled = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    nodal = np.zeros_like(mesh.vertices, dtype=np.float64)
     for corner in range(3):
-        np.add.at(nodal, faces[:, corner], areas / 3.0)
+        np.add.at(nodal, faces[:, corner], doubled / 6.0)
     return nodal
 
 
