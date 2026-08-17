@@ -13,13 +13,19 @@ import softcad as sc
 from softcad.materials import field as mfield
 from softcad.materials.model import Material, preset
 from softcad.sim import (
+    AppliedPressure,
     AppliedLoad,
     FixedSupport,
     Gravity,
     Selector,
     tetrahedralize,
 )
-from softcad.sim.tetmesh import largest_face_connected_component, tet_volumes, tight_bounds
+from softcad.sim.tetmesh import (
+    largest_face_connected_component,
+    surface_faces,
+    tet_volumes,
+    tight_bounds,
+)
 from softcad.sim.xpbd import XPBDSolver
 
 
@@ -235,6 +241,54 @@ def test_fixed_vertices_do_not_move():
     # precision noise, not motion — a support that had actually failed would
     # move by a visible fraction of the part, orders of magnitude above this.
     assert np.abs(result.displacement[pinned]).max() < 1e-4
+
+
+def test_internal_pressure_pushes_a_cavity_wall_outward():
+    """The sign that decides whether a pneumatic actuator inflates or
+    implodes. The field's gradient points out of the solid and therefore
+    *into* a cavity, so pressure — which pushes the solid away from the fluid
+    — must act along the negative gradient. Using the gradient directly
+    collapsed every chamber, which is backwards for the entire class of
+    device this tool exists to design.
+    """
+    inner_radius, outer_radius = 14.0, 20.0
+    shell = sc.subtract(sc.sphere(outer_radius), sc.sphere(inner_radius)).with_material(
+        mfield.uniform(_sample(E=2.0e5))
+    )
+    mesh = tetrahedralize(shell, resolution=16)
+    cavity = Selector("sphere", {"center": [0, 0, 0], "radius": inner_radius + 1.2})
+
+    solver = XPBDSolver(mesh, [FixedSupport(Selector("box", {"lo": [-30, -30, -30], "hi": [30, 30, -18]})),
+                               AppliedPressure(cavity, kilopascals=20.0)])
+    solver.field = shell
+    forces = solver._external_forces()
+
+    selected = cavity.mask(mesh.vertices)
+    assert selected.any()
+    points = mesh.vertices[selected]
+    outward = points / np.maximum(np.linalg.norm(points, axis=1, keepdims=True), 1e-9)
+    radial = np.einsum("ij,ij->i", forces[selected], outward)
+    assert radial.mean() > 0
+
+
+def test_pressure_uses_real_tributary_area_not_a_bounding_box():
+    """Pressure is a force per unit area, so nodal force needs each node's
+    actual share of the surface. Dividing the selection's bounding box by its
+    node count is wrong by the ratio of that box to the curved surface inside
+    it — enough, on a sphere, to drive a cavity wall through the far side."""
+    part = _cube(20.0)
+    mesh = tetrahedralize(part, resolution=8)
+    solver = XPBDSolver(mesh, [])
+    areas = solver._node_areas()
+
+    boundary = np.unique(surface_faces(mesh.tets))
+    interior = np.setdiff1d(np.arange(mesh.n_verts), boundary)
+
+    assert (areas[boundary] > 0).all()
+    if len(interior):
+        assert np.allclose(areas[interior], 0.0)
+    # the shares must sum to the cube's real surface area, in m^2
+    assert areas.sum() == pytest.approx(6 * (20e-3) ** 2, rel=0.25)
 
 
 def test_gravity_pulls_along_its_direction():

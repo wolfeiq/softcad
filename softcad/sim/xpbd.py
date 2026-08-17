@@ -278,10 +278,16 @@ class XPBDSolver:
             elif isinstance(bc, AppliedPressure):
                 mask = bc.selector.mask(verts_mm)
                 if mask.any():
-                    # pressure acts along the cavity wall's outward normal,
-                    # approximated by the SDF gradient (unit for a true SDF),
-                    # scaled by each node's own share of the surface
-                    normals = self._surface_normals(verts_mm[mask])
+                    # Pressure pushes the solid *away from the fluid*. The
+                    # field's gradient points out of the solid and therefore
+                    # toward the fluid — at a cavity wall it points into the
+                    # cavity — so the force is along the *negative* gradient.
+                    # The same sign is right for external pressure, where the
+                    # gradient points outward into the surrounding fluid.
+                    # Using +gradient collapses cavities instead of inflating
+                    # them, which is backwards for every pneumatic actuator
+                    # this tool exists to design.
+                    normals = -self._surface_normals(verts_mm[mask])
                     areas = self._node_areas()[mask]
                     forces[mask] += normals * (bc.kilopascals * 1e3 * areas)[:, None]
 

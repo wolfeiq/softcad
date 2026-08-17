@@ -274,7 +274,12 @@ def solve_static(
         elif isinstance(bc, AppliedPressure):
             selected = bc.selector.mask(mesh.vertices)
             if selected.any():
-                normals = _node_normals(mesh, selected)
+                # Negative because pressure pushes the solid away from the
+                # fluid, while these normals point out of the solid and so
+                # toward it — at a cavity wall, into the cavity. See the same
+                # note in `xpbd.py`; getting it wrong collapses pneumatic
+                # chambers instead of inflating them.
+                normals = -_node_normals(mesh, selected)
                 areas = _node_areas(mesh)[selected]
                 forces[selected] += normals * (bc.kilopascals * 1e3 * areas)[:, None]
 
