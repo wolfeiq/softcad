@@ -273,11 +273,10 @@ def solve_static(
                 forces[selected] += np.asarray(bc.force, dtype=np.float64) / count
         elif isinstance(bc, AppliedPressure):
             selected = bc.selector.mask(mesh.vertices)
-            count = int(selected.sum())
-            if count:
+            if selected.any():
                 normals = _node_normals(mesh, selected)
-                area = _selected_area(mesh, selected)
-                forces[selected] += normals * (bc.kilopascals * 1e3 * area)
+                areas = _node_areas(mesh)[selected]
+                forces[selected] += normals * (bc.kilopascals * 1e3 * areas)[:, None]
 
     if model == "auto":
         model = "neo_hookean"
@@ -403,12 +402,20 @@ def _node_normals(mesh: TetMesh, selected: np.ndarray) -> np.ndarray:
     return normals[selected]
 
 
-def _selected_area(mesh: TetMesh, selected: np.ndarray) -> float:
-    points = mesh.vertices[selected]
-    if len(points) < 2:
-        return 1e-6
-    extent = np.sort(points.max(axis=0) - points.min(axis=0))[::-1] * MM_TO_M
-    return float(extent[0] * extent[1]) / max(len(points), 1)
+def _node_areas(mesh: TetMesh) -> np.ndarray:
+    """Each boundary node's share of the real surface, in m^2 — a third of
+    every boundary triangle it belongs to. Pressure is a force per unit area,
+    so anything cruder than the actual surface (a bounding box, say) is wrong
+    by the ratio between that box and the curved surface inside it."""
+    from .tetmesh import surface_faces
+
+    faces = surface_faces(mesh.tets)
+    tri = mesh.vertices[faces] * MM_TO_M
+    areas = 0.5 * np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1)
+    nodal = np.zeros(len(mesh.vertices))
+    for corner in range(3):
+        np.add.at(nodal, faces[:, corner], areas / 3.0)
+    return nodal
 
 
 def solve_accurate(

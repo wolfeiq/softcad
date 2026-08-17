@@ -58,6 +58,23 @@ export interface SolveMessage {
   quality: string
 }
 
+export interface AnimationMessage {
+  type: 'animation'
+  mode: string
+  faces: number[]
+  restVertices: number[]
+  frames: number[][]
+  displacement: number[][]
+  labels: string[]
+  peakDisplacement: number
+}
+
+export interface AnimationStartedMessage {
+  type: 'animation_started'
+  mode: string
+  frames: number
+}
+
 export interface SolveStartedMessage {
   type: 'solve_started'
   quality: string
@@ -70,6 +87,8 @@ export type ServerMessage =
   | ErrorMessage
   | SolveMessage
   | SolveStartedMessage
+  | AnimationMessage
+  | AnimationStartedMessage
 
 export interface ProjectSummary {
   id: string

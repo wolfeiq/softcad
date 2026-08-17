@@ -58,6 +58,36 @@ Material `M(x,y,z) -> (E, ν, ρ, hyperelastic model+coeffs)` evaluated at the s
 - **UI**: web-based (zero-install, shareable — bigger adoption lever for a community tool than a native app), **React + Three.js (`@react-three/fiber`, WebGPU renderer)**. Raymarch the raw field directly in a shader while a parameter is actively being dragged (cheap, no remesh), snap to a real dual-contoured mesh ~100–200ms after interaction settles.
 - **Backend**: **FastAPI**, REST for project CRUD (feature-tree JSON save/load) + WebSocket for the live edit loop (client sends parameter change → server recompiles affected subgraph → streams back mesh/field data). Backend owns the JAX kernel and all solve/export logic; nothing physics-related lives in the browser. Because the UI talks to the kernel over FastAPI/WebSocket instead of running in-process, the backend can move to any machine (e.g. a remote GPU box) later with zero redesign.
 
+## Watching it move
+
+A static deflection number is not what a soft-robotics designer is looking at
+a part for. `sim/animate.py` computes deformation as a sequence of frames the
+viewport plays back, in two modes that answer genuinely different questions:
+
+- **`ramp`** (quasi-static) solves the part at a series of load fractions and
+  plays the equilibria back. Every frame is a true static solution, so the
+  sequence is the real deformation *path* — this is the one to trust for a
+  design decision. Each solve warm-starts from the previous frame, which is
+  both faster and better behaved than jumping straight to full load.
+- **`dynamic`** integrates forward in time under constant load with light
+  damping. This is where a soft part looks soft: it overshoots, wobbles and
+  settles, and that inertial response is most of what "moves like silicone"
+  means. Frames are *not* equilibria and the settling time depends on the
+  damping chosen, so read it for character, not for numbers.
+
+Deliberately not offered: playing back the solver's own convergence
+iterations. They look like motion and are nearly free to capture, but XPBD's
+path to equilibrium is a numerical relaxation, not the material moving —
+showing it as animation would be dressing up the solver's internals as
+physics.
+
+A note on the demo geometry. The seeds used for *validation* (`loaded_finger`,
+`graded_finger`) are deliberately stiff and undramatic: small deflections are
+where linear beam theory applies and the solver can be checked against a
+closed-form answer. That makes them a poor advertisement for what the tool is
+for. `floppy_tentacle` is the counterpart — slender, soft, and loaded hard
+enough to bend right over, which is the regime these parts actually work in.
+
 ## Simulation coupling — two-tier solve
 
 - **Tier 1 (real-time preview, <50–100ms, runs continuously on edit)**: coarse tetrahedralization straight from the SDF (regular background grid, keep tets whose centroid is inside the field), material from the co-located field, solved with **PBD/XPBD** (unconditionally stable at large timesteps, cheap per iteration) rather than a literal linear FEM solve. Answers "roughly how does this bend" live in the viewport.
@@ -140,6 +170,8 @@ softcad/
 │   │   ├── boundary.py     # BCs as re-evaluatable region predicates
 │   │   ├── xpbd.py         # co-rotational XPBD (readable numpy reference)
 │   │   ├── xpbd_jax.py     # the same solve, XLA-compiled (default backend)
+│   │   ├── animate.py      # deformation as playable frames: ramp / dynamic
+│   │   ├── tier2.py        # conforming mesh + hyperelastic statics
 │   │   └── rod.py          # M5: 1D Cosserat-style rod mode for slender parts
 │   ├── fab/                # M4: fabrication export
 │   │   ├── mold.py         # two-part molds + undercut detection

@@ -18,9 +18,19 @@ interface SolveData {
   quality: string
 }
 
+interface AnimationData {
+  mode: string
+  faces: Uint32Array
+  frames: Float32Array[]
+  displacement: Float32Array[]
+  labels: string[]
+  peakDisplacement: number
+}
+
 type Status = 'disconnected' | 'connecting' | 'connected' | 'error'
 export type ViewMode = 'solid' | 'stiffness'
 export type Quality = 'preview' | 'accurate' | 'tier2'
+export type AnimateMode = 'dynamic' | 'ramp'
 
 interface DocState {
   projectId: string | null
@@ -39,6 +49,15 @@ interface DocState {
   /** bumped to ask the viewport to reframe the model */
   fitToken: number
   fitView: () => void
+
+  animation: AnimationData | null
+  animating: boolean
+  frameIndex: number
+  playing: boolean
+  requestAnimation: (mode: AnimateMode, frames: number) => void
+  setFrame: (index: number) => void
+  setPlaying: (playing: boolean) => void
+  clearAnimation: () => void
 
   connect: (projectId: string) => void
   disconnect: () => void
@@ -76,6 +95,10 @@ export const useDocStore = create<DocState>((set, get) => ({
   solving: false,
   showSolved: true,
   fitToken: 0,
+  animation: null,
+  animating: false,
+  frameIndex: 0,
+  playing: false,
 
   connect: (projectId: string) => {
     get().disconnect()
@@ -124,8 +147,27 @@ export const useDocStore = create<DocState>((set, get) => ({
             quality: msg.quality,
           },
         })
+      } else if (msg.type === 'animation_started') {
+        set({ animating: true, errorMessage: null })
+      } else if (msg.type === 'animation') {
+        set({
+          animating: false,
+          playing: true,
+          frameIndex: 0,
+          // a played animation supersedes a static solve; showing both would
+          // put two overlapping surfaces in the viewport
+          solve: null,
+          animation: {
+            mode: msg.mode,
+            faces: Uint32Array.from(msg.faces),
+            frames: msg.frames.map((f) => Float32Array.from(f)),
+            displacement: msg.displacement.map((d) => Float32Array.from(d)),
+            labels: msg.labels,
+            peakDisplacement: msg.peakDisplacement,
+          },
+        })
       } else if (msg.type === 'error') {
-        set({ errorMessage: msg.message, solving: false })
+        set({ errorMessage: msg.message, solving: false, animating: false })
       }
     }
   },
@@ -138,6 +180,15 @@ export const useDocStore = create<DocState>((set, get) => ({
   setViewMode: (mode) => set({ viewMode: mode }),
 
   fitView: () => set((state) => ({ fitToken: state.fitToken + 1 })),
+
+  requestAnimation: (mode, frames) => {
+    set({ animating: true, errorMessage: null })
+    send({ type: 'animate', mode, frames })
+  },
+
+  setFrame: (index) => set({ frameIndex: index }),
+  setPlaying: (playing) => set({ playing }),
+  clearAnimation: () => set({ animation: null, playing: false, frameIndex: 0 }),
 
   requestSolve: (quality) => {
     set({ solving: true, errorMessage: null })
@@ -155,6 +206,8 @@ export const useDocStore = create<DocState>((set, get) => ({
     // would show a deflection that belongs to a shape no longer displayed.
     set((state) => ({
       solve: null,
+      animation: null,
+      playing: false,
       nodes: {
         ...state.nodes,
         [nodeId]: { ...state.nodes[nodeId], params: { ...state.nodes[nodeId].params, [key]: value } },
@@ -164,21 +217,21 @@ export const useDocStore = create<DocState>((set, get) => ({
   },
 
   addNode: (nodeType, params, inputIds, name) => {
-    set({ solve: null })
+    set({ solve: null, animation: null, playing: false })
     send({ type: 'add_node', node_type: nodeType, params, input_ids: inputIds, name, set_root: true })
   },
 
   setRootNode: (nodeId) => {
-    set({ rootId: nodeId, solve: null })
+    set({ rootId: nodeId, solve: null, animation: null, playing: false })
     send({ type: 'set_root', node_id: nodeId })
   },
 
   undo: () => {
-    set({ solve: null })
+    set({ solve: null, animation: null, playing: false })
     send({ type: 'undo' })
   },
   redo: () => {
-    set({ solve: null })
+    set({ solve: null, animation: null, playing: false })
     send({ type: 'redo' })
   },
 }))

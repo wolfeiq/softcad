@@ -15,7 +15,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 
 from ..materials.model import stiffness_range
 from ..mesh.marching_cubes import marching_cubes
-from ..sim.boundary import FixedSupport
+from ..sim.boundary import AppliedLoad, AppliedPressure, FixedSupport, Gravity
 from ..sim.tetmesh import surface_faces, tetrahedralize
 from ..sim.xpbd import DEFAULT_QUALITY, XPBDSolver
 from ..tree.nodes import NODE_TYPES
@@ -25,6 +25,7 @@ LIVE_RESOLUTION = (48, 48, 48)
 SOLVE_RESOLUTION = 8
 TIER2_ELEMENTS = 500
 TIER2_MAX_ITERATIONS = 40
+ANIMATE_RESOLUTION = 8
 
 
 async def handle_ws(websocket: WebSocket, project_id: str) -> None:
@@ -94,6 +95,9 @@ async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict
         elif mtype == "solve":
             await _send_solve(websocket, record, msg)
 
+        elif mtype == "animate":
+            await _send_animation(websocket, record, msg)
+
         else:
             await websocket.send_json({"type": "error", "message": f"unknown message type {mtype!r}"})
 
@@ -142,6 +146,65 @@ async def _send_mesh(websocket: WebSocket, record: ProjectRecord) -> None:
         stiffness = _stiffness_per_vertex(field, mesh)
         payload["stiffness"] = stiffness if stiffness is not None else []
     await websocket.send_json(payload)
+
+
+async def _send_animation(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
+    """Compute a deformation animation and stream the frames back."""
+    if record.document.is_empty:
+        await websocket.send_json({"type": "error", "message": "nothing to animate"})
+        return
+
+    field = record.document.compile()
+    bcs = record.document.boundary_conditions()
+    if not any(isinstance(bc, FixedSupport) for bc in bcs):
+        await websocket.send_json(
+            {"type": "error", "message": "add a FixedSupport before animating — nothing is anchored"}
+        )
+        return
+    if not any(isinstance(bc, (AppliedLoad, AppliedPressure, Gravity)) for bc in bcs):
+        await websocket.send_json(
+            {"type": "error", "message": "add a Load, Pressure or Gravity — with nothing driving it, it cannot move"}
+        )
+        return
+
+    mode = msg.get("mode", "dynamic")
+    frames = int(msg.get("frames", 24))
+    resolution = int(msg.get("resolution", ANIMATE_RESOLUTION))
+    await websocket.send_json({"type": "animation_started", "mode": mode, "frames": frames})
+
+    try:
+        animation = await asyncio.to_thread(_run_animation, field, bcs, mode, frames, resolution)
+    except (ValueError, KeyError) as exc:
+        await websocket.send_json({"type": "error", "message": f"animation failed: {exc}"})
+        return
+
+    peak = animation.peak_displacement
+    await websocket.send_json(
+        {
+            "type": "animation",
+            "mode": animation.mode,
+            "faces": animation.faces.reshape(-1).tolist(),
+            "restVertices": animation.mesh.vertices.reshape(-1).round(3).tolist(),
+            "frames": [f.reshape(-1).round(3).tolist() for f in animation.frames],
+            # normalized against the peak across the *whole* animation, not
+            # per frame — per-frame normalization would repaint the colour
+            # scale every step and make a growing deflection look static
+            "displacement": [
+                (d / peak).round(3).tolist() if peak > 1e-9 else d.round(3).tolist()
+                for d in animation.displacement
+            ],
+            "labels": animation.labels,
+            "peakDisplacement": round(peak, 3),
+        }
+    )
+
+
+def _run_animation(field, bcs, mode: str, frames: int, resolution: int):
+    from ..sim.animate import dynamic, ramp
+
+    if mode == "ramp":
+        return ramp(field, bcs, resolution=resolution, frames=frames, max_steps=25)
+    return dynamic(field, bcs, resolution=resolution, frames=frames, steps_per_frame=2)
 
 
 def _run_tier2(field, bcs, target_elements: int, max_iterations: int = TIER2_MAX_ITERATIONS):

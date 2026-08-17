@@ -8,6 +8,7 @@ import FeatureTreePanel from './components/FeatureTreePanel'
 import ParamPanel from './components/ParamPanel'
 import Viewport from './components/Viewport'
 import StiffnessLegend from './components/StiffnessLegend'
+import Transport from './components/Transport'
 
 // Module-level, not component state: React 18 StrictMode dev-mounts every
 // effect twice, and both invocations' async work can interleave before
@@ -72,6 +73,7 @@ export default function App() {
         <div className="viewport-wrap">
           <Viewport />
           <StiffnessLegend />
+          <Transport />
         </div>
         <ParamPanel />
       </div>

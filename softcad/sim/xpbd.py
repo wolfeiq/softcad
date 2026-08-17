@@ -135,6 +135,7 @@ class XPBDSolver:
         self.backend = backend
         self.host_check_every = host_check_every
         self._jax_cache = None
+        self._node_area_cache = None
 
         self.rest = mesh.vertices * MM_TO_M
         self.positions = self.rest.copy()
@@ -276,13 +277,13 @@ class XPBDSolver:
 
             elif isinstance(bc, AppliedPressure):
                 mask = bc.selector.mask(verts_mm)
-                n = int(mask.sum())
-                if n:
+                if mask.any():
                     # pressure acts along the cavity wall's outward normal,
-                    # approximated by the SDF gradient (unit for a true SDF)
+                    # approximated by the SDF gradient (unit for a true SDF),
+                    # scaled by each node's own share of the surface
                     normals = self._surface_normals(verts_mm[mask])
-                    area_per_vertex = self._selected_area(mask)
-                    forces[mask] += normals * (bc.kilopascals * 1e3 * area_per_vertex)
+                    areas = self._node_areas()[mask]
+                    forces[mask] += normals * (bc.kilopascals * 1e3 * areas)[:, None]
 
         return forces
 
@@ -301,16 +302,30 @@ class XPBDSolver:
         norms = np.linalg.norm(grads, axis=1, keepdims=True)
         return grads / np.maximum(norms, 1e-12)
 
-    def _selected_area(self, mask: np.ndarray) -> float:
-        """Even split of the selected region's cross-section over its
-        vertices — a coarse tributary-area estimate, consistent with
-        Tier 1's stair-stepped boundary."""
-        pts = self.mesh.vertices[mask]
-        if len(pts) < 2:
-            return 1e-6
-        extent = pts.max(axis=0) - pts.min(axis=0)
-        extent_m = np.sort(extent)[::-1] * MM_TO_M
-        return float(extent_m[0] * extent_m[1]) / max(len(pts), 1)
+    def _node_areas(self) -> np.ndarray:
+        """Each boundary node's share of the actual surface, in m^2.
+
+        Pressure is a force *per unit area*, so turning it into nodal forces
+        needs each node's real tributary area — a third of every boundary
+        triangle it belongs to. The previous estimate divided the selection's
+        bounding box by its node count, which is wrong by the ratio between a
+        curved surface and the box around it: on a spherical cavity it
+        overstated the area enough to drive the wall clean through the
+        opposite side of the shell.
+        """
+        if getattr(self, "_node_area_cache", None) is None:
+            from .tetmesh import surface_faces
+
+            faces = surface_faces(self.mesh.tets)
+            tri = self.mesh.vertices[faces] * MM_TO_M
+            areas = 0.5 * np.linalg.norm(
+                np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1
+            )
+            nodal = np.zeros(len(self.mesh.vertices))
+            for corner in range(3):
+                np.add.at(nodal, faces[:, corner], areas / 3.0)
+            self._node_area_cache = nodal
+        return self._node_area_cache
 
     def step(self) -> None:
         sub_dt = self.dt / self.substeps
@@ -433,6 +448,36 @@ class XPBDSolver:
                 self.all_data["alpha_vol"],
             )
         return self._jax_cache
+
+    def advance(self, n_steps: int = 1) -> None:
+        """Integrate `n_steps` forward in time without checking convergence.
+
+        This is the entry point for animation: `solve_to_rest` stops as soon as
+        the part settles, which is the opposite of what a motion capture wants.
+        Uses the compiled kernel when available, since stepping through numpy
+        takes seconds per step.
+        """
+        if self.backend != "jax":
+            for _ in range(n_steps):
+                self.step()
+            return
+
+        import jax.numpy as jnp
+
+        from .xpbd_jax import run_steps
+
+        c_tets, c_dm_inv, c_mask, c_alpha_dev, c_alpha_vol = self._jax_state()
+        accel = self._external_forces() * self.inv_mass[:, None]
+        free = (~self.fixed).astype(np.float64)
+
+        positions, velocities = run_steps(
+            jnp.asarray(self.positions), jnp.asarray(self.velocities), jnp.asarray(self.rest),
+            jnp.asarray(accel), jnp.asarray(self.inv_mass), jnp.asarray(free),
+            c_tets, c_dm_inv, c_mask, c_alpha_dev, c_alpha_vol,
+            self.dt, self.damping, self.substeps, self.iterations, n_steps,
+        )
+        self.positions = np.asarray(positions)
+        self.velocities = np.asarray(velocities)
 
     def _solve_to_rest_jax(self, max_steps: int, tolerance: float) -> SolveResult:
         import jax.numpy as jnp

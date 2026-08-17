@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useDocStore, type Quality } from '../store'
+import { useDocStore, type AnimateMode, type Quality } from '../store'
 import type { ProjectSummary } from '../types'
 
 interface ToolbarProps {
@@ -26,7 +26,10 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
   const solve = useDocStore((s) => s.solve)
   const showSolved = useDocStore((s) => s.showSolved)
   const setShowSolved = useDocStore((s) => s.setShowSolved)
+  const requestAnimation = useDocStore((s) => s.requestAnimation)
+  const animating = useDocStore((s) => s.animating)
   const [quality, setQuality] = useState<Quality>('preview')
+  const [animateMode, setAnimateMode] = useState<AnimateMode>('dynamic')
 
   const lastId = order[order.length - 1]
 
@@ -197,6 +200,24 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
           {showSolved ? '● Deformed' : '○ Deformed'}
         </button>
       )}
+
+      <span className="divider" />
+
+      <select
+        value={animateMode}
+        onChange={(e) => setAnimateMode(e.target.value as AnimateMode)}
+        title="Dynamic shows the wobble; quasi-static shows the deformation path"
+      >
+        <option value="dynamic">dynamic</option>
+        <option value="ramp">load ramp</option>
+      </select>
+      <button
+        onClick={() => requestAnimation(animateMode, animateMode === 'ramp' ? 10 : 32)}
+        disabled={animating}
+        title="Compute and play the deformation"
+      >
+        {animating ? '… Animating' : '⏵ Animate'}
+      </button>
 
       <span className="divider" />
 

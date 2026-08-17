@@ -170,7 +170,54 @@ def pneunet_finger() -> Document:
     return doc
 
 
+def floppy_tentacle() -> Document:
+    """A slender Ecoflex tentacle under a load big enough to actually move it.
+
+    The other seeds are sized for *validation* — small deflections, where
+    linear beam theory applies and the solver can be checked against a
+    closed-form answer. That makes them stiff and undramatic, which is the
+    opposite of what a soft-robotics tool should show. This one is the
+    counterpart: slender (80mm long, 12mm thick) and loaded hard enough to
+    bend right over, which is the regime these parts actually work in.
+    """
+    doc = Document()
+    body = doc.add(
+        BoxNode(name="Tentacle", params={"size": [12, 20, 80], "center": [0, 0, 40]}),
+        set_root=False,
+    )
+    soft = doc.add(
+        MaterialAssignNode(
+            name="Ecoflex 00-30", params={"preset": "ecoflex_00_30"}, inputs=[doc.get_node(body)]
+        ),
+        set_root=False,
+    )
+    anchored = doc.add(
+        FixedSupportNode(
+            name="Fixed Base",
+            params={
+                "selector_kind": "half_space",
+                "selector_params": {"axis": "z", "value": 6.0, "side": "below"},
+            },
+            inputs=[doc.get_node(soft)],
+        ),
+        set_root=False,
+    )
+    doc.add(
+        AppliedLoadNode(
+            name="Tip Push",
+            params={
+                "selector_kind": "half_space",
+                "selector_params": {"axis": "z", "value": 72.0, "side": "above"},
+                "force": [1.0, 0.0, 0.0],
+            },
+            inputs=[doc.get_node(anchored)],
+        )
+    )
+    return doc
+
+
 SEEDS = {
+    "floppy_tentacle": floppy_tentacle,
     "gripper_finger": gripper_finger,
     "graded_finger": graded_finger,
     "loaded_finger": loaded_finger,

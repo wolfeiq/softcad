@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { Canvas, useThree } from '@react-three/fiber'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls, GizmoHelper, GizmoViewport, Grid } from '@react-three/drei'
 import * as THREE from 'three'
 import { useDocStore } from '../store'
@@ -143,6 +143,7 @@ function MeshView() {
  */
 function FitCamera() {
   const mesh = useDocStore((s) => s.mesh)
+  const animation = useDocStore((s) => s.animation)
   const fitToken = useDocStore((s) => s.fitToken)
   const projectId = useDocStore((s) => s.projectId)
   const { camera, controls } = useThree()
@@ -151,13 +152,25 @@ function FitCamera() {
   useEffect(() => {
     if (!mesh || mesh.vertices.length === 0) return
     const isNewProject = fittedFor.current !== projectId
-    if (!isNewProject && fitToken === 0) return
+    if (!isNewProject && fitToken === 0 && !animation) return
     fittedFor.current = projectId
 
     const box = new THREE.Box3()
     const point = new THREE.Vector3()
-    for (let i = 0; i < mesh.vertices.length; i += 3) {
-      box.expandByPoint(point.set(mesh.vertices[i], mesh.vertices[i + 1], mesh.vertices[i + 2]))
+    const expand = (buf: Float32Array) => {
+      for (let i = 0; i < buf.length; i += 3) {
+        box.expandByPoint(point.set(buf[i], buf[i + 1], buf[i + 2]))
+      }
+    }
+
+    // Frame the *whole animation*, not just the rest shape. A soft part can
+    // deform by more than its own length, so a view fitted to the undeformed
+    // geometry loses the tip exactly when it becomes the interesting part —
+    // and refitting per frame would swim the camera while it plays.
+    if (animation) {
+      for (const frame of animation.frames) expand(frame)
+    } else {
+      expand(mesh.vertices)
     }
     const centre = box.getCenter(new THREE.Vector3())
     const radius = box.getSize(new THREE.Vector3()).length() / 2 || 1
@@ -178,20 +191,85 @@ function FitCamera() {
       perspective.lookAt(centre)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mesh, fitToken, projectId])
+  }, [mesh, animation, fitToken, projectId])
 
   return null
+}
+
+function AnimationView() {
+  const animation = useDocStore((s) => s.animation)
+  const frameIndex = useDocStore((s) => s.frameIndex)
+  const playing = useDocStore((s) => s.playing)
+  const setFrame = useDocStore((s) => s.setFrame)
+
+  const meshRef = useRef<THREE.Mesh>(null)
+  const elapsed = useRef(0)
+
+  // One geometry reused across frames, with its buffers rewritten in place.
+  // Rebuilding it every frame would allocate and upload a fresh mesh 24 times
+  // a second and stutter exactly where smoothness is the whole point.
+  const geometry = useMemo(() => {
+    if (!animation || animation.frames.length === 0) return null
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(animation.frames[0].slice(), 3))
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(animation.frames[0].length), 3))
+    geo.setIndex(new THREE.BufferAttribute(animation.faces, 1))
+    return geo
+  }, [animation])
+
+  useFrame((_, delta) => {
+    if (!animation || !geometry) return
+
+    if (playing) {
+      elapsed.current += delta
+      const perFrame = 1 / 24
+      if (elapsed.current >= perFrame) {
+        elapsed.current = 0
+        setFrame((frameIndex + 1) % animation.frames.length)
+      }
+    }
+
+    const index = Math.min(frameIndex, animation.frames.length - 1)
+    const positions = animation.frames[index]
+    const magnitudes = animation.displacement[index]
+
+    const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute
+    const colAttr = geometry.getAttribute('color') as THREE.BufferAttribute
+    ;(posAttr.array as Float32Array).set(positions)
+    posAttr.needsUpdate = true
+
+    const colours = colAttr.array as Float32Array
+    const c = new THREE.Color()
+    for (let i = 0; i < magnitudes.length; i++) {
+      const [r, g, b] = deformationColor(magnitudes[i])
+      c.setRGB(r, g, b, THREE.SRGBColorSpace)
+      colours[i * 3] = c.r
+      colours[i * 3 + 1] = c.g
+      colours[i * 3 + 2] = c.b
+    }
+    colAttr.needsUpdate = true
+    geometry.computeVertexNormals()
+  })
+
+  if (!geometry) return null
+
+  return (
+    <mesh ref={meshRef} geometry={geometry}>
+      <meshStandardMaterial vertexColors side={THREE.DoubleSide} roughness={0.55} metalness={0.05} />
+    </mesh>
+  )
 }
 
 function Scene() {
   const solve = useDocStore((s) => s.solve)
   const showSolved = useDocStore((s) => s.showSolved)
-  const solved = showSolved && solve
+  const animation = useDocStore((s) => s.animation)
 
-  // When a solved result is displayed the undeformed surface is hidden
-  // rather than drawn alongside it: the two overlap closely and z-fight,
-  // which reads as rendering corruption rather than as a comparison.
-  return solved ? <SolvedView /> : <MeshView />
+  // Only one surface is drawn at a time. Two of these overlap closely enough
+  // to z-fight, which reads as rendering corruption rather than as a
+  // comparison.
+  if (animation) return <AnimationView />
+  return showSolved && solve ? <SolvedView /> : <MeshView />
 }
 
 export default function Viewport() {
