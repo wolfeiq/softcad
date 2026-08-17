@@ -298,6 +298,50 @@ def test_pressure_area_vectors_come_from_the_mesh_itself():
     assert np.linalg.norm(vectors.sum(axis=0)) < 1e-9
 
 
+def test_a_clipped_cavity_selection_is_flagged():
+    """The most expensive mistake pressure makes, and the quietest.
+
+    A sealed chamber's surface cancels to zero, so it feels no *net* force —
+    it inflates through differential stiffness. A selector that misses part of
+    the cavity wall leaves the rest uncancelled, and the model gets a large
+    net shove instead. On this finger a box 1mm short of the chamber floor
+    measured 8.8% unbalanced and produced a confident +45.9mm curl against
+    -0.5mm properly enclosed: a hundredfold error from a millimetre, with
+    nothing in the output looking wrong.
+
+    The band matters as much as the check. A fully open face is a legitimate
+    thing to pressurize and is ~100% unbalanced, so warning on *any* imbalance
+    would be noise; only the nearly-but-not-quite-closed middle is suspect.
+    """
+    import warnings as _warnings
+
+    from softcad.library import finger_actuator
+
+    finger = finger_actuator(
+        length=60, width=20, height=15, wall=2.0, chamber_count=5,
+        chamber_gap=2.0, strain_limiting_layer=4.0,
+    ).with_material(mfield.uniform(preset("ecoflex_00_30")))
+    # Resolution matters here: the grid decides where the chamber walls land,
+    # so a box that encloses the cavity at one resolution can clip it at
+    # another. That is the point of the check rather than a flaw in it.
+    mesh = tetrahedralize(finger, resolution=24)
+
+    def warned(box):
+        solver = XPBDSolver(mesh, [AppliedPressure(Selector("box", box), kilopascals=25.0)])
+        solver.field = finger
+        with _warnings.catch_warnings(record=True) as caught:
+            _warnings.simplefilter("always")
+            solver._external_forces()
+        return any("unbalanced" in str(w.message) for w in caught)
+
+    # chambers span z about [-3.5, 5.5]; this box stops short of the floor
+    assert warned({"lo": [-28, -8.5, -3.0], "hi": [28, 8.5, 6.0]})
+    # enclosing the whole cavity cancels exactly
+    assert not warned({"lo": [-28, -9.0, -6.0], "hi": [28, 9.0, 6.5]})
+    # and a deliberately open outer face is not second-guessed
+    assert not warned({"lo": [-40, -40, 7.0], "hi": [40, 40, 9.0]})
+
+
 @pytest.mark.slow
 def test_pressurized_shell_matches_lame_thick_wall_theory():
     """The quantitative pressure check, against an exact elasticity solution.

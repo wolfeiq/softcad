@@ -36,6 +36,7 @@ deflection wrong by a factor of 1000 while still looking plausible.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import List, Optional
 
@@ -278,6 +279,7 @@ class XPBDSolver:
             elif isinstance(bc, AppliedPressure):
                 mask = bc.selector.mask(verts_mm)
                 if mask.any():
+                    self._warn_if_cavity_is_clipped(bc, mask)
                     # Pressure pushes the solid *away from the fluid*. The
                     # surface normals point out of the solid and therefore
                     # toward the fluid — at a cavity wall, into the cavity —
@@ -305,6 +307,49 @@ class XPBDSolver:
             grads[:, axis] = (plus - minus) / (2 * eps)
         norms = np.linalg.norm(grads, axis=1, keepdims=True)
         return grads / np.maximum(norms, 1e-12)
+
+    #: A selection whose area vectors *nearly* cancel is a cavity someone
+    #: meant to enclose and didn't. Below the lower bound it is closed; above
+    #: the upper bound it is plainly an open face, which is a legitimate thing
+    #: to pressurize. The band between them has no innocent reading.
+    CLIPPED_CAVITY_BAND = (0.01, 0.5)
+
+    def _warn_if_cavity_is_clipped(self, bc, mask: np.ndarray) -> None:
+        """Flag a pressure selection that covers only part of a closed cavity.
+
+        The area vectors over a *closed* surface sum to zero, so a sealed
+        chamber feels no net force — it inflates through differential
+        stiffness, not by being shoved bodily in one direction. A selector
+        that clips the cavity (a box missing the chamber floor, say) leaves
+        vectors that no longer cancel, and the model gets a large net force
+        the real part would never feel.
+
+        The failure is silent, convincing, and wildly out of proportion to the
+        error: on a PneuNet finger a selector 1mm short of the chamber floor
+        measured 8.8% unbalanced and produced a confident **+45.9mm** curl,
+        against **-0.5mm** once the box enclosed the whole cavity. A hundredfold
+        error from a millimetre, with nothing in the output looking wrong.
+        """
+        vectors = self._node_area_vectors()[mask]
+        # total *area*, i.e. the sum of per-node magnitudes. Summing absolute
+        # components instead inflates the denominator for every node whose
+        # normal is not axis-aligned, which pushed a genuinely clipped cavity
+        # below the threshold and let the artifact through silently.
+        total = float(np.linalg.norm(vectors, axis=1).sum())
+        if total <= 0:
+            return
+        imbalance = float(np.linalg.norm(vectors.sum(axis=0))) / total
+        low, high = self.CLIPPED_CAVITY_BAND
+        if low < imbalance < high:
+            warnings.warn(
+                f"pressure region {getattr(bc, 'name', 'AppliedPressure')!r} is "
+                f"{imbalance * 100:.1f}% unbalanced — it looks like a cavity the selector "
+                "does not quite enclose. A sealed chamber's surface cancels to zero, so the "
+                "leftover applies a large net force the real part would never feel, and a "
+                "sub-millimetre gap can change the answer a hundredfold. Widen the selector "
+                "to cover the whole cavity wall.",
+                stacklevel=3,
+            )
 
     def _node_area_vectors(self) -> np.ndarray:
         """Each boundary node's tributary *area vector* (normal x area), m^2.
