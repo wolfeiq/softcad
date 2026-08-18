@@ -214,6 +214,53 @@ def surface_faces(tets: np.ndarray) -> np.ndarray:
     return faces[index[counts == 1]]
 
 
+def outer_surface_faces(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
+    """Just the outward-facing shell, dropping internal cavity walls.
+
+    `surface_faces` returns *every* boundary face, which for a hollow part
+    includes the walls of each internal cavity. That is what a solver wants —
+    pressure acts on those walls — but drawing them puts the chamber
+    structure on top of the outer skin, and a PneuNet gripper renders as a
+    sawtoothed mess that reads as a broken mesh rather than as a hollow part.
+
+    The shells are separate connected components, so the outer one is simply
+    the component whose bounding box contains the others.
+    """
+    faces = surface_faces(tets)
+    if len(faces) == 0:
+        return faces
+
+    # union-find over faces joined by a shared edge
+    parent = np.arange(len(faces))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [0, 2]]])
+    owner = np.tile(np.arange(len(faces)), 3)
+    keys = np.sort(edges, axis=1)
+    order = np.lexsort((keys[:, 1], keys[:, 0]))
+    keys, owner = keys[order], owner[order]
+    shared = np.all(keys[:-1] == keys[1:], axis=1)
+    for a, b in zip(owner[:-1][shared], owner[1:][shared]):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+
+    roots = np.array([find(i) for i in range(len(faces))])
+    best, best_extent = None, -1.0
+    for label in np.unique(roots):
+        group = faces[roots == label]
+        points = vertices[np.unique(group)]
+        extent = float(np.prod(points.max(axis=0) - points.min(axis=0)))
+        if extent > best_extent:
+            best, best_extent = label, extent
+    return faces[roots == best]
+
+
 def tet_volumes(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
     v0, v1, v2, v3 = (vertices[tets[:, i]] for i in range(4))
     return np.einsum("ij,ij->i", np.cross(v1 - v0, v2 - v0), v3 - v0) / 6.0

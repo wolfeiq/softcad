@@ -4,6 +4,8 @@ immediately instead of requiring a full node-authoring UI on day one."""
 
 from __future__ import annotations
 
+import math
+
 from ..tree.document import Document
 from ..tree.nodes import (
     AppliedLoadNode,
@@ -216,7 +218,75 @@ def floppy_tentacle() -> Document:
     return doc
 
 
+def closing_gripper(force_per_finger: float = 0.08) -> Document:
+    """A 3-finger gripper closing under inward fingertip loads.
+
+    Load-driven rather than pressure-driven, deliberately. These fingers are
+    chambered PneuNets, and Tier 1's grid cannot resolve a 2mm chamber wall,
+    so the pressure that would really actuate them produces elongation with no
+    curl (see the pneumatics note in README.md). Pushing the fingertips is the
+    regime Tier 1 *is* validated for, so this shows a real deformation rather
+    than a convincing one.
+    """
+    doc = Document()
+    hand = doc.add(
+        GripperNode(
+            name="Gripper",
+            params={
+                "finger_count": 3,
+                "palm_radius": 25.0,
+                "palm_thickness": 8.0,
+                "finger_length": 60.0,
+                "finger_width": 18.0,
+                "finger_height": 14.0,
+                "blend": 3.0,
+            },
+        ),
+        set_root=False,
+    )
+    soft = doc.add(
+        MaterialAssignNode(
+            name="Ecoflex 00-30", params={"preset": "ecoflex_00_30"}, inputs=[doc.get_node(hand)]
+        ),
+        set_root=False,
+    )
+    previous = doc.add(
+        FixedSupportNode(
+            name="Held Palm",
+            params={
+                "selector_kind": "half_space",
+                "selector_params": {"axis": "z", "value": 4.0, "side": "below"},
+            },
+            inputs=[doc.get_node(soft)],
+        ),
+        set_root=False,
+    )
+
+    # one inward load per finger; the fingers sit at 0/120/240 degrees on a
+    # circle of roughly 0.72 * palm_radius
+    radius = 25.0 * 0.72
+    for index in range(3):
+        angle = math.radians(120 * index)
+        centre = [radius * math.cos(angle), radius * math.sin(angle), 56.0]
+        node = AppliedLoadNode(
+            name=f"Fingertip {index + 1}",
+            params={
+                "selector_kind": "sphere",
+                "selector_params": {"center": centre, "radius": 12.0},
+                "force": [
+                    -force_per_finger * math.cos(angle),
+                    -force_per_finger * math.sin(angle),
+                    0.0,
+                ],
+            },
+            inputs=[doc.get_node(previous)],
+        )
+        previous = doc.add(node, set_root=(index == 2))
+    return doc
+
+
 SEEDS = {
+    "closing_gripper": closing_gripper,
     "floppy_tentacle": floppy_tentacle,
     "gripper_finger": gripper_finger,
     "graded_finger": graded_finger,

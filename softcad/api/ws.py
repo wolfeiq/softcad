@@ -16,7 +16,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from ..materials.model import stiffness_range
 from ..mesh.marching_cubes import marching_cubes
 from ..sim.boundary import AppliedLoad, AppliedPressure, FixedSupport, Gravity
-from ..sim.tetmesh import surface_faces, tetrahedralize
+from ..sim.tetmesh import outer_surface_faces, tetrahedralize
 from ..sim.xpbd import DEFAULT_QUALITY, XPBDSolver
 from ..tree.nodes import NODE_TYPES
 from .store import ProjectRecord, store
@@ -25,7 +25,11 @@ LIVE_RESOLUTION = (48, 48, 48)
 SOLVE_RESOLUTION = 8
 TIER2_ELEMENTS = 500
 TIER2_MAX_ITERATIONS = 40
-ANIMATE_RESOLUTION = 8
+# Animation meshes at a higher resolution than the static preview solve. A
+# grid coarse enough for a solid block eats away a part with thin features —
+# the 3-finger gripper comes out at 90% of its true volume at resolution 10 —
+# and an animation showing a partly-dissolved model is worse than none.
+ANIMATE_RESOLUTION = 14
 
 
 async def handle_ws(websocket: WebSocket, project_id: str) -> None:
@@ -184,7 +188,7 @@ async def _send_animation(websocket: WebSocket, record: ProjectRecord, msg: dict
             "type": "animation",
             "mode": animation.mode,
             "faces": animation.faces.reshape(-1).tolist(),
-            "restVertices": animation.mesh.vertices.reshape(-1).round(3).tolist(),
+            "restVertices": animation.display_vertices.reshape(-1).round(3).tolist(),
             "frames": [f.reshape(-1).round(3).tolist() for f in animation.frames],
             # normalized against the peak across the *whole* animation, not
             # per frame — per-frame normalization would repaint the colour
@@ -290,7 +294,7 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
         return
 
     magnitude = np.linalg.norm(result.displacement, axis=1)
-    faces = surface_faces(mesh.tets)
+    faces = outer_surface_faces(mesh.vertices, mesh.tets)
     peak = float(magnitude.max())
     await websocket.send_json(
         {

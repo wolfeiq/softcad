@@ -32,7 +32,7 @@ from typing import Callable, List, Optional
 import numpy as np
 
 from .boundary import AppliedLoad, AppliedPressure, FixedSupport, Gravity
-from .tetmesh import TetMesh, surface_faces, tetrahedralize
+from .tetmesh import TetMesh, outer_surface_faces, tetrahedralize
 from .xpbd import XPBDSolver
 
 DEFAULT_FRAMES = 24
@@ -40,13 +40,14 @@ DEFAULT_FRAMES = 24
 
 @dataclass
 class Animation:
-    mesh: TetMesh
-    faces: np.ndarray                # (n_faces, 3) surface triangles
-    frames: List[np.ndarray]         # each (n_verts, 3) in mm
-    displacement: List[np.ndarray]   # each (n_verts,) magnitude in mm
+    mesh: TetMesh                    # the solver mesh the motion was computed on
+    faces: np.ndarray                # (n_faces, 3) triangles of the *display* surface
+    frames: List[np.ndarray]         # each (n_display_verts, 3) in mm
+    displacement: List[np.ndarray]   # each (n_display_verts,) magnitude in mm
     mode: str
-    peak_displacement: float
+    peak_displacement: float         # over the whole animation, in mm
     labels: List[str]                # what each frame represents
+    display_vertices: np.ndarray     # the display surface at rest
 
     @property
     def n_frames(self) -> int:
@@ -72,18 +73,91 @@ def _scaled(bcs: List, factor: float) -> List:
     return out
 
 
-def _finalize(mesh, frames, mode, labels) -> Animation:
+#: Triangle budget for the display surface. Every frame carries a full set of
+#: vertex positions, so this multiplies by the frame count on the wire — a raw
+#: marching-cubes surface of the gripper is ~43k vertices, which at 32 frames
+#: is several megabytes of JSON for a mesh no one can see the detail of.
+DISPLAY_FACE_BUDGET = 6000
+
+
+def _display_surface(field, mesh, resolution: int = 64):
+    """A smooth surface to draw the solved motion on.
+
+    The tet mesh is a *solver* mesh: coarse, stair-stepped, and on a part with
+    thin features it perforates walls it cannot resolve — a chambered gripper
+    renders as a sawtoothed mess that reads as a broken model rather than as a
+    deforming one. Marching cubes gives a clean surface of the same geometry,
+    and the displacement field is carried onto it.
+
+    This is ordinary FEA post-processing: solve on the analysis mesh, display
+    on a presentation mesh. It changes nothing about the physics, and any
+    error it introduces is interpolation between solved nodes rather than a
+    different answer. Returns `None` if the surface cannot be built, in which
+    case the caller falls back to drawing the tet shell.
+    """
+    try:
+        from scipy.spatial import cKDTree
+
+        from ..mesh import repair
+        from ..mesh.marching_cubes import marching_cubes
+
+        surface = repair.clean(marching_cubes(field, resolution=(resolution,) * 3))
+        if len(surface.faces) > DISPLAY_FACE_BUDGET:
+            reduced = repair.clean(surface.simplify_quadric_decimation(face_count=DISPLAY_FACE_BUDGET))
+            if len(reduced.vertices) > 0:
+                surface = reduced
+    except Exception:
+        return None
+    if len(surface.vertices) == 0:
+        return None
+
+    # inverse-distance weighting over a few nearest solver nodes, rather than
+    # snapping to the single nearest: a coarse tet mesh has widely spaced
+    # nodes, and nearest-node lookup would render a smooth bend as facets
+    neighbours = min(4, len(mesh.vertices))
+    distances, indices = cKDTree(mesh.vertices).query(np.asarray(surface.vertices), k=neighbours)
+    distances = np.atleast_2d(distances.T).T
+    indices = np.atleast_2d(indices.T).T
+    weights = 1.0 / np.maximum(distances, 1e-6)
+    weights /= weights.sum(axis=1, keepdims=True)
+    return surface, indices, weights
+
+
+def _finalize(field, mesh, frames, mode, labels, display_resolution: int = 64) -> Animation:
     rest = mesh.vertices
     magnitudes = [np.linalg.norm(f - rest, axis=1) for f in frames]
     peak = float(max((m.max() for m in magnitudes), default=0.0))
+
+    display = _display_surface(field, mesh, resolution=display_resolution)
+    if display is not None:
+        surface, indices, weights = display
+        surface_rest = np.asarray(surface.vertices)
+        display_frames, display_magnitudes = [], []
+        for frame, magnitude in zip(frames, magnitudes):
+            node_shift = frame - rest
+            display_frames.append(surface_rest + (node_shift[indices] * weights[..., None]).sum(axis=1))
+            display_magnitudes.append((magnitude[indices] * weights).sum(axis=1))
+        return Animation(
+            mesh=mesh,
+            faces=np.asarray(surface.faces),
+            frames=display_frames,
+            displacement=display_magnitudes,
+            mode=mode,
+            peak_displacement=peak,
+            labels=labels,
+            display_vertices=surface_rest,
+        )
+
     return Animation(
         mesh=mesh,
-        faces=surface_faces(mesh.tets),
+        # fallback: the solver shell, minus internal cavity walls
+        faces=outer_surface_faces(mesh.vertices, mesh.tets),
         frames=frames,
         displacement=magnitudes,
         mode=mode,
         peak_displacement=peak,
         labels=labels,
+        display_vertices=mesh.vertices,
     )
 
 
@@ -95,6 +169,7 @@ def ramp(
     max_steps: int = 60,
     quality: str = "preview",
     mesh: Optional[TetMesh] = None,
+    display_resolution: int = 64,
     progress: Optional[Callable[[int, int], None]] = None,
 ) -> Animation:
     """Quasi-static load ramp: an equilibrium at each of `frames` load levels.
@@ -122,7 +197,7 @@ def ramp(
         if progress:
             progress(index, frames)
 
-    return _finalize(mesh, captured, "ramp", labels)
+    return _finalize(field, mesh, captured, "ramp", labels, display_resolution)
 
 
 def dynamic(
@@ -134,6 +209,7 @@ def dynamic(
     damping: float = 0.004,
     quality: str = "preview",
     mesh: Optional[TetMesh] = None,
+    display_resolution: int = 64,
     progress: Optional[Callable[[int, int], None]] = None,
 ) -> Animation:
     """Forward-in-time motion under a constant load.
@@ -158,4 +234,4 @@ def dynamic(
         if progress:
             progress(index + 1, frames)
 
-    return _finalize(mesh, captured, "dynamic", labels)
+    return _finalize(field, mesh, captured, "dynamic", labels, display_resolution)

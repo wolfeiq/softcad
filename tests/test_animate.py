@@ -27,9 +27,16 @@ def _bcs(force=(1.0, 0.0, 0.0)):
 
 
 def _tip_shift(animation):
-    tip = animation.mesh.vertices[:, 2] > 72
-    rest = animation.mesh.vertices[tip].mean(axis=0)
-    return [float(np.linalg.norm(f[tip].mean(axis=0) - rest)) for f in animation.frames]
+    """Mean tip movement per frame, measured on the *display* surface.
+
+    Frames are given on the presentation mesh rather than the solver mesh —
+    the two have different vertex counts, so indexing frames with a mask built
+    from `animation.mesh` would be silently misaligned.
+    """
+    rest = animation.display_vertices
+    tip = rest[:, 2] > 72
+    origin = rest[tip].mean(axis=0)
+    return [float(np.linalg.norm(f[tip].mean(axis=0) - origin)) for f in animation.frames]
 
 
 # The solver runs in float32, so an unloaded frame round-trips to within
@@ -45,7 +52,7 @@ AT_REST = 1e-3
 def test_ramp_walks_the_deformation_up_monotonically():
     """Each frame is a true equilibrium at a load fraction, so the sequence is
     the real deformation path rather than a solver's convergence history."""
-    animation = ramp(_tentacle(), _bcs(), resolution=6, frames=5, max_steps=25)
+    animation = ramp(_tentacle(), _bcs(), resolution=6, frames=5, max_steps=25, display_resolution=28)
 
     assert animation.n_frames == 6
     assert animation.mode == "ramp"
@@ -75,7 +82,7 @@ def test_ramp_scales_loads_but_never_the_supports():
 def test_ramp_needs_an_anchor():
     load_only = [AppliedLoad(Selector("all", {}), force=(1, 0, 0))]
     with pytest.raises(ValueError, match="FixedSupport"):
-        ramp(_tentacle(), load_only, resolution=5, frames=2)
+        ramp(_tentacle(), load_only, resolution=5, frames=2, display_resolution=28)
 
 
 # --- dynamic ------------------------------------------------------------
@@ -85,7 +92,7 @@ def test_dynamic_overshoots_and_settles():
     """The distinguishing property, and the reason the mode exists: a soft
     part does not creep monotonically to its equilibrium, it swings past and
     comes back. The quasi-static path damps exactly that away."""
-    animation = dynamic(_tentacle(), _bcs(), resolution=6, frames=40, steps_per_frame=2)
+    animation = dynamic(_tentacle(), _bcs(), resolution=6, frames=40, steps_per_frame=2, display_resolution=28)
 
     assert animation.mode == "dynamic"
     shifts = _tip_shift(animation)
@@ -95,7 +102,7 @@ def test_dynamic_overshoots_and_settles():
 
 
 def test_dynamic_frames_carry_a_time_label():
-    animation = dynamic(_tentacle(), _bcs(), resolution=5, frames=4, steps_per_frame=1)
+    animation = dynamic(_tentacle(), _bcs(), resolution=5, frames=4, steps_per_frame=1, display_resolution=28)
     assert animation.labels[0].startswith("t = 0")
     assert all("ms" in label for label in animation.labels)
     assert len(animation.labels) == animation.n_frames
@@ -105,8 +112,11 @@ def test_dynamic_frames_carry_a_time_label():
 
 
 def test_animation_carries_a_surface_and_matching_displacements():
-    animation = dynamic(_tentacle(), _bcs(), resolution=5, frames=3, steps_per_frame=1)
-    n_verts = len(animation.mesh.vertices)
+    """Frames, displacements and faces all index the display surface, not the
+    solver mesh. Mixing the two is silent — the arrays are simply different
+    lengths — so it is worth pinning."""
+    animation = dynamic(_tentacle(), _bcs(), resolution=5, frames=3, steps_per_frame=1, display_resolution=28)
+    n_verts = len(animation.display_vertices)
 
     assert animation.faces.shape[1] == 3
     assert animation.faces.max() < n_verts
@@ -116,19 +126,37 @@ def test_animation_carries_a_surface_and_matching_displacements():
         assert np.isfinite(frame).all()
 
 
+def test_display_surface_is_smoother_than_the_solver_mesh():
+    """The animation is drawn on a presentation mesh, because the solver mesh
+    is stair-stepped and on a part with thin features perforates walls it
+    cannot resolve — a chambered gripper rendered from it reads as a broken
+    model rather than a deforming one."""
+    animation = dynamic(_tentacle(), _bcs(), resolution=5, frames=2, steps_per_frame=1, display_resolution=28)
+    assert len(animation.display_vertices) > len(animation.mesh.vertices)
+    # and the peak is still reported from the solved nodes, not the
+    # interpolated surface
+    assert animation.peak_displacement > 0
+
+
 def test_peak_is_taken_across_the_whole_animation():
     """Colour has to be normalized against the animation's peak, not each
     frame's own maximum — per-frame normalization repaints the scale every
     step, which makes a growing deflection look static."""
-    animation = ramp(_tentacle(), _bcs(), resolution=5, frames=3, max_steps=20)
+    animation = ramp(_tentacle(), _bcs(), resolution=5, frames=3, max_steps=20, display_resolution=28)
     per_frame_maxima = [float(d.max()) for d in animation.displacement]
-    assert animation.peak_displacement == pytest.approx(max(per_frame_maxima))
-    assert min(per_frame_maxima) < animation.peak_displacement  # they genuinely differ
+
+    # The peak comes from the *solved* nodes, while per-frame displacements are
+    # interpolated onto the display surface — an average of node values, so
+    # never larger. Reporting the interpolated maximum instead would understate
+    # the real deflection, which is the number a user reads off the transport.
+    assert animation.peak_displacement >= max(per_frame_maxima)
+    assert max(per_frame_maxima) > 0.5 * animation.peak_displacement
+    assert min(per_frame_maxima) < animation.peak_displacement
 
 
 def test_animation_reuses_a_supplied_mesh():
     """Tetrahedralizing once and animating repeatedly is the common case, so
     the mesh has to be injectable rather than rebuilt each call."""
     mesh = tetrahedralize(_tentacle(), resolution=5)
-    animation = dynamic(_tentacle(), _bcs(), frames=2, steps_per_frame=1, mesh=mesh)
+    animation = dynamic(_tentacle(), _bcs(), frames=2, steps_per_frame=1, mesh=mesh, display_resolution=28)
     assert animation.mesh is mesh

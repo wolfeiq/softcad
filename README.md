@@ -75,6 +75,18 @@ viewport plays back, in two modes that answer genuinely different questions:
   means. Frames are *not* equilibria and the settling time depends on the
   damping chosen, so read it for character, not for numbers.
 
+**Solve on the analysis mesh, display on a presentation mesh** — ordinary FEA
+post-processing. The tet mesh is coarse and stair-stepped, and on a part with
+thin features it perforates walls it cannot resolve: the chambered gripper
+rendered straight from it looks sawtoothed, which reads as a broken model
+rather than a deforming one. Animations therefore draw a decimated
+marching-cubes surface of the same geometry, with displacement carried onto
+it by inverse-distance weighting from the solved nodes. The physics is
+unchanged and the only error introduced is interpolation *between* solved
+nodes. Note that `peak_displacement` is still taken from those nodes, not
+from the interpolated surface, since an average of node values is never
+larger and reporting it would understate the real deflection.
+
 Deliberately not offered: playing back the solver's own convergence
 iterations. They look like motion and are nearly free to capture, but XPBD's
 path to equilibrium is a numerical relaxation, not the material moving —
@@ -85,8 +97,18 @@ A note on the demo geometry. The seeds used for *validation* (`loaded_finger`,
 `graded_finger`) are deliberately stiff and undramatic: small deflections are
 where linear beam theory applies and the solver can be checked against a
 closed-form answer. That makes them a poor advertisement for what the tool is
-for. `floppy_tentacle` is the counterpart — slender, soft, and loaded hard
-enough to bend right over, which is the regime these parts actually work in.
+for. Two counterparts exist for showing motion:
+
+- **`floppy_tentacle`** — slender, soft, loaded hard enough to bend right
+  over, which is the regime these parts actually work in.
+- **`closing_gripper`** — the 3-finger gripper held at the palm with an
+  inward load on each fingertip, closing the grip from 18.8mm radius to
+  8.8mm. Load-driven rather than pressure-driven on purpose: these fingers
+  are chambered PneuNets, and pressure-driven curl is exactly what Tier 1
+  cannot resolve (see above), so pushing the fingertips is the regime it *is*
+  validated for. Note the force is calibrated at 0.08 N/finger — turn it up
+  to 0.2 N and the fingers overshoot past the axis, so total displacement
+  doubles while radial closure actually *decreases*.
 
 ## Simulation coupling — two-tier solve
 
