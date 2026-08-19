@@ -239,6 +239,40 @@
   font-weight: 600;
 }
 
+.transport-progress {
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  border-radius: 3px;
+  background: #2c303a;
+  overflow: hidden;
+}
+
+.transport-progress-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(to right, #3b5ea6, #59aec7);
+  transition: width 0.25s ease;
+}
+
+.transport-spinner {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border: 2px solid #3d4149;
+  border-top-color: #7fa8c9;
+  border-radius: 50%;
+  animation: transport-spin 0.9s linear infinite;
+}
+
+@keyframes transport-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .transport-spinner { animation: none; }
+}
+
 .transport-mode {
   font-size: 10px;
   text-transform: uppercase;

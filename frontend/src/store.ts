@@ -52,6 +52,8 @@ interface DocState {
 
   animation: AnimationData | null
   animating: boolean
+  /** frames computed so far, and how many are expected */
+  animationProgress: { done: number; total: number } | null
   frameIndex: number
   playing: boolean
   requestAnimation: (mode: AnimateMode, frames: number) => void
@@ -97,6 +99,7 @@ export const useDocStore = create<DocState>((set, get) => ({
   fitToken: 0,
   animation: null,
   animating: false,
+  animationProgress: null,
   frameIndex: 0,
   playing: false,
 
@@ -148,10 +151,13 @@ export const useDocStore = create<DocState>((set, get) => ({
           },
         })
       } else if (msg.type === 'animation_started') {
-        set({ animating: true, errorMessage: null })
+        set({ animating: true, errorMessage: null, animationProgress: { done: 0, total: msg.frames } })
+      } else if (msg.type === 'animation_progress') {
+        set({ animationProgress: { done: msg.done, total: msg.total } })
       } else if (msg.type === 'animation') {
         set({
           animating: false,
+          animationProgress: null,
           playing: true,
           frameIndex: 0,
           // a played animation supersedes a static solve; showing both would
@@ -167,7 +173,7 @@ export const useDocStore = create<DocState>((set, get) => ({
           },
         })
       } else if (msg.type === 'error') {
-        set({ errorMessage: msg.message, solving: false, animating: false })
+        set({ errorMessage: msg.message, solving: false, animating: false, animationProgress: null })
       }
     }
   },
@@ -182,7 +188,7 @@ export const useDocStore = create<DocState>((set, get) => ({
   fitView: () => set((state) => ({ fitToken: state.fitToken + 1 })),
 
   requestAnimation: (mode, frames) => {
-    set({ animating: true, errorMessage: null })
+    set({ animating: true, errorMessage: null, animationProgress: { done: 0, total: frames } })
     send({ type: 'animate', mode, frames })
   },
 

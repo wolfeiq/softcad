@@ -4,12 +4,35 @@ import { useDocStore } from '../store'
  *  label of the frame on screen. Hidden entirely when there is nothing to
  *  play, so the viewport is not cluttered by dead controls. */
 export default function Transport() {
+  const animating = useDocStore((s) => s.animating)
+  const progress = useDocStore((s) => s.animationProgress)
   const animation = useDocStore((s) => s.animation)
   const frameIndex = useDocStore((s) => s.frameIndex)
   const playing = useDocStore((s) => s.playing)
   const setFrame = useDocStore((s) => s.setFrame)
   const setPlaying = useDocStore((s) => s.setPlaying)
   const clearAnimation = useDocStore((s) => s.clearAnimation)
+
+  // While computing, occupy the same spot the finished transport will: a
+  // solve that takes minutes with nothing on screen is indistinguishable from
+  // one that has failed.
+  if (animating) {
+    const pct = progress && progress.total ? (progress.done / progress.total) * 100 : 0
+    return (
+      <div className="transport transport-busy">
+        <span className="transport-spinner" aria-hidden="true" />
+        <span className="transport-progress">
+          <span className="transport-progress-fill" style={{ width: `${pct}%` }} />
+        </span>
+        <span className="transport-readout">
+          <span className="transport-label">solving frames</span>
+          <span className="transport-value">
+            {progress ? `${progress.done} / ${progress.total}` : '…'}
+          </span>
+        </span>
+      </div>
+    )
+  }
 
   if (!animation) return null
 

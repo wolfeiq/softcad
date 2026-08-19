@@ -28,6 +28,7 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
   const setShowSolved = useDocStore((s) => s.setShowSolved)
   const requestAnimation = useDocStore((s) => s.requestAnimation)
   const animating = useDocStore((s) => s.animating)
+  const animationProgress = useDocStore((s) => s.animationProgress)
   const [quality, setQuality] = useState<Quality>('preview')
   const [animateMode, setAnimateMode] = useState<AnimateMode>('dynamic')
 
@@ -216,7 +217,11 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
         disabled={animating}
         title="Compute and play the deformation"
       >
-        {animating ? '… Animating' : '⏵ Animate'}
+        {animating
+          ? animationProgress
+            ? `… ${animationProgress.done}/${animationProgress.total}`
+            : '… Animating'
+          : '⏵ Animate'}
       </button>
 
       <span className="divider" />

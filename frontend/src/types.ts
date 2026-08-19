@@ -75,6 +75,12 @@ export interface AnimationStartedMessage {
   frames: number
 }
 
+export interface AnimationProgressMessage {
+  type: 'animation_progress'
+  done: number
+  total: number
+}
+
 export interface SolveStartedMessage {
   type: 'solve_started'
   quality: string
@@ -89,6 +95,7 @@ export type ServerMessage =
   | SolveStartedMessage
   | AnimationMessage
   | AnimationStartedMessage
+  | AnimationProgressMessage
 
 export interface ProjectSummary {
   id: string

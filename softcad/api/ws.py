@@ -176,8 +176,21 @@ async def _send_animation(websocket: WebSocket, record: ProjectRecord, msg: dict
     resolution = int(msg.get("resolution", ANIMATE_RESOLUTION))
     await websocket.send_json({"type": "animation_started", "mode": mode, "frames": frames})
 
+    # Report progress as frames land. A gripper takes a couple of minutes to
+    # animate, and with only a greyed-out button to show for it the app looks
+    # hung rather than busy — which is indistinguishable, from the outside,
+    # from being broken.
+    loop = asyncio.get_running_loop()
+
+    def report(done: int, total: int) -> None:
+        asyncio.run_coroutine_threadsafe(
+            websocket.send_json({"type": "animation_progress", "done": done, "total": total}), loop
+        )
+
     try:
-        animation = await asyncio.to_thread(_run_animation, field, bcs, mode, frames, resolution)
+        animation = await asyncio.to_thread(
+            _run_animation, field, bcs, mode, frames, resolution, report
+        )
     except (ValueError, KeyError) as exc:
         await websocket.send_json({"type": "error", "message": f"animation failed: {exc}"})
         return
@@ -203,12 +216,12 @@ async def _send_animation(websocket: WebSocket, record: ProjectRecord, msg: dict
     )
 
 
-def _run_animation(field, bcs, mode: str, frames: int, resolution: int):
+def _run_animation(field, bcs, mode: str, frames: int, resolution: int, progress=None):
     from ..sim.animate import dynamic, ramp
 
     if mode == "ramp":
-        return ramp(field, bcs, resolution=resolution, frames=frames, max_steps=25)
-    return dynamic(field, bcs, resolution=resolution, frames=frames, steps_per_frame=2)
+        return ramp(field, bcs, resolution=resolution, frames=frames, max_steps=25, progress=progress)
+    return dynamic(field, bcs, resolution=resolution, frames=frames, steps_per_frame=2, progress=progress)
 
 
 def _run_tier2(field, bcs, target_elements: int, max_iterations: int = TIER2_MAX_ITERATIONS):
