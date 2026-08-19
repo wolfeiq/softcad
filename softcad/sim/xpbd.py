@@ -53,6 +53,113 @@ from .tetmesh import TetMesh, tet_volumes
 
 MM_TO_M = 1e-3
 
+#: Poisson's ratio this tier actually solves at, unless told otherwise.
+#:
+#: Every material preset ships the physical nu ~ 0.499 of a real silicone,
+#: and at that value the volume term runs lambda/mu ~ 500 and Tier 1 falls
+#: apart. Measured on an 80mm cantilever, 0.02 N tip load, against the
+#: closed-form FL^3/3EI + FL/kGA:
+#:
+#:     nu = 0.45    6.996 mm   0.50x analytic   <- the documented Tier-1 band
+#:     nu = 0.499   2.705 mm   0.19x analytic
+#:
+#: Worse than the absolute error is that the error is *stiffness-dependent*,
+#: so it corrupts the one thing this tier is meant to be trusted for. The
+#: ratio between two silicones 8.61x apart in modulus comes out 7.72x at
+#: nu = 0.45 and 4.0x at nu = 0.499 -- a ranking off by more than half.
+#:
+#: This is the same trade Tier 2 already makes for the same reason (see
+#: `tier2.DEFAULT_POISSON`): nearly all of the compressibility error, none
+#: of the conditioning disaster, and a bending part's deflection is governed
+#: by shear anyway. Pass `poisson_override=None` to solve at the material's
+#: true value and accept the above.
+#:
+#: Note that no closed-form check in `tests/test_sim.py` ever ran above
+#: 0.45, which is exactly why this went unnoticed: the tier was validated
+#: only in the regime where it works.
+DEFAULT_POISSON = 0.45
+
+#: Quasi-static convergence, and why it is not a per-step movement threshold.
+#:
+#: `solve_to_rest` used to stop when `max|dx| < 1e-6` between consecutive
+#: steps. This is damped *dynamic* relaxation, so that quantity passes
+#: through zero at every turning point of an oscillation, not only at rest.
+#:
+#: Be clear about the evidence: that hazard is real in principle and was
+#: *not* observed to fire here. A 600-step run with convergence testing
+#: disabled settles at 2.7080mm by step 40 and stays flat to step 600; the
+#: old criterion stopped at step 15 and reported 2.7052mm, within 0.1%. It
+#: was suspected because raising the iteration budget made the answer
+#: smaller (5.72 -> 2.71 -> 1.56mm), but the trace showed those are all
+#: genuinely converged values that differ by substep count -- a separate
+#: problem, in XPBD's supposedly timestep-independent compliance, which the
+#: DEFAULT_POISSON cap suppresses to ~8% but does not eliminate.
+#:
+#: The threshold was also *absolute*, in metres, which biases by stiffness:
+#: a soft part relaxes more slowly per step and therefore trips it earlier
+#: relative to how far it still has to travel. Two materials stop at
+#: different fractions of their own settled deflection, which is fatal for
+#: the one job a comparison has.
+#:
+#: So: track peak deflection over a *window* long enough to span an
+#: oscillation, and require its spread to be small *relative* to the
+#: deflection itself. A window cannot be fooled by an instantaneous turning
+#: point, and a relative test treats soft and stiff parts alike. This is
+#: insurance rather than a measured correction -- it moved the validated
+#: nu=0.45 cantilever from 6.9959mm to 6.9964mm.
+#: Above roughly this modulus, Tier 1 stops getting stiffer.
+#:
+#: XPBD's effective compliance is `alpha/dt^2` with `alpha = 1/(2*mu*V)`, so
+#: a stiff element drives that toward zero and the constraint approaches a
+#: *rigid* one -- which a finite iteration budget cannot enforce. The
+#: material stops responding to further increases in E, and the error is in
+#: the dangerous direction: a stiff part comes out too soft.
+#:
+#: Measured on the 80mm cantilever at nu=0.45, agreement with 1/E scaling
+#: against the softest material in the set:
+#:
+#:     modulus gap    2.2x   8.6x    58x    377x
+#:     agreement      0.98   0.90   0.63    0.20
+#:
+#: At 377x (TPU 95A at 26 MPa against Ecoflex 00-30) the tier reports five
+#: times the deflection linear theory gives. Silicones live below this and
+#: are fine; rigid plastics do not and are not. The threshold is approximate
+#: and depends on element size and timestep as well as modulus, since what
+#: actually matters is `mu*V*dt^2` -- treat it as a flag, not a cliff.
+TIER1_STIFFNESS_CEILING = 1.0e6
+
+REST_WINDOW = 12
+REST_REL_TOLERANCE = 1e-3
+REST_MIN_STEPS = 24
+
+
+class _RestDetector:
+    """Has the deflection stopped changing, as opposed to momentarily paused?"""
+
+    def __init__(
+        self,
+        window: int = REST_WINDOW,
+        rel_tolerance: float = REST_REL_TOLERANCE,
+        min_steps: int = REST_MIN_STEPS,
+    ):
+        self.window = max(2, window)
+        self.rel_tolerance = rel_tolerance
+        self.min_steps = min_steps
+        self._history: List[float] = []
+
+    def feed(self, deflection_mm: float, steps_taken: int) -> bool:
+        self._history.append(float(deflection_mm))
+        if len(self._history) > self.window:
+            self._history.pop(0)
+        if steps_taken < self.min_steps or len(self._history) < self.window:
+            return False
+        spread = max(self._history) - min(self._history)
+        # a part that has not moved at all is at rest by definition; the
+        # floor keeps the relative test from dividing by ~zero and never
+        # converging on an unloaded body
+        scale = max(max(self._history), 1e-6)
+        return spread / scale < self.rel_tolerance
+
 #: (substeps, iterations) per quality level, with the accuracy each reaches
 #: on the uniaxial-tension benchmark in `tests/test_sim.py` (measured strain
 #: vs. the analytic sigma/E, coarse mesh, elastomer moduli).
@@ -112,6 +219,7 @@ class XPBDSolver:
         quality: str = DEFAULT_QUALITY,
         backend: str = "jax",
         host_check_every: int = 5,
+        poisson_override: Optional[float] = DEFAULT_POISSON,
     ):
         if quality not in QUALITY_LEVELS:
             raise ValueError(f"unknown quality {quality!r}; choices: {sorted(QUALITY_LEVELS)}")
@@ -132,6 +240,7 @@ class XPBDSolver:
         self.substeps = substeps
         self.iterations = iterations
         self.damping = damping
+        self.poisson_override = poisson_override
         self.projection = projection
         self.backend = backend
         self.host_check_every = host_check_every
@@ -255,6 +364,21 @@ class XPBDSolver:
     def _build_lame(self) -> None:
         E = self.mesh.youngs_modulus
         nu = np.clip(self.mesh.poisson_ratio, 0.0, 0.4999)
+        if self.poisson_override is not None:
+            # capped, not replaced: a material that is genuinely more
+            # compressible than the cap keeps its own value
+            nu = np.minimum(nu, self.poisson_override)
+
+        peak = float(np.max(E)) if len(E) else 0.0
+        if peak > TIER1_STIFFNESS_CEILING:
+            warnings.warn(
+                f"material modulus {peak / 1e6:.1f} MPa is above Tier 1's "
+                f"~{TIER1_STIFFNESS_CEILING / 1e6:.0f} MPa ceiling: the solve will "
+                "under-stiffen it and report too much deflection (measured 5x too "
+                "much at 26 MPa). Use Tier 2 for materials this stiff.",
+                RuntimeWarning,
+                stacklevel=3,
+            )
         self.mu = E / (2.0 * (1.0 + nu))
         self.lam = E * nu / ((1.0 + nu) * (1.0 - 2.0 * nu))
 
@@ -551,19 +675,24 @@ class XPBDSolver:
         # away the speedup), and all of them at once would waste work after
         # the solve has already settled.
         batch = max(1, min(self.host_check_every, max_steps))
+        # this backend only samples once per batch, so the window is set in
+        # samples such that it still spans at least REST_WINDOW steps and
+        # both backends judge rest over a comparable stretch of time
+        samples = max(3, -(-REST_WINDOW // batch))
+        detector = _RestDetector(window=samples, rel_tolerance=tolerance)
+        vertices = jnp.asarray(self.mesh.vertices)
         converged = False
         done = 0
         while done < max_steps:
             n = min(batch, max_steps - done)
-            previous = positions
             positions, velocities = run_steps(
                 positions, velocities, rest, jnp.asarray(accel), jnp.asarray(self.inv_mass),
                 jnp.asarray(free), c_tets, c_dm_inv, c_mask, c_alpha_dev, c_alpha_vol,
                 self.dt, self.damping, self.substeps, self.iterations, n,
             )
             done += n
-            movement = float(jnp.abs(positions - previous).max()) / n
-            if movement < tolerance:
+            peak = float(jnp.linalg.norm(positions / MM_TO_M - vertices, axis=1).max())
+            if detector.feed(peak, done):
                 converged = True
                 break
 
@@ -579,20 +708,27 @@ class XPBDSolver:
             converged=converged,
         )
 
-    def solve_to_rest(self, max_steps: int = 120, tolerance: float = 1e-6) -> SolveResult:
+    def solve_to_rest(
+        self, max_steps: int = 120, tolerance: float = REST_REL_TOLERANCE
+    ) -> SolveResult:
         """Run until the mesh stops moving — the quasi-static deflection an
-        interactive viewport wants, rather than an animation."""
+        interactive viewport wants, rather than an animation.
+
+        `tolerance` is *relative*: the peak deflection must vary by less than
+        this fraction of itself across a window of steps. See `REST_WINDOW`
+        for why it is neither absolute nor measured over a single step.
+        """
         if self.backend == "jax":
             return self._solve_to_rest_jax(max_steps, tolerance)
 
-        previous = self.positions.copy()
+        detector = _RestDetector(rel_tolerance=tolerance)
         converged = False
         step = 0
         for step in range(1, max_steps + 1):
             self.step()
-            movement = float(np.abs(self.positions - previous).max())
-            previous = self.positions.copy()
-            if movement < tolerance:
+            peak = float(np.linalg.norm(
+                self.positions / MM_TO_M - self.mesh.vertices, axis=1).max())
+            if detector.feed(peak, step):
                 converged = True
                 break
 
@@ -612,7 +748,7 @@ def solve(
     bcs: List,
     resolution: int = 14,
     max_steps: int = 120,
-    tolerance: float = 1e-6,
+    tolerance: float = REST_REL_TOLERANCE,
     **solver_kwargs,
 ) -> tuple:
     """Tetrahedralize `field` and solve it under `bcs`. Returns

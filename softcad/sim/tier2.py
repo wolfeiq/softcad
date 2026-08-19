@@ -53,13 +53,15 @@ from scipy.optimize import minimize
 
 from .boundary import AppliedLoad, AppliedPressure, FixedSupport, Gravity
 from .tetmesh import TetMesh, tet_volumes
-from .xpbd import MM_TO_M
+from .xpbd import DEFAULT_POISSON, MM_TO_M
 
 # jax defaults to float32; a static energy minimization needs the extra
 # precision to resolve a gradient that vanishes at the solution
 jax.config.update("jax_enable_x64", True)
 
-DEFAULT_POISSON = 0.45
+# DEFAULT_POISSON is imported from xpbd rather than redefined here, so the
+# two tiers cannot silently disagree about the regime they solve in.
+# See `xpbd.DEFAULT_POISSON` for the measurements behind the value.
 
 
 @dataclass

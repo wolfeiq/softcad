@@ -123,6 +123,63 @@ for. Two counterparts exist for showing motion:
   - After all three, a pressurized thick-walled sphere lands **within 11–18% of the Lamé closed-form solution** across two mesh resolutions on a coarse Tier-1 mesh (`pytest -m slow`).
   - A second check that does not depend on knowing the right answer in advance: a PneuNet finger with a **symmetric** section under chamber pressure elongates 14mm along its length while its tip moves 0.3mm vertically — pure extension, no spurious bending. That is the actuator's real mechanism, pressure pushing the inter-chamber ribs apart.
 
+### Tier 1 was validated in a regime it was never used in
+
+Every closed-form check in `tests/test_sim.py` — cantilever, uniaxial, Lamé pressure vessel, rod — ran at **ν = 0.45**. Every material preset ships the physical **ν ≈ 0.499** of a real silicone. So the tier was validated where it works and used where it does not, and nothing failed.
+
+At ν = 0.499 the volume term runs λ/μ ≈ 500 and the solve locks up. Measured on an 80mm cantilever, 12×20mm section, 0.02N tip load, against `FL³/3EI + FL/kGA`:
+
+| | ν = 0.45 | ν = 0.499 |
+|---|---|---|
+| deflection | 6.996 mm | 2.705 mm |
+| vs closed form | 0.50× *(in band)* | **0.19×** *(out of band)* |
+
+Worse than the absolute error is that the error is **stiffness-dependent**, so it corrupts the one thing this tier is meant to be trusted for. Agreement with 1/E scaling, where 1.00 is exact:
+
+| modulus gap | ν = 0.45 | ν = 0.499 |
+|---|---|---|
+| 2.2× | 0.98 | 0.73 |
+| 8.6× | 0.90 | **0.46** |
+| 58× | 0.63 | 0.26 |
+
+It degrades *as the gap widens* — backwards for a comparison tool, since the wider the stiffness gap you are trying to judge, the more it understates it. An 8.6× modulus difference read as 4.0×.
+
+`xpbd.DEFAULT_POISSON` now caps ν at 0.45, the same trade Tier 2 already made for the same reason and now shares as one constant. A cap, not a replacement: a genuinely compressible foam keeps its own value. Independently confirmed — Tier 2 on the same problem returns a ratio of **8.52 against the analytic 8.61**, and 0.72× absolute.
+
+**The equilibrium depends on substep count, which it should not.** At ν=0.499, ramping the budget gives 5.72 → 2.71 → 1.56 → 1.32 mm. These are *converged* values, not truncated ones: a 600-step run with convergence testing disabled settles at 2.708 mm by step 40 and is flat to step 600, against the 2.705 mm the solver reported at step 15. XPBD's `α/dt²` compliance is meant to make the equilibrium timestep-independent, and under near-incompressible conditioning it is not. The ν cap suppresses most of it — the same spread at ν=0.45 is 8% (7.614 vs 6.996) rather than 4× — but the residual is why `preview` and `accurate` disagree at all, and it is not fully understood.
+
+`solve_to_rest`'s exit test was also rewritten, and honestly this was a fix in search of a bug. It stopped when per-step movement fell below an absolute threshold, which in damped *dynamic* relaxation hits zero at every oscillation turning point rather than only at rest. That is a real hazard, and the trace above shows it was not actually firing early here — the old criterion landed within 0.1% of the settled value. `REST_WINDOW` now tests the spread of peak deflection over a window, relative to the deflection itself: robust against an instantaneous pause, and not biased toward whichever material moves less per step. It changed the validated ν=0.45 result from 6.9959 mm to 6.9964 mm, i.e. not at all. Recorded as insurance, not as a correction.
+
+**`quality="preview"` cannot rank materials**, and this is now enforced rather than documented. Measured on the same two silicones:
+
+| | Ecoflex frac | Dragon Skin frac | ratio (truth 8.61) |
+|---|---|---|---|
+| `preview` | 0.547 | 0.876 | 5.37 |
+| `accurate` | 0.502 | 0.560 | **7.72** |
+
+On a shared mesh at one ν, linear elasticity requires both materials to reach the *same* fraction of closed form — the fraction is a property of the element, not the modulus. `accurate` does; `preview` does not, and a fraction that varies with stiffness is exactly what a comparison must not have. `compare_materials` raises on `preview` whenever more than one material is passed. The residual 7.72 against 8.61 is linear tetrahedra shear-locking: bounded, known in direction, and understood.
+
+**Tier 1 also has a ceiling at the stiff end**, found in the same investigation and previously undocumented. XPBD's compliance is `α/dt²` with `α = 1/(2μV)`, so a stiff element drives it toward zero, the constraint approaches a rigid one that a finite iteration budget cannot enforce, and the material stops getting stiffer. Agreement with 1/E scaling, measured at ν=0.45 against the softest material in the set:
+
+| modulus gap | 2.2× | 8.6× | 58× | 377× |
+|---|---|---|---|---|
+| agreement | 0.98 | 0.90 | 0.63 | **0.20** |
+
+At 377× — TPU 95A at 26 MPa against Ecoflex 00-30 — the tier reports **five times** the deflection linear theory gives, and the error is in the dangerous direction: a stiff part comes out too soft. `TIER1_STIFFNESS_CEILING` now warns above ~1 MPa. Silicones sit below it; rigid plastics do not, and belong on Tier 2.
+
+The ceiling lives in the compliance formulation, so it applies whatever the load type is — it is not a bending or shear-locking effect. Ranking accuracy against exact 1/E, measured in each case's verified linear regime:
+
+| | linear regime | agreement |
+|---|---|---|
+| cantilever tip load | ≤ 0.05 N | 0.82 – 0.98 |
+| internal pressure | ≤ 3 kPa | 0.73 – 0.94 |
+
+**Both load cases must be sized to the softest material**, which is the one that leaves the linear regime first. At 0.5 N the softest silicone deflected 100% of the beam's length; at 30 kPa the tube ballooned at p/E = 0.44. In both cases the ratios were meaningless, and in the pressure case they were meaningless in a way that looked *right*: ballooning inflates the soft end while the ceiling under-stiffens the stiff end, the two cancel, and agreement sweeps through 1.0 at around 8 kPa. A real linear regime shows a **plateau** in agreement as the load changes — verified here by 1 kPa and 3 kPa giving identical ratios with deflections scaling exactly 3×. Agreement that passes through 1.0 is cancellation, not accuracy.
+
+This one had a compounding failure of judgement behind it. TPU was in the comparison demo "to show the range", and because it was the stiffest material it became the *reference* column every other ratio was divided by — so the least trustworthy number in the table set the scale for all of it. The demo is now silicones only, 68.9 kPa to 1.4 MPa, which is the span the tier can actually resolve.
+
+The lesson is about the tests, not the solver. Four closed-form validations passed throughout, and they were measuring a configuration the software never ran in. Both defects produced smooth, plausible, confidently wrong numbers — and the first explanation that fit the data (large-deflection saturation) was itself wrong, and would have closed the investigation before either bug was found.
+
 ### Pneumatic curl does not work on Tier 1, and here is why
 
 Elongation is right; **bending is not modelled**. A PneuNet finger gives 9–14mm of extension and under 0.4mm of tip deflection whether its thick layer is on the bottom, on the top, or absent — the curl is below the noise floor and does not respond to the asymmetry that is supposed to cause it.
@@ -155,7 +212,7 @@ That is a mesh limitation, not a solver bug. Curl comes from the thin chamber wa
   - **Mold generation** is pure SDF-space work: each half is `block ∩ parting-side − part`, with `shrink` growing the cavity to compensate cure contraction, `smooth_union`'d registration pins (cut from the opposite half with clearance, since a zero-clearance socket is an interference fit that will not seat), and subtracted sprue/vent channels. Verified by sign-probing every region — the parting-side test is easy to invert, and inverting it yields two halves that are each their own complement: a hollow block around a solid cavity, which still meshes watertight and still looks plausible.
   - **Undercut detection** compares the surface normal against each half's draw direction and reports a *fraction of sampled surface*, not a boolean: a discretely sampled surface always shows a few grazing-angle points near the parting line, so a hard zero would cry wolf on every part. It stays a warning — whether an undercut is fatal depends on the intended parting surface, how much the cured silicone can flex on demolding, and the user's tolerance for tearing, none of which geometry alone decides. The report is zipped alongside the STLs because an unmoldable part still exports perfectly valid files, and shipping those silently is how a user finds out at the casting bench.
   - **Volume export** samples the co-located material field directly on the printer's voxel grid — no mesh attributes to interpolate. Grayscale-DLP output requires the printer's *measured* dose calibration and there is deliberately no default curve: a generic ramp produces plausible-looking slices that cure to the wrong stiffness on every real machine, and the mistake only surfaces after casting. Interpolation is in log-modulus, since cure-dose response spans orders of magnitude.
-  - **Tier-2 accurate solve** (`sim/tier2.py`): conforming `tetgen` meshes plus static equilibrium by minimizing total potential energy, with the real hyperelastic laws the presets carry (Yeoh, Mooney-Rivlin, Neo-Hookean). Measured on the analytic cantilever it reaches 0.71–0.75 of the closed-form deflection where Tier 1 reaches 0.36–0.56, converging upward with refinement in both cases (linear tets shear-lock in bending, so both approach from the stiff side).
+  - **Tier-2 accurate solve** (`sim/tier2.py`): conforming `tetgen` meshes plus static equilibrium by minimizing total potential energy, with the real hyperelastic laws the presets carry (Yeoh, Mooney-Rivlin, Neo-Hookean). Measured on the analytic cantilever it reaches 0.71–0.75 of the closed-form deflection where Tier 1 reaches 0.36–0.56, converging upward with refinement in both cases (linear tets shear-lock in bending, so both approach from the stiff side). Both bands assume ν capped at 0.45 — see *Tier 1 was validated in a regime it was never used in* for what happens at a silicone's true ν and why both tiers now share one `DEFAULT_POISSON`.
     - Energy *and* gradient come from `jax.value_and_grad` of one expression, and curvature from forward-over-reverse `jax.jvp`, so forces and stiffness are consistent with the energy by construction. A hand-differentiated residual is the classic place for a sign or factor slip to hide, and that kind of error converges confidently to the wrong answer rather than failing.
     - The optimizer is SciPy's **Newton-CG**, not L-BFGS-B: a nearly incompressible solid is stiff and badly conditioned, and the quasi-Newton method was still 40x short of the analytic deflection after 600 iterations, where Newton-CG converges in ~30.
     - The problem is **non-dimensionalized** first. In SI a soft part's strain energy is on the order of 1e-10 J — smaller than the optimizer's own default tolerances — so the untransformed problem "converged" after one iteration having moved nothing and returned a confident zero.

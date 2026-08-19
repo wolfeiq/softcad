@@ -6,6 +6,8 @@ solver will happily produce smooth, plausible-looking motion while being
 wrong by an order of magnitude, so "it looked like it bent" is not a test.
 """
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -434,3 +436,86 @@ def test_unknown_quality_is_rejected():
     mesh = tetrahedralize(_cube(20.0), resolution=5)
     with pytest.raises(ValueError, match="quality"):
         XPBDSolver(mesh, [], quality="instant")
+
+
+def _cantilever_deflection(E, nu, force=0.02, poisson_override="default"):
+    """80mm cantilever, 12x20mm section, tip load in +x. Returns (solved, analytic)."""
+    beam = sc.box((12, 20, 80), center=(0, 0, 40)).with_material(
+        mfield.uniform(Material(name="beam", E=E, nu=nu, rho=1070.0))
+    )
+    bcs = [
+        FixedSupport(Selector("half_space", {"axis": "z", "value": 6.0, "side": "below"})),
+        AppliedLoad(Selector("half_space", {"axis": "z", "value": 72.0, "side": "above"}),
+                    force=(force, 0, 0)),
+    ]
+    mesh = tetrahedralize(beam, resolution=8)
+    kwargs = {} if poisson_override == "default" else {"poisson_override": poisson_override}
+    solver = XPBDSolver(mesh, bcs, quality="accurate", **kwargs)
+    solver.field = beam
+
+    L = 74.0                                   # free length, mm
+    E_mpa = E * 1e-6                           # Pa -> N/mm^2
+    I = 20.0 * 12.0 ** 3 / 12.0                # mm^4, bending about the 12mm depth
+    G = E_mpa / (2.0 * (1.0 + nu))
+    analytic = force * L ** 3 / (3.0 * E_mpa * I) + force * L / ((5.0 / 6.0) * G * 240.0)
+    return float(solver.solve_to_rest(max_steps=150).max_displacement), analytic
+
+
+def test_silicone_poisson_ratio_does_not_wreck_the_solve():
+    """Regression: every other closed-form check in this file runs at nu=0.45,
+    but every *material preset* ships the physical nu~0.499 of a real
+    silicone. Solving there directly gave 0.19x the analytic deflection --
+    far outside the documented 0.36-0.56x band -- because lambda/mu runs to
+    ~500 and the volume term will not converge on a real-time budget.
+
+    The tier was validated only in the regime where it works, so nothing
+    failed. `DEFAULT_POISSON` caps the value; this pins that it is applied.
+    """
+    solved, analytic = _cantilever_deflection(E=6.89e4, nu=0.499)
+    assert 0.36 <= solved / analytic <= 0.60, f"{solved:.3f}mm vs {analytic:.3f}mm analytic"
+
+
+def test_ranking_two_silicones_survives_their_true_poisson_ratio():
+    """The property the whole material comparison rests on. Solved at the raw
+    nu=0.499 these presets carry, an 8.6x modulus gap read as 4.0x -- a
+    ranking wrong by more than half, and wrong in a direction that makes
+    stiff materials look closer to soft ones than they are."""
+    soft, soft_exact = _cantilever_deflection(E=6.89e4, nu=0.499)
+    stiff, stiff_exact = _cantilever_deflection(E=5.93e5, nu=0.499)
+
+    assert soft_exact / stiff_exact == pytest.approx(8.61, rel=0.01)   # 1/E, exactly
+    assert soft / stiff == pytest.approx(8.61, rel=0.20)
+
+
+def test_poisson_override_is_a_cap_not_a_replacement():
+    """A genuinely compressible material must keep its own value rather than
+    being pushed *up* to the cap."""
+    foam = tetrahedralize(_cube(20.0, _sample(E=1.0e5, nu=0.2)), resolution=5)
+    solver = XPBDSolver(foam, [])
+    assert float(np.max(solver.mesh.poisson_ratio)) == pytest.approx(0.2)
+    lam_expected = 1.0e5 * 0.2 / ((1.2) * (1.0 - 0.4))
+    assert float(np.max(solver.lam)) == pytest.approx(lam_expected, rel=1e-6)
+
+
+def test_poisson_override_can_be_disabled():
+    """Opting out is allowed and documented; it simply costs accuracy."""
+    raw, _ = _cantilever_deflection(E=6.89e4, nu=0.499, poisson_override=None)
+    capped, _ = _cantilever_deflection(E=6.89e4, nu=0.499)
+    assert raw < capped   # uncapped locks up and under-deflects
+
+
+def test_warns_when_material_is_stiffer_than_tier1_can_resolve():
+    """The error here is in the dangerous direction: above the ceiling the
+    constraint approaches a rigid one that a finite iteration budget cannot
+    enforce, so the material stops getting stiffer and a rigid part comes out
+    *too soft*. Measured 5x too much deflection at 26 MPa."""
+    from softcad.sim.xpbd import TIER1_STIFFNESS_CEILING
+
+    stiff = tetrahedralize(_cube(20.0, _sample(E=26.0e6, nu=0.45)), resolution=5)
+    with pytest.warns(RuntimeWarning, match="ceiling"):
+        XPBDSolver(stiff, [])
+
+    soft = tetrahedralize(_cube(20.0, _sample(E=TIER1_STIFFNESS_CEILING / 10, nu=0.45)), resolution=5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        XPBDSolver(soft, [])       # a silicone must not trip it
