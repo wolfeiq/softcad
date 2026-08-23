@@ -17,7 +17,9 @@ number — not a crash.
 | Geometry | SDF/F-Rep feature tree, CSG, smooth blends, domain warps | no explicit B-rep; no fillets on demand |
 | Materials | 10 presets with datasheet moduli, Voigt/Reuss blending, graded fields | no fitting from your own test data |
 | Tier 1 (XPBD) | fast ranking of silicones | ν capped 0.45; E ≲ 1 MPa; 0.36–0.56× closed form |
-| Tier 2 (hyperelastic) | Yeoh / Mooney-Rivlin / Neo-Hookean; cavities now preserved | 0.71–0.75× closed form; linear tets shear-lock, so thin walls do not bend |
+| Tier 2 (hyperelastic) | Yeoh / Mooney-Rivlin / Neo-Hookean; cavities preserved | 0.71–0.75× closed form with linear tets |
+| Tier 2 with `order=2` | quadratic tets — **0.873×** closed form on the same mesh | expensive: ~10 nodes/element, so coarsen the mesh when raising the order |
+| Mesh symmetry | `mirror_symmetry_error()` reports the noise floor | marching cubes + tetgen give **no** mirror symmetry: 95.3% of nodes unpaired |
 | Rods | Cosserat, matches analytic cantilever | 1-D only |
 | Ranking accuracy | 0.82–0.98 vs exact 1/E in bending | degrades to 0.73–0.94 under pressure |
 | Loads | force, gravity, internal pressure, rigid-obstacle contact | **no self-collision** |
