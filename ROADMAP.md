@@ -125,15 +125,36 @@ is *larger* than the asymmetric case's curl. So the mesh is breaking
 symmetry, at roughly **1.7% of peak displacement**, and any real curl below
 that is unmeasurable regardless of element order.
 
-**The next lever is a symmetric mesh**, not a better element:
+**The next lever is a symmetric mesh**, not a better element — and one
+already exists. Measured on the same symmetric PneuNet body:
 
-* marching cubes + tetgen produce no mirror symmetry, so equal-and-opposite
-  geometry gets unequal discretisation;
-* options are a structured mirror-symmetric mesh for this class of part, or
-  solving one half with a symmetry plane and mirroring;
-* or fit a circular arc to the centreline instead of reading tip
-  displacement, which averages over the noise rather than sampling it at the
-  single most sensitive point.
+| mesh | tets | mean mirror offset | median | unpaired | count imbalance |
+|---|---|---|---|---|---|
+| **grid (Tier 1)** | 3072 | **0.0141 mm** | **0.0000** | **0.6%** | **0.000** |
+| conforming (Tier 2) | 28272 | 0.4114 mm | 0.3638 | 95.3% | 0.046 |
+
+The axis-aligned grid is **29× more symmetric**, with a median of exactly
+zero. Its noise floor is ~0.014 mm against P2's 0.056 mm curl signal — 4:1
+in favour, where the conforming mesh is 7:1 against.
+
+**So the mesh that represents the geometry worse is the right one for a
+symmetry-sensitive measurement.** That is not a general rule about meshes;
+it is a statement about which error dominates this particular number.
+
+The untested combination is therefore **P2 elements on the grid mesh**:
+symmetric discretisation *and* an element that can bend. Neither has been
+tried with the other — P1-on-grid cannot bend, P1/P2-on-conforming has no
+symmetry.
+
+The catch is that the grid stair-steps the walls, and at resolution 20 a
+1.5 mm wall is sub-cell, which is what made Tier 1 useless for curl to
+begin with. So this needs either a fine grid (expensive at ten nodes per
+element) or a test part with walls the grid can resolve. Thicker walls curl
+less, so there is a real trade to find here rather than an obvious setting.
+
+Remaining option if that fails: fit a circular arc to the centreline
+instead of reading tip displacement, which averages over the noise rather
+than sampling it at the single most sensitive point.
 
 **Standing practice this establishes:** always run the symmetric control
 *first*. It does not merely pass or fail — it **measures the noise floor**,
