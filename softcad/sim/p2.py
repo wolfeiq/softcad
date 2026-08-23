@@ -258,7 +258,13 @@ def solve_static_p2(
     import jax.numpy as jnp
     from scipy.optimize import minimize
 
-    from .boundary import AppliedLoad, AppliedPressure, FixedSupport, Gravity
+    from .boundary import (
+        AppliedLoad,
+        AppliedPressure,
+        FixedSupport,
+        Gravity,
+        warn_if_cavity_is_unbalanced,
+    )
     from .tetmesh import surface_faces
     from .tier2 import (
         DEFAULT_POISSON,
@@ -318,6 +324,12 @@ def solve_static_p2(
                 area_vectors = surface_load_vectors(rest, faces, edges, n_verts, n_nodes)
             selected = bc.selector.mask(nodes_mm)
             if selected.any():
+                # Catches both a selector that misses part of the wall and a
+                # mesh too coarse to keep the wall intact. The second is what
+                # a stair-stepped grid does at fewer than ~2 cells through
+                # the thinnest wall, and it produced a 10N net shove that
+                # looked like a converged inflation.
+                warn_if_cavity_is_unbalanced(bc, area_vectors[selected], source="selector or mesh")
                 # negative: pressure pushes the solid away from the fluid,
                 # while these vectors point out of the solid and so into a
                 # cavity. Same sign convention as both other tiers.

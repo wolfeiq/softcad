@@ -51,7 +51,13 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.optimize import minimize
 
-from .boundary import AppliedLoad, AppliedPressure, FixedSupport, Gravity
+from .boundary import (
+    AppliedLoad,
+    AppliedPressure,
+    FixedSupport,
+    Gravity,
+    warn_if_cavity_is_unbalanced,
+)
 from .tetmesh import TetMesh, tet_volumes
 from .xpbd import DEFAULT_POISSON, MM_TO_M
 
@@ -307,6 +313,13 @@ def solve_static(
         elif isinstance(bc, AppliedPressure):
             selected = bc.selector.mask(mesh.vertices)
             if selected.any():
+                # A vented or clipped cavity converges smoothly to a wrong
+                # answer -- Tier 1 has had this guard for a while and this
+                # tier did not, which let a mesh-perforated chamber through
+                # silently.
+                warn_if_cavity_is_unbalanced(
+                    bc, _node_area_vectors(mesh)[selected], source="selector or mesh"
+                )
                 # Negative because pressure pushes the solid away from the
                 # fluid, while these area vectors point out of the solid and
                 # so toward it — at a cavity wall, into the cavity. See the

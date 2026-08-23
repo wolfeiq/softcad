@@ -215,3 +215,44 @@ symmetry plane), or fitting an arc to the centreline instead of sampling tip
 displacement at the single most noise-sensitive point. Recorded in ROADMAP
 1.2. **Do not** attempt curl again by changing geometry, pressure, mesh
 density or element order — all four are now covered.
+
+---
+
+## Session 6 — the cavity guard Tier 2 never had
+
+**Fixed.** Tier 1 has warned since the +45.9 mm curl incident when a
+pressurised selection's area vectors fail to cancel — a sealed chamber's
+must. **Tier 2 and the P2 solver had no such check**, so both accepted a
+vented cavity as an inflating one. Now one shared
+`boundary.warn_if_cavity_is_unbalanced()` used by all three.
+
+**How it surfaced.** Testing P2 on the grid mesh (chosen because the grid is
+29× more mirror-symmetric than the conforming mesh), the symmetric control
+returned 13.9 mm of curl on a *perfectly* symmetric mesh
+(`mirror_symmetry_error` = 0.0000). Measuring rather than theorising:
+
+| grid | cells through 2.5 mm wall | imbalance | net force @60 kPa |
+|---|---|---|---|
+| res 26 | 1.3 | **0.176** | 10.47 N |
+| res 40 | 2.0 | **5.4e-21** | 0.0000 N |
+
+The stair-stepped grid was **punching through the chamber walls**, venting
+the cavity, and the net shove — proportional to pressure — moved the finger
+bodily. An imbalance of 0.176 sits squarely inside the band Tier 1 already
+flags.
+
+**Design rule this yields:** a stair-stepped grid needs roughly **two cells
+through the thinnest wall** or it perforates it. Now in the warning text.
+
+**Two errors of mine, both the same shape.** I claimed "12× the pressure
+gives the same answer, so this is pressure-independent" — I had compared a
+converged 5 kPa run against an **unconverged** 60 kPa one. The 15 kPa point
+shows clean linear scaling (2.92× for 3×). And I repeated my own script's
+"suspect buckling" verdict as though the sweep had established it, when a
+perforated cavity explains everything without invoking buckling. Both were
+reaching for an interesting explanation before ruling out a boring one; the
+boring one was measurable in ninety seconds.
+
+**Still open.** The P2-on-grid curl experiment has not been run at a
+resolution where the cavity seals (res 40). Everything measured at res 26 is
+void — it was a vented chamber being shoved, not an inflating one.

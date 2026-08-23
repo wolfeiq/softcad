@@ -652,3 +652,48 @@ def test_mirror_symmetry_error_reports_the_noise_floor():
     )
     shifted = mirror_symmetry_error(tetrahedralize(offset, resolution=8), axis="z")
     assert shifted["mean"] > clean["mean"] * 5
+
+
+def test_unbalanced_cavity_is_flagged_whatever_broke_it():
+    """A pressure load whose area vectors do not cancel is not a sealed
+    cavity, and the answer that follows is smooth, converged and wrong.
+
+    Two different faults produce it and the guard has to catch both. A
+    *selector* missing part of the wall gave +45.9mm of curl against −0.5mm
+    properly enclosed — a hundredfold error from a millimetre. A *mesh* too
+    coarse to keep the wall intact does the same thing: on a 2.5mm wall, 1.3
+    grid cells through it measured 17.6% unbalanced with a 10N net shove,
+    where 2.0 cells sealed it to 5e-21.
+
+    Tier 1 had this check; Tier 2 and the P2 solver did not, which is how a
+    perforated chamber got treated as an inflating one.
+    """
+    import numpy as np
+
+    from softcad.sim.boundary import (
+        AppliedPressure,
+        CLIPPED_CAVITY_BAND,
+        warn_if_cavity_is_unbalanced,
+    )
+
+    bc = AppliedPressure(Selector("all", {}), kilopascals=10.0)
+    low, high = CLIPPED_CAVITY_BAND
+
+    # sealed: opposing faces cancel exactly
+    sealed = np.array([[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        assert warn_if_cavity_is_unbalanced(bc, sealed) == pytest.approx(0.0, abs=1e-12)
+
+    # partly open: inside the band, must warn
+    clipped = np.array([[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [-0.7, 0.0, 0.0]])
+    with pytest.warns(RuntimeWarning, match="unbalanced"):
+        imbalance = warn_if_cavity_is_unbalanced(bc, clipped)
+    assert low < imbalance < high
+
+    # a fully open face is a legitimate thing to pressurise and reads ~100%
+    # unbalanced; warning on it would be noise, so the band has an upper end
+    open_face = np.array([[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        assert warn_if_cavity_is_unbalanced(bc, open_face) == pytest.approx(1.0)

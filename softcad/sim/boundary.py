@@ -10,6 +10,7 @@ remeshing and parameter changes.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field as dataclass_field
 from typing import Any, Dict, List, Optional
 
@@ -135,3 +136,53 @@ def fixed_vertices(bcs: List[BoundaryCondition], vertices: np.ndarray) -> np.nda
         if isinstance(bc, FixedSupport):
             mask |= bc.selector.mask(vertices)
     return mask
+
+
+#: A pressure selection this far out of balance is probably not enclosing a
+#: sealed cavity. Below the low end is rounding; above the high end is a
+#: legitimately open face, which is a normal thing to pressurise. Only the
+#: middle has no innocent reading.
+CLIPPED_CAVITY_BAND = (0.01, 0.5)
+
+
+def warn_if_cavity_is_unbalanced(bc, area_vectors: np.ndarray, source: str = "selector") -> float:
+    """Flag a pressure load whose area vectors do not cancel. Returns the
+    imbalance so a caller can act on it too.
+
+    The area vectors over a *closed* surface sum to zero, so a sealed chamber
+    feels no net force — it inflates through differential stiffness, not by
+    being shoved bodily in one direction. Anything that breaks the closure
+    leaves a residual that applies a large net force the real part would
+    never feel.
+
+    Two different faults produce it, which is why `source` is a parameter:
+
+    * **the selector** misses part of the cavity wall. On a PneuNet finger a
+      box 1mm short of the chamber floor measured 8.8% unbalanced and gave a
+      confident **+45.9mm** curl against **−0.5mm** properly enclosed — a
+      hundredfold error from a millimetre.
+    * **the mesh** perforates the wall. A stair-stepped grid with fewer than
+      about two cells through the thinnest wall punches through it, and the
+      chamber vents to the outside. Measured on a 2.5mm wall: 1.3 cells gave
+      17.6% imbalance and a 10N net shove, 2.0 cells sealed it to 5e-21.
+
+    Both are silent, both converge, and both produce smooth plausible motion.
+    """
+    total = float(np.linalg.norm(area_vectors, axis=1).sum())
+    if total <= 0:
+        return 0.0
+    imbalance = float(np.linalg.norm(area_vectors.sum(axis=0))) / total
+    low, high = CLIPPED_CAVITY_BAND
+    if low < imbalance < high:
+        warnings.warn(
+            f"pressure region {getattr(bc, 'name', 'AppliedPressure')!r} is "
+            f"{imbalance * 100:.1f}% unbalanced: it does not enclose a sealed cavity. "
+            "A closed chamber's surface area vectors cancel to zero, so the leftover "
+            "applies a large net force the real part would never feel. Either the "
+            f"{source} misses part of the cavity wall, or the mesh is too coarse to "
+            "keep the wall intact — a grid needs roughly two cells through the "
+            "thinnest wall or it perforates it.",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+    return imbalance
