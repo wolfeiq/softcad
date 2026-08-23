@@ -17,17 +17,19 @@ number — not a crash.
 | Geometry | SDF/F-Rep feature tree, CSG, smooth blends, domain warps | no explicit B-rep; no fillets on demand |
 | Materials | 10 presets with datasheet moduli, Voigt/Reuss blending, graded fields | no fitting from your own test data |
 | Tier 1 (XPBD) | fast ranking of silicones | ν capped 0.45; E ≲ 1 MPa; 0.36–0.56× closed form |
-| Tier 2 (hyperelastic) | Yeoh / Mooney-Rivlin / Neo-Hookean static equilibrium | 0.71–0.75× closed form; linear tets shear-lock |
+| Tier 2 (hyperelastic) | Yeoh / Mooney-Rivlin / Neo-Hookean; cavities now preserved | 0.71–0.75× closed form; linear tets shear-lock, so thin walls do not bend |
 | Rods | Cosserat, matches analytic cantilever | 1-D only |
 | Ranking accuracy | 0.82–0.98 vs exact 1/E in bending | degrades to 0.73–0.94 under pressure |
-| Loads | force, gravity, internal pressure | **no contact, no self-collision** |
+| Loads | force, gravity, internal pressure, rigid-obstacle contact | **no self-collision** |
 | Pneumatics | pressure as a boundary condition | no flow, no fill time, no source model |
 | Output | STL, multi-material voxels, two-part molds, animation | no engineering report |
 
-**The single largest hole is contact.** Fingers pass through each other and
-through the object. Grip force, payload, contact patch, and whether the part
-touches itself when it curls are all unanswerable, and those are the specs a
-gripper is actually designed to.
+**Two holes now, and they are related.** Rigid-obstacle contact works and
+reports a verified reaction force, so "how hard does it press on this object"
+is answerable. **Self-collision is not implemented**, so fingers still pass
+through each other and through a part that curls onto itself. And curl itself
+does not work: linear tetrahedra cannot bend a thin chamber wall (1.1 below),
+which is what a PneuNet's motion is made of.
 
 ## Questions that would change this order
 
@@ -45,8 +47,10 @@ assumption is wrong, say so and the order changes.
    or predict grip force?
    *Assuming: all three, in that order of maturity.*
 5. **Accuracy bar: ranking (±20%) or certification (±5%)?**
-   *Assuming: ranking now, certification later* — which is why P2 elements sit
-   in Phase 2 rather than Phase 1.
+   *Assuming: ranking now, certification later.* Note this no longer changes
+   the order: P2 elements moved to 1.1 not for accuracy but because thin-wall
+   bending is what pneumatic curl is, and linear tets cannot do it at any
+   tractable mesh density.
 
 ## Phase 1 — answer the gripper question
 
@@ -87,18 +91,19 @@ must not curl, and flipping the strain-limiting layer must flip the curl —
 **with a floor on the asymmetric case**, because an invariance triad passes
 trivially when nothing moves at all.
 
-**1.2 Contact and self-collision**
-The big one. Signed-distance geometry makes rigid-obstacle contact unusually
-tractable — the object *is* an SDF, so penetration depth and contact normal
-are a field evaluation rather than a mesh query. Start with a rigid obstacle
-as a non-penetration constraint in XPBD, then self-contact between fingers.
+**1.3 Contact** — *rigid obstacles done; self-collision outstanding*
+Signed-distance geometry made this unusually tractable: the obstacle *is* an
+SDF, so penetration depth is `phi(x)` and the contact normal is `grad phi(x)`
+— no broad phase, no closest-triangle search. Verified against Newton's third
+law at 0.980×. **Still missing: self-contact**, so a finger curling far enough
+to touch itself, or two fingers meeting on an object, still interpenetrate.
 
-**1.3 Blocked force and payload**
+**1.4 Blocked force and payload**
 Two numbers a gripper is specced by. Blocked force: constrain the tip and
 report the reaction at pressure. Payload: close on an object and integrate
 the contact tractions against friction. Both fall out of 1.2.
 
-**1.4 Grip envelope**
+**1.5 Grip envelope**
 Sweep pressure, record tip trajectory. Answers "what sizes can this hold" and
 is the actuator equivalent of a robot arm's reachable workspace.
 
