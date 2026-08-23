@@ -144,7 +144,38 @@ def conforming_tetmesh(
     # Slivers of near-zero volume make the energy Hessian singular and stall
     # the line search. They carry no material, so dropping them costs nothing.
     keep = volumes > volumes.max() * 1e-8
+
+    # Empty the internal cavities.
+    #
+    # tetgen fills everything inside the surface it is handed, and a part
+    # with sealed voids arrives as several nested shells. Without hole
+    # points it tetrahedralises the voids too, and a pneumatic actuator
+    # comes out a solid block: the chamber walls are then interior faces
+    # with no tributary area, `AppliedPressure` finds nothing to push on,
+    # and the solve converges immediately to nearly zero displacement. That
+    # is a wrong answer that looks like a converged one, and it made
+    # `conforming_tetmesh` worse than Tier 1 for exactly the parts this tier
+    # was recommended for.
+    #
+    # Rather than deriving hole points, use the thing this kernel has and a
+    # mesh-based tool does not: the field itself. An element whose centroid
+    # is outside the solid is inside a cavity, and `phi > 0` says so exactly.
+    # Elements are conformal to the cavity walls already, since tetgen
+    # conformed to a surface that included them, so removing the interior
+    # ones leaves the walls intact.
+    # nodes are in mm here, the same units as the surface tetgen was given;
+    # the conversion to metres happens later, in `solve_static`
+    centroids_mm = nodes[elements].mean(axis=1)
+    outside = np.asarray(field.fn(centroids_mm), dtype=np.float64) > 0.0
+    if outside.any():
+        keep &= ~outside
+
     elements, volumes = elements[keep], volumes[keep]
+    if len(elements) == 0:
+        raise ValueError(
+            "no elements survived cavity removal — the field appears to be "
+            "empty inside its own surface"
+        )
 
     used = np.unique(elements)
     remap = np.full(len(nodes), -1, dtype=np.int64)

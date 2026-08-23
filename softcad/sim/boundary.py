@@ -96,6 +96,36 @@ class Gravity:
     name: str = "Gravity"
 
 
+@dataclass
+class Contact:
+    """A rigid obstacle the part cannot pass through.
+
+    The obstacle is a `Field` — an SDF — and that is what makes this cheap
+    here where it is expensive elsewhere. A mesh-based contact solver has to
+    find which triangle a node is nearest to; against an implicit surface,
+    penetration depth is `phi(x)` and the contact normal is `grad phi(x)`,
+    both of which the geometry kernel already evaluates and differentiates.
+    No broad phase, no closest-feature search, no mesh at all.
+
+    `friction` is a Coulomb coefficient applied to the tangential motion of
+    nodes in contact. Zero is frictionless, which for a gripper is not a
+    conservative simplification but a useless one: a frictionless gripper
+    cannot hold anything, so the payload it computes would be zero
+    regardless of how well the fingers wrap.
+
+    `stiffness_scale` multiplies the correction applied per iteration. It
+    exists because non-penetration is enforced by projection, and projecting
+    the full depth in one step on a soft mesh can throw nodes past their
+    neighbours; below 1.0 the constraint is approached over several
+    iterations instead.
+    """
+
+    obstacle: Any                      # softcad.fields.Field, negative inside
+    friction: float = 0.5
+    stiffness_scale: float = 1.0
+    name: str = "Contact"
+
+
 BoundaryCondition = Any  # one of the dataclasses above
 
 

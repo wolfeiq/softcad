@@ -1,4 +1,12 @@
-export type ParamValue = number | string | boolean | number[] | string[] | Record<string, unknown>
+export type ParamValue =
+  | number
+  | string
+  | boolean
+  | number[]
+  /** a path or a polygon: a list of points, which Sweep and polygon sketches take */
+  | number[][]
+  | string[]
+  | Record<string, unknown>
 
 export interface FeatureNodeData {
   id: string

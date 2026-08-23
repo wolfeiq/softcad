@@ -45,6 +45,7 @@ import numpy as np
 from .boundary import (
     AppliedLoad,
     AppliedPressure,
+    Contact,
     Gravity,
     Selector,
     fixed_vertices,
@@ -242,6 +243,13 @@ class XPBDSolver:
         self.damping = damping
         self.poisson_override = poisson_override
         self.projection = projection
+        # The XLA kernel has no contact term, so with an obstacle present it
+        # would return a perfectly smooth solve of the part passing straight
+        # through it. Silently ignoring a boundary condition is the worst
+        # available outcome, so contact selects the backend that implements
+        # it rather than the fastest one.
+        if backend == "jax" and any(isinstance(bc, Contact) for bc in bcs):
+            backend = "numpy"
         self.backend = backend
         self.host_check_every = host_check_every
         self._jax_cache = None
@@ -265,6 +273,10 @@ class XPBDSolver:
 
         self._build_rest_state()
         self._build_masses()
+        self._contacts = [bc for bc in bcs if isinstance(bc, Contact)]
+        self._contact_impulse = np.zeros_like(self.rest)
+        self._contact_nodes = np.zeros(len(self.rest), dtype=bool)
+        self._contact_normal_cache: dict = {}
         self._build_lame()
         self._build_relaxation()
 
@@ -509,6 +521,8 @@ class XPBDSolver:
         sub_dt = self.dt / self.substeps
         forces = self._external_forces()
         accel = forces * self.inv_mass[:, None]
+        # the patch accumulates over the step; the force does not
+        self._contact_nodes[:] = False
 
         for _ in range(self.substeps):
             self.velocities += accel * sub_dt
@@ -519,11 +533,132 @@ class XPBDSolver:
 
             lambda_dev = np.zeros(len(self.mesh.tets))
             lambda_vol = np.zeros(len(self.mesh.tets))
+            self._contact_normal_cache = {}   # normals hold for one substep
+            # Reaction force is per substep, not cumulative. Each substep's
+            # corrections are what balance that substep's applied load, so
+            # summing across substeps would report the weight multiplied by
+            # the substep count -- a number that changes when you change the
+            # quality setting, which a force must not.
+            self._contact_impulse[:] = 0.0
             for _ in range(self.iterations):
                 self._solve_constraints(predicted, lambda_dev, lambda_vol, sub_dt)
+                # Contact goes last in each iteration, so the material
+                # constraints cannot pull a node back inside an obstacle
+                # after it has been pushed out. A node resolved out of a
+                # solid and then dragged back in by its neighbours reads as
+                # jitter, and at a gripper's contact patch that jitter is
+                # exactly where the force is being measured.
+                self._project_contacts(predicted, sub_dt)
 
             self.velocities = (predicted - self.positions) / sub_dt
             self.positions = predicted
+
+    def _project_contacts(self, pos: np.ndarray, dt: float) -> None:
+        """Push every node out of every obstacle, and apply Coulomb friction.
+
+        Against an implicit surface this is almost free: `phi(x)` *is* the
+        penetration depth and `grad phi(x)` *is* the contact normal, so there
+        is no broad phase, no closest-triangle search, and no obstacle mesh.
+        A mesh-based contact solver spends most of its time answering the
+        question an SDF answers by evaluation.
+
+        Accumulated impulses are recorded so the reaction force can be read
+        back out — that number is the grip force, and it is the reason this
+        exists rather than being a rendering nicety.
+        """
+        if not self._contacts:
+            return
+
+        # positions are metres internally; the geometry field is in mm
+        points_mm = pos / MM_TO_M
+        for index, bc in enumerate(self._contacts):
+            phi = np.asarray(bc.obstacle.fn(points_mm), dtype=np.float64)
+            inside = phi < 0.0
+            if not inside.any():
+                continue
+            # only free nodes move; a fixed node inside an obstacle is a
+            # modelling error the user has to fix, not one to silently hide
+            inside &= self.inv_mass > 0
+            if not inside.any():
+                continue
+
+            # Depth is re-read every iteration because it is what the
+            # constraint is on, but the *normal* is cached for the substep.
+            # A central-difference gradient costs six field evaluations, and
+            # recomputing it inside the iteration loop made contact roughly
+            # seven times the cost of the material solve it accompanies. The
+            # surface a node is being pushed out of does not rotate
+            # appreciably within one substep; how deep it is does change.
+            normals = self._contact_normal_cache.get(index)
+            if normals is None or normals.shape[0] != len(points_mm):
+                full = np.zeros_like(points_mm)
+                full[inside] = self._field_normals(bc.obstacle, points_mm[inside])
+                self._contact_normal_cache[index] = full
+                normals = full
+            normals = normals[inside]
+            # a node that entered contact mid-substep has no cached normal
+            # yet; fall back rather than pushing it along a zero vector
+            missing = np.linalg.norm(normals, axis=1) < 0.5
+            if missing.any():
+                idx = np.where(inside)[0][missing]
+                fresh = self._field_normals(bc.obstacle, points_mm[idx])
+                normals = normals.copy()
+                normals[missing] = fresh
+                self._contact_normal_cache[index][idx] = fresh
+            depth_mm = -phi[inside]
+            correction = normals * (depth_mm * MM_TO_M * bc.stiffness_scale)[:, None]
+
+            if bc.friction > 0.0:
+                # tangential motion since the substep started, opposed up to
+                # the Coulomb limit. Without this a gripper slides off
+                # whatever it is holding and reports zero payload however
+                # well the fingers wrap.
+                slid = pos[inside] - self.positions[inside]
+                tangential = slid - normals * np.einsum("ij,ij->i", slid, normals)[:, None]
+                mag = np.linalg.norm(tangential, axis=1)
+                limit = bc.friction * np.linalg.norm(correction, axis=1)
+                scale = np.where(mag > 1e-12, np.minimum(limit / np.maximum(mag, 1e-12), 1.0), 0.0)
+                correction -= tangential * scale[:, None]
+
+            pos[inside] += correction
+            # impulse = m * dx / dt^2 gives the reaction force this
+            # projection stood in for
+            mass = np.where(self.inv_mass[inside] > 0, 1.0 / self.inv_mass[inside], 0.0)
+            self._contact_impulse[inside] += correction * mass[:, None] / (dt * dt)
+            self._contact_nodes[inside] = True
+
+    @staticmethod
+    def _field_normals(obstacle, points_mm: np.ndarray) -> np.ndarray:
+        """Outward unit normal of the obstacle surface, by central difference.
+
+        Central rather than forward difference, and on a step scaled to the
+        model: a one-sided gradient of an SDF is biased by half the step,
+        which tilts every contact normal consistently in one direction and
+        makes a symmetric grip come out asymmetric.
+        """
+        h = 1e-3
+        grad = np.empty_like(points_mm)
+        for axis in range(3):
+            offset = np.zeros(3)
+            offset[axis] = h
+            ahead = np.asarray(obstacle.fn(points_mm + offset), dtype=np.float64)
+            behind = np.asarray(obstacle.fn(points_mm - offset), dtype=np.float64)
+            grad[:, axis] = (ahead - behind) / (2.0 * h)
+        norms = np.linalg.norm(grad, axis=1, keepdims=True)
+        return grad / np.maximum(norms, 1e-12)
+
+    def contact_force(self) -> np.ndarray:
+        """Net reaction force in newtons from every obstacle, over the last step.
+
+        This is the grip force. Reported as a vector rather than a magnitude
+        because direction is the part that tells you whether the fingers are
+        squeezing the object or pushing it out of the jaws.
+        """
+        return self._contact_impulse.sum(axis=0)
+
+    def contact_nodes(self) -> np.ndarray:
+        """Boolean mask of nodes that touched an obstacle — the contact patch."""
+        return self._contact_nodes.copy()
 
     def _solve_constraints(
         self, pos: np.ndarray, lambda_dev: np.ndarray, lambda_vol: np.ndarray, dt: float

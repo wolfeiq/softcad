@@ -1,12 +1,63 @@
 import { useState } from 'react'
 import { useDocStore, type AnimateMode, type Quality } from '../store'
-import type { ProjectSummary } from '../types'
+import type { ParamValue, ProjectSummary } from '../types'
 
 interface ToolbarProps {
   projects: ProjectSummary[]
   onNewProject: () => void
   onSwitchProject: (id: string) => void
 }
+
+/**
+ * Everything you can start a part with.
+ *
+ * Two groups, because they are different ways of thinking. Primitives are
+ * blocks you rough a shape out of. Profile operations take a 2D sketch into
+ * 3D, which is how parts are actually drawn — and for pneumatic soft robots
+ * especially, since bladders, bellows, diaphragms and channels are surfaces
+ * of revolution or constant-section runs rather than assemblies of boxes.
+ *
+ * Defaults are sized to be visible in the default view and immediately
+ * editable, not to be right. A shape that lands off screen or invisibly
+ * small reads as a broken button.
+ */
+const SHAPES: { label: string; type: string; params: Record<string, ParamValue> }[] = [
+  { label: 'Box', type: 'Box', params: { size: [20, 20, 20] } },
+  { label: 'Sphere', type: 'Sphere', params: { radius: 10 } },
+  { label: 'Cylinder', type: 'Cylinder', params: { radius: 10, height: 30, axis: 'z' } },
+  { label: 'Cone', type: 'Cone', params: { radius: 10, height: 25, axis: 'z' } },
+  { label: 'Torus', type: 'Torus', params: { major_radius: 15, minor_radius: 5, axis: 'z' } },
+  {
+    label: 'Extrude profile',
+    type: 'SketchExtrude',
+    params: { sketch: { kind: 'rectangle', width: 20, height: 10 }, distance: 30, axis: 'z' },
+  },
+  {
+    label: 'Revolve profile',
+    type: 'Revolve',
+    // offset from the axis, so it revolves into a tube rather than a solid
+    params: { sketch: { kind: 'rectangle', width: 6, height: 30, center: [12, 0] }, axis: 'z' },
+  },
+  {
+    label: 'Loft profiles',
+    type: 'Loft',
+    params: {
+      sketch_a: { kind: 'circle', radius: 12 },
+      sketch_b: { kind: 'rectangle', width: 10, height: 10 },
+      distance: 30,
+      axis: 'z',
+    },
+  },
+  {
+    label: 'Sweep along path',
+    type: 'Sweep',
+    params: {
+      sketch: { kind: 'circle', radius: 4 },
+      path: [[-20, 0, 0], [0, 0, 0], [0, 20, 0]],
+      blend: 2,
+    },
+  },
+]
 
 export default function Toolbar({ projects, onNewProject, onSwitchProject }: ToolbarProps) {
   const projectId = useDocStore((s) => s.projectId)
@@ -32,6 +83,7 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
   const animationProgress = useDocStore((s) => s.animationProgress)
   const [quality, setQuality] = useState<Quality>('preview')
   const [animateMode, setAnimateMode] = useState<AnimateMode>('dynamic')
+  const [shape, setShape] = useState<string>('Box')
 
   const lastId = order[order.length - 1]
 
@@ -59,14 +111,34 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
 
       <span className="divider" />
 
-      <button onClick={() => addNode('Box', { size: [10, 10, 10] }, [])}>+ Box</button>
-      <button onClick={() => addNode('Sphere', { radius: 5 }, [])}>+ Sphere</button>
-      <button
-        onClick={() =>
-          addNode('SketchExtrude', { sketch: { kind: 'rectangle', width: 10, height: 10 }, distance: 20, taper_angle: 0 }, [])
-        }
+      <select
+        value={shape}
+        onChange={(e) => setShape(e.target.value)}
+        title="What to start the part with"
       >
-        + Extrude
+        <optgroup label="primitives">
+          {SHAPES.slice(0, 5).map((s) => (
+            <option key={s.type} value={s.type}>
+              {s.label}
+            </option>
+          ))}
+        </optgroup>
+        <optgroup label="from a profile">
+          {SHAPES.slice(5).map((s) => (
+            <option key={s.type} value={s.type}>
+              {s.label}
+            </option>
+          ))}
+        </optgroup>
+      </select>
+      <button
+        onClick={() => {
+          const chosen = SHAPES.find((s) => s.type === shape)
+          if (chosen) addNode(chosen.type, { ...chosen.params }, [])
+        }}
+        title="Add this shape to the feature tree"
+      >
+        + Add
       </button>
       <button
         disabled={!lastId || order.length < 2}

@@ -431,9 +431,89 @@ function GravityParams({ node, setParam }: { node: FeatureNodeData; setParam: Se
   )
 }
 
+const CylinderParams = numericForm(
+  [
+    { key: 'radius', label: 'radius', min: 0.5, max: 60, step: 0.5, fallback: 10 },
+    { key: 'height', label: 'height', min: 1, max: 200, step: 1, fallback: 30 },
+  ],
+  'Axis is set on the node; rebuild with a different axis to reorient.',
+)
+
+const ConeParams = numericForm(
+  [
+    { key: 'radius', label: 'base radius', min: 0.5, max: 60, step: 0.5, fallback: 10 },
+    { key: 'height', label: 'height', min: 1, max: 200, step: 1, fallback: 25 },
+  ],
+)
+
+const TorusParams = numericForm(
+  [
+    { key: 'major_radius', label: 'ring radius', min: 1, max: 80, step: 0.5, fallback: 15 },
+    { key: 'minor_radius', label: 'tube radius', min: 0.5, max: 40, step: 0.5, fallback: 5 },
+  ],
+  'Tube radius above ring radius closes the hole and the part stops being a ring.',
+)
+
+function RevolveParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  const sketch = (node.params.sketch ?? {}) as Record<string, number | number[]>
+  const centre = (sketch.center as number[]) ?? [12, 0]
+  const set = (key: string, value: number | number[], commit: boolean) =>
+    setParam('sketch', { ...sketch, [key]: value } as Record<string, unknown>, commit)
+
+  return (
+    <>
+      <Slider
+        label="width"
+        value={(sketch.width as number) ?? 6}
+        min={0.5}
+        max={60}
+        step={0.5}
+        onChange={(v, c) => set('width', v, c)}
+      />
+      <Slider
+        label="height"
+        value={(sketch.height as number) ?? 30}
+        min={1}
+        max={200}
+        step={1}
+        onChange={(v, c) => set('height', v, c)}
+      />
+      <Slider
+        label="offset"
+        value={centre[0]}
+        min={0}
+        max={80}
+        step={0.5}
+        onChange={(v, c) => set('center', [v, centre[1] ?? 0], c)}
+      />
+      <p className="param-note">
+        Offset is the profile's distance from the axis of revolution. At zero the profile
+        touches the axis and you get a solid of revolution; above half the width it clears
+        the axis and you get a tube — which is what most bladders and bellows are.
+      </p>
+    </>
+  )
+}
+
+const LoftParams = numericForm(
+  [{ key: 'distance', label: 'distance', min: 1, max: 200, step: 1, fallback: 30 }],
+  'Blends the first profile into the second over this distance. Edit the profiles themselves in the document for now.',
+)
+
+const SweepParams = numericForm(
+  [{ key: 'blend', label: 'corner blend', min: 0, max: 20, step: 0.5, fallback: 2 }],
+  'Rounds the joints between path segments. At zero the sweep is a chain of prisms with hard internal corners, which concentrate stress in a cast part.',
+)
+
 const FORMS: Record<string, (props: { node: FeatureNodeData; setParam: SetParamFn }) => ReactElement> = {
   Box: BoxParams,
   Sphere: SphereParams,
+  Cylinder: CylinderParams,
+  Cone: ConeParams,
+  Torus: TorusParams,
+  Revolve: RevolveParams,
+  Loft: LoftParams,
+  Sweep: SweepParams,
   SketchExtrude: SketchExtrudeParams,
   SmoothUnion: SmoothUnionParams,
   Boolean: BooleanParams,

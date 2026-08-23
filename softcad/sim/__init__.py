@@ -11,6 +11,7 @@ work on the other.
 from .boundary import (
     AppliedLoad,
     AppliedPressure,
+    Contact,
     FixedSupport,
     Gravity,
     Selector,
@@ -24,6 +25,7 @@ __all__ = [
     "FixedSupport",
     "AppliedLoad",
     "AppliedPressure",
+    "Contact",
     "Gravity",
     "TetMesh",
     "tetrahedralize",

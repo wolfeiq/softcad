@@ -519,3 +519,104 @@ def test_warns_when_material_is_stiffer_than_tier1_can_resolve():
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
         XPBDSolver(soft, [])       # a silicone must not trip it
+
+
+# --- contact -------------------------------------------------------------
+
+
+def _floor_at(z0):
+    """Everything below z0 is solid, as an SDF: negative inside."""
+    from softcad.fields.core import Field
+
+    return Field(lambda p: p[..., 2] - z0)
+
+
+def test_resting_block_pushes_back_with_its_own_weight():
+    """Newton's third law, which is exact and needs no elasticity solution.
+
+    This is the check that makes `contact_force()` trustworthy enough to
+    report as grip force. It fails loudly if the projection is scaled
+    wrongly, applied to the wrong nodes, or accumulated across substeps —
+    that last one would make the reported force scale with the quality
+    setting, and a force that changes when you refine the solve is not a
+    force.
+    """
+    from softcad.sim.boundary import Contact
+    from softcad.sim.tetmesh import tet_volumes
+    from softcad.sim.xpbd import MM_TO_M
+
+    rho, size, floor_z = 1070.0, 20.0, 8.0
+    block = sc.box((size, size, size), center=(0, 0, size)).with_material(
+        mfield.uniform(Material(name="soft", E=3.0e5, nu=0.45, rho=rho))
+    )
+    mesh = tetrahedralize(block, resolution=6)
+    solver = XPBDSolver(
+        mesh,
+        [Gravity(magnitude=9.81, direction=(0, 0, -1)),
+         Contact(obstacle=_floor_at(floor_z), friction=0.5)],
+        quality="preview",
+    )
+    solver.field = block
+    solver.solve_to_rest(max_steps=120)
+
+    volume_m3 = float(np.abs(tet_volumes(mesh.vertices * MM_TO_M, mesh.tets)).sum())
+    weight = rho * volume_m3 * 9.81
+    force = solver.contact_force()
+
+    assert force[2] == pytest.approx(weight, rel=0.08)
+    # a level floor under a symmetric block cannot push it sideways
+    assert abs(force[0]) < 0.02 * weight
+    assert abs(force[1]) < 0.02 * weight
+
+
+def test_contact_keeps_the_part_out_of_the_obstacle():
+    """The claim the constraint actually makes. A solver that reported a
+    plausible reaction force while letting nodes sit inside the floor would
+    pass the force check above and still be useless."""
+    from softcad.sim.boundary import Contact
+    from softcad.sim.xpbd import MM_TO_M
+
+    floor_z = 8.0
+    block = sc.box((20.0, 20.0, 20.0), center=(0, 0, 20.0)).with_material(
+        mfield.uniform(Material(name="soft", E=3.0e5, nu=0.45, rho=1070.0))
+    )
+    mesh = tetrahedralize(block, resolution=6)
+    solver = XPBDSolver(
+        mesh,
+        [Gravity(magnitude=9.81, direction=(0, 0, -1)),
+         Contact(obstacle=_floor_at(floor_z), friction=0.5)],
+        quality="preview",
+    )
+    solver.field = block
+    solver.solve_to_rest(max_steps=120)
+
+    below = (solver.positions / MM_TO_M)[:, 2].min() - floor_z
+    assert below > -0.05, f"deepest node {below:.4f}mm below the floor"
+    assert solver.contact_nodes().any()
+
+
+def test_without_an_obstacle_the_same_block_falls_through():
+    """The invariance that shows the floor is doing the work, rather than
+    the block happening to stop where it started."""
+    from softcad.sim.xpbd import MM_TO_M
+
+    block = sc.box((20.0, 20.0, 20.0), center=(0, 0, 20.0)).with_material(
+        mfield.uniform(Material(name="soft", E=3.0e5, nu=0.45, rho=1070.0))
+    )
+    mesh = tetrahedralize(block, resolution=6)
+    solver = XPBDSolver(mesh, [Gravity(magnitude=9.81, direction=(0, 0, -1))], quality="preview")
+    solver.field = block
+    solver.solve_to_rest(max_steps=60)
+
+    assert (solver.positions / MM_TO_M)[:, 2].min() < 8.0
+
+
+def test_contact_forces_the_backend_that_implements_it():
+    """The XLA kernel has no contact term, so leaving it selected would
+    return a smooth, converged solve of the part passing straight through the
+    obstacle — a silently ignored boundary condition."""
+    from softcad.sim.boundary import Contact
+
+    mesh = tetrahedralize(_cube(20.0), resolution=5)
+    assert XPBDSolver(mesh, [], backend="jax").backend == "jax"
+    assert XPBDSolver(mesh, [Contact(obstacle=_floor_at(0.0))], backend="jax").backend == "numpy"

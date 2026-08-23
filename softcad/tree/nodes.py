@@ -1,8 +1,18 @@
-"""Concrete feature-tree nodes: geometry (box, sphere, sketch+extrude,
-boolean/smooth-union) and material (`MaterialAssign`, `MaterialGradient`).
-More nodes (`Revolve`, `Loft`, `Pattern`, `Fillet/Blend`, `Shell`,
-boundary-condition nodes) land as the ops/sim layers they wrap are built
-out in M3+.
+"""Concrete feature-tree nodes.
+
+Geometry comes in two kinds, and a CAD tool needs both. **Primitives**
+(box, sphere, cylinder, cone, torus) are the quick blocks you rough a part
+out of. **Profile operations** (extrude, revolve, loft, sweep) take a 2D
+sketch into 3D, and they are how an actual part gets drawn: almost every
+pneumatic soft robot is a profile revolved, lofted or swept, because
+bladders, bellows, diaphragms and channels are all surfaces of revolution
+or constant-section runs.
+
+Both compile to the same `Field`, so a part can mix them freely and the
+solver never learns which is which.
+
+Still missing: `Pattern`, edge `Fillet`, and `Shell` as tree nodes — the
+ops layer has them, the tree does not expose them yet.
 """
 
 from __future__ import annotations
@@ -10,7 +20,7 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from .. import library
-from ..fields import primitives, ops
+from ..fields import ops, primitives, sweep
 from ..fields.core import Field
 from ..materials import field as material_field
 from ..materials.model import preset
@@ -65,6 +75,100 @@ class SketchExtrudeNode(FeatureNode):
         axis = self.params.get("axis", "z")
         center = self.params.get("center", False)
         return tag(sketch.extrude(distance, taper_angle=taper_angle, axis=axis, center=center), self.id)
+
+
+class CylinderNode(FeatureNode):
+    node_type = "Cylinder"
+
+    def compile(self, input_fields: List[Field]) -> Field:
+        return tag(
+            primitives.cylinder(
+                self.params["radius"],
+                self.params["height"],
+                tuple(self.params.get("center", (0.0, 0.0, 0.0))),
+                self.params.get("axis", "z"),
+            ),
+            self.id,
+        )
+
+
+class ConeNode(FeatureNode):
+    node_type = "Cone"
+
+    def compile(self, input_fields: List[Field]) -> Field:
+        return tag(
+            primitives.cone(
+                self.params["radius"],
+                self.params["height"],
+                tuple(self.params.get("center", (0.0, 0.0, 0.0))),
+                self.params.get("axis", "z"),
+            ),
+            self.id,
+        )
+
+
+class TorusNode(FeatureNode):
+    node_type = "Torus"
+
+    def compile(self, input_fields: List[Field]) -> Field:
+        return tag(
+            primitives.torus(
+                self.params["major_radius"],
+                self.params["minor_radius"],
+                tuple(self.params.get("center", (0.0, 0.0, 0.0))),
+                self.params.get("axis", "z"),
+            ),
+            self.id,
+        )
+
+
+class RevolveNode(FeatureNode):
+    """A profile spun about an axis — the other half of the sketch workflow.
+
+    Extrude gives prismatic parts; revolve gives every bellows, diaphragm,
+    bladder and tube, which is most of what a pneumatic soft robot is made
+    of. The sketch's first coordinate is radius, so the profile must not
+    cross the axis.
+    """
+
+    node_type = "Revolve"
+
+    def compile(self, input_fields: List[Field]) -> Field:
+        sketch = _sketch_from_params(self.params["sketch"])
+        return tag(sweep.revolve(sketch, axis=self.params.get("axis", "z")), self.id)
+
+
+class LoftNode(FeatureNode):
+    """A blend between two profiles a distance apart — tapered fingers,
+    transitions from a round port to a rectangular chamber."""
+
+    node_type = "Loft"
+
+    def compile(self, input_fields: List[Field]) -> Field:
+        a = _sketch_from_params(self.params["sketch_a"])
+        b = _sketch_from_params(self.params["sketch_b"])
+        return tag(
+            sweep.loft(a, b, self.params["distance"], axis=self.params.get("axis", "z")),
+            self.id,
+        )
+
+
+class SweepNode(FeatureNode):
+    """A profile carried along a path — supply channels and curved limbs.
+
+    `blend` rounds the joints between path segments; at 0 the sweep is a
+    chain of prisms with hard corners, which is a stress concentration in a
+    cast part and usually not what was meant.
+    """
+
+    node_type = "Sweep"
+
+    def compile(self, input_fields: List[Field]) -> Field:
+        sketch = _sketch_from_params(self.params["sketch"])
+        return tag(
+            sweep.sweep_along_path(sketch, self.params["path"], k=self.params.get("blend", 0.0)),
+            self.id,
+        )
 
 
 class BooleanNode(FeatureNode):
@@ -238,7 +342,13 @@ class MaterialGradientNode(FeatureNode):
 NODE_TYPES = {
     "Box": BoxNode,
     "Sphere": SphereNode,
+    "Cylinder": CylinderNode,
+    "Cone": ConeNode,
+    "Torus": TorusNode,
     "SketchExtrude": SketchExtrudeNode,
+    "Revolve": RevolveNode,
+    "Loft": LoftNode,
+    "Sweep": SweepNode,
     "Boolean": BooleanNode,
     "SmoothUnion": SmoothUnionNode,
     "MaterialAssign": MaterialAssignNode,

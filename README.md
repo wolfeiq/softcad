@@ -123,6 +123,27 @@ for. Two counterparts exist for showing motion:
   - After all three, a pressurized thick-walled sphere lands **within 11–18% of the Lamé closed-form solution** across two mesh resolutions on a coarse Tier-1 mesh (`pytest -m slow`).
   - A second check that does not depend on knowing the right answer in advance: a PneuNet finger with a **symmetric** section under chamber pressure elongates 14mm along its length while its tip moves 0.3mm vertically — pure extension, no spurious bending. That is the actuator's real mechanism, pressure pushing the inter-chamber ribs apart.
 
+### Tier 2 was filling in the cavities
+
+tetgen tetrahedralises everything inside the surface it is handed. A part with sealed voids arrives as several nested shells, and without hole points the voids get filled too — so **every pneumatic part solved on Tier 2 was solved as a solid block**. The chamber walls became interior faces with no tributary area, `AppliedPressure` found nothing to push on, and the solve converged immediately to near-zero displacement. A wrong answer wearing a converged answer's clothes.
+
+Measured on a 3-chamber finger at 40 kPa, before the fix: **peak displacement 0.021 mm** on a material with E = 82.7 kPa, where pressure/E ≈ 0.5 should have deformed it enormously. Nodes selected by the cavity selector that were also on a boundary: **zero, out of 6055 boundary nodes**.
+
+The surface was never the problem — marching cubes, `repair.clean` and decimation all preserved the cavities exactly (4 bodies, Euler 8, volume within 0.4%). The loss was entirely in the fill.
+
+The fix uses what this kernel has and a mesh-based tool does not: the field. An element whose centroid evaluates `phi > 0` is inside a cavity, exactly, so those elements are dropped after tetrahedralisation. The elements are already conformal to the cavity walls, since tetgen conformed to a surface that included them. After the fix:
+
+| | measured | expected |
+|---|---|---|
+| mesh volume | 8850.5 mm³ | 8835.0 (block minus cavities) — 1.002 |
+| boundary nodes inside the cavity selector | 3042 | was 0 |
+| cavity wall area | 1.897e-3 m² | 1.979e-3 analytic — 0.959 |
+| area-vector imbalance | **1.9e-19** | 0 — a sealed cavity's normals must cancel |
+
+**This invalidated a recommendation in this README.** The pneumatic-curl section below said to *"use Tier 2's conforming mesh for chambered actuators"*. That advice was wrong for the whole time it stood: Tier 2 was not better for chambered parts, it was deleting the chambers.
+
+Two lessons, both about the test rather than the solver. First, `converged=True` with a small displacement reads as "this part is stiff", not as "the load never arrived" — the same sentence fits both. Second, the invariance triad written to check the curl (symmetric must not curl, flipping must flip) **passes trivially when nothing moves at all**: "the symmetric case didn't curl" and "the flipped case is the negative of nothing" are both satisfied by a solver applying no load. An invariance test needs a floor on the effect it is testing the symmetry of, and that floor is now in the probe.
+
 ### Seeing the difference, not just reading it
 
 `compare_materials()` prints a table. `compare_animated()` and the toolbar's **Compare materials** button answer the same question visually: the part deforms in three silicones at once, laid out side by side, playing on one transport.
