@@ -50,11 +50,42 @@ assumption is wrong, say so and the order changes.
 
 ## Phase 1 — answer the gripper question
 
-**1.1 Pneumatic curl on Tier 2** *(in progress)*
-Tier 1 cannot resolve a 2.5 mm chamber wall on a 2.6 mm grid, so PneuNet curl
-is currently below the noise floor. Tier 2's conforming mesh should resolve
-it. Verified by invariance, since there is no closed form: symmetric section
-must not curl, and flipping the strain-limiting layer must flip the curl.
+**1.1 Quadratic (P2) tetrahedra** *(promoted from Phase 2 — this is what blocks curl)*
+
+Moved up because the pneumatic-curl investigation ended here rather than
+anywhere else. Two separate causes were found and only one was fixable at
+this level:
+
+*Fixed:* Tier 2 was filling in the cavities entirely (see README). Every
+pneumatic part was being solved as a solid block.
+
+*Not fixable without P2:* with the cavities present, the chambers inflate
+but the finger still does not curl. Measured on a 5-chamber finger at
+60 kPa, 1.5 mm top wall against a 4.5 mm strain-limiting base:
+
+| | measured | expected |
+|---|---|---|
+| top-wall bulge ÷ base bulge | **1.20** | ~27, since plate deflection goes as `t⁻³` |
+| differential extension at tip | 0.157 mm | present, but mostly a local end-bulge |
+| centreline z-deflection | ±0.03 mm, no arc | a monotonic curve |
+
+The thin wall is not bulging preferentially because it is locked: 87k tets
+in a 12000 mm³ part gives ~0.8 mm edges, so a 1.5 mm wall carries **about
+two linear tetrahedra through its thickness**, and two linear tets cannot
+represent bending. Refining to ~5 elements through the wall means ~0.3 mm
+elements and roughly 3.5M tets — intractable. P2 elements get correct
+bending at one or two elements through thickness.
+
+So curl is not a geometry problem, a mesher problem, or a pressure problem.
+It is an element-order problem, and it also caps every other accuracy claim
+in the tool (both tiers under-predict from the stiff side for the same
+reason).
+
+**1.2 Pneumatic curl, once P2 lands**
+Verified by invariance, since there is no closed form: symmetric section
+must not curl, and flipping the strain-limiting layer must flip the curl —
+**with a floor on the asymmetric case**, because an invariance triad passes
+trivially when nothing moves at all.
 
 **1.2 Contact and self-collision**
 The big one. Signed-distance geometry makes rigid-obstacle contact unusually
@@ -73,21 +104,16 @@ is the actuator equivalent of a robot arm's reachable workspace.
 
 ## Phase 2 — make the numbers certifiable
 
-**2.1 Quadratic (P2) tetrahedra**
-The known reason both tiers under-predict. Linear tets shear-lock in bending,
-which is why Tier 2 reaches 0.72× rather than 1.0×. This is the single change
-that moves the tool from ranking to certification.
-
-**2.2 Mesh convergence study**
+**2.1 Mesh convergence study**
 Refine until the answer stops moving, and report that rather than asserting
 accuracy. Should become a standing test, not a one-off.
 
-**2.3 Material model fitting**
+**2.2 Material model fitting**
 Load a uniaxial test curve, fit Yeoh/Ogden coefficients, report the fit
 residual. Datasheet moduli describe silicone at small strain; these parts run
 at 100%+ strain where the curve shape dominates.
 
-**2.4 Explain the substep-dependent equilibrium**
+**2.3 Explain the substep-dependent equilibrium**
 XPBD's `α/dt²` is meant to make the converged answer timestep-independent. It
 isn't: 8% spread at ν=0.45, 4× at ν=0.499. Currently mitigated, not
 understood, and an unexplained solver behaviour is a standing liability.

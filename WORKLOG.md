@@ -62,3 +62,60 @@ form: symmetric section must not curl, flipping the strain-limiting layer must
 flip the curl. Note the library's `finger_actuator` supply channel runs the
 full body length and so exits both end faces — an open cavity gets a net shove
 instead of inflating, which is a modelling artifact, not the device.
+
+---
+
+## Session 3 — contact, CAD geometry, and why curl does not work
+
+**Built: contact.** Rigid SDF obstacle, non-penetration by projection,
+Coulomb friction, `contact_force()`, `contact_nodes()`. Verified against
+Newton's third law: a block on a floor pushes back with **0.980×** its own
+weight, sideways force zero by symmetry, zero penetration, and falls to
+−465 mm with the floor removed. Cheap because the obstacle is a field —
+depth is `phi(x)`, normal is `grad phi(x)`, no broad phase.
+
+Two self-inflicted bugs caught: normals recomputed 6 evaluations deep inside
+the iteration loop (~5600 evals/step, the probe never finished) → cached per
+substep; and the impulse accumulator would have reported weight × substep
+count, i.e. a grip force that changed with the quality setting.
+
+**Built: real CAD geometry.** The kernel could always revolve/loft/sweep;
+only `SketchExtrude` was exposed, so none of it was reachable. Added
+Cylinder, Cone, Torus, Revolve, Loft, Sweep nodes + UI. Volumes verified
+against closed form (0.997–0.999) and Euler numbers checked, since Euler
+distinguishes a ring from a disc where volume cannot.
+
+**Fixed: Tier 2 was filling in every cavity.** tetgen tetrahedralises
+everything inside its input surface; without hole points, sealed voids get
+filled. Every pneumatic part was being solved as a **solid block** — peak
+0.021 mm at pressure/E ≈ 0.5, and 0 of 6055 boundary nodes inside the cavity
+selector. The surface was never at fault (4 bodies, Euler 8, volume within
+0.4% through meshing, cleaning and decimation). Fix: drop elements whose
+centroid evaluates `phi > 0`. After it, volume 1.002× block-minus-cavities,
+cavity wall area 0.959 of analytic, and **area-vector imbalance 1.9e-19** —
+a sealed cavity's normals cancelling to machine zero.
+
+This invalidated the README's own advice to "use Tier 2 for chambered
+actuators". It was deleting the chambers.
+
+**Measured, not fixed: curl needs P2 elements.** With cavities present the
+chambers inflate (peak ~2 mm) and the finger extends (0.32 mm) but does not
+curl. The mechanism diagnostic settles why:
+
+| | measured | expected |
+|---|---|---|
+| top-wall bulge ÷ base bulge | 1.20 | ~27 (plate deflection ∝ t⁻³) |
+| centreline z-deflection | ±0.03 mm, no arc | monotonic curve |
+
+A 1.5 mm wall carries ~2 linear tets through its thickness at 87k elements;
+two linear tets cannot bend. Refining to 5 through-thickness elements means
+~3.5M tets. **P2 promoted to Roadmap 1.1.** Do not attempt curl again by
+tuning geometry, pressure or mesh density — that ground is covered.
+
+**Trap for the next session.** An invariance triad (symmetric must not curl,
+flipping must flip) *passes trivially when nothing moves*: "the symmetric
+case didn't curl" and "the flipped case is the negative of nothing" are both
+satisfied by a solver applying no load. The probe now requires the
+asymmetric case to clear a 0.5 mm floor before reporting the ratios at all.
+Also: `converged=True` with small displacement reads as "this part is
+stiff", not "the load never arrived" — the same sentence fits both.
