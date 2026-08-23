@@ -56,7 +56,7 @@ assumption is wrong, say so and the order changes.
 
 ## Phase 1 — answer the gripper question
 
-**1.1 Quadratic (P2) tetrahedra** — *built and validated; wiring into the tiers outstanding*
+**1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*
 
 Moved up because the pneumatic-curl investigation ended here rather than
 anywhere else. Two separate causes were found and only one was fixable at
@@ -94,12 +94,20 @@ cantilever, same mesh: 0.404 → 0.766 at 576 tets, 0.505 → **0.873** at 768.
 Converges upward with refinement and approaches from below, as a
 displacement element must.
 
-**Still to do here:**
-* wire P2 into `conforming_tetmesh` / `solve_accurate` so it is reachable
-  as a tier rather than a separate call;
-* re-run the curl invariance triad on P2 — this is the actual test of the
-  diagnosis, and it has not been run yet;
-* expose it in the UI quality selector.
+**Wired:** `solve_accurate(..., order=2)` reaches it as a tier; the mesh
+returned is still linear and displacements come back at the corners, so a
+P2 result is indistinguishable to anything downstream.
+
+**Cost, measured:** P2 on a *conforming* mesh at `surface_resolution=32`
+ran over half an hour of CPU — tetgen's quality refinement makes tens of
+thousands of elements and P2 puts ten nodes on each. Since P2 is accurate
+at much coarser meshes, drop `target_elements` when raising the order
+rather than paying for both.
+
+**The curl triad was re-run on P2** — see 1.2. It did not vindicate the
+diagnosis: P2 helps 14× and the result is still unmeasurable.
+
+**Still to do:** expose the order in the UI quality selector.
 
 **1.2 Pneumatic curl — blocked on mesh symmetry, not element order**
 
