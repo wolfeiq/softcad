@@ -161,3 +161,57 @@ part still deforms, plausibly, by the wrong amount.
 on P2** — that is the actual test of the diagnosis in Session 3, and until it
 runs, "P2 fixes curl" is a hypothesis with good supporting evidence, not a
 result.
+
+---
+
+## Session 5 — P2 as a tier, and the real reason curl cannot be measured
+
+**Wired.** `solve_accurate(..., order=2)` now dispatches to the P2 solver, so
+quadratic elements are reachable as a tier rather than a separate call. The
+mesh returned is still linear — midside nodes are internal to the solve and
+displacements come back at the corners — so a P2 result drops into anything
+already consuming a Tier-2 answer. Rejects any order but 1 or 2.
+
+**Ran the curl triad on P2.** This was the outstanding test of Session 3's
+diagnosis. Result: P2 helps a lot and does not solve it.
+
+| | P1 | P2 |
+|---|---|---|
+| curl, asymmetric | −0.004 mm | **−0.056 mm** (14×) |
+| curl, symmetric control | — | **−0.065 mm** |
+| curl, flipped | — | +0.087 mm |
+| peak displacement | 1.995 mm | 2.492 mm |
+
+The sign flips correctly, which is real signal. But the **symmetric control
+exceeds the asymmetric result**, so the triad is INCONCLUSIVE and says
+nothing about curl. Correctly reported as such by the floor added last
+session.
+
+**Measured the cause rather than inferring it.** A part symmetric by
+construction, meshed by marching cubes + tetgen:
+
+| | measured |
+|---|---|
+| nodes with no mirror partner within 0.01 mm | **95.3%** (7166 of 7522) |
+| mean mirror-partner distance | **0.411 mm** (max 1.83) |
+| node count imbalance across the plane | **9.6%** |
+| volume either side | ratio 1.0018 ✓ |
+
+Volume faithful, discretisation not. The mesh's own asymmetry is **7× the
+curl being measured**. No element order or solver setting lifts that.
+
+**Written into the code:** `tetmesh.mirror_symmetry_error(mesh, axis)`
+returns mean/median/max mirror-partner distance, unpaired fraction and count
+imbalance. Use it before believing any small directional result.
+
+**Standing practice this establishes:** run the symmetric control *first*. It
+does not merely pass or fail — it **measures the noise floor**. Both curl
+investigations would have ended hours sooner with that number in hand, and
+neither would have spent time tuning geometry, pressure or element order
+against a signal that was never measurable.
+
+**Next lever for curl** is a symmetric mesh (structured, or half-model with a
+symmetry plane), or fitting an arc to the centreline instead of sampling tip
+displacement at the single most noise-sensitive point. Recorded in ROADMAP
+1.2. **Do not** attempt curl again by changing geometry, pressure, mesh
+density or element order — all four are now covered.

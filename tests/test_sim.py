@@ -620,3 +620,35 @@ def test_contact_forces_the_backend_that_implements_it():
     mesh = tetrahedralize(_cube(20.0), resolution=5)
     assert XPBDSolver(mesh, [], backend="jax").backend == "jax"
     assert XPBDSolver(mesh, [Contact(obstacle=_floor_at(0.0))], backend="jax").backend == "numpy"
+
+
+def test_mirror_symmetry_error_reports_the_noise_floor():
+    """A symmetric part must deform symmetrically, so any asymmetric part of
+    the answer is error — which makes a symmetric control the cheapest noise
+    floor available. This reports how much of that floor the mesh is
+    responsible for.
+
+    Measured on a mirror-symmetric PneuNet body: 95.3% of nodes had no mirror
+    partner within 0.01mm and mean offset was 0.411mm, while the volume
+    either side of the plane matched to 0.2%. Geometry faithful,
+    discretisation not — and that put a floor under a curl measurement that
+    no element order could lift.
+    """
+    from softcad.sim.tetmesh import mirror_symmetry_error
+
+    # The background grid is axis-aligned and built symmetrically about the
+    # origin, so a centred box should mirror almost exactly. This pins the
+    # diagnostic against a case where the answer is known.
+    part = _cube(20.0)
+    grid = tetrahedralize(part, resolution=8)
+    clean = mirror_symmetry_error(grid, axis="z")
+    assert clean["mean"] < 0.05
+    assert clean["count_imbalance"] < 0.02
+
+    # Shifting the part off the mirror plane must break it, or the metric is
+    # measuring nothing.
+    offset = sc.box((20, 20, 20), center=(0, 0, 6.0)).with_material(
+        mfield.uniform(_sample())
+    )
+    shifted = mirror_symmetry_error(tetrahedralize(offset, resolution=8), axis="z")
+    assert shifted["mean"] > clean["mean"] * 5

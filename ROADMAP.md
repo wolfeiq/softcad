@@ -99,11 +99,36 @@ displacement element must.
   diagnosis, and it has not been run yet;
 * expose it in the UI quality selector.
 
-**1.2 Pneumatic curl, once P2 lands**
-Verified by invariance, since there is no closed form: symmetric section
-must not curl, and flipping the strain-limiting layer must flip the curl —
-**with a floor on the asymmetric case**, because an invariance triad passes
-trivially when nothing moves at all.
+**1.2 Pneumatic curl — blocked on mesh symmetry, not element order**
+
+P2 helped and did not solve it. On the same 5-chamber finger at 60 kPa:
+
+| | P1 | P2 |
+|---|---|---|
+| curl, asymmetric section | −0.004 mm | **−0.056 mm** (14× more) |
+| curl, symmetric control | — | **−0.065 mm** |
+| peak displacement | 1.995 mm | 2.492 mm |
+
+The symmetric control is the problem. A symmetric part, symmetric supports,
+symmetric load: curl must be **exactly zero** by symmetry. It is not, and it
+is *larger* than the asymmetric case's curl. So the mesh is breaking
+symmetry, at roughly **1.7% of peak displacement**, and any real curl below
+that is unmeasurable regardless of element order.
+
+**The next lever is a symmetric mesh**, not a better element:
+
+* marching cubes + tetgen produce no mirror symmetry, so equal-and-opposite
+  geometry gets unequal discretisation;
+* options are a structured mirror-symmetric mesh for this class of part, or
+  solving one half with a symmetry plane and mirroring;
+* or fit a circular arc to the centreline instead of reading tip
+  displacement, which averages over the noise rather than sampling it at the
+  single most sensitive point.
+
+**Standing practice this establishes:** always run the symmetric control
+*first*. It does not merely pass or fail — it **measures the noise floor**,
+and no asymmetric result below that floor means anything. Both curl
+investigations would have ended hours earlier with that number in hand.
 
 **1.3 Contact** — *rigid obstacles done; self-collision outstanding*
 Signed-distance geometry made this unusually tractable: the obstacle *is* an

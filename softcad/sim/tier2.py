@@ -464,14 +464,45 @@ def solve_accurate(
     surface_resolution: int = 64,
     target_elements: int = 6000,
     quality: bool = True,
+    order: int = 1,
     **kwargs,
 ):
     """Build a conforming mesh of `field` and solve it. Returns
-    `(TetMesh, Tier2Result)`."""
+    `(TetMesh, Tier2Result)`.
+
+    `order=2` solves on quadratic tetrahedra instead of linear ones. It costs
+    roughly ten nodes per element instead of four and is correspondingly
+    slower, and it is the right choice whenever the answer depends on
+    something *bending* — which for this tool means most of the time.
+
+    Measured on the analytic cantilever, same mesh either way: linear reaches
+    0.505 of the closed-form deflection, quadratic 0.873. A linear tet has a
+    constant deformation gradient and so cannot bend at all; it fakes bending
+    by shearing and comes out far too stiff. See `sim/p2.py`.
+
+    The returned mesh is the linear one in both cases — the P2 midside nodes
+    are internal to the solve, and displacements come back at the corners so
+    the result drops into anything that already consumes a Tier-2 answer.
+
+    **Cost.** `order=2` on a conforming mesh is expensive in a way worth
+    planning around: tetgen's quality refinement already produces tens of
+    thousands of elements, and P2 puts ten nodes on each. A cantilever at
+    `surface_resolution=32, target_elements=400` ran over half an hour of
+    CPU. Because P2 is accurate at far coarser meshes than P1, the right move
+    is usually to *drop* `target_elements` substantially when raising the
+    order rather than keeping it and paying twice.
+    """
+    if order not in (1, 2):
+        raise ValueError(f"order must be 1 (linear) or 2 (quadratic), got {order!r}")
+
     mesh = conforming_tetmesh(
         field,
         surface_resolution=surface_resolution,
         target_elements=target_elements,
         quality=quality,
     )
+    if order == 2:
+        from .p2 import solve_static_p2
+
+        return mesh, solve_static_p2(mesh, bcs, **kwargs)
     return mesh, solve_static(mesh, bcs, **kwargs)

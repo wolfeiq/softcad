@@ -264,3 +264,49 @@ def outer_surface_faces(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
 def tet_volumes(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
     v0, v1, v2, v3 = (vertices[tets[:, i]] for i in range(4))
     return np.einsum("ij,ij->i", np.cross(v1 - v0, v2 - v0), v3 - v0) / 6.0
+
+
+def mirror_symmetry_error(mesh, axis: str = "z") -> dict:
+    """How far this mesh is from being mirror-symmetric about a plane.
+
+    Returns `{"mean", "median", "max", "unpaired_fraction", "count_imbalance"}`
+    with distances in the mesh's own units (mm).
+
+    **Why this matters more than it sounds.** A part that is symmetric by
+    construction must deform symmetrically, so any asymmetric component of
+    the answer is error. That makes a symmetric control the cheapest noise
+    floor available — but only if you know the mesh is the thing breaking
+    the symmetry, and by how much.
+
+    Measured on a mirror-symmetric PneuNet body meshed by marching cubes plus
+    tetgen: **95.3% of nodes had no mirror partner within 0.01mm**, mean
+    offset 0.411mm, and 9.6% more nodes on one side than the other — while
+    the volume either side matched to 0.2%. The geometry was represented
+    faithfully and the *discretisation* was not, which put a 0.065mm floor
+    under a curl measurement of 0.056mm. The signal was smaller than the
+    mesh's own asymmetry, and no element order or solver setting fixes that.
+
+    So: before believing any small directional result from an asymmetric
+    mesh, measure this and compare. If the number here is the same order as
+    the effect being measured, the effect is not measurable.
+    """
+    from scipy.spatial import cKDTree
+
+    index = {"x": 0, "y": 1, "z": 2}[axis]
+    vertices = np.asarray(mesh.vertices, dtype=np.float64)
+    mirrored = vertices.copy()
+    mirrored[:, index] *= -1.0
+
+    distances, _ = cKDTree(vertices).query(mirrored, k=1)
+    coord = vertices[:, index]
+    above = int((coord > 1e-9).sum())
+    below = int((coord < -1e-9).sum())
+    total = max(above + below, 1)
+
+    return {
+        "mean": float(distances.mean()),
+        "median": float(np.median(distances)),
+        "max": float(distances.max()),
+        "unpaired_fraction": float((distances > 0.01).mean()),
+        "count_imbalance": abs(above - below) / total,
+    }

@@ -356,3 +356,33 @@ def test_p2_shape_functions_are_a_partition_of_unity():
 
     assert np.abs(N.sum(axis=1) - 1.0).max() < 1e-12
     assert np.abs(shape_gradients(pts).sum(axis=1)).max() < 1e-12
+
+
+def test_p2_result_drops_into_a_tier2_shaped_consumer():
+    """The plumbing, on a grid mesh so it stays a unit test.
+
+    P2 on a *conforming* mesh is genuinely expensive — the same call through
+    `solve_accurate(order=2)` at `surface_resolution=32` ran for over half an
+    hour of CPU, because tetgen's quality refinement produces tens of
+    thousands of elements and P2 puts ten nodes on each. That cost is real
+    and worth knowing; it is not worth paying to check that the return value
+    has the right shape.
+    """
+    from softcad.sim.p2 import solve_static_p2
+
+    beam, bcs, _ = _cantilever_case()
+    mesh = tetrahedralize(beam, resolution=5)
+    result = solve_static_p2(mesh, bcs, model="neo_hookean", max_iterations=40)
+
+    # displacements come back at the corners, so the result is
+    # indistinguishable from a linear one to anything downstream
+    assert len(result.displacement) == len(mesh.vertices)
+    assert result.positions.shape == mesh.vertices.shape
+    assert result.max_displacement > 0.0
+    assert result.model == "neo_hookean"
+
+
+def test_solve_accurate_rejects_an_unsupported_element_order():
+    beam, bcs, _ = _cantilever_case()
+    with pytest.raises(ValueError, match="order must be"):
+        solve_accurate(beam, bcs, order=3)
