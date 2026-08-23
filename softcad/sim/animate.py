@@ -123,12 +123,14 @@ def _display_surface(field, mesh, resolution: int = 64):
     return surface, indices, weights
 
 
-def _finalize(field, mesh, frames, mode, labels, display_resolution: int = 64) -> Animation:
+def _finalize(field, mesh, frames, mode, labels, display_resolution: int = 64,
+              display=None) -> Animation:
     rest = mesh.vertices
     magnitudes = [np.linalg.norm(f - rest, axis=1) for f in frames]
     peak = float(max((m.max() for m in magnitudes), default=0.0))
 
-    display = _display_surface(field, mesh, resolution=display_resolution)
+    if display is None:
+        display = _display_surface(field, mesh, resolution=display_resolution)
     if display is not None:
         surface, indices, weights = display
         surface_rest = np.asarray(surface.vertices)
@@ -171,6 +173,7 @@ def ramp(
     mesh: Optional[TetMesh] = None,
     display_resolution: int = 64,
     progress: Optional[Callable[[int, int], None]] = None,
+    display=None,
 ) -> Animation:
     """Quasi-static load ramp: an equilibrium at each of `frames` load levels.
 
@@ -197,7 +200,7 @@ def ramp(
         if progress:
             progress(index, frames)
 
-    return _finalize(field, mesh, captured, "ramp", labels, display_resolution)
+    return _finalize(field, mesh, captured, "ramp", labels, display_resolution, display)
 
 
 def dynamic(
@@ -211,6 +214,7 @@ def dynamic(
     mesh: Optional[TetMesh] = None,
     display_resolution: int = 64,
     progress: Optional[Callable[[int, int], None]] = None,
+    display=None,
 ) -> Animation:
     """Forward-in-time motion under a constant load.
 
@@ -234,4 +238,4 @@ def dynamic(
         if progress:
             progress(index + 1, frames)
 
-    return _finalize(field, mesh, captured, "dynamic", labels, display_resolution)
+    return _finalize(field, mesh, captured, "dynamic", labels, display_resolution, display)

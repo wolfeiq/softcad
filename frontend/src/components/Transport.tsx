@@ -12,6 +12,8 @@ export default function Transport() {
   const setFrame = useDocStore((s) => s.setFrame)
   const setPlaying = useDocStore((s) => s.setPlaying)
   const clearAnimation = useDocStore((s) => s.clearAnimation)
+  const comparison = useDocStore((s) => s.comparison)
+  const clearComparison = useDocStore((s) => s.clearComparison)
 
   // While computing, occupy the same spot the finished transport will: a
   // solve that takes minutes with nothing on screen is indistinguishable from
@@ -30,6 +32,57 @@ export default function Transport() {
             {progress ? `${progress.done} / ${progress.total}` : '…'}
           </span>
         </span>
+      </div>
+    )
+  }
+
+  if (comparison) {
+    const frames = comparison.materials[0]?.frames.length ?? 0
+    const last = Math.max(frames - 1, 0)
+    const index = Math.min(frameIndex, last)
+    const label = comparison.labels[index] ?? ''
+    // softest first, matching the left-to-right order in the viewport
+    const ordered = [...comparison.materials].sort((a, b) => a.youngsModulus - b.youngsModulus)
+    const softest = ordered[0]
+
+    return (
+      <div className="transport">
+        <button
+          className="transport-play"
+          onClick={() => setPlaying(!playing)}
+          title={playing ? 'Pause' : 'Play'}
+        >
+          {playing ? '❚❚' : '▶'}
+        </button>
+
+        <input
+          className="transport-scrub"
+          type="range"
+          min={0}
+          max={last}
+          step={1}
+          value={index}
+          onChange={(e) => {
+            setPlaying(false)
+            setFrame(parseInt(e.target.value, 10))
+          }}
+          aria-label="Comparison frame"
+        />
+
+        <span className="transport-readout">
+          <span className="transport-label">{label}</span>
+          <span className="transport-value">
+            {ordered.map((m) => m.peak.toFixed(1)).join(' / ')} mm
+          </span>
+        </span>
+
+        <span className="transport-mode" title="Every part is drawn on one shared deflection scale">
+          {softest ? `${softest.name} softest` : 'comparison'}
+        </span>
+
+        <button className="transport-close" onClick={clearComparison} title="Close comparison">
+          ✕
+        </button>
       </div>
     )
   }

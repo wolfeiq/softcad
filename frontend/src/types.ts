@@ -69,6 +69,36 @@ export interface AnimationMessage {
   peakDisplacement: number
 }
 
+export interface ComparedMaterial {
+  name: string
+  youngsModulus: number
+  /** Peak deflection for this material alone, in mm. */
+  peak: number
+  frames: number[][]
+  /**
+   * Normalized against the peak across ALL materials, not this one's own.
+   * Per-material normalization would paint the stiffest part in the same
+   * colours as the softest and erase the very difference being shown.
+   */
+  displacement: number[][]
+}
+
+export interface MaterialComparisonMessage {
+  type: 'material_comparison'
+  peakDisplacement: number
+  /** Shared: one mesh, one display surface, one load ramp. */
+  faces: number[]
+  restVertices: number[]
+  labels: string[]
+  materials: ComparedMaterial[]
+}
+
+export interface ComparisonStartedMessage {
+  type: 'comparison_started'
+  materials: string[]
+  frames: number
+}
+
 export interface AnimationStartedMessage {
   type: 'animation_started'
   mode: string
@@ -96,6 +126,8 @@ export type ServerMessage =
   | AnimationMessage
   | AnimationStartedMessage
   | AnimationProgressMessage
+  | MaterialComparisonMessage
+  | ComparisonStartedMessage
 
 export interface ProjectSummary {
   id: string

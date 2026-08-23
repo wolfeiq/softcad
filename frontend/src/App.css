@@ -512,3 +512,47 @@
   background: #4d3a1f;
   color: #e6cfa7;
 }
+
+/* Material comparison: one floating label per part in the side-by-side row. */
+.compare-label {
+  pointer-events: none;
+  user-select: none;
+  text-align: center;
+  white-space: nowrap;
+  transform: translateY(-52px);
+  font-family: -apple-system, 'Segoe UI', sans-serif;
+  text-shadow: 0 1px 3px rgba(12, 14, 18, 0.95);
+}
+
+.compare-label-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #eef1f6;
+}
+
+.compare-label-meta {
+  font-size: 11px;
+  color: #aab1bd;
+  font-variant-numeric: tabular-nums;
+}
+
+.compare-note {
+  position: absolute;
+  left: 16px;
+  top: 16px;
+  max-width: 300px;
+  padding: 8px 12px;
+  background: rgba(27, 30, 36, 0.92);
+  border: 1px solid #333740;
+  border-left: 3px solid #59aec7;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #b7bcc6;
+  pointer-events: none;
+}
+
+.compare-note strong {
+  color: #dfe4ec;
+  font-weight: 600;
+}

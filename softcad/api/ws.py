@@ -30,6 +30,21 @@ TIER2_MAX_ITERATIONS = 40
 # the 3-finger gripper comes out at 90% of its true volume at resolution 10 —
 # and an animation showing a partly-dissolved model is worse than none.
 ANIMATE_RESOLUTION = 14
+# A material comparison is N animations, so its per-animation budget is
+# smaller. Frames matter less here than in a single animation: the question
+# is "how much further does one bend than another", which the end state
+# answers, not the path.
+COMPARE_RESOLUTION = 10
+COMPARE_FRAMES = 8
+#: Offered when the client does not name a set. Silicones only, and all below
+#: `xpbd.TIER1_STIFFNESS_CEILING` — a rigid plastic in this list would be
+#: under-stiffened by the solver and, being the extreme of the range, would
+#: skew the whole comparison it anchors.
+DEFAULT_COMPARE_MATERIALS = [
+    "ecoflex_00_30",
+    "dragon_skin_10",
+    "dragon_skin_30",
+]
 
 
 async def handle_ws(websocket: WebSocket, project_id: str) -> None:
@@ -101,6 +116,9 @@ async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict
 
         elif mtype == "animate":
             await _send_animation(websocket, record, msg)
+
+        elif mtype == "compare_materials":
+            await _send_material_comparison(websocket, record, msg)
 
         else:
             await websocket.send_json({"type": "error", "message": f"unknown message type {mtype!r}"})
@@ -213,6 +231,103 @@ async def _send_animation(websocket: WebSocket, record: ProjectRecord, msg: dict
             "labels": animation.labels,
             "peakDisplacement": round(peak, 3),
         }
+    )
+
+
+async def _send_material_comparison(
+    websocket: WebSocket, record: ProjectRecord, msg: dict
+) -> None:
+    """Animate the current part in several materials and send them together.
+
+    The three animations share one mesh, one display surface and one
+    deflection scale, and the payload reflects that: `faces`, `restVertices`
+    and `labels` are sent once rather than per material, and every
+    `displacement` array is normalised against the peak across *all*
+    materials. Normalising each material to its own peak would paint the
+    stiffest part in the same colours as the softest, which would turn a
+    quantitative comparison back into the thing it exists to replace.
+    """
+    if record.document.is_empty:
+        await websocket.send_json({"type": "error", "message": "nothing to compare"})
+        return
+
+    field = record.document.compile()
+    bcs = record.document.boundary_conditions()
+    if not any(isinstance(bc, FixedSupport) for bc in bcs):
+        await websocket.send_json(
+            {"type": "error", "message": "add a FixedSupport before comparing — nothing is anchored"}
+        )
+        return
+    if not any(isinstance(bc, (AppliedLoad, AppliedPressure, Gravity)) for bc in bcs):
+        await websocket.send_json(
+            {"type": "error", "message": "add a Load, Pressure or Gravity — with nothing driving it, nothing differs"}
+        )
+        return
+
+    names = msg.get("materials") or DEFAULT_COMPARE_MATERIALS
+    frames = int(msg.get("frames", COMPARE_FRAMES))
+    resolution = int(msg.get("resolution", COMPARE_RESOLUTION))
+    await websocket.send_json(
+        {"type": "comparison_started", "materials": list(names), "frames": frames}
+    )
+
+    loop = asyncio.get_running_loop()
+
+    def report(done: int, total: int) -> None:
+        asyncio.run_coroutine_threadsafe(
+            websocket.send_json({"type": "animation_progress", "done": done, "total": total}), loop
+        )
+
+    try:
+        comparison = await asyncio.to_thread(
+            _run_comparison, field, bcs, names, frames, resolution, report
+        )
+    except (ValueError, KeyError) as exc:
+        await websocket.send_json({"type": "error", "message": f"comparison failed: {exc}"})
+        return
+
+    peak = comparison.peak_displacement
+    first = comparison.animations[0]
+
+    def normalised(magnitudes):
+        return [
+            (d / peak).round(3).tolist() if peak > 1e-9 else d.round(3).tolist()
+            for d in magnitudes
+        ]
+
+    await websocket.send_json(
+        {
+            "type": "material_comparison",
+            "peakDisplacement": round(peak, 3),
+            # shared by construction — one mesh, one display surface, one ramp
+            "faces": first.faces.reshape(-1).tolist(),
+            "restVertices": first.display_vertices.reshape(-1).round(3).tolist(),
+            "labels": first.labels,
+            "materials": [
+                {
+                    "name": material.name,
+                    "youngsModulus": material.E,
+                    "peak": round(animation.peak_displacement, 3),
+                    "frames": [f.reshape(-1).round(3).tolist() for f in animation.frames],
+                    "displacement": normalised(animation.displacement),
+                }
+                for material, animation in zip(comparison.materials, comparison.animations)
+            ],
+        }
+    )
+
+
+def _run_comparison(field, bcs, names, frames: int, resolution: int, progress=None):
+    from ..sim.compare import compare_animated
+
+    return compare_animated(
+        field, bcs,
+        materials=list(names),
+        resolution=resolution,
+        frames=frames,
+        max_steps=25,
+        display_resolution=48,
+        progress=progress,
     )
 
 

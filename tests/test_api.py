@@ -153,3 +153,69 @@ def test_ws_live_edit_loop_streams_mesh_and_persists_on_commit(tmp_path, monkeyp
         ws.receive_json()  # mesh
         undone = next(n for n in doc_msg["nodes"] if n["id"] == smooth_union_id)
         assert undone["params"]["k"] == 3.0
+
+
+def test_material_comparison_shares_one_scale_and_one_surface(tmp_path, monkeypatch):
+    """The payload's shape carries the guarantee: geometry and labels are sent
+    once because they are identical by construction, and every displacement
+    array is normalized against the peak across ALL materials.
+
+    Per-material normalization is the failure to avoid here. It would paint
+    the stiffest part in exactly the same colours as the softest and make a
+    17x difference in deflection look like no difference at all — which is
+    the false equivalence a stiffness-slider animation tool produces, and the
+    reason this feature exists.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+
+    project = client.post("/projects", json={"name": "compare", "seed": "loaded_finger"}).json()
+    with client.websocket_connect(f"/ws/{project['id']}") as ws:
+        ws.receive_json()  # document
+        ws.receive_json()  # mesh
+
+        ws.send_json({
+            "type": "compare_materials",
+            "materials": ["ecoflex_00_30", "dragon_skin_30"],
+            "frames": 2,
+            "resolution": 5,
+        })
+        started = ws.receive_json()
+        assert started["type"] == "comparison_started"
+        assert started["materials"] == ["ecoflex_00_30", "dragon_skin_30"]
+
+        msg = ws.receive_json()
+        while msg["type"] == "animation_progress":
+            msg = ws.receive_json()
+        assert msg["type"] == "material_comparison", msg
+
+    assert len(msg["materials"]) == 2
+    soft, stiff = msg["materials"]
+    assert soft["youngsModulus"] < stiff["youngsModulus"]
+
+    # geometry sent once, not per material
+    assert msg["faces"] and msg["restVertices"] and msg["labels"]
+    for entry in msg["materials"]:
+        assert "faces" not in entry and "restVertices" not in entry
+        assert len(entry["frames"]) == len(msg["labels"])
+
+    # the softer material must actually move further
+    assert soft["peak"] > stiff["peak"]
+
+    # and the shared scale must show it: normalized against the global peak,
+    # the soft part reaches ~1.0 and the stiff one lands well below
+    assert msg["peakDisplacement"] == max(m["peak"] for m in msg["materials"])
+    assert max(soft["displacement"][-1]) > max(stiff["displacement"][-1])
+
+
+def test_material_comparison_needs_something_driving_it(tmp_path, monkeypatch):
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+
+    project = client.post("/projects", json={"name": "static", "seed": "gripper_finger"}).json()
+    with client.websocket_connect(f"/ws/{project['id']}") as ws:
+        ws.receive_json()
+        ws.receive_json()
+        ws.send_json({"type": "compare_materials"})
+        msg = ws.receive_json()
+        assert msg["type"] == "error"

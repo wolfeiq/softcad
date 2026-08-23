@@ -27,6 +27,23 @@ interface AnimationData {
   peakDisplacement: number
 }
 
+interface ComparedMaterialData {
+  name: string
+  youngsModulus: number
+  peak: number
+  frames: Float32Array[]
+  displacement: Float32Array[]
+}
+
+interface ComparisonData {
+  /** shared across every material: one mesh, one surface, one ramp */
+  faces: Uint32Array
+  labels: string[]
+  /** peak over ALL materials — the common scale every viewport draws against */
+  peakDisplacement: number
+  materials: ComparedMaterialData[]
+}
+
 type Status = 'disconnected' | 'connecting' | 'connected' | 'error'
 export type ViewMode = 'solid' | 'stiffness'
 export type Quality = 'preview' | 'accurate' | 'tier2'
@@ -60,6 +77,10 @@ interface DocState {
   setFrame: (index: number) => void
   setPlaying: (playing: boolean) => void
   clearAnimation: () => void
+
+  comparison: ComparisonData | null
+  requestComparison: (materials?: string[]) => void
+  clearComparison: () => void
 
   connect: (projectId: string) => void
   disconnect: () => void
@@ -102,6 +123,7 @@ export const useDocStore = create<DocState>((set, get) => ({
   animationProgress: null,
   frameIndex: 0,
   playing: false,
+  comparison: null,
 
   connect: (projectId: string) => {
     get().disconnect()
@@ -172,6 +194,35 @@ export const useDocStore = create<DocState>((set, get) => ({
             peakDisplacement: msg.peakDisplacement,
           },
         })
+      } else if (msg.type === 'comparison_started') {
+        set({
+          animating: true,
+          errorMessage: null,
+          animationProgress: { done: 0, total: msg.materials.length * msg.frames },
+        })
+      } else if (msg.type === 'material_comparison') {
+        set({
+          animating: false,
+          animationProgress: null,
+          playing: true,
+          frameIndex: 0,
+          // a comparison replaces both — three deforming parts plus a solve
+          // would be four overlapping surfaces in one viewport
+          solve: null,
+          animation: null,
+          comparison: {
+            faces: Uint32Array.from(msg.faces),
+            labels: msg.labels,
+            peakDisplacement: msg.peakDisplacement,
+            materials: msg.materials.map((m) => ({
+              name: m.name,
+              youngsModulus: m.youngsModulus,
+              peak: m.peak,
+              frames: m.frames.map((f) => Float32Array.from(f)),
+              displacement: m.displacement.map((d) => Float32Array.from(d)),
+            })),
+          },
+        })
       } else if (msg.type === 'error') {
         set({ errorMessage: msg.message, solving: false, animating: false, animationProgress: null })
       }
@@ -196,6 +247,12 @@ export const useDocStore = create<DocState>((set, get) => ({
   setPlaying: (playing) => set({ playing }),
   clearAnimation: () => set({ animation: null, playing: false, frameIndex: 0 }),
 
+  requestComparison: (materials) => {
+    set({ animating: true, errorMessage: null, animationProgress: null })
+    send(materials ? { type: 'compare_materials', materials } : { type: 'compare_materials' })
+  },
+  clearComparison: () => set({ comparison: null, playing: false, frameIndex: 0 }),
+
   requestSolve: (quality) => {
     set({ solving: true, errorMessage: null })
     send({ type: 'solve', quality })
@@ -213,6 +270,7 @@ export const useDocStore = create<DocState>((set, get) => ({
     set((state) => ({
       solve: null,
       animation: null,
+      comparison: null,
       playing: false,
       nodes: {
         ...state.nodes,
@@ -223,21 +281,21 @@ export const useDocStore = create<DocState>((set, get) => ({
   },
 
   addNode: (nodeType, params, inputIds, name) => {
-    set({ solve: null, animation: null, playing: false })
+    set({ solve: null, animation: null, comparison: null, playing: false })
     send({ type: 'add_node', node_type: nodeType, params, input_ids: inputIds, name, set_root: true })
   },
 
   setRootNode: (nodeId) => {
-    set({ rootId: nodeId, solve: null, animation: null, playing: false })
+    set({ rootId: nodeId, solve: null, animation: null, comparison: null, playing: false })
     send({ type: 'set_root', node_id: nodeId })
   },
 
   undo: () => {
-    set({ solve: null, animation: null, playing: false })
+    set({ solve: null, animation: null, comparison: null, playing: false })
     send({ type: 'undo' })
   },
   redo: () => {
-    set({ solve: null, animation: null, playing: false })
+    set({ solve: null, animation: null, comparison: null, playing: false })
     send({ type: 'redo' })
   },
 }))

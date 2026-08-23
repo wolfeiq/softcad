@@ -123,6 +123,20 @@ for. Two counterparts exist for showing motion:
   - After all three, a pressurized thick-walled sphere lands **within 11–18% of the Lamé closed-form solution** across two mesh resolutions on a coarse Tier-1 mesh (`pytest -m slow`).
   - A second check that does not depend on knowing the right answer in advance: a PneuNet finger with a **symmetric** section under chamber pressure elongates 14mm along its length while its tip moves 0.3mm vertically — pure extension, no spurious bending. That is the actuator's real mechanism, pressure pushing the inter-chamber ribs apart.
 
+### Seeing the difference, not just reading it
+
+`compare_materials()` prints a table. `compare_animated()` and the toolbar's **Compare materials** button answer the same question visually: the part deforms in three silicones at once, laid out side by side, playing on one transport.
+
+Three things are shared across every copy, and each one would otherwise put a difference on screen that is not the material:
+
+- **the tet mesh**, so the discretisation is identical;
+- **the display surface**, so the drawn geometry is identical (and the marching-cubes pass runs once, not once per material);
+- **the deflection scale**, so a colour means the same millimetres in every part.
+
+The third is the one that matters. Normalising each material against its own peak — the obvious implementation — would paint Ecoflex and Smooth-Sil in identical colours and identical apparent motion when one deflects 17× further than the other. That is precisely the false equivalence a stiffness-slider animation tool produces, and reproducing it here would undo the entire point of the feature. The legend states the shared peak in millimetres, so the scale is readable rather than decorative.
+
+Quasi-static `ramp` only. A dynamic comparison would look better — soft parts wobble — but settling time depends on the damping constant rather than the material, so two silicones would oscillate at rates chosen by the solver. That would be an animation that looks like a material property and is not one.
+
 ### Tier 1 was validated in a regime it was never used in
 
 Every closed-form check in `tests/test_sim.py` — cantilever, uniaxial, Lamé pressure vessel, rod — ran at **ν = 0.45**. Every material preset ships the physical **ν ≈ 0.499** of a real silicone. So the tier was validated where it works and used where it does not, and nothing failed.

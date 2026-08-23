@@ -27,6 +27,7 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
   const showSolved = useDocStore((s) => s.showSolved)
   const setShowSolved = useDocStore((s) => s.setShowSolved)
   const requestAnimation = useDocStore((s) => s.requestAnimation)
+  const requestComparison = useDocStore((s) => s.requestComparison)
   const animating = useDocStore((s) => s.animating)
   const animationProgress = useDocStore((s) => s.animationProgress)
   const [quality, setQuality] = useState<Quality>('preview')
@@ -222,6 +223,13 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
             ? `… ${animationProgress.done}/${animationProgress.total}`
             : '… Animating'
           : '⏵ Animate'}
+      </button>
+      <button
+        onClick={() => requestComparison()}
+        disabled={animating}
+        title="Deform the same part in three silicones side by side, on one shared deflection scale"
+      >
+        ⧉ Compare materials
       </button>
 
       <span className="divider" />

@@ -154,3 +154,51 @@ def test_single_material_still_allows_preview():
     comparison = compare_materials(_beam(), _bcs(), ["ecoflex_00_30"],
                                    resolution=5, max_steps=20, quality="preview")
     assert len(comparison.results) == 1
+
+
+def test_animated_comparison_shares_mesh_surface_and_scale():
+    """The three things that must be shared, and why each one matters:
+    the tet mesh (so discretisation is identical), the display surface (so
+    the drawn geometry is identical), and the deflection scale (so a colour
+    means the same millimetres in every part on screen)."""
+    from softcad.sim.compare import compare_animated
+
+    comparison = compare_animated(
+        _beam(), _bcs(force=(0.02, 0, 0)), ["ecoflex_00_30", "dragon_skin_30"],
+        resolution=5, frames=2, max_steps=15, display_resolution=20,
+    )
+    soft, stiff = comparison.animations
+
+    # identical drawn geometry: same face count, same rest surface
+    assert soft.faces.shape == stiff.faces.shape
+    assert np.array_equal(soft.display_vertices, stiff.display_vertices)
+    assert soft.labels == stiff.labels
+
+    # one scale across both, taken from whichever moved furthest
+    assert comparison.peak_displacement == pytest.approx(
+        max(soft.peak_displacement, stiff.peak_displacement)
+    )
+    assert soft.peak_displacement > stiff.peak_displacement
+
+
+def test_animated_comparison_refuses_preview_for_ranking():
+    from softcad.sim.compare import compare_animated
+
+    with pytest.raises(ValueError, match="accurate"):
+        compare_animated(_beam(), _bcs(), ["ecoflex_00_30", "dragon_skin_30"],
+                         resolution=5, frames=2, max_steps=10, quality="preview")
+
+
+def test_animated_comparison_reports_progress_across_all_materials():
+    """Progress spans the whole job, not each material's own ramp — three
+    bars that each fill to 100% read as three finished jobs."""
+    from softcad.sim.compare import compare_animated
+
+    seen = []
+    compare_animated(
+        _beam(), _bcs(force=(0.02, 0, 0)), ["ecoflex_00_30", "dragon_skin_30"],
+        resolution=5, frames=2, max_steps=10, display_resolution=20,
+        progress=lambda done, total: seen.append((done, total)),
+    )
+    assert seen[-1] == (4, 4)                     # 2 materials x 2 frames
+    assert [d for d, _ in seen] == sorted(d for d, _ in seen)   # monotonic

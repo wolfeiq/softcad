@@ -11,6 +11,21 @@ export default function StiffnessLegend() {
   const hasStiffness = useDocStore((s) => !!s.mesh?.stiffness)
   const solve = useDocStore((s) => s.solve)
   const showSolved = useDocStore((s) => s.showSolved)
+  const comparison = useDocStore((s) => s.comparison)
+
+  // A comparison's whole claim is that one scale spans every part on screen,
+  // so the legend has to say what that scale is in millimetres. Without the
+  // endpoint the picture is just three differently-coloured shapes.
+  if (comparison) {
+    return (
+      <div className="legend">
+        <span className="legend-title">displacement, shared scale</span>
+        <span className="legend-end">0</span>
+        <span className="legend-ramp legend-ramp-deformation" />
+        <span className="legend-end">{comparison.peakDisplacement.toFixed(2)} mm</span>
+      </div>
+    )
+  }
 
   // The solved view carries its own coloring, so its legend takes priority —
   // showing the stiffness scale next to deformation colors would mislabel

@@ -18,7 +18,7 @@ rather than inventing its own.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Sequence
 
 import numpy as np
 
@@ -26,6 +26,9 @@ from ..materials import field as mfield
 from ..materials.model import Material, preset
 from .tetmesh import TetMesh, tetrahedralize
 from .xpbd import XPBDSolver
+
+if TYPE_CHECKING:  # `animate` imports nothing from here, but keep it lazy anyway
+    from .animate import Animation
 
 
 @dataclass
@@ -169,4 +172,116 @@ def _remeshed_material(mesh: TetMesh, field) -> TetMesh:
         youngs_modulus=np.asarray(field.material.youngs_modulus(centroids), dtype=np.float64),
         density=np.asarray(field.material.density(centroids), dtype=np.float64),
         poisson_ratio=np.asarray(field.material.poisson_ratio(centroids), dtype=np.float64),
+    )
+
+
+@dataclass
+class AnimatedComparison:
+    """The same part deforming under the same load, in several materials.
+
+    `peak_displacement` is the largest deflection reached by *any* material,
+    and every consumer should scale against it rather than against each
+    animation's own peak. Normalising each material to itself would draw
+    Ecoflex and Smooth-Sil with identical colours and identical apparent
+    motion when one deflects 17x further than the other -- which is exactly
+    the false equivalence a stiffness-slider animation tool produces, and the
+    reason this comparison exists at all.
+    """
+
+    materials: List[Material]
+    animations: List["Animation"]          # one per material, same order
+    load_description: str
+    peak_displacement: float               # mm, over every material
+
+    def softest(self) -> "Animation":
+        return max(self.animations, key=lambda a: a.peak_displacement)
+
+    def stiffest(self) -> "Animation":
+        return min(self.animations, key=lambda a: a.peak_displacement)
+
+    def table(self) -> str:
+        """Peak deflection per material, anchored on the softest."""
+        rows = sorted(zip(self.materials, self.animations), key=lambda p: -p[0].E)
+        softest = max(a.peak_displacement for a in self.animations)
+        lines = [
+            f"{self.load_description}",
+            f"{'material':<22}{'E':>12}{'peak':>13}{'x stiffer':>13}",
+            "-" * 60,
+        ]
+        for material, animation in rows:
+            ratio = (softest / animation.peak_displacement
+                     if animation.peak_displacement > 0 else float("nan"))
+            lines.append(
+                f"{material.name:<22}{_format_modulus(material.E):>12}"
+                f"{animation.peak_displacement:>10.2f} mm{ratio:>12.1f}x"
+            )
+        return "\n".join(lines)
+
+
+def compare_animated(
+    geometry,
+    bcs: List,
+    materials: Sequence,
+    resolution: int = 10,
+    quality: str = "accurate",
+    frames: int = 12,
+    max_steps: int = 60,
+    display_resolution: int = 48,
+    load_description: str = "same geometry, same load",
+    progress: Optional[Callable[[int, int], None]] = None,
+) -> AnimatedComparison:
+    """Animate `geometry` under `bcs` once per material, for side-by-side play.
+
+    Three things are deliberately shared across every material, and each one
+    would otherwise put a difference on screen that is not the material:
+
+    * **the tet mesh**, so the discretisation is identical;
+    * **the display surface**, so the drawn geometry is identical and the
+      expensive marching-cubes pass runs once rather than once per material;
+    * **the deflection scale** (`peak_displacement`), so the colour ramp and
+      any exaggeration factor mean the same thing in every viewport.
+
+    Quasi-static `ramp` mode only. A dynamic comparison would be showier, but
+    its settling time depends on the damping constant rather than on the
+    material, so two silicones would wobble at rates chosen by the solver --
+    an animation that looks like a material property and is not one.
+    """
+    from .animate import _display_surface, ramp
+
+    resolved = [preset(m) if isinstance(m, str) else m for m in materials]
+    if not resolved:
+        raise ValueError("compare_animated needs at least one material")
+    if quality != "accurate" and len(resolved) > 1:
+        raise ValueError(
+            f"compare_animated needs quality='accurate', got {quality!r}: "
+            "preview does not resolve stiffness consistently enough to rank "
+            "materials against each other (8.6x modulus gap reads as 5.4x)"
+        )
+
+    probe = geometry.with_material(mfield.uniform(resolved[0]))
+    mesh = tetrahedralize(probe, resolution=resolution)
+    display = _display_surface(probe, mesh, resolution=display_resolution)
+
+    animations = []
+    total = len(resolved) * frames
+    for index, material in enumerate(resolved):
+        field = geometry.with_material(mfield.uniform(material))
+
+        def report(done, _n, _base=index * frames):
+            if progress:
+                progress(_base + done, total)
+
+        animations.append(ramp(
+            field, bcs,
+            frames=frames, max_steps=max_steps, quality=quality,
+            mesh=_remeshed_material(mesh, field),
+            display=display,
+            progress=report,
+        ))
+
+    return AnimatedComparison(
+        materials=resolved,
+        animations=animations,
+        load_description=load_description,
+        peak_displacement=float(max((a.peak_displacement for a in animations), default=0.0)),
     )

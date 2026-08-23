@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { OrbitControls, GizmoHelper, GizmoViewport, Grid } from '@react-three/drei'
+import { OrbitControls, GizmoHelper, GizmoViewport, Grid, Html } from '@react-three/drei'
 import * as THREE from 'three'
 import { useDocStore } from '../store'
 
@@ -144,6 +144,7 @@ function MeshView() {
 function FitCamera() {
   const mesh = useDocStore((s) => s.mesh)
   const animation = useDocStore((s) => s.animation)
+  const comparison = useDocStore((s) => s.comparison)
   const fitToken = useDocStore((s) => s.fitToken)
   const projectId = useDocStore((s) => s.projectId)
   const { camera, controls } = useThree()
@@ -152,7 +153,7 @@ function FitCamera() {
   useEffect(() => {
     if (!mesh || mesh.vertices.length === 0) return
     const isNewProject = fittedFor.current !== projectId
-    if (!isNewProject && fitToken === 0 && !animation) return
+    if (!isNewProject && fitToken === 0 && !animation && !comparison) return
     fittedFor.current = projectId
 
     const box = new THREE.Box3()
@@ -167,7 +168,30 @@ function FitCamera() {
     // deform by more than its own length, so a view fitted to the undeformed
     // geometry loses the tip exactly when it becomes the interesting part —
     // and refitting per frame would swim the camera while it plays.
-    if (animation) {
+    if (comparison) {
+      // the parts are laid out side by side, so the framed span is the whole
+      // row — fitting to one copy would push the others off screen
+      const n = comparison.materials.length
+      let lo = Infinity
+      let hi = -Infinity
+      for (const material of comparison.materials) {
+        for (const frame of material.frames) {
+          for (let i = 0; i < frame.length; i += 3) {
+            if (frame[i] < lo) lo = frame[i]
+            if (frame[i] > hi) hi = frame[i]
+          }
+        }
+      }
+      const spacing = Math.max((Number.isFinite(hi - lo) ? hi - lo : 1) * 1.35, 1)
+      for (const [index, material] of comparison.materials.entries()) {
+        const dx = (index - (n - 1) / 2) * spacing
+        for (const frame of material.frames) {
+          for (let i = 0; i < frame.length; i += 3) {
+            box.expandByPoint(point.set(frame[i] + dx, frame[i + 1], frame[i + 2]))
+          }
+        }
+      }
+    } else if (animation) {
       for (const frame of animation.frames) expand(frame)
     } else {
       expand(mesh.vertices)
@@ -260,14 +284,168 @@ function AnimationView() {
   )
 }
 
+/** One material's deforming surface, drawn at an x-offset from the others. */
+function ComparedMaterialView({
+  material,
+  faces,
+  offsetX,
+}: {
+  material: { name: string; youngsModulus: number; peak: number; frames: Float32Array[]; displacement: Float32Array[] }
+  faces: Uint32Array
+  offsetX: number
+}) {
+  const frameIndex = useDocStore((s) => s.frameIndex)
+
+  const geometry = useMemo(() => {
+    if (material.frames.length === 0) return null
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(material.frames[0].slice(), 3))
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(material.frames[0].length), 3))
+    // the index buffer is shared with every other material by construction,
+    // so it is set rather than copied
+    geo.setIndex(new THREE.BufferAttribute(faces, 1))
+    return geo
+  }, [material, faces])
+
+  // Sit the caption above the part's own top, taken from the rest shape so
+  // it stays put while the part moves. A label pinned to the group origin
+  // lands wherever the model happens to be authored around — usually inside
+  // the geometry for anything extruded up from z = 0.
+  const labelAt = useMemo<[number, number, number]>(() => {
+    const rest = material.frames[0]
+    if (!rest || rest.length === 0) return [0, 0, 0]
+    let top = -Infinity
+    let sumX = 0
+    let sumY = 0
+    const n = rest.length / 3
+    for (let i = 0; i < rest.length; i += 3) {
+      sumX += rest[i]
+      sumY += rest[i + 1]
+      if (rest[i + 2] > top) top = rest[i + 2]
+    }
+    return [sumX / n, sumY / n, top]
+  }, [material])
+
+  useFrame(() => {
+    if (!geometry) return
+    const index = Math.min(frameIndex, material.frames.length - 1)
+    const positions = material.frames[index]
+    const magnitudes = material.displacement[index]
+
+    const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute
+    const colAttr = geometry.getAttribute('color') as THREE.BufferAttribute
+    ;(posAttr.array as Float32Array).set(positions)
+    posAttr.needsUpdate = true
+
+    const colours = colAttr.array as Float32Array
+    const c = new THREE.Color()
+    for (let i = 0; i < magnitudes.length; i++) {
+      // `magnitudes` is already normalized against the peak across ALL
+      // materials, so the same colour means the same millimetres in every
+      // part on screen. That shared scale is the entire point: normalizing
+      // each material to its own peak would paint them identically.
+      const [r, g, b] = deformationColor(magnitudes[i])
+      c.setRGB(r, g, b, THREE.SRGBColorSpace)
+      colours[i * 3] = c.r
+      colours[i * 3 + 1] = c.g
+      colours[i * 3 + 2] = c.b
+    }
+    colAttr.needsUpdate = true
+    geometry.computeVertexNormals()
+  })
+
+  if (!geometry) return null
+
+  const modulus =
+    material.youngsModulus >= 1e6
+      ? `${(material.youngsModulus / 1e6).toFixed(1)} MPa`
+      : `${(material.youngsModulus / 1e3).toFixed(0)} kPa`
+
+  return (
+    <group position={[offsetX, 0, 0]}>
+      <mesh geometry={geometry}>
+        <meshStandardMaterial vertexColors side={THREE.DoubleSide} roughness={0.55} metalness={0.05} />
+      </mesh>
+      <Html position={labelAt} center distanceFactor={140} className="compare-label">
+        <div className="compare-label-name">{material.name}</div>
+        <div className="compare-label-meta">
+          {modulus} · peak {material.peak.toFixed(2)} mm
+        </div>
+      </Html>
+    </group>
+  )
+}
+
+function ComparisonView() {
+  const comparison = useDocStore((s) => s.comparison)
+  const frameIndex = useDocStore((s) => s.frameIndex)
+  const playing = useDocStore((s) => s.playing)
+  const setFrame = useDocStore((s) => s.setFrame)
+  const elapsed = useRef(0)
+
+  // Every material is laid out against the same span, measured across all of
+  // them: spacing them by their own deformed widths would put the softest
+  // part in a wider slot and read as a layout difference rather than a
+  // material one.
+  const { spacing, count } = useMemo(() => {
+    if (!comparison || comparison.materials.length === 0) return { spacing: 0, count: 0 }
+    let lo = Infinity
+    let hi = -Infinity
+    for (const material of comparison.materials) {
+      for (const frame of material.frames) {
+        for (let i = 0; i < frame.length; i += 3) {
+          if (frame[i] < lo) lo = frame[i]
+          if (frame[i] > hi) hi = frame[i]
+        }
+      }
+    }
+    const width = Number.isFinite(hi - lo) ? hi - lo : 1
+    return { spacing: Math.max(width * 1.35, 1), count: comparison.materials.length }
+  }, [comparison])
+
+  const frames = comparison?.materials[0]?.frames.length ?? 0
+
+  useFrame((_, delta) => {
+    if (!playing || frames === 0) return
+    elapsed.current += delta
+    if (elapsed.current >= 1 / 24) {
+      elapsed.current = 0
+      setFrame((frameIndex + 1) % frames)
+    }
+  })
+
+  if (!comparison) return null
+
+  // softest first, left to right: the eye reads the extreme of the range
+  // first and the ordering carries the answer
+  const ordered = [...comparison.materials].sort((a, b) => a.youngsModulus - b.youngsModulus)
+
+  return (
+    <>
+      {ordered.map((material, index) => (
+        <ComparedMaterialView
+          key={material.name}
+          material={material}
+          faces={comparison.faces}
+          offsetX={(index - (count - 1) / 2) * spacing}
+        />
+      ))}
+    </>
+  )
+}
+
 function Scene() {
   const solve = useDocStore((s) => s.solve)
   const showSolved = useDocStore((s) => s.showSolved)
   const animation = useDocStore((s) => s.animation)
+  const comparison = useDocStore((s) => s.comparison)
 
-  // Only one surface is drawn at a time. Two of these overlap closely enough
-  // to z-fight, which reads as rendering corruption rather than as a
-  // comparison.
+  // Only one *kind* of view is drawn at a time. Two surfaces in the same
+  // place overlap closely enough to z-fight, which reads as rendering
+  // corruption rather than as a comparison — which is why the material
+  // comparison lays its copies out side by side instead of superimposing
+  // them.
+  if (comparison) return <ComparisonView />
   if (animation) return <AnimationView />
   return showSolved && solve ? <SolvedView /> : <MeshView />
 }
