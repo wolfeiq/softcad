@@ -123,6 +123,26 @@ for. Two counterparts exist for showing motion:
   - After all three, a pressurized thick-walled sphere lands **within 11–18% of the Lamé closed-form solution** across two mesh resolutions on a coarse Tier-1 mesh (`pytest -m slow`).
   - A second check that does not depend on knowing the right answer in advance: a PneuNet finger with a **symmetric** section under chamber pressure elongates 14mm along its length while its tip moves 0.3mm vertically — pure extension, no spurious bending. That is the actuator's real mechanism, pressure pushing the inter-chamber ribs apart.
 
+### Quadratic elements, and what linear ones were costing
+
+A linear tetrahedron has a **constant** deformation gradient, so it cannot represent bending at all — it fakes it by shearing and comes out far stiffer than the material it stands for. That is the single reason both tiers under-predict, and it is what makes pneumatic curl invisible, since a PneuNet's motion *is* thin-wall bending from end to end.
+
+How much it was costing, on the analytic cantilever — same mesh, same energy, same solver, same material, only the element order differs:
+
+| mesh | linear (P1) | quadratic (P2) | gain |
+|---|---|---|---|
+| 576 tets | 0.404× | 0.766× | 1.90× |
+| 768 tets | 0.505× | **0.873×** | 1.73× |
+
+Three things make that trustworthy rather than merely larger. It converges **upward** with refinement (0.766 → 0.873); it approaches the closed form **from below**, as a displacement-based element must; and it beats P1 on the *identical* mesh, so the gain is the element rather than the discretisation. For scale, Tier 2's linear-tet band on a *conforming* mesh is 0.71–0.75× — P2 reaches 0.873 on Tier 1's cruder stair-stepped grid.
+
+Overshooting 1.0 would have been a bug, not a triumph: it would mean the shape functions, quadrature and node ordering disagree, which produces a plausibly soft element rather than an obviously broken one. `test_p2_approaches_the_closed_form_from_below` exists to catch exactly that.
+
+Two details that are easy to get wrong and silent when you do:
+
+- **Winding.** The background-grid mesher emits half its tets with reversed orientation; every P1 consumer takes `abs()` of the volume and never notices. P2 cannot — an inverted element gets a negative Jacobian and contributes energy with the wrong *sign*. `build_p2` normalises winding before enumerating edges, so the midside numbering stays consistent with it.
+- **Pressure on a quadratic face.** The consistent nodal forces are **zero at the corners and one third at each midside node**. Lumping the load onto corners — the obvious thing to write — pushes through basis functions that integrate to zero over the face. The part still deforms, plausibly, by the wrong amount.
+
 ### Tier 2 was filling in the cavities
 
 tetgen tetrahedralises everything inside the surface it is handed. A part with sealed voids arrives as several nested shells, and without hole points the voids get filled too — so **every pneumatic part solved on Tier 2 was solved as a solid block**. The chamber walls became interior faces with no tributary area, `AppliedPressure` found nothing to push on, and the solve converged immediately to near-zero displacement. A wrong answer wearing a converged answer's clothes.

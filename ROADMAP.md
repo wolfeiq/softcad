@@ -54,7 +54,7 @@ assumption is wrong, say so and the order changes.
 
 ## Phase 1 — answer the gripper question
 
-**1.1 Quadratic (P2) tetrahedra** *(promoted from Phase 2 — this is what blocks curl)*
+**1.1 Quadratic (P2) tetrahedra** — *built and validated; wiring into the tiers outstanding*
 
 Moved up because the pneumatic-curl investigation ended here rather than
 anywhere else. Two separate causes were found and only one was fixable at
@@ -84,6 +84,20 @@ So curl is not a geometry problem, a mesher problem, or a pressure problem.
 It is an element-order problem, and it also caps every other accuracy claim
 in the tool (both tiers under-predict from the stiff side for the same
 reason).
+
+**Built** (`sim/p2.py`): 10-node elements, 4-point quadrature, consistent
+P2 surface pressure, and `solve_static_p2` sharing Tier 2's energy, laws,
+solver and scaling so only the element order differs. On the analytic
+cantilever, same mesh: 0.404 → 0.766 at 576 tets, 0.505 → **0.873** at 768.
+Converges upward with refinement and approaches from below, as a
+displacement element must.
+
+**Still to do here:**
+* wire P2 into `conforming_tetmesh` / `solve_accurate` so it is reachable
+  as a tier rather than a separate call;
+* re-run the curl invariance triad on P2 — this is the actual test of the
+  diagnosis, and it has not been run yet;
+* expose it in the UI quality selector.
 
 **1.2 Pneumatic curl, once P2 lands**
 Verified by invariance, since there is no closed form: symmetric section

@@ -119,3 +119,45 @@ satisfied by a solver applying no load. The probe now requires the
 asymmetric case to clear a 0.5 mm floor before reporting the ratios at all.
 Also: `converged=True` with small displacement reads as "this part is
 stiff", not "the load never arrived" — the same sentence fits both.
+
+---
+
+## Session 4 — quadratic elements
+
+**Built and validated: P2 tetrahedra** (`sim/p2.py`). 10 nodes, 4-point
+quadrature (a 1-point rule would integrate linear strain as constant and
+throw away the variation the element exists for), consistent P2 surface
+pressure, and `solve_static_p2` sharing Tier 2's energy, constitutive laws,
+Newton-CG and non-dimensionalisation — so only element order differs and any
+difference in the answer is attributable to it.
+
+Analytic cantilever, **same mesh**:
+
+| mesh | P1 | P2 | gain |
+|---|---|---|---|
+| 576 tets | 0.404× | 0.766× | 1.90× |
+| 768 tets | 0.505× | **0.873×** | 1.73× |
+
+Converges upward with refinement, approaches from below. For scale, Tier 2's
+linear-tet band on a *conforming* mesh is 0.71–0.75×; P2 gets 0.873 on Tier
+1's stair-stepped grid.
+
+**Two traps found while building it, both silent:**
+
+*Winding.* The grid mesher emits half its tets reversed; every P1 consumer
+takes `abs()` of the volume and never notices. P2 cannot — an inverted
+element gets a negative Jacobian and contributes energy with the wrong
+*sign*. Normalised in `build_p2` before edges are enumerated, so midside
+numbering stays consistent. Symptom if it recurs: exactly half the quadrature
+points report non-positive Jacobian.
+
+*P2 face pressure.* Consistent nodal forces on a quadratic triangle are
+**zero at the corners, one third at each midside node**. Lumping onto corners
+pushes through basis functions that integrate to zero over the face — the
+part still deforms, plausibly, by the wrong amount.
+
+**Not yet done:** P2 is a separate call, not wired into `conforming_tetmesh`
+/ `solve_accurate` or the UI. **The curl invariance triad has NOT been re-run
+on P2** — that is the actual test of the diagnosis in Session 3, and until it
+runs, "P2 fixes curl" is a hypothesis with good supporting evidence, not a
+result.

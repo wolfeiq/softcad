@@ -246,3 +246,113 @@ def test_solve_accurate_runs_end_to_end():
     assert mesh.n_tets > 0
     assert result.max_displacement > 0
     assert np.isfinite(result.energy)
+
+
+# --- quadratic (P2) elements --------------------------------------------
+
+
+def _cantilever_case():
+    """80mm beam, 12x20mm section, 0.02N tip load, with its closed form."""
+    import math
+
+    E, nu, F = 3.0e5, 0.45, 0.02
+    beam = sc.box((12, 20, 80), center=(0, 0, 40)).with_material(
+        mfield.uniform(Material(name="m", E=E, nu=nu, rho=1070.0))
+    )
+    bcs = [
+        FixedSupport(Selector("half_space", {"axis": "z", "value": 6.0, "side": "below"})),
+        AppliedLoad(Selector("half_space", {"axis": "z", "value": 72.0, "side": "above"}),
+                    force=(F, 0, 0)),
+    ]
+    L, E_mpa = 74.0, E * 1e-6
+    I = 20.0 * 12.0 ** 3 / 12.0
+    G = E_mpa / (2.0 * (1.0 + nu))
+    analytic = F * L ** 3 / (3.0 * E_mpa * I) + F * L / ((5.0 / 6.0) * G * 240.0)
+    return beam, bcs, analytic
+
+
+def test_p2_elements_beat_linear_ones_on_the_same_mesh():
+    """The measurement that justifies the whole module.
+
+    A linear tet has a constant deformation gradient, so it cannot bend — it
+    fakes bending by shearing and comes out far too stiff. Same mesh, same
+    energy, same solver, same material: only the element order differs, so
+    any difference is the element rather than the discretisation.
+    """
+    from softcad.sim.p2 import solve_static_p2
+
+    beam, bcs, analytic = _cantilever_case()
+    mesh = tetrahedralize(beam, resolution=8)
+
+    linear = solve_static(mesh, bcs, model="neo_hookean", max_iterations=200)
+    quadratic = solve_static_p2(mesh, bcs, model="neo_hookean", max_iterations=200)
+
+    assert quadratic.max_displacement > linear.max_displacement * 1.4
+    assert quadratic.max_displacement / analytic > 0.80
+
+
+def test_p2_approaches_the_closed_form_from_below():
+    """A displacement-based element is too stiff and converges *upward* with
+    refinement. Overshooting the analytic answer would not be a better result
+    — it would mean the shape functions, quadrature and node ordering
+    disagree with each other, which produces a plausibly soft element rather
+    than an obviously broken one.
+    """
+    from softcad.sim.p2 import solve_static_p2
+
+    beam, bcs, analytic = _cantilever_case()
+    coarse = solve_static_p2(tetrahedralize(beam, resolution=6), bcs, max_iterations=250)
+    fine = solve_static_p2(tetrahedralize(beam, resolution=8), bcs, max_iterations=250)
+
+    assert coarse.max_displacement < fine.max_displacement      # converging up
+    assert fine.max_displacement < analytic * 1.02              # from below
+
+
+def test_p2_mesh_is_geometrically_consistent():
+    """Midside nodes shared between neighbouring elements, sitting on their
+    edges, and an undeformed volume identical to the linear mesh's. A torn or
+    misnumbered P2 mesh still integrates to a plausible energy."""
+    import numpy as np
+
+    from softcad.sim.p2 import EDGES, build_p2, element_volumes
+    from softcad.sim.tetmesh import tet_volumes
+
+    part = sc.box((10.0, 10.0, 10.0)).with_material(
+        mfield.uniform(Material(name="m", E=1e5, nu=0.45, rho=1000.0))
+    )
+    mesh = tetrahedralize(part, resolution=6)
+    nodes, elements, edges = build_p2(mesh.vertices, mesh.tets)
+
+    assert elements.shape == (len(mesh.tets), 10)
+    assert len(nodes) == len(mesh.vertices) + len(edges)        # shared, not duplicated
+
+    for e, (i, j) in enumerate(EDGES):
+        midside = nodes[elements[:, 4 + e]]
+        expected = 0.5 * (nodes[elements[:, i]] + nodes[elements[:, j]])
+        assert np.abs(midside - expected).max() < 1e-9
+
+    p1_volume = float(np.abs(tet_volumes(mesh.vertices, mesh.tets)).sum())
+    p2_volume = float(element_volumes(nodes, elements).sum())
+    assert p2_volume == pytest.approx(p1_volume, rel=1e-12)
+
+
+def test_p2_shape_functions_are_a_partition_of_unity():
+    """Shape functions summing to 1 and their gradients to 0 is what makes a
+    rigid-body translation cost no energy. Get it wrong and the element
+    resists being moved, which reads as extra stiffness rather than as a
+    bug."""
+    import numpy as np
+
+    from softcad.sim.p2 import EDGES, shape_gradients
+
+    pts = np.random.default_rng(0).dirichlet([1, 1, 1, 1], size=100)[:, 1:]
+    x, y, z = pts[:, 0], pts[:, 1], pts[:, 2]
+    L = np.stack([1 - x - y - z, x, y, z], axis=1)
+    N = np.zeros((len(pts), 10))
+    for a in range(4):
+        N[:, a] = L[:, a] * (2 * L[:, a] - 1)
+    for e, (i, j) in enumerate(EDGES):
+        N[:, 4 + e] = 4 * L[:, i] * L[:, j]
+
+    assert np.abs(N.sum(axis=1) - 1.0).max() < 1e-12
+    assert np.abs(shape_gradients(pts).sum(axis=1)).max() < 1e-12
