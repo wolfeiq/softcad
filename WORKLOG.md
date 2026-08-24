@@ -920,3 +920,57 @@ convergence would be a test failing for the wrong reason. The reported
 `order` is what distinguishes "mesh too coarse" from "limited by something
 refining cannot fix" — and it is why Tier 1's accuracy is a band, not a
 number.
+
+---
+
+## Session 21 — the substep dependence, characterised but not explained
+
+XPBD's `α/dt²` exists so the converged equilibrium is timestep-independent.
+It is not. Measured with iterations held at 200 so every substep converges,
+every run `converged=True`:
+
+| substeps | 4 | 8 | 16 |
+|---|---|---|---|
+| deflection | 1.6132 | 1.4161 | 1.3485 |
+| change | — | −12.2% | −4.8% |
+
+Doubling *iterations* instead (32 substeps, 25→50) moves it **−1%**. The
+dependence is on the timestep, not on under-iteration.
+
+**Ruled out by measurement rather than argument:** not truncation (a 15×
+longer step budget gives **bit-identical** answers, all converged), not total
+work (the spread persists at constant `substeps × iterations`), not the
+per-substep damping (removing it leaves the spread, though it does make the
+sequence non-monotone — the scheme leans on damping for stability more than
+the formulation admits).
+
+**It converges.** Through the `convergence_study` built last session:
+monotone, order **1.54**, extrapolating to **~1.313**. Substep count is a
+time-discretisation parameter like mesh resolution — exact only as
+`sub_dt → 0`. That is a real limitation, not a broken formulation, and it
+reframes the right response for a caller: study convergence in substeps the
+same way you would in mesh size.
+
+**Practical exposure is ~5%, not 12%.** The 12% is the 4→8 doubling and no
+preset uses it — `preview` is 16 substeps, `accurate` 32, and at 16 the
+answer is already ~2.5% from the extrapolated limit. Quoting 12% alone would
+overstate what anyone meets.
+
+**A flaw in my own experiment, caught mid-run.** The first sweep held
+`substeps × iterations` constant to control for total work — which
+*confounded* the variables, since raising substeps lowered iterations per
+substep. It produced a clean monotone trend and an order-0.74 estimate
+describing two things moving together. Same shape as the physics bugs here:
+a measurement that looks controlled, trends convincingly, and answers a
+different question. The numbers above come from holding iterations fixed
+and high.
+
+**Still unknown:** why `dt` fails to cancel. Suspect is the per-substep `λ`
+reset discarding accumulated constraint force. Untested, and recorded as
+such rather than asserted.
+
+`SolveResult.substeps` carries the count so two answers are only compared at
+equal substeps. The pinning test asserts the dependence **exists** — it will
+start failing if someone fixes this, and the docstring says so, because a
+test that silently passed through a fix would hide good news as effectively
+as bad.

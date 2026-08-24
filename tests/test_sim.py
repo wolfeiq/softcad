@@ -966,3 +966,77 @@ def test_node_symmetry_does_not_imply_element_symmetry():
     assert fine["element_unpaired_fraction"] == pytest.approx(
         coarse["element_unpaired_fraction"], abs=0.02
     )
+
+
+def test_solve_result_carries_the_substep_count_it_was_produced_at():
+    """Two solves are only comparable at equal substeps, because the
+    converged equilibrium depends on it (see `SUBSTEP_SENSITIVITY`). The
+    result carries the number so that is checkable rather than assumed."""
+    from softcad.sim.xpbd import SUBSTEP_SENSITIVITY
+
+    mesh = tetrahedralize(_cube(20.0), resolution=5)
+    anchor = FixedSupport(Selector("half_space", {"axis": "z", "value": -8.0, "side": "below"}))
+    result = XPBDSolver(mesh, [anchor], substeps=17).solve_to_rest(max_steps=30)
+
+    assert result.substeps == 17
+    assert 0.0 < SUBSTEP_SENSITIVITY < 1.0
+
+
+@pytest.mark.solve
+def test_the_equilibrium_depends_on_substeps_and_not_on_iterations():
+    """XPBD's `alpha/dt^2` compliance exists so the converged equilibrium
+    does *not* depend on the timestep. Measured, it does.
+
+    Iterations are held high enough that each substep's inner solve
+    converges, so this varies the timestep alone. Measured on the 80mm
+    cantilever, every run reporting converged=True:
+
+        substeps    4        8
+        deflection  1.6132   1.4161      about -12% per doubling
+
+    while holding substeps at 32 and doubling *iterations* moves it -1%
+    (1.3347 -> 1.3213). The dependence is on the timestep, not on
+    under-iteration.
+
+    Ruled out by measurement rather than argument: not truncation (a 15x
+    longer step budget gives bit-identical answers), not total work (the
+    spread persists at constant substeps x iterations), and not the
+    per-substep damping.
+
+    This test pins the *behaviour* rather than a fix, because the cause is
+    unresolved — the suspect is that `lambda` resets every substep, so the
+    accumulated constraint force is discarded and the effective compliance
+    is not the `alpha` the formulation assumes. If someone fixes that, this
+    test should start failing, and that failure is the signal.
+    """
+    from softcad.sim.xpbd import SUBSTEP_SENSITIVITY
+
+    beam = sc.box((12, 20, 80), center=(0, 0, 40)).with_material(
+        mfield.uniform(Material(name="m", E=3.0e5, nu=0.45, rho=1070.0))
+    )
+    bcs = [
+        FixedSupport(Selector("half_space", {"axis": "z", "value": 6.0, "side": "below"})),
+        AppliedLoad(Selector("half_space", {"axis": "z", "value": 72.0, "side": "above"}),
+                    force=(0.02, 0, 0)),
+    ]
+    mesh = tetrahedralize(beam, resolution=6)
+
+    def solve(substeps, iterations):
+        solver = XPBDSolver(mesh, bcs, substeps=substeps, iterations=iterations, backend="numpy")
+        solver.field = beam
+        result = solver.solve_to_rest(max_steps=400)
+        assert result.converged, f"substeps={substeps} did not converge"
+        return result.max_displacement
+
+    # doubling substeps at fixed high iterations moves the answer materially
+    coarse, fine = solve(4, 200), solve(8, 200)
+    per_doubling = abs(fine - coarse) / coarse
+    assert per_doubling > 0.05, (
+        f"substep dependence vanished ({per_doubling:.3f}) — if this is a real fix, "
+        "update SUBSTEP_SENSITIVITY and the note in xpbd.py"
+    )
+    assert per_doubling == pytest.approx(SUBSTEP_SENSITIVITY, abs=0.06)
+
+    # while doubling iterations at fixed substeps barely moves it
+    few, many = solve(32, 25), solve(32, 50)
+    assert abs(many - few) / few < 0.03

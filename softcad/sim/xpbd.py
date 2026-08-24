@@ -130,6 +130,66 @@ DEFAULT_POISSON = 0.45
 #: actually matters is `mu*V*dt^2` -- treat it as a flag, not a cliff.
 TIER1_STIFFNESS_CEILING = 1.0e6
 
+#: Fractional change in the converged answer per doubling of `substeps`.
+#:
+#: XPBD's compliance is written `alpha/dt^2` precisely so the converged
+#: equilibrium does not depend on the timestep: at convergence the multiplier
+#: is `-C dt^2/alpha` and the force is `grad(C)^T lambda / dt^2`, so `dt`
+#: cancels. **Measured, it does not cancel here.**
+#:
+#: On the 80mm cantilever at nu=0.45, iterations held at 200 so every substep
+#: converges, and every run reporting `converged=True`:
+#:
+#:      substeps      4       8      16
+#:      deflection  1.6132  1.4161  1.3485
+#:      change            -12.2%   -4.8%
+#:
+#: Holding substeps at 32 and doubling *iterations* instead moves it -1%
+#: (1.3347 -> 1.3213), so this is not under-iteration: the inner solve is
+#: essentially converged and the dependence is on the timestep itself.
+#:
+#: **The changes shrink**, so this is a convergent sequence rather than
+#: drift: run through `convergence_study` it is monotone at order **1.54**,
+#: extrapolating to **~1.313**. Substep count therefore behaves as a
+#: *time-discretisation parameter*, like mesh resolution — the scheme is
+#: exact only as `sub_dt -> 0` and the quality presets sample points on that
+#: curve. A real limitation, but not the formulation being broken, and the
+#: right response for a caller is the same as for a mesh: run
+#: `convergence.convergence_study` over substeps and see where it settles.
+#:
+#: **Practical exposure is much smaller than 12%.** That figure is the 4->8
+#: doubling, and no preset uses those: `preview` runs 16 substeps and
+#: `accurate` 32. At 16 the answer is already within ~2.5% of the
+#: extrapolated limit, and preset-to-preset (at their own iteration counts)
+#: the measured gap is ~5% (1.4119 vs 1.3347). Quoting 12% alone would
+#: overstate what anyone actually meets.
+#:
+#: Ruled out by measurement rather than argument: it is not truncation (a
+#: 15x longer step budget gives bit-identical answers, all converged), not
+#: total work (the spread persists at constant `substeps x iterations`), and
+#: not the per-substep damping (removing it does not remove the spread,
+#: though it does make the sequence non-monotone, which suggests the scheme
+#: leans on that damping for stability more than the formulation admits).
+#:
+#: **Consequence for callers:** two solves are comparable only at equal
+#: substeps. `SolveResult.substeps` carries it for that reason, and the
+#: quality presets differ in substep count, so `preview` and `accurate`
+#: answers are not interchangeable -- which is the measured basis for the
+#: guard `compare_materials` already applies.
+#:
+#: Why `dt` fails to cancel is unresolved. The suspect is that `lambda` is
+#: reset every substep, so the constraint's accumulated force is discarded
+#: `substeps` times per step and the effective compliance is not the `alpha`
+#: the formulation assumes. Untested.
+#:
+#: One methodological note, because it nearly produced a wrong answer here:
+#: an earlier sweep held `substeps x iterations` constant to control for
+#: total work, which *confounded* the variables — raising substeps lowered
+#: iterations per substep. It produced a clean monotone trend and an
+#: order-0.74 convergence estimate that described two things moving at once.
+#: The numbers above come from holding iterations fixed and high.
+SUBSTEP_SENSITIVITY = 0.12
+
 REST_WINDOW = 12
 REST_REL_TOLERANCE = 1e-3
 REST_MIN_STEPS = 24
@@ -206,6 +266,10 @@ class SolveResult:
     max_displacement: float
     iterations: int
     converged: bool
+    #: Substep count this answer was produced at. Carried because the
+    #: converged equilibrium depends on it -- see SUBSTEP_SENSITIVITY -- so
+    #: two results are only comparable when this matches.
+    substeps: int = 0
 
 
 class XPBDSolver:
@@ -1071,6 +1135,7 @@ class XPBDSolver:
             max_displacement=float(np.linalg.norm(displacement, axis=1).max()),
             iterations=done,
             converged=converged,
+            substeps=self.substeps,
         )
 
     def solve_to_rest(
@@ -1105,6 +1170,7 @@ class XPBDSolver:
             max_displacement=float(np.linalg.norm(displacement, axis=1).max()),
             iterations=step,
             converged=converged,
+            substeps=self.substeps,
         )
 
 

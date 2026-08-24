@@ -493,10 +493,42 @@ experiences.
 **Not done:** Ogden (not linear in its coefficients, needs a real
 optimiser), and biaxial/planar test data.
 
-**2.3 Explain the substep-dependent equilibrium**
-XPBD's `α/dt²` is meant to make the converged answer timestep-independent. It
-isn't: 8% spread at ν=0.45, 4× at ν=0.499. Currently mitigated, not
-understood, and an unexplained solver behaviour is a standing liability.
+**2.3 Substep-dependent equilibrium** — *characterised, cause still unknown*
+
+XPBD's `α/dt²` exists so the converged equilibrium does not depend on the
+timestep — at convergence `λ = −C·dt²/α` and the force is `∇Cᵀλ/dt²`, so `dt`
+cancels. Measured, it does not.
+
+Iterations held at 200 so every substep converges, every run
+`converged=True`:
+
+| substeps | 4 | 8 | 16 |
+|---|---|---|---|
+| deflection | 1.6132 | 1.4161 | 1.3485 |
+| change | — | −12.2% | −4.8% |
+
+Doubling *iterations* instead (32 substeps, 25→50) moves it **−1%**, so this
+is not under-iteration.
+
+**Ruled out by measurement, not argument:** not truncation (a 15× longer step
+budget gives bit-identical answers), not total work (spread persists at
+constant `substeps × iterations`), not the per-substep damping.
+
+**It converges.** Through `convergence_study`: monotone, order **1.54**,
+extrapolating to **~1.313**. So substep count is a *time-discretisation
+parameter* like mesh resolution — exact only as `sub_dt → 0`. A real
+limitation, not a broken formulation.
+
+**Practical exposure is ~5%, not 12%.** The 12% is the 4→8 doubling and no
+preset uses it: `preview` is 16 substeps, `accurate` is 32. At 16 the answer
+is already ~2.5% from the extrapolated limit.
+
+**Still unknown:** why `dt` fails to cancel. Suspect is that `λ` resets every
+substep, discarding accumulated constraint force `substeps` times per step,
+so the effective compliance is not the `α` assumed. Untested.
+
+`SolveResult.substeps` now carries the count, and a test pins the behaviour
+— it will **start failing if someone fixes this**, which is the signal.
 
 ## Phase 3 — make it a design loop
 
