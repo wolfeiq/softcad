@@ -204,10 +204,37 @@ S/N ≥ 8 for a 10% figure, and the measurement was never within reach of it.
 that guard the fit reported **1.216mm for a true 0.05mm bend**, a 24×
 overestimate that reads as dramatic curl.
 
-**Both cheap levers are now closed.** What remains for curl is to raise the
-signal rather than clean up the estimator: a genuinely symmetric structured
-mesh, or a half-model with a symmetry plane, so the floor drops instead of
-the signal being teased out of it.
+**A symmetric mesh does not exist here, and that is now measured.** The
+grid's *nodes* mirror perfectly — 0.00000 mm, 0% unpaired — but it splits
+each cell into six tetrahedra sharing one main diagonal, and mirroring maps
+that diagonal onto a different one. **Two thirds of elements have no mirror
+partner**, and that fraction is identical at every resolution: the bias is
+topological, so refinement shrinks its length scale without removing it.
+
+Run on the one untried configuration (P2 + grid, cavity sealed at 2.0 cells
+through the wall, control first):
+
+| variant | tip | kappa |
+|---|---|---|
+| symmetric control | +0.2431 mm | +0.000581 |
+| thick base | +0.3151 | +0.003406 |
+| thick top | +0.2603 | **−0.016802** |
+
+Curvature **flips sign with the asymmetry**, which is real signal. But tip
+displacement is useless (ratio 1.30 over the floor), the flip is badly
+asymmetric rather than ±, and all three arc fits sit below their own S/N
+threshold. Correctly reported INCONCLUSIVE.
+
+**What is left is a mesh whose elements mirror, not just its nodes:**
+
+* solve a **half-model with a symmetry plane** and mirror the result — the
+  bias cannot appear because only one half is discretised;
+* or use a **mirror-symmetric cell split** (reflect the Kuhn diagonal across
+  the plane) so the six-tet pattern is its own mirror image;
+* or accept the floor and use the **flip-pair differential**, `(base − top)/2`,
+  which cancels any bias common to both — though on this data the common mode
+  did not match the symmetric control, so that assumption needs checking
+  before it is trusted.
 
 **Standing practice this establishes:** always run the symmetric control
 *first*. It does not merely pass or fail — it **measures the noise floor**,

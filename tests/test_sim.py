@@ -909,3 +909,42 @@ def test_self_contact_forces_the_backend_that_implements_it():
     mesh = tetrahedralize(_cube(20.0), resolution=5)
     assert XPBDSolver(mesh, [], backend="jax").backend == "jax"
     assert XPBDSolver(mesh, [SelfContact()], backend="jax").backend == "numpy"
+
+
+def test_node_symmetry_does_not_imply_element_symmetry():
+    """The gap that gave false confidence, and the reason a symmetric part
+    still curled.
+
+    A background grid places nodes symmetrically but splits each cell into
+    six tetrahedra sharing one main diagonal, and mirroring maps that
+    diagonal onto a *different* one. So the connectivity is asymmetric while
+    every node is perfect — and it is the connectivity that sets stiffness.
+
+    Measured on a centred box: node asymmetry exactly 0.00000 with 0%
+    unpaired, while **two thirds of elements have no mirror partner**. That
+    2/3 is the Kuhn signature — of six tets per cell, two self-mirror and
+    four do not — and it is identical at every resolution, so refinement
+    shrinks the length scale without removing the bias.
+
+    On a PneuNet body this put 0.243mm of spurious curl on a 0.650mm peak:
+    37% of the deformation, from a part that must have exactly zero by
+    symmetry.
+    """
+    from softcad.sim.tetmesh import mirror_symmetry_error
+
+    part = _cube(20.0)
+    coarse = mirror_symmetry_error(tetrahedralize(part, resolution=6), axis="z")
+    fine = mirror_symmetry_error(tetrahedralize(part, resolution=10), axis="z")
+
+    for report in (coarse, fine):
+        # nodes look perfect ...
+        assert report["mean"] < 1e-9
+        assert report["unpaired_fraction"] == 0.0
+        # ... while most elements have no mirror partner at all
+        assert report["element_unpaired_fraction"] == pytest.approx(2 / 3, abs=0.02)
+
+    # refinement shrinks the scale of the asymmetry but not its extent
+    assert fine["element_mean"] < coarse["element_mean"]
+    assert fine["element_unpaired_fraction"] == pytest.approx(
+        coarse["element_unpaired_fraction"], abs=0.02
+    )

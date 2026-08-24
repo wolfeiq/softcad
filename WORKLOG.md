@@ -540,3 +540,51 @@ a modelled 6 mm gap, because the probe's node filter uses strict
 inequalities and excludes the nodes on the inner faces. The absolute
 separation numbers are therefore not true surface distances — the 0.569 vs
 1.581 comparison against a 1.5 mm thickness is what the result rests on.
+
+---
+
+## Session 13 — why a symmetric part still curls: elements, not nodes
+
+Ran the one untried configuration for curl — **P2 on a grid mesh**, cavity
+sealed (2.0 cells through a 3 mm wall), symmetric control first, cavity leak
+and non-convergence both treated as fatal:
+
+| variant | tip | kappa | S/N |
+|---|---|---|---|
+| symmetric control | +0.2431 mm | +0.000581 | 6.38 |
+| thick base | +0.3151 | +0.003406 | 3.34 |
+| thick top | +0.2603 | **−0.016802** | 2.90 |
+
+Curvature **flips sign with the asymmetry** — real signal, and the arc fit
+discriminates 4.5× better than tip displacement (kappa ratio 5.87 vs tip
+1.30). But the flip is badly asymmetric rather than ±, and every arc fit is
+below its own S/N threshold. **INCONCLUSIVE**, correctly reported.
+
+**The finding: `mirror_symmetry_error` was measuring the wrong thing.** The
+control mesh reported 0.0007 mm node asymmetry — near-perfect — and still
+produced 0.243 mm of spurious curl on a 0.650 mm peak, 37% of the
+deformation, from a part that must have exactly zero by symmetry.
+
+Measured on a centred box:
+
+| resolution | node mean | node unpaired | element mean | element unpaired |
+|---|---|---|---|---|
+| 6 | 0.00000 | 0.000 | 0.814 | **0.667** |
+| 10 | 0.00000 | 0.000 | 0.489 | **0.667** |
+
+Nodes perfect; **two thirds of elements have no mirror partner**. That 2/3 is
+the Kuhn/Freudenthal signature — six tets per cell, two self-mirror, four do
+not — and it is **identical at both resolutions**. The bias is topological,
+so refinement shrinks its length scale without removing it. No amount of
+refining lowers this floor.
+
+`mirror_symmetry_error` now reports `element_mean` and
+`element_unpaired_fraction` alongside the node figures, because the node
+figures alone gave false confidence — I built that diagnostic last session
+and it would have called this mesh ideal.
+
+**Do not** attempt curl again by refining the grid. What is left is a mesh
+whose *elements* mirror: a half-model with a symmetry plane, or a
+mirror-symmetric cell split. Recorded in ROADMAP with a third option (the
+flip-pair differential) and the caveat that its common-mode assumption did
+not hold on this data.

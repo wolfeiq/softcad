@@ -303,10 +303,33 @@ def mirror_symmetry_error(mesh, axis: str = "z") -> dict:
     below = int((coord < -1e-9).sum())
     total = max(above + below, 1)
 
+    # Element-level asymmetry, which node positions cannot see.
+    #
+    # This is the half that was missing and it is the half that mattered. A
+    # background grid places nodes symmetrically, but splits each cell into
+    # six tetrahedra sharing one main diagonal — and mirroring maps that
+    # diagonal onto a *different* one, so the element connectivity is not
+    # mirror-symmetric even when every node is.
+    #
+    # Measured on a PneuNet body symmetric by construction: node asymmetry
+    # 0.0007mm, essentially perfect, while the symmetric control still
+    # produced 0.243mm of spurious curl on a 0.650mm peak — 37% of the
+    # deformation. Reporting only the node figure gave false confidence.
+    centroids = vertices[np.asarray(mesh.tets)].mean(axis=1)
+    mirrored_centroids = centroids.copy()
+    mirrored_centroids[:, index] *= -1.0
+    element_distances, _ = cKDTree(centroids).query(mirrored_centroids, k=1)
+
     return {
         "mean": float(distances.mean()),
         "median": float(np.median(distances)),
         "max": float(distances.max()),
         "unpaired_fraction": float((distances > 0.01).mean()),
         "count_imbalance": abs(above - below) / total,
+        #: mean distance from each element's mirrored centroid to the nearest
+        #: real element. Non-zero means the *discretisation* is asymmetric
+        #: even where the nodes are not, which biases a symmetric part's
+        #: answer in a fixed direction.
+        "element_mean": float(element_distances.mean()),
+        "element_unpaired_fraction": float((element_distances > 0.01).mean()),
     }
