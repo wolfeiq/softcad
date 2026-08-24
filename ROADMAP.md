@@ -567,9 +567,56 @@ comparing against −3 would have made a correct answer look 9% wrong.
 
 Noise floor 0.29 — large, worst at the thinnest section — and the trend
 spans 14.7, clearing it 50×.
-**3.2 Inverse design** — "find the wall thickness giving 90° curl at 40 kPa".
-Tier 2 is differentiable via JAX, so gradient-based search is available rather
-than brute force.
+**3.2 Inverse design** — *done for a single parameter*
+
+`sim.inverse.solve_for_target(solve_at, target, bounds, response_noise=)`
+runs the design loop backwards: "what thickness gives 1mm of tip deflection?"
+
+**Why this is more dangerous than a sweep.** A root-finder always returns a
+number — it cannot fail loudly. An unreachable target walks to an endpoint; a
+noisy response gets sixteen digits quoted on a quantity known to two; a
+non-monotone response yields one root of several with no mention of the rest.
+All three render as a clean answer. So three guards, each measured:
+
+* **Unreachable → raises**, naming the achievable range. "The response spans
+  only [0.005, 0.625]" is actionable; a silently clamped endpoint is not.
+* **Undetermined → `uncertainty`**, from `noise / sensitivity` plus half the
+  final bracket. The search *stops* once the response across the bracket
+  drops into the noise instead of bisecting further, which is precision
+  manufactured rather than found. On a flat response this halts in ≤4 solves.
+* **Non-monotone → flagged.** Every midpoint is checked against its bracket,
+  free of extra cost. On `(t-3)²` targeting 20 it finds 7.461 against a true
+  7.472 — *correct*, and still refused, because with a turnaround inside the
+  bracket it cannot know which root it landed on.
+
+**Bisection, not Newton or secant**, despite each evaluation being a full
+solve. Secant divides by a difference of noisy values, and that step is
+least stable exactly where the response is flattest — which is where the
+answer is least determined to begin with.
+
+**Verified by a cross-resolution round trip.** Target taken from a
+resolution-10 solve at 14mm, search run at resolution 8, so the truth is
+genuinely perturbed by discretisation rather than exact by construction:
+
+| | |
+|---|---|
+| recovered | **13.25 mm** in 7 evaluations |
+| true | 14.0 mm |
+| error | 0.75 mm, inside the stated **0.96 mm** band |
+| relative uncertainty | 7.3%, inside the 10% bar |
+
+**The error is a bias, not scatter**, and that changes how the noise figure
+must be chosen. Resolution 8 is stiffer than 10 (1.0705 against 1.2286 at
+14mm), so reaching a target set by the finer mesh needs a *thinner* beam:
+the search sits consistently below the truth rather than wandering about it.
+Using the largest local disagreement (0.182) leaves 22% of the band spare;
+using the value at the root (0.148) leaves 9%. A conservative noise figure
+is doing real work, and a best-case one leaves nothing for the bias. Written
+into the module rather than here.
+
+**Not done:** multi-parameter search, and the JAX-gradient path — Tier 2 is
+differentiable, so a gradient method is available, but bisection had to come
+first to have something trustworthy to check a gradient result against.
 **3.3 Stress concentration and fatigue** — silicone actuators fail at membrane
 folds. Report peak strain and where.
 **3.4 Pneumatic system model** — flow through tubing sets actuation speed far

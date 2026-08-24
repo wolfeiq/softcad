@@ -1036,3 +1036,70 @@ than it was. This one made it look worse — same root cause, comparing
 against a formula that does not describe the case. The test asserts against
 −2.918 with the derivation in its docstring so nobody re-derives −3 and
 concludes the solver drifted.
+
+---
+
+## Session 23 — inverse design, and an error that was a bias
+
+**Built** `sim/inverse.py`: `solve_for_target(solve_at, target, bounds,
+response_noise=)` runs the design loop backwards — "what thickness gives 1mm
+of tip deflection?"
+
+**Why it needs more guarding than a sweep.** A root-finder always returns a
+number; it cannot fail loudly. An unreachable target walks to an endpoint, a
+noisy response gets sixteen digits quoted on a quantity known to two, and a
+non-monotone response yields one root of several silently. All three render
+as a clean answer. Three guards, each verified:
+
+| failure | guard | measured |
+|---|---|---|
+| unreachable | raises, naming the achievable range | "spans only [0.005, 0.625]" |
+| undetermined | `uncertainty` = noise/sensitivity + half bracket | flat response halts in ≤4 solves |
+| non-monotone | every midpoint checked against its bracket | finds 7.461 vs true 7.472 and *still refuses* |
+
+That last one is the one worth keeping: it found the **right** root and
+declined to certify it, because with a turnaround inside the bracket it
+cannot know which root it landed on.
+
+**Bisection over Newton/secant**, despite each evaluation being a full solve.
+Secant divides by a difference of noisy values and is least stable exactly
+where the response is flattest — which is where the answer is least
+determined anyway. Robustness beats evaluation count when a wrong answer
+looks like a right one.
+
+**Verified by cross-resolution round trip.** Target from a resolution-10
+solve at 14mm, search at resolution 8 — so the truth is genuinely perturbed
+by discretisation rather than exact by construction. Taking the target from
+the same resolution would have made it exact and proved nothing.
+
+| | |
+|---|---|
+| recovered | **13.25 mm**, 7 evaluations |
+| true | 14.0 mm |
+| error | 0.75 mm, inside the stated **0.96 mm** band |
+| relative uncertainty | 7.3%, inside the 10% bar |
+
+**The finding: the error is a bias, not scatter.** Resolution 8 is stiffer
+than 10 (1.0705 against 1.2286 at 14mm), so reaching a target set by the
+finer mesh needs a *thinner* beam — the search sits consistently below the
+truth rather than wandering about it. I had been treating `response_noise`
+as random scatter, and it is not. Using the largest local disagreement
+(0.182) leaves 22% of the band spare; using the value at the root (0.148)
+leaves 9%. The conservative figure is doing real work, and that is now
+written into `solve_for_target`'s docstring rather than only here.
+
+**Also measured:** the local noise floor near the root is **0.18**, not the
+sweep-wide 0.29 from Session 22 — that figure was dominated by the 8mm end
+where a coarse mesh resolves the wall badly. Worth knowing before quoting
+0.29 as this solver's noise everywhere.
+
+**Process note.** I wrote predicted numbers (15.75mm, 3.02mm band,
+`trustworthy=False`) into the test docstring before the run finished, which
+is recording intentions as measurements. The real result was *better*
+determined than the guess. Replaced with the measured values; flagged here
+because a placeholder that never gets corrected is indistinguishable from a
+measurement.
+
+**Not done:** multi-parameter search, and the JAX-gradient path. Tier 2 is
+differentiable so a gradient method is available, but bisection had to come
+first — a gradient result needs something trustworthy to be checked against.
