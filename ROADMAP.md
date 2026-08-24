@@ -535,8 +535,38 @@ so the effective compliance is not the `α` assumed. Untested.
 
 ## Phase 3 — make it a design loop
 
-**3.1 Parameter sweeps** — vary wall thickness or chamber count, plot the
-response. The actual design activity.
+**3.1 Parameter sweeps** — *done*
+
+`sim.sweep.parameter_sweep(solve_at, values, alternate_solve=)` varies a
+design parameter and reports the response, its **log-log exponent**, and
+whether the trend exceeds the sweep's own numerical noise.
+
+**The confound this exists for:** `compare_materials` holds one mesh fixed so
+the mesh cannot contribute. A *geometry* sweep cannot — change a wall
+thickness and the mesh changes with it. A smooth rising curve is persuasive
+whether or not it exceeds discretisation error, so `alternate_solve` re-runs
+each point at a second resolution and `trustworthy` requires the response to
+span 5× the resulting floor. Omit it and `trustworthy` is **False**: an
+unmeasured noise floor is not a small one.
+
+**Why the exponent.** Structural responses are power laws — beam deflection
+`t⁻³`, hoop stress `t⁻¹` — so an exponent is checkable against theory where
+a raw curve is not.
+
+Verified against the closed form. A cantilever swept 8→22 mm:
+
+| | value |
+|---|---|
+| measured exponent | **−2.73** |
+| analytic composite (bending + shear) | **−2.918** |
+| bending-only theory | −3.000 |
+
+6% from the right theory. The composite matters: at L=64 with t up to 22 the
+beam is stubby enough that the `t⁻¹` shear term shifts the exponent, and
+comparing against −3 would have made a correct answer look 9% wrong.
+
+Noise floor 0.29 — large, worst at the thinnest section — and the trend
+spans 14.7, clearing it 50×.
 **3.2 Inverse design** — "find the wall thickness giving 90° curl at 40 kPa".
 Tier 2 is differentiable via JAX, so gradient-based search is available rather
 than brute force.

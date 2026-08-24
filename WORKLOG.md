@@ -993,3 +993,46 @@ So the honest severity fell twice as data arrived: 13.9% per doubling at the
 coarse end, ~5% between presets as configured, ~1.8% from substeps alone,
 and ~1.1% for the accurate tier against the limit. The first number was true
 and would have been the misleading one to report.
+
+---
+
+## Session 22 — parameter sweeps, and a theory reference that was wrong
+
+**Built** `sim/sweep.py`: `parameter_sweep(solve_at, values, alternate_solve=)`
+varies a design parameter and reports the response, its **log-log exponent**,
+and whether the trend exceeds the sweep's own numerical noise.
+
+**The confound it exists for.** `compare_materials` holds one mesh fixed, so
+the mesh cannot contribute to the difference. A *geometry* sweep cannot do
+that — change a wall thickness and the mesh changes with it. So
+`alternate_solve` re-runs each point at a second resolution, and
+`trustworthy` requires the response to span 5× the resulting floor. Omit it
+and `trustworthy` is **False**, because an unmeasured noise floor is not a
+small one.
+
+**Verified against the closed form**, cantilever swept 8→22 mm:
+
+| | value |
+|---|---|
+| measured exponent | **−2.73** |
+| analytic composite (bending + shear) | **−2.918** |
+| bending-only | −3.000 |
+
+Noise floor **0.29** — large, worst at the thinnest section where a coarse
+mesh resolves an 8 mm wall badly — and the trend spans **14.7**, clearing it
+50×. That is the mechanism working: a big trend survives a big floor and a
+small one would not. Synthetic checks confirm the other direction — a flat
+response with 1% scatter is correctly refused.
+
+**The theory reference was mine and it was wrong.** I wrote "theory −3.00",
+measured −2.73, and was about to record a 9% discrepancy against Tier 1's
+known limitations. But −3 is *bending only*: the cantilever also carries a
+`t⁻¹` shear term, and at L=64 with t up to 22 the beam is stubby enough to
+shift the composite exponent to **−2.918**. The measurement was 6% from the
+right theory, not 9% from the wrong one.
+
+Every previous instance of this pattern here made a number look *better*
+than it was. This one made it look worse — same root cause, comparing
+against a formula that does not describe the case. The test asserts against
+−2.918 with the derivation in its docstring so nobody re-derives −3 and
+concludes the solver drifted.
