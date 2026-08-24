@@ -588,3 +588,58 @@ whose *elements* mirror: a half-model with a symmetry plane, or a
 mirror-symmetric cell split. Recorded in ROADMAP with a third option (the
 flip-pair differential) and the caveat that its common-mode assumption did
 not hold on this data.
+
+---
+
+## Session 14 — curl measured: the floor was chiral, not noisy
+
+**The obstacle was never noise.** Five attempts tried to raise the signal
+above a 0.24mm "floor" — thicker asymmetry, higher pressure, P2 elements,
+arc fitting, a finer symmetric grid. All failed, because the quantity is a
+*deterministic* artifact of the cell split's handedness and does not shrink
+with anything.
+
+The Kuhn split gives every cell the same main diagonal, which makes it
+conforming and also **chiral**. Mirroring the split flips the artifact
+exactly. Measured on a symmetric part, where true curl is known to be zero:
+
+    normal split    +0.2431 mm
+    z-mirror split  −0.2431 mm
+    sum             +0.00000       ratio −1.0000
+
+Exact, not approximate — the two meshes share every node and differ only in
+how each cell is cut.
+
+**So solve the same geometry on both handednesses and average:**
+
+| geometry | normal | mirrored | **true** | bias |
+|---|---|---|---|---|
+| symmetric | +0.2431 | −0.2431 | **0.00000** | 0.24308 |
+| thick base | +0.3151 | −0.2603 | **+0.02737** | 0.28770 |
+| thick top | +0.2603 | −0.3151 | **−0.02737** | 0.28770 |
+
+Symmetric gives exactly zero — the technique's own self-check, and the
+reason that row is in the table rather than assumed. Thick-base and
+thick-top give **exactly equal and opposite** curl: the invariance that had
+never resolved in five attempts. **The artifact was 10.5× the effect.**
+
+**Built:** `tetmesh.mirrored_cube_tets()` and `tetrahedralize(...,
+mirror_split=)`, plus `sim/mirror.solve_mirror_averaged()` returning the
+debiased field, the bias it removed, and `bias_ratio` — above ~1 the raw
+answer was mostly discretisation.
+
+**A wrong conclusion I nearly drew, now pinned by a test:** the mirrored
+split is *not* a symmetric mesh. It is the other handedness of the same
+chiral split and is exactly as asymmetric on its own (66.7% elements
+unpaired either way). The cancellation comes from using both, not from
+either being better.
+
+**Also corrected:** last session's plan named a half-model with a symmetry
+plane as the way forward. That does not apply — a half-model exploits
+symmetry in the *part*, and the finger being measured is deliberately
+asymmetric. There is no symmetry to fold.
+
+**Not done:** the measured curl (0.027mm at 25 kPa on 3mm walls) is small
+because the geometry is thick-walled so a grid can hold it. With the floor
+gone, thinner walls and higher pressure are now an ordinary parameter study
+rather than a measurement problem.

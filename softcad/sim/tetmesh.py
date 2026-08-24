@@ -39,6 +39,40 @@ _CUBE_TETS = np.array(
 )
 
 
+#: Corner-index bit for each axis, given the corner ordering
+#: `[[i, j, k] for i in (0,1) for j in (0,1) for k in (0,1)]`, i.e.
+#: `index = 4i + 2j + k`. Mirroring an axis flips that bit.
+_MIRROR_BIT = {"x": 4, "y": 2, "z": 1}
+
+
+def mirrored_cube_tets(axis: str) -> np.ndarray:
+    """The 6-tet cell split, reflected across `axis`.
+
+    Why this exists. The Kuhn split gives every cell the same main diagonal,
+    which is what makes it conforming — and also what makes it *chiral*.
+    Reflecting the mesh maps that diagonal onto a different one, so two
+    thirds of elements have no mirror partner and the discretisation carries
+    a fixed directional bias even when every node is placed symmetrically.
+    Measured: 66.7% of elements unpaired, identical at every resolution, so
+    refinement cannot remove it.
+
+    Meshing a part and its mirror image on *mirrored splits* makes the two
+    biases exact reflections of each other. A quantity that flips sign with
+    the geometry can then be differenced against its own mirror and the bias
+    cancels identically rather than approximately — which is the only way to
+    measure an effect smaller than the bias on an asymmetric part, where
+    there is no symmetry to fold a half-model along.
+
+    Reflection reverses handedness, so two corners are swapped to restore
+    positive volume; an inverted element would otherwise contribute energy
+    with the wrong sign.
+    """
+    if axis not in _MIRROR_BIT:
+        raise ValueError(f"axis must be one of {sorted(_MIRROR_BIT)}, got {axis!r}")
+    flipped = _CUBE_TETS ^ _MIRROR_BIT[axis]
+    return flipped[:, [0, 2, 1, 3]]
+
+
 @dataclass
 class TetMesh:
     vertices: np.ndarray          # (n_verts, 3)
@@ -81,6 +115,7 @@ def tetrahedralize(
     bounds=None,
     default_E: float = 1.0e5,
     min_cells: int = 4,
+    mirror_split: Optional[str] = None,
 ) -> TetMesh:
     """Build a coarse tet mesh of `field`'s interior.
 
@@ -118,7 +153,11 @@ def tetrahedralize(
     corner_offsets = np.array([[i, j, k] for i in (0, 1) for j in (0, 1) for k in (0, 1)])
     corners = (cell_idx[:, None, :] + corner_offsets[None, :, :]) @ strides  # (n_cells, 8)
 
-    tets = corners[:, _CUBE_TETS].reshape(-1, 4)
+    # `mirror_split` reflects the cell subdivision, which is chiral: see
+    # `mirrored_cube_tets`. Node positions are untouched, so the two meshes
+    # occupy the same space and differ only in how each cell is cut.
+    split = _CUBE_TETS if mirror_split is None else mirrored_cube_tets(mirror_split)
+    tets = corners[:, split].reshape(-1, 4)
 
     centroids = vertices[tets].mean(axis=1)
     inside = np.asarray(field(centroids)) < 0

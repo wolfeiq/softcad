@@ -146,7 +146,7 @@ is computed, and a **warning when the mesh overshoots the request by 4×** —
 so a caller asking for 200 elements and receiving 10476 learns it
 immediately rather than after a 175 CPU-minute solve.
 
-**1.2 Pneumatic curl — blocked on mesh symmetry, not element order**
+**1.2 Pneumatic curl — MEASURED.** The obstacle was never noise.
 
 P2 helped and did not solve it. On the same 5-chamber finger at 60 kPa:
 
