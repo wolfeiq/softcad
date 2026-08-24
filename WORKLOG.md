@@ -797,3 +797,45 @@ across the sweep, which is the claim worth making. Test asserts both, with
 the magnitude bound explicitly weak and the shape bound tight.
 
 Open: whether P2 shrinks that residual, since locking is the suspect.
+
+---
+
+## Session 18 — the locking hypothesis, tested
+
+Last session left an open question: was the 18–28% closed-loop residual
+volumetric locking? Tested by changing **only the element order** — same
+mesh, same material, same loads:
+
+| force | P1 ratio | P2 ratio |
+|---|---|---|
+| 2 N | 1.175 | **1.004** |
+| 14 N | 1.259 | **1.026** |
+| 26 N | 1.275 | **1.025** |
+
+**Confirmed.** P2 closes to 2.6%, and its ratio is flat (2.2% spread across
+a 13× force range) where P1's drifts from 1.175 to 1.275. Flat is the
+stronger claim — the solve follows the fitted curve's shape rather than
+crossing it once.
+
+The improvement **grows with load**, which is what locking predicts: it
+worsens with strain, so removing it should help more at higher force. A fix
+that helped uniformly would have pointed at a constant scaling error
+instead, so the *pattern* of the improvement is part of the evidence, not
+just its size.
+
+**The full material pipeline is now validated end to end**: measured curve →
+least-squares fit → `Material` → P2 hyperelastic solve → measured stretch →
+back to the curve, closing to 2.6%. Until now the tool's materials came from
+datasheet moduli, which are a tangent at the origin describing silicone far
+below the strains these parts run at.
+
+Both loops are pinned as tests: P1's known locking error (bounded 1.0–1.45,
+shape < 1.15) and P2's near-exact closure (within 6%, shape < 1.05). Keeping
+the P1 one documents the difference rather than hiding it.
+
+**Limits recorded, not implied.** Individual fitted coefficients are often
+undetermined even when the curve is reproduced — C20 was 44% wrong under 2%
+measurement noise — so `well_determined` exists and C20 must not be quoted
+as a material property. And this validation is **uniaxial only**; a pull
+says little about biaxial or shear response, which is what a pressurised
+membrane actually experiences.

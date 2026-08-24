@@ -211,3 +211,64 @@ def test_a_fitted_material_reproduces_its_own_curve_in_a_solve():
     assert np.all(ratios > 1.0) and np.all(ratios < 1.45), f"ratios {ratios}"
     # and the *shape* is followed: the ratio barely moves across a 13x sweep
     assert ratios.max() / ratios.min() < 1.15, f"ratio drifted: {ratios}"
+
+
+@pytest.mark.slow
+def test_quadratic_elements_close_the_loop_almost_exactly():
+    """The residual in the P1 closed loop was volumetric locking, and this
+    is the test that proves it rather than asserting it.
+
+    Same mesh, same material, same loads — only the element order differs,
+    so any difference is attributable:
+
+        force    P1 ratio    P2 ratio
+         2.0 N      1.175       1.004
+        14.0 N      1.259       1.026
+        26.0 N      1.275       1.025
+
+    P2 closes to within 2.6%, and its ratio is **flat** (2.2% spread across a
+    13x force range) where P1's drifts from 1.175 to 1.275. Flat is the
+    stronger claim: the solve follows the fitted curve's shape rather than
+    crossing it at one point.
+
+    The improvement also grows with load, which is what locking predicts —
+    it worsens with strain, so removing it should help more at higher force,
+    not less. A fix that helped uniformly would suggest a constant scaling
+    error instead.
+    """
+    import softcad as sc
+    from softcad.materials import field as mfield
+    from softcad.materials.fit import material_from_fit
+    from softcad.sim import AppliedLoad, FixedSupport, Selector
+    from softcad.sim.p2 import solve_static_p2
+    from softcad.sim.tetmesh import tetrahedralize
+
+    size = 20.0
+    L, s = _curve()
+    material = material_from_fit(fit_uniaxial(L, s), name="measured")
+    cube = sc.box((size, size, size)).with_material(mfield.uniform(material))
+    mesh = tetrahedralize(cube, resolution=6)
+
+    v = mesh.vertices
+    area = (v[:, 0].max() - v[:, 0].min()) * (v[:, 1].max() - v[:, 1].min()) * 1e-6
+    clamp, load = -size / 2 + 2, size / 2 - 2
+    gauge = load - clamp
+
+    ratios = []
+    for force in (2.0, 14.0, 26.0):
+        bcs = [
+            FixedSupport(Selector("half_space", {"axis": "z", "value": clamp, "side": "below"})),
+            AppliedLoad(Selector("half_space", {"axis": "z", "value": load, "side": "above"}),
+                        force=(0, 0, force)),
+        ]
+        result = solve_static_p2(mesh, bcs, model="yeoh", coeffs=material.coeffs,
+                                 poisson_override=0.499, max_iterations=200)
+        z, d = v[:, 2], result.displacement[:, 2]
+        stretch = 1.0 + (d[z > load].mean() - d[z < clamp].mean()) / gauge
+        predicted = float(uniaxial_stress("yeoh", material.coeffs, np.array([stretch]))[0])
+        ratios.append((force / area) / predicted)
+
+    ratios = np.array(ratios)
+    assert np.all(np.abs(ratios - 1.0) < 0.06), f"P2 should close the loop: {ratios}"
+    # and follow the curve's shape, not cross it once
+    assert ratios.max() / ratios.min() < 1.05, f"ratio drifted: {ratios}"

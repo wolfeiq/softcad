@@ -422,10 +422,34 @@ tets at ν=0.499, a documented weakness of this tier. **The shape is
 followed**: the ratio moves under 10% of itself across a 13× force sweep, so
 the solve tracks the fitted curve rather than crossing it at one point.
 
-**Not done:** Ogden (not linear in its coefficients, so it needs a real
-optimiser), and biaxial/planar data. Also worth testing whether P2 elements
-shrink the 18–28% residual, since volumetric locking is the suspected
-cause.
+**P2 closes the loop almost exactly**, confirming the residual was
+volumetric locking rather than anything in the fit:
+
+| force | P1 ratio | P2 ratio |
+|---|---|---|
+| 2 N | 1.175 | **1.004** |
+| 14 N | 1.259 | **1.026** |
+| 26 N | 1.275 | **1.025** |
+
+2.6% closure, and P2's ratio is **flat** (2.2% spread across a 13× force
+range) where P1's drifts. Flat is the stronger claim: the solve follows the
+curve's shape rather than crossing it once. The improvement also *grows*
+with load, which is what locking predicts — it worsens with strain, so
+removing it should help more at higher force. A fix that helped uniformly
+would have suggested a constant scaling error instead.
+
+So the full chain is validated: **measured curve → fit → `Material` → P2
+solve → back to the curve**, closing to 2.6%.
+
+**Two limits that stay attached.** The fit's *individual coefficients* are
+often undetermined even when the curve is well reproduced (C20 was 44% wrong
+under 2% noise), so `well_determined` exists and C20 must not be quoted as a
+material property. And this is **uniaxial only** — a pull says little about
+biaxial or shear response, which is what a pressurised membrane actually
+experiences.
+
+**Not done:** Ogden (not linear in its coefficients, needs a real
+optimiser), and biaxial/planar test data.
 
 **2.3 Explain the substep-dependent equilibrium**
 XPBD's `α/dt²` is meant to make the converged answer timestep-independent. It
