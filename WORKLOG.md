@@ -643,3 +643,12 @@ asymmetric. There is no symmetry to fold.
 because the geometry is thick-walled so a grid can hold it. With the floor
 gone, thinner walls and higher pressure are now an ordinary parameter study
 rather than a measurement problem.
+
+**Follow-up in the same session:** `sim.solve_debiased(field, bcs, ...)`
+makes mirror-averaging reachable from the normal Tier-1 API rather than a
+scratchpad recipe — meshes both handednesses, solves, and returns
+`(mesh, MirrorAveraged)` with the debiased field, the bias removed, and
+`bias_ratio`. Guidance in the docstring: use it when the answer has a
+**sign** and is small against the deformation carrying it; skip it for a
+magnitude, where the bias largely cancels inside the norm and the second
+solve is wasted.

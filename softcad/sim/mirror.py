@@ -109,3 +109,44 @@ def solve_mirror_averaged(
         mirrored=mirrored,
         axis=axis,
     )
+
+
+def solve_debiased(
+    field,
+    bcs,
+    resolution: int = 14,
+    axis: str = "z",
+    max_steps: int = 120,
+    **solver_kwargs,
+):
+    """Tier-1 solve with the cell split's handedness averaged out.
+
+    Returns `(mesh, MirrorAveraged)`. The mesh is the normal-split one; its
+    node positions are shared with the mirrored solve, which is what makes
+    the two displacement fields addable.
+
+    Use this when the answer has a **sign** and is small compared with the
+    deformation carrying it — a finger's curl, a gripper's sideways drift,
+    anything where "which way" is the question. For a magnitude the bias
+    largely cancels within the norm anyway and the second solve is wasted.
+
+    On the finger this was built for, the raw answer was 10.5x artifact:
+    0.288mm of chirality on 0.027mm of real curl. `MirrorAveraged.bias_ratio`
+    reports that, so a caller can see when the number they would otherwise
+    have trusted was mostly discretisation.
+    """
+    from .tetmesh import tetrahedralize
+    from .xpbd import MM_TO_M, XPBDSolver
+
+    meshes = {}
+
+    def solve_on(mirror):
+        mesh = tetrahedralize(field, resolution=resolution, mirror_split=mirror)
+        meshes[mirror] = mesh
+        solver = XPBDSolver(mesh, bcs, **solver_kwargs)
+        solver.field = field
+        solver.solve_to_rest(max_steps=max_steps)
+        return solver.positions / MM_TO_M - mesh.vertices
+
+    result = solve_mirror_averaged(solve_on, axis=axis)
+    return meshes[None], result

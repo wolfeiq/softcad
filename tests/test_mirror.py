@@ -117,3 +117,29 @@ def test_the_mirrored_split_does_not_fix_element_symmetry_on_its_own():
     )
     assert normal["element_unpaired_fraction"] == pytest.approx(2 / 3, abs=0.02)
     assert mirrored["element_unpaired_fraction"] == pytest.approx(2 / 3, abs=0.02)
+
+
+def test_solve_debiased_runs_both_handednesses_and_agrees_with_the_raw_solve():
+    """The convenience path. Its debiased field must sit between the two raw
+    solves it averages, and the mesh it returns must be the one whose nodes
+    both fields are indexed by."""
+    from softcad.sim import AppliedLoad, FixedSupport, Selector
+    from softcad.sim.mirror import solve_debiased
+
+    part = sc.box((12, 20, 60), center=(0, 0, 30)).with_material(
+        mfield.uniform(Material(name="m", E=3.0e5, nu=0.45, rho=1070.0))
+    )
+    bcs = [
+        FixedSupport(Selector("half_space", {"axis": "z", "value": 5.0, "side": "below"})),
+        AppliedLoad(Selector("half_space", {"axis": "z", "value": 54.0, "side": "above"}),
+                    force=(0.05, 0, 0)),
+    ]
+    mesh, result = solve_debiased(part, bcs, resolution=6, max_steps=40, quality="preview")
+
+    assert len(result.displacement) == len(mesh.vertices)
+    lo = np.minimum(result.normal[:, 2], result.mirrored[:, 2])
+    hi = np.maximum(result.normal[:, 2], result.mirrored[:, 2])
+    assert np.all(result.displacement[:, 2] >= lo - 1e-12)
+    assert np.all(result.displacement[:, 2] <= hi + 1e-12)
+    # the loaded axis is untouched by averaging, so it matches the raw solve
+    assert np.allclose(result.displacement[:, 0], result.normal[:, 0])
