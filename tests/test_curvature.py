@@ -155,3 +155,79 @@ def test_fit_arc_rejects_malformed_input():
         fit_arc(np.zeros((5, 2)))
     with pytest.raises(ValueError, match="plane must be"):
         fit_arc(_arc(100.0), plane="zx")
+
+
+# --- the actuator specification -----------------------------------------
+
+
+def _bent_finger(radius, length=60.0, n=200):
+    """A straight finger bent onto a known circular arc."""
+    half = length / (2 * radius)
+    theta = np.linspace(-half, half, n)
+    rest = np.column_stack([np.linspace(-length / 2, length / 2, n), np.zeros(n), np.zeros(n)])
+    deformed = np.column_stack([
+        radius * np.sin(theta), np.zeros(n), radius * (1.0 - np.cos(theta)),
+    ])
+    return rest, deformed - rest
+
+
+@pytest.mark.parametrize("radius,length", [(120.0, 60.0), (60.0, 60.0), (300.0, 45.0)])
+def test_sweep_angle_matches_the_arc_it_was_bent_onto(radius, length):
+    """Sweep angle is what a bending actuator is specced by, and it must come
+    from curvature times length rather than from the fitted chord.
+
+    `centreline` averages each bin, so its end samples sit half a bin inside
+    the part and the chord spans only (bins-1)/bins of it. Reading sweep off
+    that chord under-reported by 8% with 12 bins — 26.35deg against a true
+    28.648deg — which looks like a modelling result rather than the sampling
+    artifact it is.
+    """
+    from softcad.sim.curvature import curl_report
+
+    rest, displacement = _bent_finger(radius, length)
+    report = curl_report(rest, displacement)
+
+    assert report.sweep_degrees == pytest.approx(np.degrees(length / radius), rel=0.01)
+    assert report.radius == pytest.approx(radius, rel=0.01)
+    assert report.trustworthy
+
+
+def test_sweep_flips_sign_with_the_bend():
+    """The invariance that makes it a curl measurement and not a magnitude."""
+    from softcad.sim.curvature import curl_report
+
+    rest, up = _bent_finger(100.0)
+    down = up.copy()
+    down[:, 2] *= -1.0
+
+    a = curl_report(rest, up)
+    b = curl_report(rest, down)
+    assert a.sweep_degrees == pytest.approx(-b.sweep_degrees, rel=1e-6)
+
+
+def test_curl_report_refuses_a_bend_it_cannot_see():
+    """A circle fit on a too-shallow arc does not fail, it returns a
+    confident wrong radius — measured at 24x the true sagitta. Refusing is
+    the only safe answer, and the report says so in its own string form."""
+    from softcad.sim.curvature import curl_report
+
+    rest, displacement = _bent_finger(40000.0)          # essentially straight
+    noisy = displacement + np.random.default_rng(0).normal(0, 0.05, displacement.shape)
+    report = curl_report(rest, noisy)
+
+    assert not report.trustworthy
+    assert "NOT MEASURABLE" in str(report)
+
+
+def test_curl_report_carries_how_much_was_discretisation():
+    """On the finger this was built for the raw answer was 10.5x artifact.
+    A caller needs that alongside the number, or they trust a figure that
+    was 91% mesh chirality."""
+    from softcad.sim.curvature import curl_report
+
+    rest, displacement = _bent_finger(120.0)
+    bias = np.zeros_like(displacement)
+    bias[:, 2] = 10.0 * np.abs(displacement).max()
+
+    report = curl_report(rest, displacement, bias=bias)
+    assert report.bias_ratio == pytest.approx(10.0, rel=0.01)

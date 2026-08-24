@@ -219,3 +219,85 @@ def centreline(
             "Reduce `bins` or check the part actually extends along this axis."
         )
     return np.array(out)
+
+
+@dataclass
+class CurlReport:
+    """What a bending actuator is specced by."""
+
+    sweep_degrees: float        # total angle the finger sweeps, signed
+    curvature: float            # 1/mm, signed
+    radius: float               # mm
+    tip_deflection: float       # mm, perpendicular to the axis
+    bias_ratio: float           # how much of the raw answer was discretisation
+    trustworthy: bool           # arc fit clear of the scatter, and bias removed
+    fit: "ArcFit" = None
+
+    def __str__(self) -> str:
+        if not self.trustworthy:
+            return (
+                f"curl NOT MEASURABLE (sweep would read {self.sweep_degrees:+.2f}deg, "
+                f"S/N {self.fit.signal_to_noise:.1f} < {MIN_SIGNAL_TO_NOISE})"
+            )
+        return (
+            f"{self.sweep_degrees:+.2f}deg sweep  (R={self.radius:.1f}mm, "
+            f"tip {self.tip_deflection:+.3f}mm, bias was {self.bias_ratio:.1f}x)"
+        )
+
+
+def curl_report(vertices, displacement, bias=None, axis="x", plane="xz", bins=12) -> CurlReport:
+    """Measure how far a bending actuator swept, from a solved displacement.
+
+    Sweep angle rather than tip deflection, because that is the actuator's
+    specification and the honest quantity: angle is curvature times length,
+    while tip deflection conflates bending with stretching and a pressurised
+    finger does both.
+
+    `bias`, if given, is the discretisation artifact removed by
+    `mirror.solve_mirror_averaged` — passed here only so the report can say
+    how much of the raw answer it was. On the finger this was built for that
+    ratio was **10.5**, meaning the number a caller would otherwise have
+    trusted was 91% mesh chirality.
+
+    `trustworthy` is false when the bend is too shallow to see through the
+    scatter in the sampled centreline. A circle fit does not fail on a
+    too-shallow arc — it returns a confident wrong radius, measured at 24x
+    the true sagitta — so refusing is the only safe answer.
+    """
+    line = centreline(vertices, displacement, axis=axis, bins=bins)
+    fit = fit_arc(line, plane=plane)
+
+    # Sweep from curvature times the part's FULL length, not from the fitted
+    # chord.
+    #
+    # `centreline` averages each bin, so its first and last samples sit half
+    # a bin inside the ends and the fitted chord spans only (bins-1)/bins of
+    # the part. Reading the sweep off that chord under-reports it by about
+    # 1/bins — measured at 26.35deg against a true 28.648deg with 12 bins,
+    # an 8% shortfall that looks like a modelling result rather than a
+    # sampling artifact.
+    #
+    # curvature * length is also the actuator's own specification, and it is
+    # exact for a circular arc. It assumes the neutral axis does not stretch
+    # much; a pressurised finger does extend, so read the sweep as the
+    # bending part and `tip_deflection` alongside it.
+    axis_index = {"x": 0, "y": 1, "z": 2}[axis]
+    rest_length = float(vertices[:, axis_index].max() - vertices[:, axis_index].min())
+    sweep = np.degrees(fit.curvature * rest_length)
+    perpendicular = {"xz": 2, "xy": 1, "yz": 2}[plane]
+    tip = float(displacement[np.argmax(vertices[:, axis_index]), perpendicular])
+
+    ratio = 0.0
+    if bias is not None:
+        signal = float(np.abs(displacement).max())
+        ratio = float(np.abs(bias).max()) / max(signal, 1e-15)
+
+    return CurlReport(
+        sweep_degrees=float(sweep),
+        curvature=fit.curvature,
+        radius=fit.radius,
+        tip_deflection=tip,
+        bias_ratio=ratio,
+        trustworthy=bool(fit.is_arc_like),
+        fit=fit,
+    )

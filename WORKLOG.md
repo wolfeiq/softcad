@@ -652,3 +652,34 @@ scratchpad recipe — meshes both handednesses, solves, and returns
 **sign** and is small against the deformation carrying it; skip it for a
 magnitude, where the bias largely cancels inside the norm and the second
 solve is wasted.
+
+---
+
+## Session 15 — curl as a spec: sweep angle in degrees
+
+**Built** `curvature.curl_report()`. Composes what the last four sessions
+made: debiased solve, cross-section-averaged centreline, arc fit, and the
+S/N refusal. Reports **sweep angle in degrees** — the number a bending
+actuator is specced by — with radius, tip deflection, `bias_ratio`, and
+`trustworthy`.
+
+Sweep rather than tip deflection because angle is the actuator's own
+specification, and because tip deflection conflates bending with stretching
+while a pressurised finger does both.
+
+**Verified against known arcs** at three radii: 0.02%, 0.04%, 0.01% error
+across 8.6°–57.3°, radius to 0.03%. Plus the sign flips with the bend, and
+the report refuses a bend it cannot see (`"NOT MEASURABLE"` in its string
+form rather than a number).
+
+**Bug found by the first check, and it was systematic not noisy.** Sweep
+read **26.35° against a true 28.648°** — 8% low. `centreline` averages each
+bin, so its first and last samples sit half a bin inside the part and the
+fitted chord spans only (bins−1)/bins of it. At 12 bins that is exactly the
+8% observed. Computing sweep as curvature × full length instead is exact for
+an arc, and is also the actuator spec.
+
+Worth noting the shape: an 8% shortfall reads as a plausible modelling
+result — shear locking, say — rather than as a sampling artifact. It was
+caught only because the check was against an arc whose sweep was known
+analytically, not against another solve.
