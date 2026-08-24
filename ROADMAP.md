@@ -380,9 +380,32 @@ Three tiers now, sized from that rather than from intent:
 thing standing between this project and a confidently wrong number, so they
 run on a slower cadence rather than not at all.
 
-**2.1 Mesh convergence study**
-Refine until the answer stops moving, and report that rather than asserting
-accuracy. Should become a standing test, not a one-off.
+**2.1 Mesh convergence study** — *done*
+
+`sim.convergence.convergence_study(solve_at, resolutions)` refines and
+reports whether the answer settles: successive relative changes, observed
+order, and a Richardson extrapolation.
+
+Verified against constructed sequences: an `h²` error recovers order **2.00**
+and extrapolates to the true limit **exactly**; an `h¹` error recovers order
+**1.00**. A real cantilever refined 6→14 settles.
+
+**`converged` requires the changes to be shrinking, not just small.** A
+constructed wandering sequence — values 5.0, 9.0, 5.2, 5.21, changes 0.44,
+0.73, 0.002 — has a final change that clears any threshold while plainly not
+converging, and testing the last change alone called it settled. Both
+conditions now, and Richardson falls back to the last value rather than
+extrapolating from a sequence that is wandering.
+
+**What it cannot tell you**, stated in the module: a systematically wrong
+formulation converges beautifully to the wrong number. This rules out
+*discretisation* error, one of the two things that can be wrong. Necessary,
+not sufficient.
+
+The reported `order` is the useful diagnostic: Tier 1 stair-steps its
+boundary and so converges at first order against a geometric error that
+refinement cannot remove — which is why its accuracy is quoted as a band
+(0.36–0.56 of closed form) rather than a number.
 
 **2.2 Material model fitting** — *done for uniaxial Yeoh and neo-Hookean*
 

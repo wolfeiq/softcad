@@ -882,3 +882,41 @@ selection: it verifies the intent, not the outcome, and takes no time.
 
 *`test_api.py` had no `pytest` import*, never having needed a marker before.
 Failed loudly at collection, which is the good kind.
+
+---
+
+## Session 20 — convergence, and requiring it to actually converge
+
+**Built** `sim/convergence.py`. Refines a solve across resolutions and
+reports successive relative changes, observed order, and a Richardson
+extrapolation.
+
+**Verified against constructed sequences** where the answer is known: an
+`h²` error gives order **2.00** and extrapolates to the limit exactly; an
+`h¹` error gives order **1.00**. A real cantilever refined 6→14 settles
+(2:22 in the `solve` tier).
+
+**Caught myself mid-build.** I wrote into the `monotone` docstring that "a
+settled last change can happen by luck on a wandering sequence" — and then
+did not enforce it. The constructed wandering case (values 5.0, 9.0, 5.2,
+5.21; changes 0.44, 0.73, **0.002**) reported `converged=True`, because its
+final change clears any reasonable threshold. That reads exactly like a
+settled answer.
+
+`converged` now requires **both** a small final change and monotonically
+shrinking ones, and Richardson falls back to the last value rather than
+extrapolating from a wandering sequence — an extrapolation from noise is a
+confident number with nothing behind it.
+
+**Scope stated in the module, not implied:** a systematically wrong
+formulation converges beautifully to the wrong number, and this project has
+produced several. Convergence rules out *discretisation* error, which is one
+of two things that can be wrong. Necessary, not sufficient.
+
+The real-solve test asserts only that changes **shrink**, not that they reach
+a tolerance. Tier 1 stair-steps its boundary and converges at first order
+against a geometric error refinement cannot remove; demanding tight
+convergence would be a test failing for the wrong reason. The reported
+`order` is what distinguishes "mesh too coarse" from "limited by something
+refining cannot fix" — and it is why Tier 1's accuracy is a band, not a
+number.
