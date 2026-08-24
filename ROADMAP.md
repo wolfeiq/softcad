@@ -107,7 +107,19 @@ rather than paying for both.
 **The curl triad was re-run on P2** — see 1.2. It did not vindicate the
 diagnosis: P2 helps 14× and the result is still unmeasurable.
 
-**Still to do:** expose the order in the UI quality selector.
+**Exposed in the UI** as a fourth quality option, "Tier 2 quadratic"
+(`quality="tier2_p2"` over the socket), with its own element budget:
+`TIER2_P2_ELEMENTS = 220` against the linear tier's 500, because ten nodes
+per element is ~2.5× the degrees of freedom for the same count and P2 is
+accurate at far coarser meshes.
+
+**Cost warning, measured the hard way.** `solve_accurate(order=2)` on a
+seed part cost **175 CPU-minutes** when a test called through to it —
+tetgen's quality refinement produces tens of thousands of elements whatever
+budget is requested, and P2 puts ten nodes on each. The interactive path is
+usable only because `TIER2_MAX_ITERATIONS` caps it; treat P2-on-conforming
+as a batch operation, not an interactive one. Making `target_elements`
+actually bind on the conforming mesher is an open item.
 
 **1.2 Pneumatic curl — blocked on mesh symmetry, not element order**
 

@@ -46,7 +46,7 @@ interface ComparisonData {
 
 type Status = 'disconnected' | 'connecting' | 'connected' | 'error'
 export type ViewMode = 'solid' | 'stiffness'
-export type Quality = 'preview' | 'accurate' | 'tier2'
+export type Quality = 'preview' | 'accurate' | 'tier2' | 'tier2_p2'
 export type AnimateMode = 'dynamic' | 'ramp'
 
 interface DocState {

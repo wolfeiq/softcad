@@ -24,6 +24,12 @@ from .store import ProjectRecord, store
 LIVE_RESOLUTION = (48, 48, 48)
 SOLVE_RESOLUTION = 8
 TIER2_ELEMENTS = 500
+#: Quadratic elements carry ten nodes each instead of four, so the same
+#: element budget is roughly 2.5x the degrees of freedom. P2 is accurate at
+#: far coarser meshes than P1 — 0.873 of closed form against 0.505 on the
+#: *same* mesh — so the right move when raising the order is to coarsen,
+#: not to keep the count and pay twice.
+TIER2_P2_ELEMENTS = 220
 TIER2_MAX_ITERATIONS = 40
 # Animation meshes at a higher resolution than the static preview solve. A
 # grid coarse enough for a solid block eats away a part with thin features —
@@ -339,7 +345,8 @@ def _run_animation(field, bcs, mode: str, frames: int, resolution: int, progress
     return dynamic(field, bcs, resolution=resolution, frames=frames, steps_per_frame=2, progress=progress)
 
 
-def _run_tier2(field, bcs, target_elements: int, max_iterations: int = TIER2_MAX_ITERATIONS):
+def _run_tier2(field, bcs, target_elements: int, max_iterations: int = TIER2_MAX_ITERATIONS,
+               order: int = 1):
     """Tier 2 is imported lazily: it pulls in tetgen and SciPy's optimizer,
     which the interactive edit loop never needs.
 
@@ -365,6 +372,7 @@ def _run_tier2(field, bcs, target_elements: int, max_iterations: int = TIER2_MAX
         field,
         bcs,
         target_elements=target_elements,
+        order=order,
         model=model,
         coeffs=coeffs,
         max_iterations=max_iterations,
@@ -394,7 +402,12 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
 
     quality = msg.get("quality", DEFAULT_QUALITY)
     resolution = int(msg.get("resolution", SOLVE_RESOLUTION))
-    tier = 2 if quality == "tier2" else 1
+    # "tier2_p2" is Tier 2 on quadratic elements. It is a separate menu
+    # entry rather than a checkbox because the cost is not a small increment:
+    # ten nodes per element instead of four, so the mesh wants to be coarser
+    # when the order goes up, not the same.
+    tier = 2 if quality in ("tier2", "tier2_p2") else 1
+    order = 2 if quality == "tier2_p2" else 1
     await websocket.send_json(
         {"type": "solve_started", "quality": quality, "resolution": resolution, "tier": tier}
     )
@@ -405,8 +418,9 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
                 _run_tier2,
                 field,
                 bcs,
-                int(msg.get("target_elements", TIER2_ELEMENTS)),
+                int(msg.get("target_elements", TIER2_P2_ELEMENTS if order == 2 else TIER2_ELEMENTS)),
                 int(msg.get("max_iterations", TIER2_MAX_ITERATIONS)),
+                order,
             )
         else:
             mesh = tetrahedralize(field, resolution=resolution)

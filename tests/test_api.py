@@ -219,3 +219,79 @@ def test_material_comparison_needs_something_driving_it(tmp_path, monkeypatch):
         ws.send_json({"type": "compare_materials"})
         msg = ws.receive_json()
         assert msg["type"] == "error"
+
+
+def test_quadratic_quality_routes_to_p2_and_coarsens_the_mesh(tmp_path, monkeypatch):
+    """`quality="tier2_p2"` has to actually reach the quadratic solver.
+
+    A quality string that silently fell through to the linear path would
+    return a converged, plausible answer roughly 40% short of closed form
+    (0.505 vs 0.873 measured on the analytic cantilever) with nothing in the
+    output to say so — this project's characteristic failure.
+
+    The element budget must also drop with the order rather than stay put.
+    P2 carries ten nodes per element instead of four, and it is accurate at
+    far coarser meshes, so keeping the count would pay for resolution twice.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+
+    from softcad.api import ws as ws_module
+
+    # The spy does NOT call through. A real P2 solve on a conforming mesh of
+    # a seed part costs hours of CPU — measured at 175 CPU-minutes when this
+    # test first ran — because tetgen's quality refinement produces tens of
+    # thousands of elements whatever budget is asked for, and P2 puts ten
+    # nodes on each. Routing is what is under test, so the solver is stubbed
+    # out and the socket's error path carries the request to completion.
+    seen = {}
+
+    def spy(field, bcs, target_elements, max_iterations=40, order=1):
+        seen["target_elements"] = target_elements
+        seen["order"] = order
+        raise ValueError("stubbed: routing recorded")
+
+    monkeypatch.setattr(ws_module, "_run_tier2", spy)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "p2", "seed": "loaded_finger"}).json()
+
+    with client.websocket_connect(f"/ws/{project['id']}") as sock:
+        sock.receive_json()  # document
+        sock.receive_json()  # mesh
+        sock.send_json({"type": "solve", "quality": "tier2_p2", "max_iterations": 5})
+        started = sock.receive_json()
+        assert started["type"] == "solve_started"
+        assert started["tier"] == 2
+        msg = sock.receive_json()
+        assert msg["type"] == "error" and "stubbed" in msg["message"]
+
+    assert seen["order"] == 2, "tier2_p2 must reach the quadratic solver"
+    assert seen["target_elements"] == ws_module.TIER2_P2_ELEMENTS
+    assert seen["target_elements"] < ws_module.TIER2_ELEMENTS
+
+
+def test_linear_tier2_still_routes_to_order_one(tmp_path, monkeypatch):
+    """The guard's other half: the existing option must not have moved."""
+    _fresh_store(tmp_path, monkeypatch)
+
+    from softcad.api import ws as ws_module
+
+    seen = {}
+
+    def spy(field, bcs, target_elements, max_iterations=40, order=1):
+        seen["order"] = order
+        seen["target_elements"] = target_elements
+        raise ValueError("stubbed: routing recorded")
+
+    monkeypatch.setattr(ws_module, "_run_tier2", spy)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "p1", "seed": "loaded_finger"}).json()
+
+    with client.websocket_connect(f"/ws/{project['id']}") as sock:
+        sock.receive_json()
+        sock.receive_json()
+        sock.send_json({"type": "solve", "quality": "tier2", "max_iterations": 5})
+        sock.receive_json()
+        sock.receive_json()
+
+    assert seen["order"] == 1
+    assert seen["target_elements"] == ws_module.TIER2_ELEMENTS

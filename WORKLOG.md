@@ -411,3 +411,39 @@ re-investigated: negating the radius to "flip" an arc is a 180° rotation, not
 a reflection, and rotation preserves curvature sign correctly. And a bound of
 0.8mm on averaged bin means was tighter than the statistics allow — 20 nodes
 at sd 2.0 leaves a standard error of 0.447, so 3σ is 1.34.
+
+---
+
+## Session 10 — P2 in the UI, and a test that cost 175 CPU-minutes
+
+**Built.** Quadratic elements are now a fourth quality option: "Tier 2
+quadratic" in the toolbar, `quality="tier2_p2"` over the socket, routed
+through `solve_accurate(order=2)`. Its element budget is separate —
+`TIER2_P2_ELEMENTS = 220` against the linear tier's 500 — because P2 carries
+ten nodes per element instead of four (~2.5× the DOF for the same count) and
+is accurate at far coarser meshes, so keeping the count pays for resolution
+twice.
+
+**Verified by spying on what the solver actually received**, not on whether
+the response looked plausible. A quality string falling through to the
+linear path would return a converged, believable answer ~40% short of closed
+form (0.505 vs 0.873 measured) with nothing in the output to say so. Both
+directions are pinned: `tier2_p2` → order 2 at the coarser budget,
+`tier2` → order 1 at the original.
+
+**Measured accidentally, worth keeping:** `solve_accurate(order=2)` on a
+seed part burned **175 CPU-minutes** when the test spy called through to the
+real solver. `target_elements` does not bind on the conforming mesher —
+tetgen's quality refinement produces tens of thousands of elements whatever
+is requested — and P2 puts ten nodes on each. The test now stubs the solver
+and asserts on the recorded arguments: **6 seconds**.
+
+Two lessons. P2-on-conforming is a batch operation, not an interactive one,
+and the interactive path survives only because `TIER2_MAX_ITERATIONS` caps
+it. And a routing test should stub the thing it is routing to — calling
+through made the test a performance benchmark of the slowest path in the
+project. Added to ROADMAP: make `target_elements` actually bind.
+
+**Also noted:** two full suites were running concurrently for a stretch
+(one superseded, 73 CPU-min in) which is why recent runs took ~an hour. Stop
+the previous suite explicitly rather than assuming it finished.
