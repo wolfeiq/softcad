@@ -1,0 +1,221 @@
+"""Measuring how far something bent, by fitting an arc rather than reading a tip.
+
+Tip displacement is the obvious way to quantify curl and the worst available
+one. It samples the deformation at exactly one point — the point furthest
+from the support, where every upstream error has accumulated and where mesh
+asymmetry is largest. Measured on this project, a PneuNet's curl signal came
+out at 0.056mm against a mesh-noise floor of 0.065mm: unmeasurable, not
+because the bending was absent but because the estimator threw away all but
+one node of the evidence.
+
+Fitting a circle to the whole deformed centreline uses every node instead. A
+uniformly loaded beam bends into very nearly a circular arc, so the fit has a
+real physical basis rather than being smoothing for its own sake, and the
+residual reports honestly on how arc-like the deformation actually was.
+
+What comes back is **curvature**, which is the quantity that matters for an
+actuator anyway: a PneuNet is specced by the angle it sweeps, and angle is
+curvature times length. Tip deflection conflates bending with stretching,
+and a pressurised finger does both.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional
+
+import numpy as np
+
+
+#: Bend depth over point scatter below which a fitted radius means nothing.
+#: See `ArcFit.is_arc_like` for the measured table behind the value.
+MIN_SIGNAL_TO_NOISE = 8.0
+
+
+@dataclass
+class ArcFit:
+    """A circle fitted to a deformed centreline."""
+
+    radius: float               # mm; inf for a straight line
+    curvature: float            # 1/mm, signed by `normal`
+    centre: np.ndarray          # (2,) in the fitting plane's coordinates
+    rms_residual: float         # mm, how far the points sit off the circle
+    arc_length: float           # mm along the fitted arc
+    sweep_angle: float          # radians subtended, = arc_length * curvature
+    n_points: int
+    sagitta: float = 0.0        # mm; how far the arc departs from its chord
+
+    @property
+    def signal_to_noise(self) -> float:
+        """Bend depth over point scatter — whether there is anything to fit.
+
+        The residual of a noisy arc fit is essentially the scatter in the
+        points, so this ratio says how far the shape departs from straight
+        compared with how uncertain each point is. It is computable from the
+        fit alone, which is the useful part: no separate noise estimate is
+        needed.
+        """
+        if not np.isfinite(self.sagitta):
+            return 0.0
+        return self.sagitta / max(self.rms_residual, 1e-12)
+
+    @property
+    def is_arc_like(self) -> bool:
+        """Whether the fitted radius is worth believing.
+
+        Two ways it is not. The shape may not be a circular arc at all, in
+        which case the residual is an appreciable fraction of the radius and
+        the reported radius has no referent. Or the bend may be too shallow
+        to see through the scatter.
+
+        The second is the one that matters here, and it is quantified.
+        Measured on a 50mm centreline with 0.065mm of scatter — the mesh
+        noise floor this project actually has:
+
+            signal/noise   0.77   2.3   7.7    23    77
+            curvature err  1106%  126%  10.8%  2.3%  0.6%
+
+        So `MIN_SIGNAL_TO_NOISE = 8` buys roughly a 10% curvature figure, and
+        below about 3 the answer is meaningless rather than merely imprecise.
+        A PneuNet curl of 0.056mm against that 0.065mm floor sits at 0.86:
+        arc fitting averages over 15 points and still cannot manufacture
+        signal from under the noise.
+        """
+        return (
+            np.isfinite(self.radius)
+            and self.rms_residual < 0.05 * self.radius
+            and self.signal_to_noise >= MIN_SIGNAL_TO_NOISE
+        )
+
+
+def fit_arc(points: np.ndarray, plane: str = "xz") -> ArcFit:
+    """Fit a circle to `points` in the named coordinate plane.
+
+    Uses the algebraic (Kasa) fit: the circle equation is linear in
+    `(D, E, F)` for `x^2 + y^2 + Dx + Ey + F = 0`, so this is one least
+    squares solve with no iteration and no starting guess to get wrong. It
+    biases slightly toward smaller radii on short arcs — which is the safe
+    direction here, since it under-reports curl rather than inventing it.
+
+    A straight line is not a failure: it returns infinite radius and zero
+    curvature, which is the correct answer for something that did not bend.
+    """
+    points = np.asarray(points, dtype=np.float64)
+    if points.ndim != 2 or points.shape[1] != 3:
+        raise ValueError(f"expected (n, 3) points, got shape {points.shape}")
+    if len(points) < 3:
+        raise ValueError("a circle needs at least three points")
+
+    axes = {"xy": (0, 1), "xz": (0, 2), "yz": (1, 2)}
+    if plane not in axes:
+        raise ValueError(f"plane must be one of {sorted(axes)}, got {plane!r}")
+    i, j = axes[plane]
+    u, v = points[:, i], points[:, j]
+
+    span = float(np.hypot(u.max() - u.min(), v.max() - v.min()))
+
+    # Straightness first, before the circle fit ever runs.
+    #
+    # Collinear points make the circle system rank-deficient, and `lstsq`
+    # answers with a minimum-norm solution rather than failing — a perfectly
+    # straight line came back as a circle of radius 15mm. The garbage radius
+    # is the dangerous part: `curvature` happened to land on zero through the
+    # sign term, so the fit looked correct while `radius` was meaningless.
+    #
+    # Perpendicular deviation from the best-fit line is the honest test, and
+    # it converts straight to a radius rather than to an error: for a shallow
+    # arc the sagitta `s` relates to span by `R ~ span^2 / (8 s)`, so a
+    # deviation at the floor of double precision simply means a very large R.
+    centred = np.column_stack([u - u.mean(), v - v.mean()])
+    if span > 0:
+        # smallest singular value is the RMS spread across the line
+        deviation = float(np.linalg.svd(centred, compute_uv=False)[-1] / np.sqrt(len(points)))
+    else:
+        deviation = 0.0
+    if span <= 0 or deviation <= 1e-12 * max(span, 1.0):
+        return ArcFit(np.inf, 0.0, np.array([u.mean(), v.mean()]), 0.0, span, 0.0, len(points), 0.0)
+
+    # x^2 + y^2 + Dx + Ey + F = 0  ->  [x y 1] . [D E F] = -(x^2 + y^2)
+    A = np.column_stack([u, v, np.ones_like(u)])
+    b = -(u ** 2 + v ** 2)
+    (D, E, F), *_ = np.linalg.lstsq(A, b, rcond=None)
+
+    cu, cv = -D / 2.0, -E / 2.0
+    squared = cu ** 2 + cv ** 2 - F
+
+    if squared <= 0 or not np.isfinite(squared):
+        return ArcFit(np.inf, 0.0, np.array([cu, cv]), 0.0, span, 0.0, len(points), 0.0)
+
+    radius = float(np.sqrt(squared))
+    distances = np.hypot(u - cu, v - cv)
+    residual = float(np.sqrt(np.mean((distances - radius) ** 2)))
+
+    # Sign the curvature by which side of the chord the arc bulges, so that
+    # flipping a cause flips the reported curvature — the invariance that
+    # makes this usable as a curl measurement rather than a magnitude.
+    start, end = points[0], points[-1]
+    chord = np.array([end[i] - start[i], end[j] - start[j]])
+    to_centre = np.array([cu - start[i], cv - start[j]])
+    side = float(np.sign(chord[0] * to_centre[1] - chord[1] * to_centre[0]))
+    curvature = side / radius if radius > 0 else 0.0
+
+    chord_length = float(np.hypot(chord[0], chord[1]))
+    # 2*asin(c/2R), clipped because a chord marginally over 2R is rounding
+    half = np.clip(chord_length / (2.0 * radius), -1.0, 1.0)
+    sweep = 2.0 * float(np.arcsin(half))
+    arc_length = radius * sweep
+
+    return ArcFit(
+        radius=radius,
+        curvature=curvature,
+        centre=np.array([cu, cv]),
+        rms_residual=residual,
+        arc_length=arc_length,
+        sweep_angle=sweep * side,
+        n_points=len(points),
+        # how far the arc departs from its own chord: the actual bend depth,
+        # which is what has to stand clear of the scatter
+        sagitta=float(radius * (1.0 - np.cos(0.5 * sweep))),
+    )
+
+
+def centreline(
+    vertices: np.ndarray,
+    displacement: Optional[np.ndarray] = None,
+    axis: str = "x",
+    bins: int = 12,
+) -> np.ndarray:
+    """Sample a part's centreline as `bins` averaged cross-sections.
+
+    Averaging each slice rather than picking a representative node is the
+    point: a cross-section's mean is insensitive to which particular nodes
+    the mesher happened to place there, so mesh asymmetry — the thing that
+    swamped tip-displacement curl measurements — largely cancels within each
+    bin before the fit ever sees it.
+
+    Empty bins are dropped rather than interpolated; a gap in the sampling is
+    information, and filling it would invent centreline where the part has
+    none (a chamber, say).
+    """
+    vertices = np.asarray(vertices, dtype=np.float64)
+    deformed = vertices if displacement is None else vertices + np.asarray(displacement)
+    index = {"x": 0, "y": 1, "z": 2}[axis]
+
+    coord = vertices[:, index]
+    edges = np.linspace(coord.min(), coord.max(), bins + 1)
+    out = []
+    for k, (lo, hi) in enumerate(zip(edges[:-1], edges[1:])):
+        # half-open except at the top, or the node sitting exactly at the
+        # maximum falls out of every bin and the last cross-section is
+        # silently dropped -- which on a cantilever is the tip, the one
+        # slice a curl measurement can least afford to lose
+        last = k == bins - 1
+        in_bin = (coord >= lo) & (coord <= hi if last else coord < hi)
+        if in_bin.any():
+            out.append(deformed[in_bin].mean(axis=0))
+    if len(out) < 3:
+        raise ValueError(
+            f"only {len(out)} non-empty bins along {axis}: too few to fit an arc. "
+            "Reduce `bins` or check the part actually extends along this axis."
+        )
+    return np.array(out)

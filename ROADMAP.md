@@ -152,9 +152,25 @@ begin with. So this needs either a fine grid (expensive at ten nodes per
 element) or a test part with walls the grid can resolve. Thicker walls curl
 less, so there is a real trade to find here rather than an obvious setting.
 
-Remaining option if that fails: fit a circular arc to the centreline
-instead of reading tip displacement, which averages over the noise rather
-than sampling it at the single most sensitive point.
+**Arc fitting is built and does not rescue it** (`sim/curvature.py`).
+Fitting a circle to the whole centreline uses every node instead of one, and
+it works well — but it cannot manufacture signal from under the noise floor.
+Measured on a 50mm centreline at this project's 0.065mm mesh scatter:
+
+| signal/noise | 0.77 | 2.3 | 7.7 | 23 | 77 |
+|---|---|---|---|---|---|
+| curvature error | 1106% | 126% | 10.8% | 2.3% | 0.6% |
+
+The PneuNet curl sat at signal/noise **0.86**. So arc fitting needs roughly
+S/N ≥ 8 for a 10% figure, and the measurement was never within reach of it.
+`ArcFit.is_arc_like` now refuses below `MIN_SIGNAL_TO_NOISE = 8` — without
+that guard the fit reported **1.216mm for a true 0.05mm bend**, a 24×
+overestimate that reads as dramatic curl.
+
+**Both cheap levers are now closed.** What remains for curl is to raise the
+signal rather than clean up the estimator: a genuinely symmetric structured
+mesh, or a half-model with a symmetry plane, so the floor drops instead of
+the signal being teased out of it.
 
 **Standing practice this establishes:** always run the symmetric control
 *first*. It does not merely pass or fail — it **measures the noise floor**,

@@ -358,3 +358,56 @@ found what the summary did not.
 with a uniform normal*. A real grip is curved and deforming, where the
 normal varies across the patch and the per-node decomposition does more work
 than this test exercises. Added to ROADMAP.
+
+---
+
+## Session 9 — arc fitting: built, and it does not rescue curl
+
+**Built** `sim/curvature.py`: `fit_arc()` (algebraic Kåsa circle fit,
+signed curvature, sweep angle, residual) and `centreline()` (cross-section
+averaged sampling). Curvature is the right quantity for an actuator anyway —
+a PneuNet is specced by swept angle, which is curvature × length, while tip
+deflection conflates bending with stretching and a pressurised finger does
+both.
+
+**Verified:** recovers a known radius to **1e-9 relative** at R = 50, 200,
+1000; sweep angle exact; mirroring the bend flips the curvature sign to
+−1.000 with the radius unchanged.
+
+**The negative result, which is the point.** Arc fitting cannot see under
+the noise floor. On a 50mm centreline at this project's measured 0.065mm
+mesh scatter:
+
+| signal/noise | 0.77 | 2.3 | 7.7 | 23 | 77 |
+|---|---|---|---|---|---|
+| curvature error | 1106% | 126% | 10.8% | 2.3% | 0.6% |
+
+The PneuNet curl signal sat at **S/N 0.86**. Averaging 15 points helps a
+great deal at decent S/N and does nothing at all below it. **Both cheap
+levers for curl are now closed** — element order (Session 5) and estimator
+(here). What remains is raising the signal or lowering the floor: a
+structured symmetric mesh, or a half-model with a symmetry plane.
+
+**Guard written into the code.** `MIN_SIGNAL_TO_NOISE = 8`, because without
+it the fit reported a sagitta of **1.216mm for a true bend of 0.05mm** — a
+24× overestimate that would read as dramatic curl. Same failure shape as
+everything else here: not a crash, a confident wrong number.
+
+**Two bugs found by the tests, of different kinds.**
+
+*Real:* a perfectly straight line came back as a circle of **radius 15mm**.
+Collinear points make the circle system rank-deficient and `lstsq` returns a
+minimum-norm solution rather than failing. `curvature` landed on zero via the
+sign term, so the fit *looked* right while `radius` was meaningless.
+Straightness is now tested before the circle fit runs.
+
+*Real:* `centreline` dropped the last cross-section — bins were half-open, so
+the node exactly at the maximum coordinate fell out of every bin. On a
+cantilever that is the tip, the one slice a curl measurement can least afford
+to lose.
+
+**Two failures that were my tests, not the code**, recorded so they are not
+re-investigated: negating the radius to "flip" an arc is a 180° rotation, not
+a reflection, and rotation preserves curvature sign correctly. And a bound of
+0.8mm on averaged bin means was tighter than the statistics allow — 20 nodes
+at sd 2.0 leaves a standard error of 0.447, so 3σ is 1.34.
