@@ -30,14 +30,28 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-# Tier-2 solves take about a minute each by design — the tier's whole point
-# is accuracy over speed. They are excluded from the default run so the suite
-# stays usable, and are not deleted, because they are the only thing standing
-# between the accurate tier and a confidently wrong number.
-# Run them with:  pytest -m slow
-addopts = '-m "not slow"'
+# Three tiers, sized from measured durations rather than from intent.
+#
+# A full run is 100 minutes and 43 tests carry 97% of it — every one of them
+# runs a real solve. The remaining tests finish in about three minutes.
+#
+# That mattered because an hourly work loop was running a verification pass
+# that outlived the interval between commits: six consecutive suites went
+# stale before finishing, each obsolete by the time it reported. A pass that
+# never covers the commit it was started for is not verification.
+#
+#   pytest                        ~3 min    logic, guards, estimators
+#   pytest -m solve               ~60 min   anything running a real solve
+#   pytest -m slow                ~25 min   the heavy closed-form checks
+#   pytest --override-ini="addopts="        everything
+#
+# Nothing is deleted. The solve-based tests are the only thing standing
+# between this project and a confidently wrong number; they run on a slower
+# cadence rather than not at all.
+addopts = '-m "not slow and not solve"'
 markers = [
-    "slow: validation that needs a full Tier-2 solve (minutes)",
+    "slow: heavy closed-form validation (Lame vessel, Tier-2 cantilever)",
+    "solve: runs a real solve, so measured at 20s or more",
 ]
 
 [build-system]

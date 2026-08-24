@@ -49,6 +49,7 @@ AT_REST = 1e-3
 # --- quasi-static ramp --------------------------------------------------
 
 
+@pytest.mark.solve  # measured 89s
 def test_ramp_walks_the_deformation_up_monotonically():
     """Each frame is a true equilibrium at a load fraction, so the sequence is
     the real deformation path rather than a solver's convergence history."""
@@ -88,6 +89,7 @@ def test_ramp_needs_an_anchor():
 # --- dynamic ------------------------------------------------------------
 
 
+@pytest.mark.solve  # measured 48s
 def test_dynamic_overshoots_and_settles():
     """The distinguishing property, and the reason the mode exists: a soft
     part does not creep monotonically to its equilibrium, it swings past and
@@ -138,6 +140,7 @@ def test_display_surface_is_smoother_than_the_solver_mesh():
     assert animation.peak_displacement > 0
 
 
+@pytest.mark.solve  # measured 44s
 def test_peak_is_taken_across_the_whole_animation():
     """Colour has to be normalized against the animation's peak, not each
     frame's own maximum — per-frame normalization repaints the scale every

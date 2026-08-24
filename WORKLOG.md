@@ -839,3 +839,46 @@ measurement noise — so `well_determined` exists and C20 must not be quoted
 as a material property. And this validation is **uniaxial only**; a pull
 says little about biaxial or shear response, which is what a pressurised
 membrane actually experiences.
+
+---
+
+## Session 19 — the verification loop was not verifying
+
+**Fixed** the suite runtime: **100 minutes → 3:00**, 33×, nothing deleted.
+
+Six consecutive verification passes had gone stale before finishing, each
+obsolete by the time it reported. A pass that outlives the interval between
+commits never covers the commit it was started for — the loop was
+*performing* verification without achieving it. Same failure shape the
+project keeps finding in its physics: something that looks like it is
+working, produces plausible output, and is not doing the job.
+
+**Measured before marking.** `--durations=0` over a full run:
+
+| bucket | tests | time | share |
+|---|---|---|---|
+| ≥20s | 43 | 5801s | **97%** |
+| 5–20s | 9 | 118s | 2% |
+| <5s | 103 | 73s | 1% |
+
+43 tests carry 97% of the runtime and every one runs a real solve. Markers
+applied programmatically from that list rather than from my guess about
+which tests were expensive.
+
+| tier | tests | measured |
+|---|---|---|
+| `pytest` | 168 | **3:00** |
+| `pytest -m solve` | 37 | ~60 min |
+| `pytest -m slow` | 9 | ~25 min |
+
+**Two failures during the change, both caught cheaply.**
+
+*The `addopts` edit silently no-opped.* A heredoc replacement did not match,
+so the markers block updated while the selection expression did not — the
+suite would have kept running everything while I claimed three minutes.
+Caught by `--collect-only`, which showed 9 deselected where 46 was expected,
+in under two seconds. That check is now the thing to run after touching test
+selection: it verifies the intent, not the outcome, and takes no time.
+
+*`test_api.py` had no `pytest` import*, never having needed a marker before.
+Failed loudly at collection, which is the good kind.

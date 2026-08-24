@@ -1,5 +1,6 @@
 """M1 backend: project CRUD over REST + the live edit loop over WebSocket."""
 
+import pytest
 from fastapi.testclient import TestClient
 
 from softcad.api.app import app
@@ -155,6 +156,7 @@ def test_ws_live_edit_loop_streams_mesh_and_persists_on_commit(tmp_path, monkeyp
         assert undone["params"]["k"] == 3.0
 
 
+@pytest.mark.solve  # measured 245s
 def test_material_comparison_shares_one_scale_and_one_surface(tmp_path, monkeypatch):
     """The payload's shape carries the guarantee: geometry and labels are sent
     once because they are identical by construction, and every displacement

@@ -271,6 +271,7 @@ def _cantilever_case():
     return beam, bcs, analytic
 
 
+@pytest.mark.solve  # measured 25s
 def test_p2_elements_beat_linear_ones_on_the_same_mesh():
     """The measurement that justifies the whole module.
 
@@ -291,6 +292,7 @@ def test_p2_elements_beat_linear_ones_on_the_same_mesh():
     assert quadratic.max_displacement / analytic > 0.80
 
 
+@pytest.mark.solve  # measured 34s
 def test_p2_approaches_the_closed_form_from_below():
     """A displacement-based element is too stiff and converges *upward* with
     refinement. Overshooting the analytic answer would not be a better result
@@ -358,6 +360,7 @@ def test_p2_shape_functions_are_a_partition_of_unity():
     assert np.abs(shape_gradients(pts).sum(axis=1)).max() < 1e-12
 
 
+@pytest.mark.solve  # measured 21s
 def test_p2_result_drops_into_a_tier2_shaped_consumer():
     """The plumbing, on a grid mesh so it stays a unit test.
 

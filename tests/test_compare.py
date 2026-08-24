@@ -29,6 +29,7 @@ def _bcs(force=(0.5, 0, 0)):
     ]
 
 
+@pytest.mark.solve  # measured 174s
 def test_deflection_scales_inversely_with_youngs_modulus_at_small_strain():
     """Four times the modulus, a quarter of the deflection.
 
@@ -60,6 +61,7 @@ def test_deflection_scales_inversely_with_youngs_modulus_at_small_strain():
     assert ratio == pytest.approx(4.0, rel=0.35)
 
 
+@pytest.mark.solve  # measured 221s
 def test_ordering_survives_the_large_deflection_regime():
     """Ratios compress under large deflection, but the *ranking* does not —
     which is the part a designer actually acts on."""
@@ -73,6 +75,7 @@ def test_ordering_survives_the_large_deflection_regime():
     assert deflections == sorted(deflections, reverse=True)
 
 
+@pytest.mark.solve  # measured 222s
 def test_comparison_orders_the_preset_library_by_stiffness():
     comparison = compare_materials(
         _beam(), _bcs(), ["ecoflex_00_30", "dragon_skin_30", "smooth_sil_950"],
@@ -83,6 +86,7 @@ def test_comparison_orders_the_preset_library_by_stiffness():
     assert comparison.softest().max_displacement > comparison.stiffest().max_displacement
 
 
+@pytest.mark.solve  # measured 94s
 def test_every_material_is_solved_on_the_same_mesh():
     """A mesh rebuilt per material could differ slightly between runs, and
     then part of the measured difference would be the mesh rather than the
@@ -106,6 +110,7 @@ def test_every_material_is_solved_on_the_same_mesh():
     assert len(built) == 1
 
 
+@pytest.mark.solve  # measured 147s
 def test_gravity_comparison_runs_without_an_applied_load():
     """Self-weight is a load type in its own right — 'how far does it droop
     holding nothing' is a real design question for a soft arm."""
@@ -123,6 +128,7 @@ def test_gravity_comparison_runs_without_an_applied_load():
     assert comparison.softest().max_displacement > comparison.stiffest().max_displacement
 
 
+@pytest.mark.solve  # measured 94s
 def test_table_reports_modulus_and_relative_deflection():
     comparison = compare_materials(
         _beam(), _bcs(), ["ecoflex_00_30", "dragon_skin_30"], resolution=5, max_steps=20
@@ -156,6 +162,7 @@ def test_single_material_still_allows_preview():
     assert len(comparison.results) == 1
 
 
+@pytest.mark.solve  # measured 200s
 def test_animated_comparison_shares_mesh_surface_and_scale():
     """The three things that must be shared, and why each one matters:
     the tet mesh (so discretisation is identical), the display surface (so
@@ -189,6 +196,7 @@ def test_animated_comparison_refuses_preview_for_ranking():
                          resolution=5, frames=2, max_steps=10, quality="preview")
 
 
+@pytest.mark.solve  # measured 133s
 def test_animated_comparison_reports_progress_across_all_materials():
     """Progress spans the whole job, not each material's own ramp — three
     bars that each fill to 100% read as three finished jobs."""

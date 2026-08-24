@@ -346,7 +346,7 @@ but is a larger piece.
 
 ## Phase 2 — make the numbers certifiable
 
-**2.0 The test suite is too slow to verify a fire** — *found, not fixed*
+**2.0 The test suite was too slow to verify a fire** — *fixed*
 
 The `slow` marker separates six closed-form validations, but the remaining
 "fast" suite still takes **77 minutes**: self-contact runs paired solves at
@@ -354,12 +354,31 @@ The `slow` marker separates six closed-form validations, but the remaining
 full Newton-CG minimisations. The marker divides tests by *intent* rather
 than by cost.
 
-That is a real problem for an hourly loop, not a cosmetic one. Six
-consecutive suites went stale before finishing, each one obsolete by the
-time it reported — a verification pass that outlasts the interval between
-commits never covers the commit it was started for. Mark by measured
-runtime instead, so a fire gets a real signal in minutes and the expensive
-solve-based tests run on a slower cadence.
+That was a real problem for an hourly loop, not a cosmetic one. Six
+consecutive suites went stale before finishing, each obsolete by the time it
+reported — a verification pass that outlasts the interval between commits
+never covers the commit it was started for.
+
+**Measured, then marked.** `--durations=0` over a full run: 43 tests carry
+**97%** of the 100 minutes, and every one runs a real solve.
+
+| bucket | tests | time |
+|---|---|---|
+| ≥20s | 43 | 5801s (97%) |
+| 5–20s | 9 | 118s |
+| <5s | 103 | 73s |
+
+Three tiers now, sized from that rather than from intent:
+
+| | tests | measured |
+|---|---|---|
+| `pytest` | 168 | **3:00** |
+| `pytest -m solve` | 37 | ~60 min |
+| `pytest -m slow` | 9 | ~25 min |
+
+**33× faster**, and nothing deleted — the solve-based tests are the only
+thing standing between this project and a confidently wrong number, so they
+run on a slower cadence rather than not at all.
 
 **2.1 Mesh convergence study**
 Refine until the answer stops moving, and report that rather than asserting

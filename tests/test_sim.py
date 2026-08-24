@@ -181,11 +181,13 @@ def _uniaxial_strain(E, force, nu=0.45, quality="accurate"):
     return measured, expected, result
 
 
+@pytest.mark.solve  # measured 84s
 def test_uniaxial_tension_matches_analytic_stiffness():
     measured, expected, _ = _uniaxial_strain(E=593000.0, force=2.0)
     assert measured / expected == pytest.approx(1.0, abs=0.15)
 
 
+@pytest.mark.solve  # measured 167s
 def test_stiffness_tracks_youngs_modulus():
     """The property the whole tool depends on: a stiffer material must
     actually deform proportionally less, or materials cannot be compared."""
@@ -197,12 +199,14 @@ def test_stiffness_tracks_youngs_modulus():
         assert measured / expected == pytest.approx(1.0, abs=0.2)
 
 
+@pytest.mark.solve  # measured 167s
 def test_deformation_is_proportional_to_load():
     small, _, _ = _uniaxial_strain(E=593000.0, force=1.0)
     large, _, _ = _uniaxial_strain(E=593000.0, force=2.0)
     assert (large / small) == pytest.approx(2.0, rel=0.2)
 
 
+@pytest.mark.solve  # measured 20s
 def test_elements_never_invert():
     """Inversion is unrecoverable, so it must not happen even under a load
     heavy enough to be well outside the small-strain regime."""
@@ -227,6 +231,7 @@ def test_unloaded_body_stays_at_rest():
     assert result.max_displacement < 0.05
 
 
+@pytest.mark.solve  # measured 21s
 def test_fixed_vertices_do_not_move():
     part = _cube(20.0)
     mesh = tetrahedralize(part, resolution=5)
@@ -461,6 +466,7 @@ def _cantilever_deflection(E, nu, force=0.02, poisson_override="default"):
     return float(solver.solve_to_rest(max_steps=150).max_displacement), analytic
 
 
+@pytest.mark.solve  # measured 116s
 def test_silicone_poisson_ratio_does_not_wreck_the_solve():
     """Regression: every other closed-form check in this file runs at nu=0.45,
     but every *material preset* ships the physical nu~0.499 of a real
@@ -475,6 +481,7 @@ def test_silicone_poisson_ratio_does_not_wreck_the_solve():
     assert 0.36 <= solved / analytic <= 0.60, f"{solved:.3f}mm vs {analytic:.3f}mm analytic"
 
 
+@pytest.mark.solve  # measured 216s
 def test_ranking_two_silicones_survives_their_true_poisson_ratio():
     """The property the whole material comparison rests on. Solved at the raw
     nu=0.499 these presets carry, an 8.6x modulus gap read as 4.0x -- a
@@ -497,6 +504,7 @@ def test_poisson_override_is_a_cap_not_a_replacement():
     assert float(np.max(solver.lam)) == pytest.approx(lam_expected, rel=1e-6)
 
 
+@pytest.mark.solve  # measured 231s
 def test_poisson_override_can_be_disabled():
     """Opting out is allowed and documented; it simply costs accuracy."""
     raw, _ = _cantilever_deflection(E=6.89e4, nu=0.499, poisson_override=None)
@@ -531,6 +539,7 @@ def _floor_at(z0):
     return Field(lambda p: p[..., 2] - z0)
 
 
+@pytest.mark.solve  # measured 50s
 def test_resting_block_pushes_back_with_its_own_weight():
     """Newton's third law, which is exact and needs no elasticity solution.
 
@@ -569,6 +578,7 @@ def test_resting_block_pushes_back_with_its_own_weight():
     assert abs(force[1]) < 0.02 * weight
 
 
+@pytest.mark.solve  # measured 50s
 def test_contact_keeps_the_part_out_of_the_obstacle():
     """The claim the constraint actually makes. A solver that reported a
     plausible reaction force while letting nodes sit inside the floor would
@@ -595,6 +605,7 @@ def test_contact_keeps_the_part_out_of_the_obstacle():
     assert solver.contact_nodes().any()
 
 
+@pytest.mark.solve  # measured 64s
 def test_without_an_obstacle_the_same_block_falls_through():
     """The invariance that shows the floor is doing the work, rather than
     the block happening to stop where it started."""
@@ -724,6 +735,7 @@ def _sliding_block(lateral_force, mu=0.5, size=20.0, rho=1070.0, floor_z=8.0):
     return solver, weight, mesh
 
 
+@pytest.mark.solve  # measured 458s
 def test_friction_saturates_at_the_coulomb_cone():
     """Coulomb's law, which is exact: the surface supplies at most `mu * N`
     of tangential force, so a grip holds below that and slides above it.
@@ -758,6 +770,7 @@ def test_friction_saturates_at_the_coulomb_cone():
     assert tangential == pytest.approx(mu * normal, rel=0.05)
 
 
+@pytest.mark.solve  # measured 100s
 def test_normal_force_does_not_contaminate_with_lateral_load():
     """The split has to be a real decomposition. If lateral load leaked into
     the normal component, payload capacity would rise the harder you pulled
@@ -770,6 +783,7 @@ def test_normal_force_does_not_contaminate_with_lateral_load():
     assert n_pulled == pytest.approx(n_quiet, rel=0.02)
 
 
+@pytest.mark.solve  # measured 49s
 def test_payload_capacity_reports_mu_times_normal_over_g():
     """Capacity is the holdable weight over g. On a block resting under its
     own weight that is simply `mu * m`."""
@@ -783,6 +797,7 @@ def test_payload_capacity_reports_mu_times_normal_over_g():
     assert payload["margin"] > 0
 
 
+@pytest.mark.solve  # measured 361s
 def test_payload_reports_not_holding_once_the_cone_is_reached():
     """`friction_demand` saturates at `mu`, and that is why `holding` keeps a
     margin rather than testing `demand < mu` strictly.
@@ -842,6 +857,7 @@ def _closest_approach_between_arms(mesh, positions_mm, gap, base_h, arm_h):
     return float(distances.min())
 
 
+@pytest.mark.solve  # measured 133s
 def test_self_contact_keeps_the_part_out_of_itself():
     """A gripper is mostly self-contact: a finger curling onto its own base,
     two fingers meeting on an object. Without it they interpenetrate silently
@@ -868,6 +884,7 @@ def test_self_contact_keeps_the_part_out_of_itself():
     assert with_it > without
 
 
+@pytest.mark.solve  # measured 133s
 def test_self_contact_does_not_inflate_the_part():
     """The failure this constraint invites. Every surface node has
     neighbours nearer than any plausible thickness, so without dropping them
@@ -885,6 +902,7 @@ def test_self_contact_does_not_inflate_the_part():
     assert res_held.max_displacement == pytest.approx(res_free.max_displacement, rel=0.10)
 
 
+@pytest.mark.solve  # measured 49s
 def test_self_contact_is_inert_when_nothing_touches():
     """An unloaded part must be untouched by the constraint, or it is adding
     energy from nowhere."""

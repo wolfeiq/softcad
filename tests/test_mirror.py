@@ -119,6 +119,7 @@ def test_the_mirrored_split_does_not_fix_element_symmetry_on_its_own():
     assert mirrored["element_unpaired_fraction"] == pytest.approx(2 / 3, abs=0.02)
 
 
+@pytest.mark.solve  # measured 48s
 def test_solve_debiased_runs_both_handednesses_and_agrees_with_the_raw_solve():
     """The convenience path. Its debiased field must sit between the two raw
     solves it averages, and the mesh it returns must be the one whose nodes

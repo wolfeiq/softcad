@@ -48,6 +48,7 @@ def _analytic(free_length_mm):
     return LOAD * (free_length_mm * 1e-3) ** 3 / (3 * E * INERTIA * 1e-12) * 1000
 
 
+@pytest.mark.solve  # measured 39s
 def test_rod_matches_analytic_cantilever_deflection():
     n = 25
     result = solve_rod(_straight_rod(n), _properties(), _cantilever_bcs(n), max_steps=400)
@@ -57,6 +58,7 @@ def test_rod_matches_analytic_cantilever_deflection():
     assert result.tip_displacement / expected == pytest.approx(1.0, abs=0.2)
 
 
+@pytest.mark.solve  # measured 90s
 def test_rod_deflection_scales_with_load_and_stiffness():
     n = 25
     base = solve_rod(_straight_rod(n), _properties(), _cantilever_bcs(n), max_steps=400)
@@ -108,6 +110,7 @@ def test_rod_stretches_under_axial_load():
     assert result.tip_displacement == pytest.approx(expected_mm, rel=0.25)
 
 
+@pytest.mark.solve  # measured 29s
 def test_gravity_bends_a_horizontal_rod_downward():
     n = 21
     spacing = LENGTH / (n - 1)
