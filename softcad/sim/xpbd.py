@@ -660,6 +660,130 @@ class XPBDSolver:
         """Boolean mask of nodes that touched an obstacle — the contact patch."""
         return self._contact_nodes.copy()
 
+    def contact_force_split(self) -> dict:
+        """Contact reaction split into normal and tangential parts, in newtons.
+
+        Returns `{"normal", "tangential", "friction_demand", "nodes"}`.
+        `friction_demand` is `|tangential| / |normal|`, the coefficient the
+        grip is *asking* the surface for. It is the number that decides
+        whether a grip holds: Coulomb says the surface can supply up to `mu`
+        and no more, so a demand above the material's `mu` means the part is
+        sliding, whatever the normal force is.
+
+        Splitting matters because the total reaction alone cannot tell you
+        that. A gripper squeezing hard enough to deform the object can still
+        drop it, and the normal force at the moment it drops is *higher* than
+        at the moment it held — so a payload figure computed from clamping
+        force alone reads exactly backwards.
+        """
+        if not self._contacts or not self._contact_nodes.any():
+            zero = np.zeros(3)
+            return {"normal": zero, "tangential": zero,
+                    "friction_demand": 0.0, "nodes": 0}
+
+        points_mm = self.positions / MM_TO_M
+        touching = self._contact_nodes
+        impulse = self._contact_impulse[touching]
+
+        # Sum along each node's own contact normal rather than a global
+        # direction: on a curved obstacle the normals differ per node, and a
+        # single averaged direction would mix normal and tangential parts
+        # together, which is precisely the distinction being made.
+        normals = np.zeros_like(impulse)
+        for bc in self._contacts:
+            phi = np.asarray(bc.obstacle.fn(points_mm[touching]), dtype=np.float64)
+            near = np.abs(phi) < self._contact_normal_tolerance_mm
+            if near.any():
+                normals[near] = self._field_normals(bc.obstacle, points_mm[touching][near])
+
+        along = np.einsum("ij,ij->i", impulse, normals)
+        normal_part = normals * along[:, None]
+        tangential_part = impulse - normal_part
+
+        normal_total = normal_part.sum(axis=0)
+        tangential_total = tangential_part.sum(axis=0)
+        # magnitudes summed per node, not the norm of the sums: opposing
+        # tangential forces on either side of a gripped object cancel
+        # vectorially while both are still demanding friction
+        normal_magnitude = float(np.abs(along).sum())
+        tangential_magnitude = float(np.linalg.norm(tangential_part, axis=1).sum())
+        return {
+            "normal": normal_total,
+            "tangential": tangential_total,
+            "friction_demand": tangential_magnitude / max(normal_magnitude, 1e-12),
+            "nodes": int(touching.sum()),
+        }
+
+    #: How close to the surface a node must be for its cached normal to be
+    #: taken as that obstacle's. Generous, because contact is enforced by
+    #: projection and a node in contact sits *on* the surface to within the
+    #: correction it just received.
+    _contact_normal_tolerance_mm = 0.5
+
+    #: Below this, `friction_demand` is dominated by per-node tangential
+    #: components that cancel in the vector sum but not in the magnitude sum.
+    #: Measured on a block sliding on a floor: demand read 0.168 where 0.100
+    #: was correct at a fifth of the slip load, and converged to exact
+    #: (0.400 against 0.400) once the load was most of the way to the cone.
+    #: So a demand near this value means "lightly loaded", not "nearly
+    #: slipping".
+    FRICTION_DEMAND_NOISE_FLOOR = 0.08
+
+    def payload_capacity(self, gravity: float = 9.81) -> dict:
+        """How much mass this grip can hold before it slides, in kilograms.
+
+        Coulomb: the surface supplies at most `mu * N` of tangential force,
+        so the holdable weight is `mu * N` and the mass is that over `g`.
+        Returns `{"normal_force", "friction_demand", "capacity_kg",
+        "holding", "margin"}`.
+
+        This is the number a gripper is specced by, and it is *not* the
+        clamping force. Squeezing harder raises `N` and therefore capacity,
+        but only until the object deforms enough to change the contact
+        geometry — and a grip can fail with the normal force at its maximum.
+        `friction_demand` is what actually decides it: at or above `mu`, the
+        part is sliding regardless of how hard it is being squeezed.
+
+        Verified against the closed form on a block on a floor at mu=0.5:
+        tangential reaction tracked the applied load up to the cone, then
+        saturated at exactly `mu * N` (0.04355 N against 0.043555 predicted),
+        while lateral drift jumped from 0.47mm to 146mm across the threshold.
+        """
+        split = self.contact_force_split()
+        if not split["nodes"]:
+            return {"normal_force": 0.0, "friction_demand": 0.0,
+                    "capacity_kg": 0.0, "holding": False, "margin": 0.0}
+
+        mu = max((bc.friction for bc in self._contacts), default=0.0)
+        normal_force = float(np.linalg.norm(split["normal"]))
+        demand = float(split["friction_demand"])
+        return {
+            "normal_force": normal_force,
+            "friction_demand": demand,
+            "capacity_kg": mu * normal_force / max(gravity, 1e-12),
+            "holding": demand < mu * (1.0 - self.HOLDING_MARGIN),
+            "margin": mu - demand,
+        }
+
+    #: Fraction of `mu` kept in reserve before a grip counts as holding.
+    #:
+    #: Needed because `friction_demand` **saturates**. Measured on a block on
+    #: a floor at mu=0.5: demand read 0.500 at both 1.2x and 2.0x the slip
+    #: load, while the block drifted 146mm and 626mm respectively. Once the
+    #: surface is fully mobilised the number stops rising, so it says how
+    #: close you are to the limit but not how far past it — "exactly at mu"
+    #: and "sliding freely" look identical.
+    #:
+    #: A strict `demand < mu` therefore reported *holding* for a block that
+    #: was sliding, because the saturated value lands a hair under mu in
+    #: floating point. Erring toward "it will drop this" is the only safe
+    #: direction for a payload figure, and being within 2% of your entire
+    #: friction budget is not a hold in any engineering sense.
+    #:
+    #: To tell barely-holding from sliding, look at whether the part is
+    #: actually moving; the demand alone cannot distinguish them.
+    HOLDING_MARGIN = 0.02
+
     def _solve_constraints(
         self, pos: np.ndarray, lambda_dev: np.ndarray, lambda_vol: np.ndarray, dt: float
     ) -> None:

@@ -697,3 +697,109 @@ def test_unbalanced_cavity_is_flagged_whatever_broke_it():
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
         assert warn_if_cavity_is_unbalanced(bc, open_face) == pytest.approx(1.0)
+
+
+def _sliding_block(lateral_force, mu=0.5, size=20.0, rho=1070.0, floor_z=8.0):
+    """A block on a floor with a sideways pull. Returns (solver, weight)."""
+    from softcad.sim.boundary import Contact
+    from softcad.sim.tetmesh import tet_volumes
+    from softcad.sim.xpbd import MM_TO_M
+
+    block = sc.box((size, size, size), center=(0, 0, size)).with_material(
+        mfield.uniform(Material(name="m", E=3.0e5, nu=0.45, rho=rho))
+    )
+    mesh = tetrahedralize(block, resolution=6)
+    weight = rho * float(np.abs(tet_volumes(mesh.vertices * MM_TO_M, mesh.tets)).sum()) * 9.81
+    bcs = [
+        Gravity(magnitude=9.81, direction=(0, 0, -1)),
+        Contact(obstacle=_floor_at(floor_z), friction=mu),
+        AppliedLoad(
+            Selector("half_space", {"axis": "z", "value": size + size / 2 - 2.0, "side": "above"}),
+            force=(lateral_force, 0, 0),
+        ),
+    ]
+    solver = XPBDSolver(mesh, bcs, quality="preview")
+    solver.field = block
+    solver.solve_to_rest(max_steps=150)
+    return solver, weight, mesh
+
+
+def test_friction_saturates_at_the_coulomb_cone():
+    """Coulomb's law, which is exact: the surface supplies at most `mu * N`
+    of tangential force, so a grip holds below that and slides above it.
+
+    This is what makes `payload_capacity` a number rather than an estimate.
+    Measured across the threshold at mu=0.5: lateral drift went 0.47mm at
+    0.8x the slip load to 146mm at 1.2x — a 300x jump — while the tangential
+    reaction stopped tracking the applied load and pinned at exactly `mu*N`.
+
+    Sweeping the load matters here rather than testing one point: a solver
+    whose friction never let go would pass any single sub-threshold case.
+    """
+    from softcad.sim.xpbd import MM_TO_M
+
+    mu = 0.5
+    _, weight, _ = _sliding_block(0.0, mu=mu)
+    threshold = mu * weight
+
+    below, _, mesh_b = _sliding_block(0.8 * threshold, mu=mu)
+    above, _, mesh_a = _sliding_block(1.2 * threshold, mu=mu)
+
+    drift_below = abs(float((below.positions / MM_TO_M - mesh_b.vertices)[:, 0].mean()))
+    drift_above = abs(float((above.positions / MM_TO_M - mesh_a.vertices)[:, 0].mean()))
+    assert drift_below < 2.0                       # elastic shear, not sliding
+    assert drift_above > 20.0                      # gone
+    assert drift_above > 20 * drift_below
+
+    # and the reaction must saturate at the cone rather than keep climbing
+    split = above.contact_force_split()
+    normal = float(np.linalg.norm(split["normal"]))
+    tangential = float(np.linalg.norm(split["tangential"]))
+    assert tangential == pytest.approx(mu * normal, rel=0.05)
+
+
+def test_normal_force_does_not_contaminate_with_lateral_load():
+    """The split has to be a real decomposition. If lateral load leaked into
+    the normal component, payload capacity would rise the harder you pulled
+    sideways — which reads exactly backwards."""
+    quiet, _, _ = _sliding_block(0.0)
+    pulled, _, _ = _sliding_block(0.02)
+
+    n_quiet = float(np.linalg.norm(quiet.contact_force_split()["normal"]))
+    n_pulled = float(np.linalg.norm(pulled.contact_force_split()["normal"]))
+    assert n_pulled == pytest.approx(n_quiet, rel=0.02)
+
+
+def test_payload_capacity_reports_mu_times_normal_over_g():
+    """Capacity is the holdable weight over g. On a block resting under its
+    own weight that is simply `mu * m`."""
+    mu = 0.5
+    solver, weight, _ = _sliding_block(0.0, mu=mu)
+    payload = solver.payload_capacity()
+
+    assert payload["normal_force"] == pytest.approx(weight, rel=0.05)
+    assert payload["capacity_kg"] == pytest.approx(mu * weight / 9.81, rel=0.05)
+    assert payload["holding"] is True
+    assert payload["margin"] > 0
+
+
+def test_payload_reports_not_holding_once_the_cone_is_reached():
+    """`friction_demand` saturates at `mu`, and that is why `holding` keeps a
+    margin rather than testing `demand < mu` strictly.
+
+    Measured: demand read 0.500 at both 1.2x and 2.0x the slip load while the
+    block drifted 146mm and 626mm. Once the surface is fully mobilised the
+    number stops rising, so it cannot distinguish "exactly at the limit" from
+    "sliding freely" — and the saturated value lands a hair under `mu` in
+    floating point, which made a strict comparison report a sliding block as
+    holding. For a payload figure the only safe error is toward "it will drop
+    this".
+    """
+    mu = 0.5
+    _, weight, _ = _sliding_block(0.0, mu=mu)
+    slipping, _, _ = _sliding_block(1.5 * mu * weight, mu=mu)
+    payload = slipping.payload_capacity()
+
+    assert payload["friction_demand"] >= mu * 0.95
+    assert payload["holding"] is False
+    assert payload["margin"] <= 0.05

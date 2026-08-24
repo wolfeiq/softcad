@@ -299,3 +299,62 @@ surfaces in opposite directions and looks like a physics error both times.
 **Not done:** payload. `contact_force()` already gives the obstacle
 reaction; what remains is summing over the grip patch and testing against
 the friction cone rather than the normal force alone.
+
+---
+
+## Session 8 — payload, and the friction cone verified exactly
+
+**Built.** `XPBDSolver.payload_capacity()` (holdable mass in kg,
+`friction_demand`, `holding`, `margin`) on top of `contact_force_split()`,
+which decomposes the contact reaction along each node's own contact normal.
+
+**Verified against Coulomb — the cleanest check in this project so far.**
+Block on a floor, μ=0.5, lateral load swept 0.2×→2.0× the slip threshold:
+
+| ratio | drift | \|normal\| | \|tangent\| | demand |
+|---|---|---|---|---|
+| 0.20 | −0.13 mm | 0.08711 | 0.00871 | 0.168 |
+| 0.50 | +0.12 | 0.08711 | 0.02178 | 0.261 |
+| 0.80 | +0.47 | 0.08711 | 0.03484 | 0.400 |
+| 1.20 | **146.5** | 0.08711 | **0.04355** | **0.500** |
+| 2.00 | **626.5** | 0.08711 | **0.04356** | **0.500** |
+
+Normal force **constant at 0.08711 N across a 10× range of lateral load** —
+a genuine decomposition. Tangential tracks the applied load below the cone,
+saturates at exactly μ·N above it (0.04355 vs 0.043555 predicted, identical
+at 1.2× and 2.0×). Demand pins at 0.500 = μ. Drift 0.47 → 146 → 626 mm.
+
+Swept rather than single-point deliberately: a solver whose friction never
+released would pass any sub-threshold case.
+
+**Design point written into the code.** Payload is *not* clamping force. A
+grip can fail with the normal force at maximum, so `holding` keys off
+`friction_demand ≥ μ`, not force. And the demand metric sums per-node
+magnitudes rather than the norm of the vector sum — on a real gripper the
+tangential forces on opposite faces cancel vectorially while both still
+demand friction, so the vector total reads zero demand at the moment the
+object squirts out.
+
+**Noise floor recorded as `FRICTION_DEMAND_NOISE_FLOOR = 0.08`.** At light
+load, demand read 0.168 where 0.100 was correct, converging to exact (0.400)
+by 0.8× the cone. Without that stated, a lightly-loaded grip reads as using
+a fifth of its friction budget when it is using a tenth.
+
+**A test caught a conceptual error the write-up missed.** `friction_demand`
+**saturates**: it read 0.500 at both 1.2× and 2.0× the slip load while the
+block drifted 146 mm and 626 mm. It measures how *close* you are to the
+limit, not how far past — so "exactly at μ" and "sliding freely" are
+indistinguishable by it. A strict `demand < μ` therefore reported *holding*
+for a sliding block, since the saturated value lands a hair under μ in
+floating point. That is the dangerous direction for a payload figure: it
+would say a gripper holds what it drops. Fixed with
+`HOLDING_MARGIN = 0.02`.
+
+The saturation was visible in the sweep table above and I read past it while
+calling the run "the cleanest verification in the project". The assertion
+found what the summary did not.
+
+**Scope limit, stated rather than implied:** verified on a *flat rigid floor
+with a uniform normal*. A real grip is curved and deforming, where the
+normal varies across the patch and the per-node decomposition does more work
+than this test exercises. Added to ROADMAP.

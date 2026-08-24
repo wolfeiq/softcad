@@ -183,10 +183,40 @@ the elasticity is right: every applied newton comes back out through a
 support. Also checked that reactions are exactly zero away from supports,
 and that doubling the load doubles the reaction.
 
-**Payload** still needs contact tractions integrated against friction —
-`XPBDSolver.contact_force()` gives the obstacle reaction already, so what
-remains is summing it over the grip patch and comparing against the
-friction cone rather than the normal force alone.
+**1.4b Payload** — *done*
+
+`XPBDSolver.payload_capacity()` returns holdable mass in kg, plus
+`friction_demand`, `holding` and `margin`; `contact_force_split()` gives the
+normal/tangential decomposition it rests on.
+
+Verified against Coulomb, which is exact. Block on a floor at μ=0.5, lateral
+load swept from 0.2× to 2.0× the slip threshold:
+
+| ratio | drift | \|normal\| | \|tangent\| | demand |
+|---|---|---|---|---|
+| 0.80 | 0.47 mm | 0.08711 | 0.03484 | 0.400 |
+| 1.20 | **146.5 mm** | 0.08711 | **0.04355** | **0.500** |
+| 2.00 | **626.5 mm** | 0.08711 | **0.04356** | **0.500** |
+
+Normal force constant across a 10× range of lateral load — a real
+decomposition, not a projection artifact. Tangential tracks the applied load
+below the cone and saturates at μ·N above it (0.04355 against 0.043555
+predicted, identical at 1.2× and 2.0×). Drift shows the threshold directly.
+
+**`friction_demand` saturates.** It read 0.500 at both 1.2× and 2.0× the
+slip load, while drift was 146 mm and 626 mm. It says how *close* a grip is
+to its limit, not how far past — "at μ" and "sliding freely" look identical.
+`holding` therefore keeps `HOLDING_MARGIN = 0.02` in reserve rather than
+testing `demand < μ` strictly, which had reported a sliding block as
+holding. To distinguish barely-holding from sliding, check whether the part
+is actually moving.
+
+**What this does not establish.** It validates friction on a *flat rigid
+floor with a uniform normal*. A real grip is a curved, deforming contact
+where the normal varies across the patch, and the per-node decomposition
+does more work there than this exercises. Trustworthy for a gripper on a
+smooth object; unproven on a sharply curved one — which is the next thing to
+measure here.
 
 **1.5 Grip envelope**
 Sweep pressure, record tip trajectory. Answers "what sizes can this hold" and
