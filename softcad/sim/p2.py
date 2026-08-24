@@ -363,9 +363,7 @@ def solve_static_p2(
     force_scale = float(np.abs(forces).sum())
     energy_scale = max(force_scale * u_scale, 1e-18)
 
-    def total_potential(u_free):
-        u = jnp.zeros_like(rest_j).at[free_idx].set(u_free.reshape(-1, 3) * u_scale)
-        pos = rest_j + u
+    def strain_energy_of(pos):
         # F[e,q] = sum_a x_a (x) dN_a/dX  -- linear in position within the
         # element, which is the whole point: strain varies, so the element
         # can bend instead of shearing
@@ -379,9 +377,13 @@ def solve_static_p2(
         )
         psi = psi + 0.5 * bulk_j * (J_safe - 1.0) ** 2
         psi = psi + jnp.where(J < 1e-6, 1e6 * (1e-6 - J) ** 2, 0.0)
-        strain_energy = jnp.sum(psi * w_j)
+        return jnp.sum(psi * w_j)
+
+    def total_potential(u_free):
+        u = jnp.zeros_like(rest_j).at[free_idx].set(u_free.reshape(-1, 3) * u_scale)
+        pos = rest_j + u
         work = jnp.sum(forces_j * u)
-        return (strain_energy - work) / energy_scale
+        return (strain_energy_of(pos) - work) / energy_scale
 
     value_and_grad = jax.jit(jax.value_and_grad(total_potential))
     grad_only = jax.jit(jax.grad(total_potential))
@@ -410,6 +412,18 @@ def solve_static_p2(
     displacement[free] = result.x.reshape(-1, 3) * u_scale
     displacement_mm = displacement / MM_TO_M
 
+    # Support reactions, same derivation as the linear tier: the minimiser
+    # zeroes the energy gradient over the free degrees of freedom, so
+    # whatever remains at the fixed ones is the force the fixture supplies.
+    # Reported at the corner nodes to match the displacements, but summed
+    # over *all* P2 nodes first -- a midside node on a clamped face carries
+    # real reaction, and dropping it would under-report the blocked force by
+    # roughly the fraction of the face its basis function covers.
+    internal = np.asarray(jax.grad(strain_energy_of)(rest_j + jnp.asarray(displacement)),
+                          dtype=np.float64)
+    reactions_all = np.zeros_like(internal)
+    reactions_all[fixed] = internal[fixed] - forces[fixed]
+
     corner = displacement_mm[:n_verts]
     return Tier2Result(
         positions=mesh.vertices + corner,
@@ -423,4 +437,29 @@ def solve_static_p2(
         iterations=int(result.nit),
         converged=bool(result.success),
         model=model,
+        # corner slice for shape compatibility; the total is preserved by
+        # folding each midside node's share onto the corners of its edge
+        reactions=_fold_midside_reactions(reactions_all, edges, n_verts),
     )
+
+
+def _fold_midside_reactions(reactions, edges, n_vertices):
+    """Collapse P2 nodal reactions onto the corner nodes, preserving the sum.
+
+    A P2 result reports displacement at the corners so it drops into anything
+    expecting a linear mesh. Reactions have to follow, but truncating to the
+    first `n_vertices` rows would silently discard whatever the midside nodes
+    carry — and on a clamped face that is most of it, since a quadratic
+    triangle's corner basis functions integrate to zero over the face. The
+    total would then fail the equilibrium check for a reason that looks like
+    a physics error.
+
+    Splitting each midside node's reaction equally between the two corners of
+    its edge keeps the total exact and puts the force somewhere defensible.
+    """
+    out = reactions[:n_vertices].copy()
+    midside = reactions[n_vertices:]
+    if len(midside):
+        np.add.at(out, edges[:, 0], midside * 0.5)
+        np.add.at(out, edges[:, 1], midside * 0.5)
+    return out

@@ -168,10 +168,25 @@ SDF, so penetration depth is `phi(x)` and the contact normal is `grad phi(x)`
 law at 0.980×. **Still missing: self-contact**, so a finger curling far enough
 to touch itself, or two fingers meeting on an object, still interpenetrate.
 
-**1.4 Blocked force and payload**
-Two numbers a gripper is specced by. Blocked force: constrain the tip and
-report the reaction at pressure. Payload: close on an object and integrate
-the contact tractions against friction. Both fall out of 1.2.
+**1.4 Blocked force** — *done*; **payload** still open
+
+Support reactions are reported by both Tier 2 solvers as
+`Tier2Result.reactions` / `.reaction_total(selector, vertices)`, in newtons.
+No new physics was needed: the minimiser drives the energy gradient to zero
+over the *free* degrees of freedom, so whatever it still is at the *fixed*
+ones is exactly the force the fixture supplies — `R = dU/du|fixed − f|fixed`.
+Reading it off the same energy the solve minimised means it cannot disagree
+with the deformation it accompanies.
+
+Verified by global equilibrium, which is exact and independent of whether
+the elasticity is right: every applied newton comes back out through a
+support. Also checked that reactions are exactly zero away from supports,
+and that doubling the load doubles the reaction.
+
+**Payload** still needs contact tractions integrated against friction —
+`XPBDSolver.contact_force()` gives the obstacle reaction already, so what
+remains is summing it over the grip patch and comparing against the
+friction cone rather than the normal force alone.
 
 **1.5 Grip envelope**
 Sweep pressure, record tip trajectory. Answers "what sizes can this hold" and

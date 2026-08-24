@@ -386,3 +386,101 @@ def test_solve_accurate_rejects_an_unsupported_element_order():
     beam, bcs, _ = _cantilever_case()
     with pytest.raises(ValueError, match="order must be"):
         solve_accurate(beam, bcs, order=3)
+
+
+# --- support reactions: the blocked force a gripper is specced by --------
+
+
+def test_support_reactions_balance_the_applied_load():
+    """Global equilibrium: every applied newton has to come back out through
+    a support. Exact, and independent of whether the elasticity is right.
+
+    This is what makes the reaction number usable as a *blocked force*. It is
+    read off the same energy the solve minimised — the gradient at the fixed
+    degrees of freedom, which is precisely the force the fixture must supply
+    — so it cannot disagree with the deformation it accompanies, the way a
+    separately assembled reaction calculation can.
+    """
+    import numpy as np
+
+    beam, bcs, _ = _cantilever_case()
+    mesh = tetrahedralize(beam, resolution=6)
+    result = solve_static(mesh, bcs, model="neo_hookean", max_iterations=200)
+
+    applied = np.array([0.02, 0.0, 0.0])          # the tip load in _cantilever_case
+    reaction = result.reaction_total()
+    assert np.allclose(reaction + applied, 0.0, atol=0.05 * np.linalg.norm(applied)), (
+        f"reaction {reaction} does not balance applied {applied}"
+    )
+
+
+def test_reactions_are_zero_away_from_the_supports():
+    """A node the fixture is not holding supplies no reaction, by definition.
+    Non-zero values in the interior would mean the residual is being reported
+    rather than the reaction."""
+    import numpy as np
+
+    beam, bcs, _ = _cantilever_case()
+    mesh = tetrahedralize(beam, resolution=6)
+    result = solve_static(mesh, bcs, model="neo_hookean", max_iterations=200)
+
+    held = Selector("half_space", {"axis": "z", "value": 6.0, "side": "below"}).mask(mesh.vertices)
+    assert np.abs(result.reactions[~held]).max() == 0.0
+    assert np.abs(result.reactions[held]).max() > 0.0
+
+
+def test_reaction_scales_with_the_load_it_resists():
+    """Twice the load, twice the blocked force. A reaction that did not track
+    the load would be reporting something else."""
+    import numpy as np
+
+    beam, bcs, _ = _cantilever_case()
+    mesh = tetrahedralize(beam, resolution=6)
+
+    def reaction_for(scale):
+        scaled = [
+            AppliedLoad(bc.selector, force=tuple(np.asarray(bc.force) * scale))
+            if isinstance(bc, AppliedLoad) else bc
+            for bc in bcs
+        ]
+        r = solve_static(mesh, scaled, model="neo_hookean", max_iterations=200)
+        return float(np.linalg.norm(r.reaction_total()))
+
+    single, double = reaction_for(1.0), reaction_for(2.0)
+    assert double / single == pytest.approx(2.0, rel=0.05)
+
+
+def test_reaction_total_over_a_region_needs_the_vertices():
+    beam, bcs, _ = _cantilever_case()
+    mesh = tetrahedralize(beam, resolution=5)
+    result = solve_static(mesh, bcs, model="neo_hookean", max_iterations=40)
+    with pytest.raises(ValueError, match="mesh vertices"):
+        result.reaction_total(Selector("all", {}))
+
+
+def test_p2_reactions_also_balance_the_applied_load():
+    """Same equilibrium identity on quadratic elements, and it catches a
+    trap specific to them.
+
+    A P2 result reports displacement at the corner nodes so it drops into
+    anything expecting a linear mesh. Truncating the reactions the same way
+    would discard whatever the midside nodes carry — and on a clamped face
+    that is most of it, because a quadratic triangle's *corner* basis
+    functions integrate to zero over the face. The blocked force would come
+    out far too small, and the failure would look like a physics error
+    rather than an indexing one.
+    """
+    import numpy as np
+
+    from softcad.sim.p2 import solve_static_p2
+
+    beam, bcs, _ = _cantilever_case()
+    mesh = tetrahedralize(beam, resolution=6)
+    result = solve_static_p2(mesh, bcs, model="neo_hookean", max_iterations=200)
+
+    applied = np.array([0.02, 0.0, 0.0])
+    reaction = result.reaction_total()
+    assert len(result.reactions) == len(mesh.vertices)
+    assert np.allclose(reaction + applied, 0.0, atol=0.05 * np.linalg.norm(applied)), (
+        f"P2 reaction {reaction} does not balance applied {applied}"
+    )

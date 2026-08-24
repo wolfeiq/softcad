@@ -256,3 +256,46 @@ boring one was measurable in ninety seconds.
 **Still open.** The P2-on-grid curl experiment has not been run at a
 resolution where the cavity seals (res 40). Everything measured at res 26 is
 void — it was a vented chamber being shoved, not an inflating one.
+
+---
+
+## Session 7 — blocked force, from the energy that was already there
+
+**Built.** Support reactions on both Tier 2 solvers:
+`Tier2Result.reactions` (N, per node, zero away from supports) and
+`.reaction_total(selector, vertices)`. This is the **blocked force** — what
+the fixture has to supply to hold the part — which is one of the two numbers
+a gripper is specced by.
+
+No new physics. The minimiser zeroes the energy gradient over the *free*
+degrees of freedom, so whatever remains at the *fixed* ones is the reaction:
+`R = dU/du|fixed − f|fixed`, taken at the solution. Reading it off the same
+energy the solve minimised means it cannot disagree with the deformation it
+accompanies, the way a separately assembled reaction calculation can.
+
+**Verified by global equilibrium** — exact, and independent of whether the
+elasticity is right: every applied newton comes back out through a support
+(within 5%). Plus two checks that the number is the reaction rather than
+something else: exactly zero away from supports, and doubling the load
+doubles it (2.00 ± 5%).
+
+Sign convention checked explicitly rather than assumed, since a
+wrong-signed reaction still balances in magnitude: internal force is
+`−dU/du`, so `−dU/du + f + R = 0` gives `R = dU/du − f`, the force the
+support applies *to the body*. Units too — `strain_energy_of` returns
+unscaled joules against positions in metres, so its gradient is newtons and
+needs no `energy_scale` correction.
+
+**P2-specific trap, caught by the same test.** A P2 result reports
+displacement at corner nodes for drop-in compatibility. Truncating the
+reactions the same way would discard what the *midside* nodes carry — and on
+a clamped face that is most of it, because a quadratic triangle's corner
+basis functions integrate to zero over the face. `_fold_midside_reactions`
+splits each midside reaction between the two corners of its edge, preserving
+the total. Worth noting this is the **second** time that one fact about P2
+basis functions has bitten, the first being consistent pressure loading; it
+surfaces in opposite directions and looks like a physics error both times.
+
+**Not done:** payload. `contact_force()` already gives the obstacle
+reaction; what remains is summing over the grip patch and testing against
+the friction cone rather than the normal force alone.

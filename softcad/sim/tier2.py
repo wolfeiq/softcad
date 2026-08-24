@@ -80,6 +80,26 @@ class Tier2Result:
     iterations: int
     converged: bool
     model: str
+    #: (n_nodes, 3) support reaction in newtons, zero away from supports.
+    #: This is the blocked force: what the fixture has to supply to hold the
+    #: part where it is. Summed over a region it is the force that region
+    #: presses with, which is what a gripper is specced by.
+    reactions: Optional[np.ndarray] = None
+
+    def reaction_total(self, selector=None, vertices=None) -> np.ndarray:
+        """Net reaction over a region, in newtons.
+
+        With no selector, the total over every support — which must balance
+        the applied load exactly, by equilibrium. That identity is the
+        cheapest available check that the number means anything.
+        """
+        if self.reactions is None:
+            raise ValueError("this result carries no reactions")
+        if selector is None:
+            return self.reactions.sum(axis=0)
+        if vertices is None:
+            raise ValueError("a selector needs the mesh vertices to evaluate against")
+        return self.reactions[selector.mask(vertices)].sum(axis=0)
 
 
 def conforming_tetmesh(
@@ -371,8 +391,7 @@ def solve_static(
         u = jnp.zeros_like(rest_j).at[free_idx].set(u_free.reshape(-1, 3) * u_scale)
         return rest_j + u, u
 
-    def total_potential(u_free):
-        pos, u = positions_from(u_free)
+    def strain_energy_of(pos):
         ds = jnp.stack([pos[tets[:, i]] - pos[tets[:, 0]] for i in (1, 2, 3)], axis=-1)
         F = ds @ dm_inv
         J, J_safe, I1_bar, I2_bar = _invariants(F)
@@ -381,9 +400,12 @@ def solve_static(
         # a barrier against inversion: without it the minimizer can find a
         # lower "energy" by turning elements inside out
         psi = psi + jnp.where(J < 1e-6, 1e6 * (1e-6 - J) ** 2, 0.0)
-        strain_energy = jnp.sum(psi * volumes_j)
+        return jnp.sum(psi * volumes_j)
+
+    def total_potential(u_free):
+        pos, u = positions_from(u_free)
         work = jnp.sum(forces_j * u)
-        return (strain_energy - work) / energy_scale
+        return (strain_energy_of(pos) - work) / energy_scale
 
     value_and_grad = jax.jit(jax.value_and_grad(total_potential))
     grad_only = jax.jit(jax.grad(total_potential))
@@ -420,6 +442,23 @@ def solve_static(
     positions, _ = positions_from(jnp.asarray(result.x))
     positions_mm = np.asarray(positions) / MM_TO_M
     displacement = positions_mm - mesh.vertices
+
+    # Reaction forces at the supports — the "blocked force" a gripper is
+    # specced by, and the payload it can hold.
+    #
+    # No new physics is needed for this. The minimisation drives the energy
+    # gradient to zero over the *free* degrees of freedom only; whatever the
+    # gradient still is at the *fixed* ones is precisely the force the
+    # support has to supply to keep them there. So
+    #
+    #     R = dU/du|_fixed - f_applied|_fixed
+    #
+    # taken at the solution. Reading it off the same energy the solve
+    # minimised means it cannot disagree with the deformation it accompanies,
+    # which a separately assembled reaction calculation easily can.
+    internal = np.asarray(jax.grad(strain_energy_of)(positions), dtype=np.float64)
+    reactions = np.zeros_like(internal)
+    reactions[fixed] = internal[fixed] - forces[fixed]
     return Tier2Result(
         positions=positions_mm,
         displacement=displacement,
@@ -430,6 +469,7 @@ def solve_static(
         iterations=int(result.nit),
         converged=bool(result.success),
         model=model,
+        reactions=reactions,
     )
 
 
