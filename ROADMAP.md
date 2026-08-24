@@ -23,7 +23,7 @@ number — not a crash.
 | Rods | Cosserat, matches analytic cantilever | 1-D only |
 | Ranking accuracy | 0.82–0.98 vs exact 1/E in bending | degrades to 0.73–0.94 under pressure |
 | Loads | force, gravity, internal pressure, rigid-obstacle contact | **no self-collision** |
-| Pneumatics | pressure as a boundary condition | no flow, no fill time, no source model |
+| Pneumatics | pressure as a boundary condition; fill time with the binding term named | linear RC only — refuses above Re 2300 or a choked 90.5 kPa; no venting, no multi-chamber |
 | Output | STL, multi-material voxels, two-part molds, animation | no engineering report |
 | Peak strain | location + load-scaling verified on Tier 1 | **magnitude does not converge**: 6.8% at res 12, and p95 is worse |
 
@@ -686,8 +686,72 @@ one; `PEAK_CONVERGENCE_CHANGE = 0.05` is set from what a fatigue number needs
 **Not done: fatigue proper.** Cycles-to-failure needs the magnitude, so it
 waits on either P2 or a conforming mesh clearing the convergence bar — this
 is now a measured prerequisite rather than a guess about which to build.
-**3.4 Pneumatic system model** — flow through tubing sets actuation speed far
-more than material does. Pressure source, resistance, fill time.
+**3.4 Pneumatic system model** — *done, and it refuted its own premise*
+
+`sim.pneumatic.fill_report(...)` gives fill time from tube resistance,
+chamber capacitance and source capacity — and says **which** of them binds.
+
+**This entry used to read "flow through tubing sets actuation speed far more
+than material does". That is wrong**, measured on this project's own 12 mL
+PneuNet chamber:
+
+| | time to 60 kPa |
+|---|---|
+| 2 m of 2 mm tube | 5.6 ms |
+| 2 m of 1.5 mm tube | 104 ms (95% of step) |
+| pump at 2 L/min | **385 ms** |
+| pump at 0.5 L/min | **853 ms** |
+
+The source's flow capacity dominates by ~69×. For any tubing a person would
+actually use, sizing the tube to speed up a slow actuator is the wrong
+change. `dominant` names the binding term rather than returning a bare time.
+
+**The linearisation point was wrong and a second method caught it.** Checked
+against numerical integration of the exact compressible fill
+`dP/dt = (Ps²-P²)/(2RV)`:
+
+| source | ambient reference | mean(source,target) reference |
+|---|---|---|
+| 80 kPa | 1.57× | 0.93× |
+| 150 kPa | 1.90× | 0.93× |
+| 300 kPa | 2.63× | 0.95× |
+
+Ambient is not just less accurate, it is wrong in a way that **grows with
+source pressure**; the mean reference holds flat to 7% across a 4× range.
+Flat is the claim — a ratio drifting through 1.0 would be two errors
+cancelling at one operating point. The exact ODE's `(Ps+P)/2` coefficient is
+why the mean is the right choice, so this is a derivation confirmed by
+measurement rather than a fitted fudge.
+
+**Three guards on the linear model, each checked rather than assumed:**
+
+*Turbulence*, and it is self-referential on purpose: Reynolds is computed
+from the model's **own** predicted fill, so a laminar model predicting a
+fill fast enough to be turbulent has refuted itself. The unrestricted 2 mm
+tube does exactly that; behind a 2 L/min pump the same tube runs at Re 1412
+and is genuinely laminar.
+
+*Choking*, at `(2/(γ+1))^(γ/(γ-1))` = 0.5283 for air — so filling from
+atmosphere chokes above **90.5 kPa gauge**, inside the range soft actuators
+run at. Above it mass flow stops depending on downstream pressure and the
+`∝ ΔP` model over-predicts flow.
+
+*Compliance.* A soft chamber expanding is extra capacitance, not a
+correction: a chamber that doubles at 60 kPa has **2.69×** the rigid
+capacitance. Pass `dV_dP`; the solver can supply it by differencing cavity
+volume at two pressures.
+
+**Units are a guard, not a convention.** This module is SI while the rest of
+the project is mm, and 12000 mm³ passed as m³ is off by 10⁹ while still
+returning a plausible number of seconds. Volumes and diameters outside
+physical plausibility are refused, with the converted value in the message.
+
+`fill_time` is reported as a **bound**, not a number: the two bottlenecks are
+not independent, so the truth is between `max(tube, source)` and their sum.
+
+**Not done:** coupling `dV_dP` to the solver automatically, exhaust/venting
+(deflation is often slower than inflation and is a separate path), and
+multi-chamber networks sharing one source.
 
 ## Phase 4 — make it deliverable
 

@@ -1182,3 +1182,76 @@ of elements, which is necessary and, as measured, not sufficient.
 **Not done: fatigue proper.** Cycles-to-failure needs the magnitude, so it
 waits on P2 or a conforming mesh clearing the convergence bar — now a
 measured prerequisite rather than a guess about which to build.
+
+---
+
+## Session 25 — fill time, and the roadmap entry was wrong
+
+**Built** `sim/pneumatic.py`: `fill_report(...)` gives fill time from tube
+resistance, chamber capacitance and source capacity, and names **which**
+term binds.
+
+**The item's own brief was wrong.** ROADMAP 3.4 read "flow through tubing
+sets actuation speed far more than material does". Measured on this
+project's 12 mL PneuNet chamber:
+
+| | time to 60 kPa |
+|---|---|
+| 2 m of 2 mm tube | 5.6 ms |
+| pump at 2 L/min | **385 ms** |
+| pump at 0.5 L/min | **853 ms** |
+
+Source capacity dominates by **69×**. Sizing tubing to speed up a slow
+actuator is, for any realistic tube, the wrong change. Entry rewritten.
+
+**A second method caught a real error in my linearisation.** I first used
+ambient as the reference pressure for capacitance. Integrating the exact
+compressible fill `dP/dt = (Ps²-P²)/(2RV)` numerically:
+
+| source | ambient ref | mean(source,target) ref |
+|---|---|---|
+| 80 kPa | 1.57× | 0.93× |
+| 150 kPa | 1.90× | 0.93× |
+| 300 kPa | 2.63× | 0.95× |
+
+Ambient is wrong in a way that **grows with source pressure** — the failure
+that looks like a working model when you only test one operating point. The
+mean reference holds flat at 0.93–0.95 across a 4× range. The exact ODE's
+`(Ps+P)/2` coefficient says why the mean is right, so this is a derivation
+confirmed by measurement, not a fitted correction.
+
+**Verified additionally by:**
+
+*Exact scaling invariances* — `R ∝ L` gives 2.000000, `R ∝ d⁻⁴` gives
+16.000000. Exact by construction, so drift would be a coding error.
+
+*Closed form for choking* — `(2/(γ+1))^(γ/(γ-1))` = 0.5283 for air, so
+filling from atmosphere chokes above **90.5 kPa gauge**. Inside the range
+these actuators run at, so it is checked rather than assumed.
+
+**A self-refuting consistency check, which I did not plan and kept.**
+Reynolds is computed from the model's *own* predicted fill time, so a
+laminar model that predicts a fill fast enough to be turbulent has refuted
+itself. The unrestricted 2 mm tube does exactly that (Re > 2300, so
+Hagen-Poiseuille does not give the resistance its own answer came from);
+behind a 2 L/min pump the same tube runs at Re 1412 and is genuinely
+laminar. So the turbulence guard is not an extra assumption — it is the
+model checking its own output against its own premise.
+
+**Compliance is not a correction.** A chamber doubling in volume at 60 kPa
+has **2.69×** the rigid capacitance. Left out, fill time is under-predicted
+nearly threefold for anything soft.
+
+**Units as a guard.** This module is SI, the rest of the project is mm, and
+12000 mm³ passed as m³ is off by 10⁹ while still returning a plausible
+number of seconds. Volumes and diameters outside physical plausibility are
+refused with the converted value in the message.
+
+**`fill_time` is a bound, not a number** — the two bottlenecks are not
+independent (a source at its flow limit is also pushing through the tube),
+so the truth is between `max(tube, source)` and their sum. Reporting one
+number would imply a composition this model does not resolve.
+
+**Not done:** coupling `dV_dP` to the solver automatically, venting
+(deflation is often slower than inflation and is a separate path), and
+multi-chamber networks sharing one source. All three recorded in ROADMAP.
