@@ -447,3 +447,51 @@ project. Added to ROADMAP: make `target_elements` actually bind.
 **Also noted:** two full suites were running concurrently for a stretch
 (one superseded, 73 CPU-min in) which is why recent runs took ~an hour. Stop
 the previous suite explicitly rather than assuming it finished.
+
+---
+
+## Session 11 — target_elements cannot bind, and why that is the answer
+
+The open item was "make `target_elements` actually bind on the conforming
+mesher". Measured, and it turns out to be the wrong goal.
+
+**What actually controls element count.** Not `target_elements`, and not
+`max_volume`. It is tetgen's radius-edge bound (`minratio`), now exposed as
+`quality_ratio`. On an 80mm cantilever with a 300-face surface, against the
+closed-form deflection:
+
+| `quality_ratio` | 1.4 | **1.8** | 2.2 | 3.0 | 5.0 |
+|---|---|---|---|---|---|
+| elements | 28557 | 17601 | 12169 | 9596 | 7709 |
+| seconds | 373 | 99 | 86 | 70 | 50 |
+| fraction | 0.619 | 0.583 | 0.533 | 0.525 | 0.475 |
+
+3.7× fewer elements costs 23% of the accuracy, and **by 2.2 the tier is
+already inside Tier 1's 0.36–0.56 band**. A Tier 2 that honours a small
+element budget has stopped earning its cost, so there is no setting that is
+both small and accurate. The strict default stays for that reason, not
+because it is cheap.
+
+**`max_volume` is inert.** Ten runs — five `quality_ratio` values × two
+`max_volume` values 5× apart — gave **byte-identical element counts every
+time**. Quality refinement already subdivides finer than any volume target
+worth setting, so `maxvolume` is always the looser constraint and never
+binds. `conforming_tetmesh` derived it from `target_elements` and passed
+tetgen a parameter with no effect, which is exactly why the budget looked
+broken. Still passed, because it does bind with `quality=False`.
+
+**`target_elements` reaches tetgen only through surface decimation**, weakly
+and non-monotonically: 200 requested → 10476 elements, 500 → 17601,
+1000 → 15159 (fewer than 500 gave).
+
+**Written into the code:** `ELEMENT_OVERSHOOT_WARN = 4.0` warns when the
+mesh exceeds the request fourfold, naming both escape routes and pointing at
+the trade table. That warning would have saved this fire and the previous
+one — a P2 solve on such a mesh cost 175 CPU-minutes before anyone noticed
+the budget was ignored.
+
+**Caveat on the fractions:** every value above sits below Tier 2's
+documented 0.71–0.75 band, including the strictest. This sweep used a
+300-face decimated surface, far coarser than normal, so *surface* resolution
+limits accuracy independently of the quality refinement. The trade curve's
+shape is trustworthy; its absolute level is specific to that surface.

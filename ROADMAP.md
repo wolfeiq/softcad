@@ -118,8 +118,33 @@ seed part cost **175 CPU-minutes** when a test called through to it —
 tetgen's quality refinement produces tens of thousands of elements whatever
 budget is requested, and P2 puts ten nodes on each. The interactive path is
 usable only because `TIER2_MAX_ITERATIONS` caps it; treat P2-on-conforming
-as a batch operation, not an interactive one. Making `target_elements`
-actually bind on the conforming mesher is an open item.
+as a batch operation, not an interactive one.
+
+**"Make `target_elements` bind" was the wrong goal** — measured, and closed.
+Element count is set by tetgen's quality refinement, and the only way to
+overrule it is to relax that refinement. What it costs, on an 80mm
+cantilever with a 300-face surface:
+
+| `quality_ratio` | 1.4 | **1.8** | 2.2 | 3.0 | 5.0 |
+|---|---|---|---|---|---|
+| elements | 28557 | 17601 | 12169 | 9596 | 7709 |
+| seconds | 373 | 99 | 86 | 70 | 50 |
+| vs closed form | 0.619 | 0.583 | 0.533 | 0.525 | 0.475 |
+
+By 2.2 the tier is already inside **Tier 1's 0.36–0.56 band**, so a Tier 2
+that honours a small element budget has stopped being worth running. There
+is no setting that is both small and accurate.
+
+Also measured: **`max_volume` is inert** while quality refinement is on —
+five `quality_ratio` values × 5× volume swings gave byte-identical counts
+every time. The function derived it from `target_elements` and handed tetgen
+a parameter with no effect, which is exactly why the budget looked broken.
+
+Shipped instead of a fix that cannot exist: `quality_ratio` exposed with the
+trade table in its docstring, `max_volume`'s inertness documented where it
+is computed, and a **warning when the mesh overshoots the request by 4×** —
+so a caller asking for 200 elements and receiving 10476 learns it
+immediately rather than after a 175 CPU-minute solve.
 
 **1.2 Pneumatic curl — blocked on mesh symmetry, not element order**
 
@@ -196,7 +221,7 @@ SDF, so penetration depth is `phi(x)` and the contact normal is `grad phi(x)`
 law at 0.980×. **Still missing: self-contact**, so a finger curling far enough
 to touch itself, or two fingers meeting on an object, still interpenetrate.
 
-**1.4 Blocked force** — *done*; **payload** still open
+**1.4 Blocked force** — *done* (payload too, see 1.4b)
 
 Support reactions are reported by both Tier 2 solvers as
 `Tier2Result.reactions` / `.reaction_total(selector, vertices)`, in newtons.

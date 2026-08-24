@@ -43,6 +43,7 @@ shear anyway. Passing the true 0.499 is allowed and simply costs iterations.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
@@ -102,12 +103,38 @@ class Tier2Result:
         return self.reactions[selector.mask(vertices)].sum(axis=0)
 
 
+#: tetgen's radius-edge bound. Lower is stricter and inserts more Steiner
+#: points. This is the **only** knob that actually controls element count
+#: once quality refinement is on — measured on an 80mm cantilever with a
+#: 300-face surface, against the closed-form deflection:
+#:
+#:     minratio   1.4     1.8     2.2     3.0     5.0
+#:     elements   28557   17601   12169   9596    7709
+#:     seconds      373      99      86      70      50
+#:     fraction   0.619   0.583   0.533   0.525   0.475
+#:
+#: 3.7x fewer elements costs 23% of the accuracy, and by 2.2 the tier is
+#: already inside Tier 1's documented 0.36-0.56 band — at which point the
+#: second tier has stopped earning its cost. 1.8 is kept as the default for
+#: that reason, not because it is cheap.
+DEFAULT_QUALITY_RATIO = 1.8
+
+#: Warn when the mesher overshoots `target_elements` by more than this.
+#: `target_elements` reaches tetgen only through surface decimation and is a
+#: weak, non-monotonic control: 200 requested gave 10476 elements, 500 gave
+#: 17601, and 1000 gave 15159 — fewer than 500 did. A caller who asks for a
+#: small mesh and silently receives a 50x larger one has no way to know why
+#: their solve took hours.
+ELEMENT_OVERSHOOT_WARN = 4.0
+
+
 def conforming_tetmesh(
     field,
     surface_resolution: int = 64,
     max_volume: Optional[float] = None,
     target_elements: int = 6000,
     quality: bool = True,
+    quality_ratio: float = DEFAULT_QUALITY_RATIO,
 ) -> TetMesh:
     """Mesh `field`'s surface, then fill it with a conforming tet mesh.
 
@@ -152,10 +179,19 @@ def conforming_tetmesh(
 
     if max_volume is None:
         max_volume = float(abs(surface.volume) / max(target_elements, 1))
+    # Note this has no effect while `quality` is on. Measured across five
+    # `quality_ratio` values with `maxvolume` varied 5x: byte-identical
+    # element counts every time. Quality refinement already subdivides finer
+    # than any volume target worth setting, so `maxvolume` is always the
+    # looser constraint and never binds. It is passed anyway because it does
+    # bind with `quality=False`.
 
     engine = tetgen.TetGen(np.asarray(surface.vertices), np.asarray(surface.faces))
     if quality:
-        engine.tetrahedralize(order=1, quality=True, mindihedral=10, minratio=1.8, maxvolume=max_volume)
+        engine.tetrahedralize(
+            order=1, quality=True, mindihedral=10,
+            minratio=quality_ratio, maxvolume=max_volume,
+        )
     else:
         engine.tetrahedralize(order=1, quality=False, maxvolume=max_volume)
     nodes = np.asarray(engine.node, dtype=np.float64)
@@ -208,6 +244,19 @@ def conforming_tetmesh(
     remap[used] = np.arange(len(used))
     elements = remap[elements]
     nodes = nodes[used]
+
+    if quality and len(elements) > ELEMENT_OVERSHOOT_WARN * max(target_elements, 1):
+        warnings.warn(
+            f"conforming_tetmesh produced {len(elements)} elements for a requested "
+            f"{target_elements}. `target_elements` only reaches tetgen through surface "
+            "decimation and cannot overrule quality refinement, which inserts points "
+            "until the radius-edge bound is met. Lower `surface_resolution` to coarsen "
+            "the surface, or raise `quality_ratio` to relax the refinement — but see "
+            "DEFAULT_QUALITY_RATIO first, because relaxing it drops the tier toward "
+            "Tier 1 accuracy and there is no setting that is both small and accurate.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     centroids = nodes[elements].mean(axis=1)
     if field.material is not None:

@@ -484,3 +484,69 @@ def test_p2_reactions_also_balance_the_applied_load():
     assert np.allclose(reaction + applied, 0.0, atol=0.05 * np.linalg.norm(applied)), (
         f"P2 reaction {reaction} does not balance applied {applied}"
     )
+
+
+# --- what actually controls mesh size -----------------------------------
+
+
+def test_quality_ratio_is_the_knob_that_controls_element_count():
+    """`quality_ratio` (tetgen's radius-edge bound) is the only real control
+    once quality refinement is on. Measured on an 80mm cantilever with a
+    300-face surface:
+
+        minratio   1.4     1.8     2.2     3.0     5.0
+        elements   28557   17601   12169   9596    7709
+        fraction   0.619   0.583   0.533   0.525   0.475
+
+    3.7x fewer elements costs 23% of the accuracy, and by 2.2 the tier has
+    already fallen inside Tier 1's 0.36-0.56 band — so there is no setting
+    that is both small and accurate, which is why the default stays strict.
+    """
+    part = _small_block(20.0)
+    strict = conforming_tetmesh(part, surface_resolution=28, target_elements=200, quality_ratio=1.4)
+    relaxed = conforming_tetmesh(part, surface_resolution=28, target_elements=200, quality_ratio=5.0)
+    assert relaxed.n_tets < strict.n_tets
+
+
+def test_max_volume_does_not_bind_while_quality_refinement_is_on():
+    """Measured across five `quality_ratio` values with `maxvolume` varied
+    5x: byte-identical element counts, every time.
+
+    Quality refinement already subdivides finer than any volume target worth
+    setting, so `maxvolume` is always the looser constraint. The parameter
+    is still passed because it does bind with `quality=False` — but a caller
+    tuning it under the default expecting a smaller mesh gets nothing, which
+    is exactly what made `target_elements` look broken.
+    """
+    part = _small_block(20.0)
+    volume = 20.0 ** 3
+    tight = conforming_tetmesh(part, surface_resolution=28, target_elements=200,
+                               max_volume=volume / 400.0)
+    loose = conforming_tetmesh(part, surface_resolution=28, target_elements=200,
+                               max_volume=volume / 20.0)
+    assert tight.n_tets == loose.n_tets
+
+
+def test_warns_when_the_mesh_overshoots_the_requested_element_count():
+    """`target_elements` reaches tetgen only through surface decimation, and
+    is weak and non-monotonic: 200 requested gave 10476 elements, 500 gave
+    17601, 1000 gave 15159 — fewer than 500 did.
+
+    A caller who asks for a small mesh and silently receives a 50x larger
+    one has no way to know why their solve took hours. Measured: a P2 solve
+    on such a mesh cost 175 CPU-minutes.
+    """
+    part = _small_block(30.0)
+    with pytest.warns(RuntimeWarning, match="target_elements"):
+        conforming_tetmesh(part, surface_resolution=40, target_elements=50)
+
+
+def test_no_overshoot_warning_when_the_request_is_honoured():
+    """The guard must stay quiet on a request the mesher can meet, or it is
+    noise rather than information."""
+    import warnings as _w
+
+    part = _small_block(20.0)
+    with _w.catch_warnings():
+        _w.simplefilter("error", RuntimeWarning)
+        conforming_tetmesh(part, surface_resolution=28, target_elements=20000)
