@@ -140,29 +140,33 @@ TIER1_STIFFNESS_CEILING = 1.0e6
 #: On the 80mm cantilever at nu=0.45, iterations held at 200 so every substep
 #: converges, and every run reporting `converged=True`:
 #:
-#:      substeps      4       8      16
-#:      deflection  1.6132  1.4161  1.3485
-#:      change            -12.2%   -4.8%
+#:      substeps      4       8      16      32
+#:      deflection  1.6132  1.4161  1.3485  1.3241
+#:      change            -13.9%   -5.0%   -1.8%
 #:
 #: Holding substeps at 32 and doubling *iterations* instead moves it -1%
 #: (1.3347 -> 1.3213), so this is not under-iteration: the inner solve is
 #: essentially converged and the dependence is on the timestep itself.
 #:
-#: **The changes shrink**, so this is a convergent sequence rather than
-#: drift: run through `convergence_study` it is monotone at order **1.54**,
-#: extrapolating to **~1.313**. Substep count therefore behaves as a
+#: **The changes shrink and the sequence converges**: run through
+#: `convergence_study` it reports `converged=True`, monotone, order **1.47**,
+#: extrapolating to **1.3103**. Substep count therefore behaves as a
 #: *time-discretisation parameter*, like mesh resolution — the scheme is
 #: exact only as `sub_dt -> 0` and the quality presets sample points on that
 #: curve. A real limitation, but not the formulation being broken, and the
 #: right response for a caller is the same as for a mesh: run
 #: `convergence.convergence_study` over substeps and see where it settles.
 #:
-#: **Practical exposure is much smaller than 12%.** That figure is the 4->8
-#: doubling, and no preset uses those: `preview` runs 16 substeps and
-#: `accurate` 32. At 16 the answer is already within ~2.5% of the
-#: extrapolated limit, and preset-to-preset (at their own iteration counts)
-#: the measured gap is ~5% (1.4119 vs 1.3347). Quoting 12% alone would
-#: overstate what anyone actually meets.
+#: **Practical exposure is much smaller than the headline.** The -13.9% is
+#: the 4->8 doubling and no preset uses it: `preview` runs 16 substeps and
+#: `accurate` 32. Against the extrapolated limit, `preview` is **2.9%** out
+#: and `accurate` **1.1%** — so the tier used for considered work is within
+#: about one percent of its own timestep-converged answer.
+#:
+#: Preset-to-preset the measured gap is ~5% (1.4119 vs 1.3347), but only
+#: ~1.8% of that is the substeps: the presets differ in iteration count too
+#: (12 against 25), and the rest is that. Quoting the raw per-doubling
+#: figure alone would badly overstate what anyone meets.
 #:
 #: Ruled out by measurement rather than argument: it is not truncation (a
 #: 15x longer step budget gives bit-identical answers, all converged), not

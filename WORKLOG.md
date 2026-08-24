@@ -974,3 +974,22 @@ equal substeps. The pinning test asserts the dependence **exists** — it will
 start failing if someone fixes this, and the docstring says so, because a
 test that silently passed through a fix would hide good news as effectively
 as bad.
+
+**Follow-up, same session — the fourth point arrived and the severity fell
+again.** 32 substeps at 200 iterations gives **1.3241**, completing the
+sequence:
+
+| substeps | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|
+| deflection | 1.6132 | 1.4161 | 1.3485 | 1.3241 |
+| change | — | −13.9% | −5.0% | −1.8% |
+
+`convergence_study` now reports **`converged=True`**, order **1.47**,
+extrapolating to **1.3103**. Against that limit `preview` (16 substeps) is
+2.9% out and **`accurate` (32) is 1.1%** — the tier used for considered work
+is within about one percent of its own timestep-converged answer.
+
+So the honest severity fell twice as data arrived: 13.9% per doubling at the
+coarse end, ~5% between presets as configured, ~1.8% from substeps alone,
+and ~1.1% for the accurate tier against the limit. The first number was true
+and would have been the misleading one to report.

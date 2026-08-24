@@ -502,10 +502,10 @@ cancels. Measured, it does not.
 Iterations held at 200 so every substep converges, every run
 `converged=True`:
 
-| substeps | 4 | 8 | 16 |
-|---|---|---|---|
-| deflection | 1.6132 | 1.4161 | 1.3485 |
-| change | — | −12.2% | −4.8% |
+| substeps | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|
+| deflection | 1.6132 | 1.4161 | 1.3485 | 1.3241 |
+| change | — | −13.9% | −5.0% | −1.8% |
 
 Doubling *iterations* instead (32 substeps, 25→50) moves it **−1%**, so this
 is not under-iteration.
@@ -514,14 +514,17 @@ is not under-iteration.
 budget gives bit-identical answers), not total work (spread persists at
 constant `substeps × iterations`), not the per-substep damping.
 
-**It converges.** Through `convergence_study`: monotone, order **1.54**,
-extrapolating to **~1.313**. So substep count is a *time-discretisation
-parameter* like mesh resolution — exact only as `sub_dt → 0`. A real
-limitation, not a broken formulation.
+**It converges.** Through `convergence_study`: `converged=True`, monotone,
+order **1.47**, extrapolating to **1.3103**. So substep count is a
+*time-discretisation parameter* like mesh resolution — exact only as
+`sub_dt → 0`. A real limitation, not a broken formulation.
 
-**Practical exposure is ~5%, not 12%.** The 12% is the 4→8 doubling and no
-preset uses it: `preview` is 16 substeps, `accurate` is 32. At 16 the answer
-is already ~2.5% from the extrapolated limit.
+**Practical exposure is ~1%, not 14%.** The −13.9% is the 4→8 doubling and no
+preset uses it. Against the extrapolated limit `preview` (16) is **2.9%** out
+and `accurate` (32) is **1.1%** — the tier used for considered work is within
+about one percent of its own timestep-converged answer. Preset-to-preset the
+gap is ~5%, but only ~1.8% of that is substeps; the rest is their differing
+iteration counts (12 vs 25).
 
 **Still unknown:** why `dt` fails to cancel. Suspect is that `λ` resets every
 substep, discarding accumulated constraint force `substeps` times per step,
