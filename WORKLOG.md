@@ -724,3 +724,49 @@ linearity would be a test failing for the wrong reason.
 **Not built:** the geometric envelope — what object *sizes* a gripper can
 close on. That needs the sweep coupled to self-contact against a target, now
 possible since both contact types exist, but a larger piece. In ROADMAP.
+
+---
+
+## Session 17 — fitting a law to measured data
+
+**Built** `materials/fit.py`: `fit_uniaxial(stretch, stress, model)` for Yeoh
+and neo-Hookean. Both are linear in their coefficients once the stretch terms
+are evaluated, so it is one least-squares solve — no starting guess, no local
+minimum. Recovers known coefficients to **1e-9** from clean data.
+
+`E = 6*C10` for an incompressible solid, not `2*C10`. Pinned by a test
+because that factor of three would third every stiffness while looking
+entirely reasonable.
+
+**Two real findings, both from the first check.**
+
+*A wrong law was passing.* Neo-Hookean fitting a Yeoh curve gives a relative
+residual of **0.095**, under the 0.10 threshold I first wrote — so a law that
+demonstrably cannot follow the data read as trustworthy.
+`MAX_RELATIVE_RESIDUAL = 0.05` now separates it from noisy-but-correct
+(0.031).
+
+*A good residual does not mean good coefficients.* With 2% measurement noise
+the Yeoh fit reproduces the curve to 3% while **C20 is 44% wrong and C30 25%
+wrong** — the higher-order terms are nearly collinear over a finite stretch
+range, so the curve is determined and the individual coefficients are not.
+Added per-coefficient one-sigma from the least-squares covariance, and
+`well_determined`, which correctly flags C10 alone as pinned down:
+
+| coefficient | fitted | 1σ | true | well-determined |
+|---|---|---|---|---|
+| C10 | 16289.5 | ±295.7 | 17000.0 | True |
+| C20 | −335.6 | ±87.9 | −600.0 | False |
+| C30 | 67.2 | ±7.7 | 90.0 | False |
+
+Without that, someone quotes C20 as a measured material property when the
+data never determined it.
+
+*Small-strain data is refused* below stretch 1.3 — every hyperelastic law is
+linear near the origin, so such a fit has one number and invents the rest.
+Its residual is 1e-16, which is exactly why residual alone cannot be the
+check.
+
+**Not done:** Ogden (not linear in its coefficients, needs a real optimiser),
+biaxial/planar data, and wiring a fitted law into `Material` so a solve can
+use it. In ROADMAP.

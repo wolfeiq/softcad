@@ -346,14 +346,58 @@ but is a larger piece.
 
 ## Phase 2 — make the numbers certifiable
 
+**2.0 The test suite is too slow to verify a fire** — *found, not fixed*
+
+The `slow` marker separates six closed-form validations, but the remaining
+"fast" suite still takes **77 minutes**: self-contact runs paired solves at
+140 steps, payload sweeps loads through multiple solves, the P2 tests run
+full Newton-CG minimisations. The marker divides tests by *intent* rather
+than by cost.
+
+That is a real problem for an hourly loop, not a cosmetic one. Six
+consecutive suites went stale before finishing, each one obsolete by the
+time it reported — a verification pass that outlasts the interval between
+commits never covers the commit it was started for. Mark by measured
+runtime instead, so a fire gets a real signal in minutes and the expensive
+solve-based tests run on a slower cadence.
+
 **2.1 Mesh convergence study**
 Refine until the answer stops moving, and report that rather than asserting
 accuracy. Should become a standing test, not a one-off.
 
-**2.2 Material model fitting**
-Load a uniaxial test curve, fit Yeoh/Ogden coefficients, report the fit
-residual. Datasheet moduli describe silicone at small strain; these parts run
-at 100%+ strain where the curve shape dominates.
+**2.2 Material model fitting** — *done for uniaxial Yeoh and neo-Hookean*
+
+`materials.fit.fit_uniaxial(stretch, stress, model)` fits a measured pull to
+a hyperelastic law. Both laws are linear in their coefficients once the
+stretch terms are evaluated, so it is one least-squares solve — no starting
+guess to get wrong, no local minimum to converge into badly.
+
+Recovers known coefficients to **1e-9** from clean data, and `E = 6*C10` for
+an incompressible solid (not `2*C10` — a factor of three that would silently
+third every stiffness).
+
+**Two guards, both set from measurement:**
+
+*Wrong law.* `MAX_RELATIVE_RESIDUAL = 0.05`, because a neo-Hookean fit to a
+Yeoh curve lands at **0.095** — a 0.10 threshold would have passed a law
+that cannot follow the data.
+
+*Undetermined coefficients.* A good residual does **not** mean good
+coefficients. With 2% measurement noise the fit reproduces the curve to 3%
+while **C20 is 44% wrong and C30 25% wrong**, because the higher-order terms
+are nearly collinear over a finite stretch range. `uncertainty` reports
+one-sigma per coefficient and `well_determined` flags which the data
+actually pins down — C10 only, in that case. The *curve* is the result; the
+individual coefficients often are not.
+
+*Small-strain data.* Refused below `MIN_USEFUL_STRETCH = 1.3`: every
+hyperelastic law is linear near the origin, so such a fit has one number and
+invents the rest — and its residual looks perfect, which is why residual
+alone cannot be the check.
+
+**Not done:** Ogden (not linear in its coefficients, so it needs a real
+optimiser), biaxial and planar data, and wiring a fitted law into
+`Material` so a solve can use it.
 
 **2.3 Explain the substep-dependent equilibrium**
 XPBD's `α/dt²` is meant to make the converged answer timestep-independent. It
