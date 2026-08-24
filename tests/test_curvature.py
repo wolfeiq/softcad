@@ -231,3 +231,96 @@ def test_curl_report_carries_how_much_was_discretisation():
 
     report = curl_report(rest, displacement, bias=bias)
     assert report.bias_ratio == pytest.approx(10.0, rel=0.01)
+
+
+# --- the actuator's characteristic curve ---------------------------------
+
+
+def _synthetic_actuator(curvature_of_pressure, length=60.0, n=150):
+    def solve_at(kpa):
+        kappa = curvature_of_pressure(kpa)
+        radius = 1.0 / kappa
+        half = length / (2 * radius)
+        theta = np.linspace(-half, half, n)
+        rest = np.column_stack([np.linspace(-length / 2, length / 2, n), np.zeros(n), np.zeros(n)])
+        deformed = np.column_stack([
+            radius * np.sin(theta), np.zeros(n), radius * (1.0 - np.cos(theta)),
+        ])
+        return rest, deformed - rest, None
+
+    return solve_at
+
+
+def test_a_linear_actuator_shows_a_flat_response():
+    """The plateau test. Curvature is proportional to pressure while the
+    response is linear, so curvature-per-kPa must be *flat* — and reading it
+    at a single pressure cannot tell a physical curve from an accumulating
+    error. This project has already been caught by a ratio that swept through
+    the right answer while two errors cancelled.
+    """
+    from softcad.sim.curvature import actuator_curve
+
+    curve = actuator_curve(_synthetic_actuator(lambda p: 0.0004 * p), [5, 10, 20, 40])
+
+    assert curve.linear_fraction == pytest.approx(1.0, abs=0.01)
+    assert np.allclose(curve.response, 0.0004, rtol=0.01)
+    # and sweep really does scale with pressure
+    assert curve.sweeps[-1] / curve.sweeps[0] == pytest.approx(8.0, rel=0.02)
+
+
+def test_a_stiffening_actuator_is_distinguished_from_a_linear_one():
+    """A saturating response must not read as linear, or the metric is
+    measuring nothing. Measured: 0.000708 falling to 0.000346 across the
+    sweep, a plateau of 0.489."""
+    from softcad.sim.curvature import actuator_curve
+
+    curve = actuator_curve(
+        _synthetic_actuator(lambda p: 0.016 * (1 - np.exp(-p / 20.0))), [5, 10, 20, 40]
+    )
+
+    assert curve.linear_fraction < 0.6
+    # falling, not rising: the actuator gets less responsive as it inflates
+    assert np.all(np.diff(curve.response) < 0)
+    # yet the sweep still grows, which is why the raw sweep alone is not enough
+    assert np.all(np.diff(curve.sweeps) > 0)
+
+
+def test_actuator_curve_rejects_a_non_positive_pressure():
+    from softcad.sim.curvature import actuator_curve
+
+    with pytest.raises(ValueError, match="positive"):
+        actuator_curve(_synthetic_actuator(lambda p: 0.0004 * p), [0, 10])
+
+
+@pytest.mark.slow
+def test_actuator_curve_on_a_real_solve_is_linear_at_small_load():
+    """End-to-end through the actual solver, on a cantilever under a swept
+    tip load rather than pressure — same mechanism, far cheaper.
+
+    Small-deflection beam theory says curvature is proportional to load, so
+    the plateau must be flat. A drift here would mean the solver's response
+    is load-dependent, which would invalidate every ranking the tool makes.
+    """
+    import softcad as sc
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim import AppliedLoad, FixedSupport, Selector
+    from softcad.sim.curvature import actuator_curve
+    from softcad.sim.mirror import solve_debiased
+
+    beam = sc.box((12, 20, 70), center=(0, 0, 35)).with_material(
+        mfield.uniform(Material(name="m", E=3.0e5, nu=0.45, rho=1070.0))
+    )
+    anchor = FixedSupport(Selector("half_space", {"axis": "z", "value": 6.0, "side": "below"}))
+    tip = Selector("half_space", {"axis": "z", "value": 64.0, "side": "above"})
+
+    def solve_at(newtons_times_1000):
+        force = newtons_times_1000 / 1000.0
+        mesh, result = solve_debiased(
+            beam, [anchor, AppliedLoad(tip, force=(force, 0, 0))],
+            resolution=6, axis="x", max_steps=60, quality="preview",
+        )
+        return mesh.vertices, result.displacement, result.bias
+
+    curve = actuator_curve(solve_at, [10, 20, 40], axis="z", plane="xz", bins=8)
+    assert curve.linear_fraction > 0.75, f"response drifted: {curve.response}"

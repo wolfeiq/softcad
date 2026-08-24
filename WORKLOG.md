@@ -683,3 +683,44 @@ Worth noting the shape: an 8% shortfall reads as a plausible modelling
 result — shear locking, say — rather than as a sampling artifact. It was
 caught only because the check was against an arc whose sweep was known
 analytically, not against another solve.
+
+---
+
+## Session 16 — the actuator's characteristic curve
+
+**Built** `curvature.actuator_curve(solve_at, pressures)`: sweeps the load,
+reports sweep angle at each, and computes **`linear_fraction`** — the
+plateau in curvature-per-kPa.
+
+**Why sweep at all.** Curvature is proportional to pressure while the
+response is linear, so the ratio must be flat. A drifting ratio is either
+real geometric stiffening or a solver losing accuracy with load, and from a
+single pressure those look identical. This project has already been caught
+by a ratio that swept through the right answer while two errors cancelled.
+
+**Verified to discriminate**, on synthetic actuators where the answer is
+constructed:
+
+| actuator | κ/kPa across 5→40 kPa | linear_fraction |
+|---|---|---|
+| linear | 0.000400 at every pressure | **1.000** |
+| saturating | 0.000708 → 0.000346 | **0.489** |
+
+The saturating case still shows a *growing* sweep, which is exactly why the
+raw sweep alone is not enough.
+
+**End-to-end through the real solver** (marked slow): cantilever under a 4×
+load sweep, through mesh-both-handednesses → solve → debias → centreline →
+arc fit. Plateau holds **above 0.75**. That check reaches past this feature:
+a load-dependent response would undermine every material ranking the tool
+makes, since comparison assumes two materials under the same load are
+compared on the same footing. The synthetic tests cannot catch that — they
+feed the estimator a known input; only real solves at different loads can.
+
+Threshold set at 0.75 rather than 0.95 deliberately: a Tier-1 mesh at
+resolution 6 carries real discretisation error, and demanding near-perfect
+linearity would be a test failing for the wrong reason.
+
+**Not built:** the geometric envelope — what object *sizes* a gripper can
+close on. That needs the sweep coupled to self-contact against a target, now
+possible since both contact types exist, but a larger piece. In ROADMAP.

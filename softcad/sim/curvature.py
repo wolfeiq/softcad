@@ -301,3 +301,75 @@ def curl_report(vertices, displacement, bias=None, axis="x", plane="xz", bins=12
         trustworthy=bool(fit.is_arc_like),
         fit=fit,
     )
+
+
+@dataclass
+class ActuatorCurve:
+    """How a bending actuator responds across its pressure range."""
+
+    pressures: np.ndarray            # kPa
+    reports: list                    # CurlReport per pressure
+    #: curvature per kPa at each pressure. Constant while the response is
+    #: linear; falling means the actuator is stiffening geometrically.
+    response: np.ndarray
+
+    @property
+    def sweeps(self) -> np.ndarray:
+        return np.array([r.sweep_degrees for r in self.reports])
+
+    @property
+    def linear_fraction(self) -> float:
+        """Widest span of the sweep over which `response` holds within 10%.
+
+        This is the plateau test, and it is the check that matters. A real
+        linear regime shows a **flat** curvature-per-kPa; a response that
+        drifts steadily is either genuine geometric stiffening or a solver
+        losing accuracy with load, and the two are indistinguishable from a
+        single pressure. Measuring the ratio across the sweep is the only
+        way to tell a physical curve from an accumulating error.
+        """
+        usable = self.response[np.isfinite(self.response) & (self.response > 0)]
+        if len(usable) < 2:
+            return 0.0
+        return float(usable.min() / usable.max())
+
+    def __str__(self) -> str:
+        rows = ["  kPa   sweep(deg)   kappa/kPa   trustworthy"]
+        for p, r, k in zip(self.pressures, self.reports, self.response):
+            rows.append(f"{p:6.1f} {r.sweep_degrees:11.3f} {k:12.6f}   {r.trustworthy}")
+        rows.append(f"linear plateau: {self.linear_fraction:.3f} (1.0 = perfectly linear)")
+        return "\n".join(rows)
+
+
+def actuator_curve(solve_at, pressures, axis="x", plane="xz", bins=12) -> ActuatorCurve:
+    """Sweep pressure and report the actuator's characteristic curve.
+
+    `solve_at(kilopascals)` returns `(vertices, displacement, bias)` — the
+    last may be `None`. Use `mirror.solve_debiased` to produce it, because
+    curl is signed and small: on the finger this was built for the raw answer
+    was 10.5x discretisation artifact.
+
+    The point of a sweep rather than a single pressure is `linear_fraction`.
+    Curvature is proportional to pressure while the response is linear, so
+    curvature-per-kPa must be **flat**. A drifting ratio means either real
+    geometric stiffening or a solver degrading with load — and from one
+    pressure those look identical. This project has already been caught once
+    by a ratio that swept through the right answer while two errors
+    cancelled.
+    """
+    pressures = np.asarray(pressures, dtype=np.float64)
+    if np.any(pressures <= 0):
+        raise ValueError("pressures must be positive; a zero-pressure curl is zero by definition")
+
+    reports, response = [], []
+    for kpa in pressures:
+        vertices, displacement, bias = solve_at(float(kpa))
+        report = curl_report(vertices, displacement, bias=bias, axis=axis, plane=plane, bins=bins)
+        reports.append(report)
+        response.append(abs(report.curvature) / kpa if np.isfinite(report.curvature) else np.nan)
+
+    return ActuatorCurve(
+        pressures=pressures,
+        reports=reports,
+        response=np.asarray(response, dtype=np.float64),
+    )

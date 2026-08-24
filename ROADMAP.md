@@ -320,9 +320,29 @@ does more work there than this exercises. Trustworthy for a gripper on a
 smooth object; unproven on a sharply curved one — which is the next thing to
 measure here.
 
-**1.5 Grip envelope**
-Sweep pressure, record tip trajectory. Answers "what sizes can this hold" and
-is the actuator equivalent of a robot arm's reachable workspace.
+**1.5 Actuator curve** — *done*
+
+`curvature.actuator_curve(solve_at, pressures)` sweeps the load and reports
+sweep angle at each, plus **`linear_fraction`** — the plateau in
+curvature-per-kPa.
+
+That plateau is the point of sweeping at all. Curvature is proportional to
+pressure while the response is linear, so the ratio must be *flat*; a
+drifting one is either genuine geometric stiffening or a solver degrading
+with load, and from a single pressure those are indistinguishable. Verified
+to discriminate: a linear actuator reads 1.000, a saturating one 0.489 while
+its raw sweep still grows.
+
+End-to-end through the real solver (cantilever, 4× load sweep, full
+debias → centreline → arc pipeline): plateau holds above 0.75. That matters
+beyond this feature — a load-dependent response would undermine every
+material ranking the tool makes, since comparison assumes two materials
+under the same load are compared on the same footing.
+
+**Not built:** the geometric envelope proper — what object *sizes* a gripper
+can close on. That needs the sweep coupled to self-contact against a target
+object, which is now possible (`SelfContact` and rigid `Contact` both exist)
+but is a larger piece.
 
 ## Phase 2 — make the numbers certifiable
 
