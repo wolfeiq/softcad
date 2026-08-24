@@ -25,6 +25,7 @@ number — not a crash.
 | Loads | force, gravity, internal pressure, rigid-obstacle contact | **no self-collision** |
 | Pneumatics | pressure as a boundary condition | no flow, no fill time, no source model |
 | Output | STL, multi-material voxels, two-part molds, animation | no engineering report |
+| Peak strain | location + load-scaling verified on Tier 1 | **magnitude does not converge**: 6.8% at res 12, and p95 is worse |
 
 **Two holes now, and they are related.** Rigid-obstacle contact works and
 reports a verified reaction force, so "how hard does it press on this object"
@@ -617,8 +618,74 @@ into the module rather than here.
 **Not done:** multi-parameter search, and the JAX-gradient path — Tier 2 is
 differentiable, so a gradient method is available, but bisection had to come
 first to have something trustworthy to check a gradient result against.
-**3.3 Stress concentration and fatigue** — silicone actuators fail at membrane
-folds. Report peak strain and where.
+**3.3 Stress concentration** — *location and scaling done; magnitude is not
+Tier 1's to give*
+
+`sim.strain.strain_report(vertices, tets, positions)` gives peak principal
+strain, where it is, and how concentrated. Works off `positions`, so both
+tiers feed it on the same vertex set.
+
+**Engineering strain, not Green-Lagrange.** Datasheets quote elongation at
+break as a percentage — Ecoflex 00-30 at 900% — and that is `L/L0 - 1`. The
+Green-Lagrange measure a finite-strain formulation carries internally is
+`(L²-1)/2`, which at 100% strain reads **1.5 against 1.0**. Reporting the
+wrong one would condemn parts that are fine, against a datasheet number, and
+look plausible doing it.
+
+**Rotation invariance, via `C = FᵀF`.** Measured at 4e-16 for a 40° rotation.
+The small-strain tensor's failure here is nastier than it looks: on a *pure*
+rotation its error is entirely compressive (`cos θ - 1`), so a tension-only
+peak reads a clean zero and nothing shows. Combine rotation with real stretch
+— what an actuator does — and it surfaces as **under-reporting**:
+
+| rotation | true peak | small-strain | error |
+|---|---|---|---|
+| 0° | 0.500 | 0.500 | 0.0% |
+| 15° | 0.500 | 0.461 | −7.9% |
+| 30° | 0.500 | 0.345 | −31.0% |
+| 40° | 0.500 | 0.229 | **−54.2%** |
+
+Under-reporting is the dangerous direction: it declares a part safe that is
+not, and a curling finger rotates well past 40°.
+
+**What Tier 1 delivers, verified:**
+
+*Location* — bending theory puts the peak at the root on the outer surface.
+Measured z=10.4 on a beam clamped below z=6 (first 15% of a 70 mm span) and
+|x|=4.43 against a 5.06 surface. The root surface/neutral-axis ratio is 2.37,
+not the ~12 linear-in-x bending suggests, and that is *correct* for a
+principal strain: bending strain vanishes on the neutral axis but shear is
+largest there.
+
+*Scaling* — peak/force over an 8× range: 1.000, 0.998, 0.993, 0.983. Flat to
+1.7%, drifting gently down, which is the geometric stiffening a real
+large-deformation solve should show.
+
+**What it does not deliver: the magnitude.** Refined 6/8/10/12 the peak went
+0.00775, 0.01047, 0.01226, 0.01148 — 6.8% still moving at the finest pair,
+and the value *reverses*. `converged=False`.
+
+**The diagnosis is not what I assumed.** The expectation was that the peak
+fails because it is a single-element extremum, and that the p95 — resting on
+hundreds of elements — would be well behaved. It is **worse**: 9.7% final
+change, turning around at the same refinement. Two statistics with entirely
+different single-element sensitivity failing together and reversing in the
+same place is not peak noise; it is the whole strain field moving, because
+Tier 1 stair-steps its boundary and refining changes the part's *shape*, not
+just its discretisation — worst exactly at the surface where bending strain
+peaks.
+
+Also worth flagging: `convergence_study` reported **order 4.53** on that
+sequence. A linear-tet displacement solve cannot converge at fourth order, so
+a flattering order is the tell that the sequence reversed rather than settled.
+
+`magnitude_trustworthy` requires a second resolution and is False without
+one; `PEAK_CONVERGENCE_CHANGE = 0.05` is set from what a fatigue number needs
+(life goes as a high power of strain amplitude), and Tier 1 does not meet it.
+
+**Not done: fatigue proper.** Cycles-to-failure needs the magnitude, so it
+waits on either P2 or a conforming mesh clearing the convergence bar — this
+is now a measured prerequisite rather than a guess about which to build.
 **3.4 Pneumatic system model** — flow through tubing sets actuation speed far
 more than material does. Pressure source, resistance, fill time.
 

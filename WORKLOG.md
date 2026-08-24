@@ -1103,3 +1103,82 @@ measurement.
 **Not done:** multi-parameter search, and the JAX-gradient path. Tier 2 is
 differentiable so a gradient method is available, but bisection had to come
 first — a gradient result needs something trustworthy to be checked against.
+
+---
+
+## Session 24 — peak strain, and a diagnosis I had backwards
+
+**Built** `sim/strain.py`: peak principal strain, where it is, how
+concentrated, and margin against a datasheet break strain. Works off
+`positions`, so both tiers feed it on the same vertex set.
+
+**Engineering strain, not Green-Lagrange.** Datasheets quote elongation at
+break as a percentage (Ecoflex 00-30 at 900%) and that is `L/L0 - 1`. The
+Green-Lagrange measure a finite-strain formulation carries internally is
+`(L²-1)/2`, reading **1.5 against 1.0** at 100% strain. Wrong measure →
+condemn parts that are fine, against a datasheet, plausibly.
+
+**Rotation invariance via `C = FᵀF`**, measured at 4e-16 for 40°. The
+small-strain tensor's failure here is nastier than expected, and I had to
+measure it twice to describe it right. On a *pure* rotation its error is
+entirely compressive (`cos θ - 1`, −13.4% at 30°) while its max principal
+value stays at exactly zero — so a tension-only peak reads clean and the
+error is invisible. My first write-up claimed it "reports spurious strain";
+that was directionally right and wrong about which component. Combined with
+real stretch it surfaces as **under-reporting**:
+
+| rotation | true | small-strain | error |
+|---|---|---|---|
+| 0° | 0.500 | 0.500 | 0.0% |
+| 15° | 0.500 | 0.461 | −7.9% |
+| 30° | 0.500 | 0.345 | −31.0% |
+| 40° | 0.500 | 0.229 | **−54.2%** |
+
+Under-reporting is the dangerous direction: safe-looking parts that are not.
+
+**Verified on a real cantilever, two ways.**
+
+*Location*, against bending theory: peak at z=10.4 on a beam clamped below
+z=6 — first 15% of a 70 mm span — and |x|=4.43 against a 5.06 surface.
+Root surface/neutral-axis ratio **2.37**, not the ~12 linear-in-x bending
+suggests, and that is correct for a *principal* strain: bending strain
+vanishes on the neutral axis but shear is largest there.
+
+*Scaling*, the plateau check: peak/force over 8× load = 1.000, 0.998, 0.993,
+0.983. Flat to 1.7%, drifting gently down — geometric stiffening.
+
+**The magnitude does not converge, and the reason is not what I assumed.**
+
+| res | 6 | 8 | 10 | 12 |
+|---|---|---|---|---|
+| peak | 0.00775 | 0.01047 | 0.01226 | **0.01148** |
+| p95 | 0.00504 | 0.00630 | 0.00771 | **0.00703** |
+
+Peak still moving 6.8% at the finest pair, and it *reverses*.
+
+I expected this and expected the cause to be that a peak is a single-element
+extremum — so the p95, resting on hundreds of elements, should behave. **It
+is worse** (9.7%), and it turns around at the same refinement. Two
+statistics with completely different single-element sensitivity failing
+together, reversing in the same place, is not peak noise. It is the whole
+strain field moving: Tier 1 stair-steps its boundary, so refining changes
+the part's *shape* as well as its discretisation — worst exactly at the
+surface where bending strain peaks. `concentration_factor` is still worth
+having, but it does not rescue the magnitude and I have stopped implying it
+does.
+
+**A flattering convergence order is a warning, not a result.**
+`convergence_study` reported **order 4.53** on the peak sequence. A
+linear-tet displacement solve cannot converge at fourth order; the number is
+high precisely *because* the sequence reversed and made the last difference
+small. Worth remembering — an implausibly good order means look harder.
+
+**Written into the code:** `magnitude_trustworthy` needs a second resolution
+and is False without one; `PEAK_CONVERGENCE_CHANGE = 0.05` is set from what
+a fatigue number needs (life goes as a high power of strain amplitude), and
+Tier 1 does not meet it. `localised` still flags a peak resting on a handful
+of elements, which is necessary and, as measured, not sufficient.
+
+**Not done: fatigue proper.** Cycles-to-failure needs the magnitude, so it
+waits on P2 or a conforming mesh clearing the convergence bar — now a
+measured prerequisite rather than a guess about which to build.
