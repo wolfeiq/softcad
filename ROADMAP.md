@@ -24,7 +24,7 @@ number — not a crash.
 | Ranking accuracy | 0.82–0.98 vs exact 1/E in bending | degrades to 0.73–0.94 under pressure |
 | Loads | force, gravity, internal pressure, rigid-obstacle contact | **no self-collision** |
 | Pneumatics | pressure as a boundary condition; fill time with the binding term named | linear RC only — refuses above Re 2300 or a choked 90.5 kPa; no venting, no multi-chamber |
-| Output | STL, multi-material voxels, two-part molds, animation | no engineering report |
+| Output | STL, multi-material voxels, two-part molds, animation, engineering report | report is markdown only; no PDF/HTML, no figures |
 | Peak strain | location + load-scaling verified on Tier 1 | **magnitude does not converge**: 6.8% at res 12, and p95 is worse |
 
 **Two holes now, and they are related.** Rigid-obstacle contact works and
@@ -755,8 +755,59 @@ multi-chamber networks sharing one source.
 
 ## Phase 4 — make it deliverable
 
-**4.1 Engineering report** — geometry, material, loads, results, *and the
-stated accuracy envelope*, exportable.
+**4.1 Engineering report** — *done*
+
+`report.Report(...).to_markdown()` exports geometry, material, loads,
+results and the accuracy envelope they sit in.
+
+**This is the feature most likely to undo the rest of the project.** Every
+module here has spent effort attaching limits to numbers — `trustworthy`,
+`magnitude_trustworthy`, `well_determined`, `noise_limited`, `converged` —
+and a report is exactly where those get stripped. A value under a title,
+beside a unit, in a clean table, reads as a result, and nothing in the table
+remembers its noise floor was never measured. So the guards are documentary,
+and they are the point:
+
+* A `Quantity` **requires a `basis`**. There is no code path that puts a bare
+  float in a report.
+* `trustworthy=None` means *nobody checked* and renders as unchecked, not as
+  fine. Unknown is not a pass — the same reasoning that makes an unmeasured
+  noise floor not a small one.
+* Unqualified quantities are marked **on their own table row**, not in a
+  footnote: a footnote does not travel with a copied row.
+* `certifiable` is False unless every quantity was explicitly verified, and
+  False for an empty report — a vacuous `all()` would make the emptiest
+  document the most certifiable one.
+
+**The envelope was prose and is now data.** Tier 1's 0.36–0.56 band lived in
+three docstrings and this file; nothing could cite it programmatically, which
+is the very failure this project keeps writing guards against.
+`TIER_ENVELOPES` carries each tier's measured band, what it was measured
+against, and the caveats that travel with any number from it. A report for a
+tier with no measured envelope is refused.
+
+**Verified by a no-laundering invariance**, since a document has no closed
+form:
+
+| check | result |
+|---|---|
+| value survives rendering | worst relative drift **2.0e-06** |
+| mark appears **iff** unqualified | exact, all cases |
+| envelope band + all caveats rendered | 5 of 5 |
+
+**And the end-to-end result is the honest one.** Built from real objects with
+nothing rigged, **2 of 5 quantities come back unverified** — the strain peak
+because no second resolution was supplied, the fill time because 150 kPa is
+choked. A report of this project's current tiers is *not certifiable*, and
+says so above the results table rather than below it.
+
+Adapters (`strain_quantities`, `fill_quantities`, `sweep_quantities`,
+`inverse_quantities`) exist so the flag is **derived from the measurement
+rather than chosen by the caller** — a caller picking `trustworthy` by hand
+picks the flattering value. A test pins that the same strain field reported
+with and without a second resolution yields different flags.
+
+**Not done:** PDF/HTML export, and embedding figures.
 **4.2 Cure shrinkage and mold compensation.**
 **4.3 Fabrication checks** — draft, undercuts (partly done), minimum wall vs
 process capability.

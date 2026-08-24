@@ -1255,3 +1255,71 @@ number would imply a composition this model does not resolve.
 **Not done:** coupling `dV_dP` to the solver automatically, venting
 (deflation is often slower than inflation and is a separate path), and
 multi-chamber networks sharing one source. All three recorded in ROADMAP.
+
+---
+
+## Session 26 — the engineering report, and the feature most likely to undo the rest
+
+**Built** `report.py`: `Report(...).to_markdown()` exports geometry,
+material, loads, results and the accuracy envelope they sit in.
+
+**Why this one needed guarding more than the solvers did.** Every module
+here has spent effort attaching limits to numbers — `trustworthy`,
+`magnitude_trustworthy`, `well_determined`, `noise_limited`, `converged`.
+A report is exactly where those come off. A value under a title, beside a
+unit, in a clean table, reads as a result, and nothing in the table
+remembers that its noise floor was never measured. The guards are therefore
+documentary rather than numerical:
+
+* `Quantity` **requires a `basis`** — no code path puts a bare float in a
+  report.
+* `trustworthy=None` means nobody checked, and renders as unchecked rather
+  than as fine. Unknown is not a pass.
+* Unqualified quantities are marked **on their own table row**. A footnote
+  does not travel with a copied row, and a table skimmed for numbers is
+  read line by line.
+* `certifiable` is False unless every quantity is explicitly verified, and
+  False for an empty report — a vacuous `all()` would otherwise make the
+  emptiest possible document the most certifiable one.
+
+**The envelope was prose; it is now data.** Tier 1's 0.36–0.56 band lived
+in three separate docstrings and ROADMAP.md, so nothing could cite it
+programmatically — the exact failure this project keeps writing guards
+against. `TIER_ENVELOPES` carries each tier's measured band, what it was
+measured against, and the caveats that travel with any number from it. A
+report for a tier with no measured envelope is refused.
+
+**Verified by a no-laundering invariance**, a document having no closed
+form:
+
+| check | result |
+|---|---|
+| value survives rendering | worst relative drift **2.0e-06** |
+| mark appears **iff** unqualified | exact, every case |
+| envelope band + all caveats rendered | 5 of 5 |
+
+The rendering check matters more than it sounds: a fixed decimal format
+prints `0.000` for a small strain and `12000.000` for a volume, and the
+first of those destroys the number in silence. `%.6g` holds both.
+
+**The end-to-end result is the honest one.** Built from real objects with
+nothing rigged for the test, **2 of 5 quantities come back unverified** —
+the strain peak because no second mesh resolution was supplied, the fill
+time because 150 kPa is choked. A report of this project's current tiers is
+**not certifiable**, and says so above the results table rather than below
+it.
+
+**Adapters exist so the flag is derived, not chosen.** A caller building a
+`Quantity` by hand picks `trustworthy` themselves and the tempting pick is
+the flattering one. `strain_quantities` and friends read it off the source
+object, and a test pins that the same strain field reported with and
+without a second resolution produces different flags — which is only
+possible if the adapter is genuinely reading the measurement.
+
+One consequence worth recording: peak strain's *location* and *magnitude*
+get separate flags, because they were measured to be worth different things
+on Tier 1. A single flag for the pair would have thrown away the more
+useful half.
+
+**Not done:** PDF/HTML export and embedded figures, both recorded in
+ROADMAP.
