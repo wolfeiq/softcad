@@ -495,3 +495,48 @@ documented 0.71–0.75 band, including the strictest. This sweep used a
 300-face decimated surface, far coarser than normal, so *surface* resolution
 limits accuracy independently of the quality refinement. The trade curve's
 shape is trustworthy; its absolute level is specific to that surface.
+
+---
+
+## Session 12 — self-contact, the last unbuilt piece of the gripper story
+
+**Built** `SelfContact`. A part cannot query itself as a field the way rigid
+`Contact` does — its own surface moves with the solve — so this is a
+proximity search over surface nodes each step (cKDTree), with topological
+neighbours excluded.
+
+**The exclusion is the crux.** Every surface node has neighbours nearer than
+any plausible contact thickness, so without dropping them the surface pushes
+against itself everywhere at once and the part *inflates* — a failure that
+reads as a material property, and that arrives with a perfectly
+healthy-looking contact gap. Adjacency is computed once and grown
+`exclude_rings` times; the topology does not change during a solve, only the
+positions.
+
+**Verified as a paired invariance**, on a U squeezed shut, because neither
+half proves anything alone — a gap that stays open might only mean the load
+was too weak to close the arms:
+
+| | min gap | peak displacement |
+|---|---|---|
+| without self-contact | 0.569 mm | 39.676 mm |
+| with, thickness 1.5 mm | **1.581 mm** | 39.582 mm |
+
+Gap holds at the requested thickness; **peak displacement essentially
+unchanged** (39.68 → 39.58), so no spurious inflation. Two further guards:
+an unloaded cube must not move under the constraint (energy from nowhere),
+and self-contact forces the numpy backend since the XLA kernel has no
+self-contact term and would otherwise return a converged solve of the part
+passing through itself.
+
+**Known limitation, stated in the dataclass:** node-versus-node, not
+node-versus-triangle. Contact is visible only at node resolution, so a
+`thickness` below the mesh's node spacing lets two surfaces slip between
+each other's samples. A node-triangle formulation is the correct fix and a
+larger piece of work. Added to ROADMAP.
+
+**Measurement caveat I did not paper over:** the rest gap read 10.692 mm for
+a modelled 6 mm gap, because the probe's node filter uses strict
+inequalities and excludes the nodes on the inner faces. The absolute
+separation numbers are therefore not true surface distances — the 0.569 vs
+1.581 comparison against a 1.5 mm thickness is what the result rests on.

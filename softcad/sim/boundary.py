@@ -127,6 +127,39 @@ class Contact:
     name: str = "Contact"
 
 
+@dataclass
+class SelfContact:
+    """Stop the part passing through itself.
+
+    Rigid-obstacle `Contact` is cheap here because the obstacle is a field
+    that can be evaluated anywhere. A part cannot do that to itself: its own
+    surface moves with the solve, so there is no fixed SDF to query and the
+    question becomes "which of my own surface nodes have come too close to
+    each other", which needs a proximity search each step.
+
+    This is what a gripper is made of. A finger curling far enough to touch
+    its own base, and two fingers closing on an object until they meet, are
+    both self-contact — and without it they interpenetrate silently while
+    still reporting a converged solve and a plausible grip force.
+
+    `thickness` is the separation held between surface nodes, in mm. It
+    should be at least the mesh's node spacing: a node-based check can only
+    see contact at node resolution, so a thickness below that lets surfaces
+    pass between each other's samples.
+
+    `exclude_rings` drops pairs that are topological neighbours. Without it
+    a surface pushes against itself everywhere at once — every node has
+    neighbours nearer than any plausible thickness — and the part inflates
+    rather than resisting contact. Two rings of adjacency is the smallest
+    that reliably clears a node's own patch.
+    """
+
+    thickness: float = 1.0
+    exclude_rings: int = 2
+    stiffness_scale: float = 1.0
+    name: str = "SelfContact"
+
+
 BoundaryCondition = Any  # one of the dataclasses above
 
 

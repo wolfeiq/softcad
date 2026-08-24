@@ -214,12 +214,34 @@ the signal being teased out of it.
 and no asymmetric result below that floor means anything. Both curl
 investigations would have ended hours earlier with that number in hand.
 
-**1.3 Contact** — *rigid obstacles done; self-collision outstanding*
-Signed-distance geometry made this unusually tractable: the obstacle *is* an
-SDF, so penetration depth is `phi(x)` and the contact normal is `grad phi(x)`
-— no broad phase, no closest-triangle search. Verified against Newton's third
-law at 0.980×. **Still missing: self-contact**, so a finger curling far enough
-to touch itself, or two fingers meeting on an object, still interpenetrate.
+**1.3 Contact** — *rigid obstacles and self-contact both done*
+
+*Rigid obstacles.* Signed-distance geometry made this unusually tractable:
+the obstacle *is* an SDF, so penetration depth is `phi(x)` and the contact
+normal is `grad phi(x)` — no broad phase, no closest-triangle search.
+Verified against Newton's third law at 0.980×.
+
+*Self-contact* (`SelfContact`). A part cannot query itself as a field — its
+own surface moves with the solve — so this is a proximity search over
+surface nodes each step, with topological neighbours excluded. Verified as a
+paired invariance on a U squeezed shut, since neither half proves anything
+alone:
+
+| | min gap | peak |
+|---|---|---|
+| without | 0.569 mm | 39.676 mm |
+| with, thickness 1.5 mm | **1.581 mm** | 39.582 mm |
+
+The gap holds at the requested thickness, and peak displacement is unchanged
+— which is the check that matters, because the failure this invites is the
+surface pushing against its own neighbours and *inflating* the part, and
+that arrives with a perfectly healthy-looking gap.
+
+**Known limitation, stated rather than hidden:** node-versus-node, not
+node-versus-triangle. It sees contact only at node resolution, so a
+`thickness` below the mesh's node spacing lets two surfaces slip between
+each other's samples. A node-triangle formulation is the correct fix and a
+larger piece of work.
 
 **1.4 Blocked force** — *done* (payload too, see 1.4b)
 

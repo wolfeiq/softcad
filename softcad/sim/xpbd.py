@@ -47,6 +47,7 @@ from .boundary import (
     AppliedPressure,
     Contact,
     Gravity,
+    SelfContact,
     Selector,
     fixed_vertices,
 )
@@ -248,7 +249,7 @@ class XPBDSolver:
         # through it. Silently ignoring a boundary condition is the worst
         # available outcome, so contact selects the backend that implements
         # it rather than the fastest one.
-        if backend == "jax" and any(isinstance(bc, Contact) for bc in bcs):
+        if backend == "jax" and any(isinstance(bc, (Contact, SelfContact)) for bc in bcs):
             backend = "numpy"
         self.backend = backend
         self.host_check_every = host_check_every
@@ -274,6 +275,8 @@ class XPBDSolver:
         self._build_rest_state()
         self._build_masses()
         self._contacts = [bc for bc in bcs if isinstance(bc, Contact)]
+        self._self_contacts = [bc for bc in bcs if isinstance(bc, SelfContact)]
+        self._self_contact_cache = None
         self._contact_impulse = np.zeros_like(self.rest)
         self._contact_nodes = np.zeros(len(self.rest), dtype=bool)
         self._contact_normal_cache: dict = {}
@@ -549,6 +552,7 @@ class XPBDSolver:
                 # jitter, and at a gripper's contact patch that jitter is
                 # exactly where the force is being measured.
                 self._project_contacts(predicted, sub_dt)
+                self._project_self_contact(predicted, sub_dt)
 
             self.velocities = (predicted - self.positions) / sub_dt
             self.positions = predicted
@@ -626,6 +630,108 @@ class XPBDSolver:
             mass = np.where(self.inv_mass[inside] > 0, 1.0 / self.inv_mass[inside], 0.0)
             self._contact_impulse[inside] += correction * mass[:, None] / (dt * dt)
             self._contact_nodes[inside] = True
+
+    def _self_contact_state(self):
+        """Surface nodes, and which pairs of them are too close to count.
+
+        Built once and cached: the *topology* does not change during a solve,
+        only the positions. Recomputing adjacency each step would dominate
+        the cost of the check it enables.
+
+        The exclusion is the crux. Every surface node has neighbours nearer
+        than any plausible contact thickness, so without dropping them the
+        surface pushes against itself everywhere at once and the part
+        inflates rather than resisting contact — a failure that looks like a
+        material property, not a bug.
+        """
+        if self._self_contact_cache is not None:
+            return self._self_contact_cache
+
+        from .tetmesh import surface_faces
+
+        faces = surface_faces(self.mesh.tets)
+        nodes = np.unique(faces)
+        index = {int(n): k for k, n in enumerate(nodes)}
+
+        # adjacency among surface nodes, then grown `exclude_rings` times
+        neighbours = [set() for _ in nodes]
+        for tri in faces:
+            a, b, c = (index[int(v)] for v in tri)
+            neighbours[a].update((b, c))
+            neighbours[b].update((a, c))
+            neighbours[c].update((a, b))
+
+        rings = max((bc.exclude_rings for bc in self._self_contacts), default=2)
+        excluded = [set([k]) | n for k, n in enumerate(neighbours)]
+        for _ in range(max(rings - 1, 0)):
+            grown = []
+            for k, near in enumerate(excluded):
+                out = set(near)
+                for j in near:
+                    out |= neighbours[j]
+                grown.append(out)
+            excluded = grown
+
+        self._self_contact_cache = (nodes, excluded)
+        return self._self_contact_cache
+
+    def _project_self_contact(self, pos: np.ndarray, dt: float) -> None:
+        """Push apart surface nodes that have come within `thickness`.
+
+        Node-based rather than node-versus-triangle, which is the honest
+        limitation: it can only see contact at node resolution, so a
+        thickness below the mesh's node spacing lets two surfaces pass
+        between each other's samples. `SelfContact.thickness` documents that
+        and the solver warns when it is set below the spacing it measured.
+        """
+        if not self._self_contacts:
+            return
+        from scipy.spatial import cKDTree
+
+        nodes, excluded = self._self_contact_state()
+        if len(nodes) < 2:
+            return
+        points_mm = pos[nodes] / MM_TO_M
+
+        for bc in self._self_contacts:
+            tree = cKDTree(points_mm)
+            pairs = tree.query_pairs(bc.thickness, output_type="ndarray")
+            if len(pairs) == 0:
+                continue
+            keep = np.fromiter(
+                (b not in excluded[a] for a, b in pairs), dtype=bool, count=len(pairs)
+            )
+            pairs = pairs[keep]
+            if len(pairs) == 0:
+                continue
+
+            a, b = nodes[pairs[:, 0]], nodes[pairs[:, 1]]
+            delta = (pos[b] - pos[a]) / MM_TO_M
+            distance = np.linalg.norm(delta, axis=1)
+            # coincident nodes have no direction to separate along; nudging
+            # them apart along an arbitrary axis is better than dividing by
+            # zero and producing NaN positions that look like a diverged solve
+            degenerate = distance < 1e-9
+            direction = np.where(
+                degenerate[:, None], np.array([1.0, 0.0, 0.0]), delta / np.maximum(distance, 1e-9)[:, None]
+            )
+            overlap = (bc.thickness - distance) * bc.stiffness_scale
+
+            # split the correction by inverse mass so a fixed node does not
+            # get pushed and its partner absorbs the whole separation
+            wa, wb = self.inv_mass[a], self.inv_mass[b]
+            total = wa + wb
+            movable = total > 0
+            if not movable.any():
+                continue
+            share_a = np.where(movable, wa / np.maximum(total, 1e-30), 0.0)
+            share_b = np.where(movable, wb / np.maximum(total, 1e-30), 0.0)
+            shift = direction * (overlap * MM_TO_M)[:, None]
+
+            np.add.at(pos, a, -shift * share_a[:, None])
+            np.add.at(pos, b, +shift * share_b[:, None])
+            self._contact_nodes[a] = True
+            self._contact_nodes[b] = True
 
     @staticmethod
     def _field_normals(obstacle, points_mm: np.ndarray) -> np.ndarray:

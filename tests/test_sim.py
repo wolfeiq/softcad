@@ -803,3 +803,109 @@ def test_payload_reports_not_holding_once_the_cone_is_reached():
     assert payload["friction_demand"] >= mu * 0.95
     assert payload["holding"] is False
     assert payload["margin"] <= 0.05
+
+
+def _squeezed_u(bcs_extra=(), resolution=14):
+    """Two arms rising from a base, pushed together hard enough to meet."""
+    gap, arm_w, arm_h, base_h = 6.0, 5.0, 34.0, 6.0
+    left = sc.box((arm_w, 14, arm_h), center=(-(gap / 2 + arm_w / 2), 0, base_h + arm_h / 2))
+    right = sc.box((arm_w, 14, arm_h), center=(+(gap / 2 + arm_w / 2), 0, base_h + arm_h / 2))
+    base = sc.box((2 * arm_w + gap, 14, base_h), center=(0, 0, base_h / 2))
+    part = sc.union(sc.union(left, right), base).with_material(
+        mfield.uniform(Material(name="m", E=2.0e5, nu=0.45, rho=1070.0))
+    )
+    mesh = tetrahedralize(part, resolution=resolution)
+    bcs = [
+        FixedSupport(Selector("half_space", {"axis": "z", "value": base_h * 0.6, "side": "below"})),
+        AppliedLoad(
+            Selector("half_space", {"axis": "z", "value": base_h + arm_h * 0.75, "side": "above"}),
+            force=(0.9, 0, 0),
+        ),
+        *bcs_extra,
+    ]
+    solver = XPBDSolver(mesh, bcs, quality="preview")
+    solver.field = part
+    result = solver.solve_to_rest(max_steps=140)
+    return solver, mesh, result, (gap, base_h, arm_h)
+
+
+def _closest_approach_between_arms(mesh, positions_mm, gap, base_h, arm_h):
+    from scipy.spatial import cKDTree
+
+    from softcad.sim.tetmesh import surface_faces
+
+    surface = np.unique(surface_faces(mesh.tets))
+    high = mesh.vertices[:, 2] > base_h + arm_h * 0.4
+    left = np.array([n for n in surface if mesh.vertices[n, 0] < -gap / 2 and high[n]])
+    right = np.array([n for n in surface if mesh.vertices[n, 0] > gap / 2 and high[n]])
+    distances, _ = cKDTree(positions_mm[right]).query(positions_mm[left], k=1)
+    return float(distances.min())
+
+
+def test_self_contact_keeps_the_part_out_of_itself():
+    """A gripper is mostly self-contact: a finger curling onto its own base,
+    two fingers meeting on an object. Without it they interpenetrate silently
+    while still reporting a converged solve and a plausible grip force.
+
+    Paired against the same part with the constraint removed, because either
+    half alone proves nothing — a gap that stays open might only mean the
+    load was too weak to close the arms.
+    """
+    from softcad.sim.boundary import SelfContact
+    from softcad.sim.xpbd import MM_TO_M
+
+    thickness = 1.5
+    free, mesh_f, res_f, (gap, base_h, arm_h) = _squeezed_u()
+    held, mesh_h, res_h, _ = _squeezed_u((SelfContact(thickness=thickness),))
+
+    without = _closest_approach_between_arms(mesh_f, free.positions / MM_TO_M, gap, base_h, arm_h)
+    with_it = _closest_approach_between_arms(mesh_h, held.positions / MM_TO_M, gap, base_h, arm_h)
+
+    # the load really does close the arms past the thickness
+    assert without < thickness
+    # and the constraint holds them apart at roughly it
+    assert with_it >= thickness * 0.9
+    assert with_it > without
+
+
+def test_self_contact_does_not_inflate_the_part():
+    """The failure this constraint invites. Every surface node has
+    neighbours nearer than any plausible thickness, so without dropping them
+    topologically the surface pushes against itself everywhere at once and
+    the part swells — which reads as a material property rather than a bug,
+    and comes with a perfectly healthy-looking contact gap.
+    """
+    from softcad.sim.boundary import SelfContact
+
+    free, _, res_free, _ = _squeezed_u()
+    held, _, res_held, _ = _squeezed_u((SelfContact(thickness=1.5),))
+
+    # the deformation is dominated by the applied load either way; contact
+    # redistributes it rather than adding a large spurious displacement
+    assert res_held.max_displacement == pytest.approx(res_free.max_displacement, rel=0.10)
+
+
+def test_self_contact_is_inert_when_nothing_touches():
+    """An unloaded part must be untouched by the constraint, or it is adding
+    energy from nowhere."""
+    from softcad.sim.boundary import SelfContact
+    from softcad.sim.xpbd import MM_TO_M
+
+    part = _cube(20.0)
+    mesh = tetrahedralize(part, resolution=6)
+    anchor = FixedSupport(Selector("half_space", {"axis": "z", "value": -8.0, "side": "below"}))
+    solver = XPBDSolver(mesh, [anchor, SelfContact(thickness=0.5)], quality="preview")
+    solver.field = part
+    result = solver.solve_to_rest(max_steps=40)
+
+    assert result.max_displacement < 1e-3
+
+
+def test_self_contact_forces_the_backend_that_implements_it():
+    """The XLA kernel has no self-contact term, so leaving it selected would
+    return a converged solve of the part passing through itself."""
+    from softcad.sim.boundary import SelfContact
+
+    mesh = tetrahedralize(_cube(20.0), resolution=5)
+    assert XPBDSolver(mesh, [], backend="jax").backend == "jax"
+    assert XPBDSolver(mesh, [SelfContact()], backend="jax").backend == "numpy"

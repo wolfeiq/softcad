@@ -15,6 +15,7 @@ from .boundary import (
     FixedSupport,
     Gravity,
     Selector,
+    SelfContact,
 )
 from .rod import RodProperties, RodResult, reduce_to_rod, solve_as_rod, solve_rod
 from .tetmesh import TetMesh, tetrahedralize
@@ -26,6 +27,7 @@ __all__ = [
     "AppliedLoad",
     "AppliedPressure",
     "Contact",
+    "SelfContact",
     "Gravity",
     "TetMesh",
     "tetrahedralize",
