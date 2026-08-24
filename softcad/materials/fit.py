@@ -197,3 +197,58 @@ def uniaxial_stress(model: str, coeffs: Dict[str, float], stretch) -> np.ndarray
     """Engineering stress a fitted law predicts — for plotting a fit against
     the data it came from, which is the only honest way to look at one."""
     return _uniaxial_stress(model, coeffs, np.asarray(stretch, dtype=np.float64))
+
+
+def material_from_fit(
+    fit: MaterialFit,
+    name: str,
+    nu: float = 0.499,
+    rho: float = 1070.0,
+    strict: bool = True,
+):
+    """Turn a fitted curve into a `Material` the solver can use.
+
+    This is the step that makes fitting worth doing: without it a fit is a
+    number on a screen and every solve still runs on a datasheet modulus.
+
+    `E` comes from the fitted law rather than being carried alongside it —
+    `6*C10` for an incompressible solid — so the small-strain stiffness and
+    the large-strain curve are the *same* material rather than two
+    descriptions that can drift apart.
+
+    `nu` defaults to a real silicone's 0.499 rather than to the solver's
+    working cap of 0.45. The material should describe the material; the
+    tiers apply their own cap (see `xpbd.DEFAULT_POISSON`) for conditioning
+    reasons, and baking their workaround into the material data would make
+    that trade invisible at the point it matters.
+
+    `strict` refuses a fit that failed its own checks — a law that could not
+    follow the data, or data that never left the linear regime. Converting
+    such a fit produces a `Material` that looks exactly like a good one and
+    is wrong in a way nothing downstream can detect. Pass `strict=False`
+    only if you intend to use it knowing that.
+    """
+    from .model import Material
+
+    if strict and not fit.is_trustworthy:
+        reason = (
+            f"data reached only stretch {fit.max_stretch:.2f} (< {MIN_USEFUL_STRETCH}), "
+            "so the curve's shape was never exercised"
+            if fit.max_stretch < MIN_USEFUL_STRETCH
+            else f"relative residual {fit.relative_residual:.3f} exceeds "
+                 f"{MAX_RELATIVE_RESIDUAL}, so the law does not follow the data"
+        )
+        raise ValueError(
+            f"refusing to build a Material from an untrustworthy fit: {reason}. "
+            "The resulting Material would be indistinguishable from a good one "
+            "downstream. Pass strict=False to override."
+        )
+
+    return Material(
+        name=name,
+        E=fit.youngs_modulus,
+        nu=nu,
+        rho=rho,
+        model=fit.model,
+        coeffs=dict(fit.coeffs),
+    )

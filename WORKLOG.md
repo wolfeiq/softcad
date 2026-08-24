@@ -770,3 +770,30 @@ check.
 **Not done:** Ogden (not linear in its coefficients, needs a real optimiser),
 biaxial/planar data, and wiring a fitted law into `Material` so a solve can
 use it. In ROADMAP.
+
+**Follow-up, same session — the fit reaches the solver.**
+`material_from_fit(fit, name)` turns a fitted curve into a `Material`, with
+`E = 6*C10` from the law itself and an untrustworthy fit refused by default.
+
+**Closed loop measured**, and most of the apparent error was mine:
+
+| | ratio |
+|---|---|
+| as first measured | 1.62–1.66 |
+| corrected to the mesh's real area (20.73 mm, not the nominal 20.0) | 1.51–1.54 |
+| corrected to the free gauge (16 mm, not the full span) | **1.175–1.275** |
+
+I had divided by a nominal cross-section the stair-stepped mesh overshoots
+by 3.6%, and by a span that includes the clamped and loaded slabs, which do
+not stretch. Together ~60% of a 64% discrepancy. **The first result looked
+like a solver problem and I nearly reported it as one** — the flat ratio
+across a 13× sweep was the clue that it was scaling rather than
+constitutive.
+
+Residual 18–28%, drifting upward with load, so a stiffness-shape effect
+rather than a constant — consistent with volumetric locking in linear tets
+at ν=0.499. The **shape** is followed: ratio varies under 10% of itself
+across the sweep, which is the claim worth making. Test asserts both, with
+the magnitude bound explicitly weak and the shape bound tight.
+
+Open: whether P2 shrinks that residual, since locking is the suspect.

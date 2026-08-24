@@ -121,3 +121,93 @@ def test_neo_hookean_recovers_its_own_curve():
     assert fit.coeffs["C10"] == pytest.approx(12000.0, rel=1e-9)
     assert fit.is_trustworthy
     assert fit.well_determined["C10"]
+
+
+def test_material_from_fit_carries_the_law_into_a_material():
+    """The step that makes fitting worth doing. Without it a fit is a number
+    on a screen and every solve still runs on a datasheet modulus."""
+    from softcad.materials.fit import material_from_fit
+
+    L, s = _curve()
+    material = material_from_fit(fit_uniaxial(L, s), name="measured")
+
+    assert material.model == "yeoh"
+    assert material.coeffs["C10"] == pytest.approx(TRUE["C10"], rel=1e-9)
+    assert material.E == pytest.approx(6.0 * TRUE["C10"], rel=1e-9)
+    # a real silicone's nu, not the solver's working cap of 0.45 -- baking a
+    # tier's conditioning workaround into material data would hide that trade
+    assert material.nu == pytest.approx(0.499)
+
+
+def test_material_from_fit_refuses_an_untrustworthy_fit():
+    """The resulting Material would be indistinguishable from a good one
+    downstream, so the refusal has to happen here or not at all."""
+    from softcad.materials.fit import material_from_fit
+
+    L, s = _curve(stretch_max=1.15, n=30)
+    weak = fit_uniaxial(L, s)
+
+    with pytest.raises(ValueError, match="untrustworthy fit"):
+        material_from_fit(weak, name="small strain only")
+    # and the override exists, because sometimes you know what you are doing
+    assert material_from_fit(weak, name="anyway", strict=False).model == "yeoh"
+
+
+@pytest.mark.slow
+def test_a_fitted_material_reproduces_its_own_curve_in_a_solve():
+    """The closed loop: measured data -> fit -> Material -> solve -> curve.
+
+    Two measurement traps had to be removed before this meant anything, and
+    both were mine. Dividing by the *nominal* 20mm cross-section rather than
+    the stair-stepped mesh's real 20.73mm overstated stress by 7%; dividing
+    by the full span rather than the free gauge between the clamped and
+    loaded slabs overstated it by a further 20%. Together they made the loop
+    look 64% out when the solver's own error is far smaller.
+
+    What remains is 18-28%, drifting upward with load — consistent with
+    volumetric locking in linear tets at nu=0.499, which is a documented
+    weakness of this tier rather than a fault in the fit.
+
+    The stronger claim is the *shape*: the ratio varies by under 10% of
+    itself across a 13x force sweep, so the solve follows the fitted curve
+    rather than matching it at one point by coincidence.
+    """
+    import softcad as sc
+    from softcad.materials import field as mfield
+    from softcad.materials.fit import material_from_fit
+    from softcad.sim import AppliedLoad, FixedSupport, Selector
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.tier2 import solve_static
+
+    size = 20.0
+    L, s = _curve()
+    material = material_from_fit(fit_uniaxial(L, s), name="measured")
+    cube = sc.box((size, size, size)).with_material(mfield.uniform(material))
+    mesh = tetrahedralize(cube, resolution=6)
+
+    v = mesh.vertices
+    width_x = v[:, 0].max() - v[:, 0].min()
+    width_y = v[:, 1].max() - v[:, 1].min()
+    area = width_x * width_y * 1e-6                 # the mesh's area, not the nominal one
+    clamp, load = -size / 2 + 2, size / 2 - 2
+    gauge = load - clamp                            # the part that actually stretches
+
+    ratios = []
+    for force in (2.0, 14.0, 26.0):
+        bcs = [
+            FixedSupport(Selector("half_space", {"axis": "z", "value": clamp, "side": "below"})),
+            AppliedLoad(Selector("half_space", {"axis": "z", "value": load, "side": "above"}),
+                        force=(0, 0, force)),
+        ]
+        result = solve_static(mesh, bcs, model="yeoh", coeffs=material.coeffs,
+                              poisson_override=0.499, max_iterations=200)
+        z, d = v[:, 2], result.displacement[:, 2]
+        stretch = 1.0 + (d[z > load].mean() - d[z < clamp].mean()) / gauge
+        predicted = float(uniaxial_stress("yeoh", material.coeffs, np.array([stretch]))[0])
+        ratios.append((force / area) / predicted)
+
+    ratios = np.array(ratios)
+    # the loop closes to within the tier's known volumetric-locking error
+    assert np.all(ratios > 1.0) and np.all(ratios < 1.45), f"ratios {ratios}"
+    # and the *shape* is followed: the ratio barely moves across a 13x sweep
+    assert ratios.max() / ratios.min() < 1.15, f"ratio drifted: {ratios}"

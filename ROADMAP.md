@@ -395,9 +395,37 @@ hyperelastic law is linear near the origin, so such a fit has one number and
 invents the rest — and its residual looks perfect, which is why residual
 alone cannot be the check.
 
+**Wired into `Material`** via `material_from_fit(fit, name)`, so measured
+data reaches the solver. `E` comes from the fitted law (`6*C10`) rather than
+being carried alongside it, so small-strain stiffness and large-strain curve
+are the same material. Refuses an untrustworthy fit by default — the
+resulting `Material` would be indistinguishable from a good one downstream.
+
+**Closed loop measured** (fit → Material → Tier-2 solve → back to the
+curve). It closes to **18–28%**, and getting there required removing two
+measurement errors that were mine, not the solver's:
+
+| | ratio |
+|---|---|
+| as first measured | 1.62–1.66 |
+| using the mesh's real area (20.73 mm, stair-stepping overshoots 3.6%) | 1.51–1.54 |
+| using the free gauge, 16 mm rather than the full span | **1.175–1.275** |
+
+So ~40% of the apparent error was a nominal cross-section and another ~20%
+was dividing by a span that includes clamped and loaded slabs which do not
+stretch. The first result looked like a solver problem and nearly got
+reported as one.
+
+The residual drifts upward with load rather than sitting flat, which makes
+it a stiffness-shape effect — consistent with volumetric locking in linear
+tets at ν=0.499, a documented weakness of this tier. **The shape is
+followed**: the ratio moves under 10% of itself across a 13× force sweep, so
+the solve tracks the fitted curve rather than crossing it at one point.
+
 **Not done:** Ogden (not linear in its coefficients, so it needs a real
-optimiser), biaxial and planar data, and wiring a fitted law into
-`Material` so a solve can use it.
+optimiser), and biaxial/planar data. Also worth testing whether P2 elements
+shrink the 18–28% residual, since volumetric locking is the suspected
+cause.
 
 **2.3 Explain the substep-dependent equilibrium**
 XPBD's `α/dt²` is meant to make the converged answer timestep-independent. It
