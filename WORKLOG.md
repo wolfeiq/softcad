@@ -2663,3 +2663,55 @@ A scratchpad file named after a stdlib module turns every unrelated script
 run from that directory into a loaded gun. The file is deleted, `report.py`
 restored from git, and the scratchpad swept for other stdlib names — `html`
 was the only one.
+
+
+---
+
+## Session 50 — the grip envelope, and a bar too wide for the gripper
+
+**Built** `sim.grip.grip_envelope`: sweep target size through a real contact
+solve, report which sizes are held. The question the roadmap opened by
+saying the tool could not answer.
+
+**Touching is not gripping.** A gripper closing on something far too small
+still contacts it, so a contact check succeeds across the whole small end.
+On a synthetic gripper with a known envelope, **9 sizes contact and 5 hold**,
+and the known envelope 8–20 is recovered exactly.
+
+**A bar 30 mm across, held in a 24 mm gap.** The real sweep — two 6×14×40 mm
+silicone fingers, 24 mm gap, 0.25 N squeeze, XPBD `resolution=12` — reported
+`holding` at *every* radius out to 15:
+
+| radius | normal force | demand | capacity | held |
+|---|---|---|---|---|
+| 3 mm | 0.121 N | 0.137 | 7.4 g | yes |
+| 7 mm | 0.178 N | 0.076 | 10.9 g | yes |
+| 11 mm | 0.219 N | 0.162 | 13.4 g | yes |
+| 13 mm | 0.379 N | 0.356 | 23.2 g | **impossible** |
+| 15 mm | 0.763 N | 0.462 | 46.7 g | **impossible** |
+
+The tell was there before the geometry was checked: normal force **rises
+monotonically**, ×6.3 across the sweep, peaking at the largest size. A
+gripper closing on ever-larger objects fails somewhere. One being forced
+open pushes back harder the wider the object.
+
+**Why nothing caught it.** `payload_capacity` answers *does this contact
+slip*, not *did the gripper close*. A wedged-open finger pair has ample
+normal force and low friction demand — it passes, correctly, for the
+question it is answering. There is no bug in it. Admissibility is geometry
+and had to come from geometry: `max_admissible` is now a parameter, and an
+inadmissible size cannot be `holding`. With the gap declared, the envelope
+becomes 3–11 and the impossible holds vanish.
+
+**The same hole one level down.** `peak` ranked all points by capacity, so
+on this sweep the gripper's headline size would have been the 30 mm bar —
+the *most* capacious point, because being forced open loads the fingers
+hardest. It now ranks only sizes held. A test caught that; I had written the
+gate and moved on.
+
+**And the honest ending: still not bracketed.** With the gate on, 3 and 11
+both hold, so both edges are outside the sweep and `trustworthy` is `False`.
+Quoting 3–11 as this gripper's envelope would be quoting the sweep. ~37 s
+per size through the solver, left for a session with the time.
+
+14 tests, suite 430 passed.

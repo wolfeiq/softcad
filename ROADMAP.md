@@ -341,10 +341,47 @@ beyond this feature — a load-dependent response would undermine every
 material ranking the tool makes, since comparison assumes two materials
 under the same load are compared on the same footing.
 
-**Not built:** the geometric envelope proper — what object *sizes* a gripper
-can close on. That needs the sweep coupled to self-contact against a target
-object, which is now possible (`SelfContact` and rigid `Contact` both exist)
-but is a larger piece.
+**Built** — `sim.grip.grip_envelope(close_on, sizes, max_admissible)`
+sweeps target size through a real contact solve and reports which sizes are
+held. Verified against a synthetic gripper with a known envelope: 8–20
+recovered exactly.
+
+**Touching is not gripping**, and that is the trap it exists for. A gripper
+closing on something far too small still contacts it — the fingertips meet
+the object on the way to meeting each other — so a check asking "is there
+contact" reports success across the whole small end. On the known gripper
+**9 sizes contact and only 5 hold**. The friction demand against the cone is
+what decides.
+
+**An unbracketed sweep is refused.** If the smallest or largest size tested
+still holds, that edge is outside the sweep and the numbers describe the
+sweep, not the gripper — `bracketed` says which, `trustworthy` requires
+both. Same discipline `inverse.solve_for_target` applies to a root.
+
+**The geometric bound, found by violating it.** The real end-to-end sweep —
+two 6×14×40 mm silicone fingers, **24 mm gap**, 0.25 N squeeze each, XPBD
+`resolution=12` — reported `holding` at every radius out to 15 mm. A 30 mm
+bar, in a 24 mm gap. It was never gripped; it was holding the fingers apart,
+and the normal force rising monotonically with size (0.12 N → 0.76 N, ×6.3,
+peaking at the largest tested) is what that looks like.
+
+Nothing downstream caught it because **`payload_capacity` answers *does this
+contact slip*, not *did the gripper close***. A wedged-open finger pair has
+ample normal force and low friction demand, so it passes — correctly, for
+the question it is answering. Admissibility is geometry and has to come from
+geometry, so `max_admissible` is now a parameter and an inadmissible size
+cannot be `holding`. With the 24 mm gap declared, the envelope becomes
+3–11 mm and the impossible holds disappear.
+
+`peak` had the same hole one level down: it ranked *all* points by capacity,
+so on this sweep the gripper's headline size would have been the 30 mm bar.
+It now ranks only sizes held. A test caught that, not a review.
+
+**Still not bracketed on the real gripper.** With the gate on, 3 mm and
+11 mm both still hold, so both edges lie outside the sweep and
+`trustworthy` is correctly `False`. Quoting 3–11 as this gripper's envelope
+would be quoting the sweep. Widening it costs ~37 s per size through the
+solver and is left for a session with the time.
 
 ## Phase 2 — make the numbers certifiable
 
