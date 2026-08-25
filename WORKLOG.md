@@ -2323,3 +2323,50 @@ the self-refuting turbulence check, which fires here too (Re 10563).
 decay reaches ambient asymptotically and never arrives. A "time to fully
 vent" is infinite, so any finite number quoted for it is a choice of
 threshold wearing the clothes of a measurement.
+
+
+---
+
+## Session 44 — chambers on one line, and the effect that is masked
+
+**Built** `pneumatic.network_fill_report`: `N` identical chambers filling
+through one shared supply run, closing the last piece of 3.4.
+
+**They do not fill independently.** Each chamber drawing flow drops the
+pressure at the junction the others see. By symmetry all chambers sit at the
+same pressure, so the network reduces exactly:
+
+    tau = (N * R_supply + R_branch) * C
+
+linear in `N` with an intercept — the shared run is what couples them, and a
+design with all its resistance in the branches scales for free.
+
+**Verified three ways, because a reduction that assumes symmetry should not
+be checked by a method that also assumes it.** Integrating the coupled
+network directly, with each chamber tracked separately and the junction
+pressure solved from flow balance, gives ratios of 0.998–0.999 across
+N = 1, 2, 5, 10. Both limits are exact:
+
+| | slowdown at N = 1, 5, 20 |
+|---|---|
+| no shared run | 1.000000, 1.000003, 1.000013 |
+| no branches | 1.0000, 5.0000, 19.9999 |
+
+and `N=1` reduces to the two tubes in series to 1e-12.
+
+A real PneuNet sits between the limits: five chambers on 1 m of 3 mm supply
+and 0.3 m of 2 mm branches fill **2.59×** slower than one.
+
+**The finding worth keeping is that this effect is masked.** With a 2 L/min
+pump the source binds and the air scales exactly with chamber count, so five
+chambers take exactly **5×** as long — and the 2.59× tube coupling is two
+orders of magnitude below the binding term. I built the interesting model
+and then measured that the boring bottleneck dominates it, which is the same
+shape as session 25's finding that tubing barely matters for a fill.
+
+Stated in the module rather than left implicit, because the natural next
+move after reading about network coupling is to go and optimise a manifold,
+and on a small pump that would buy nothing.
+
+**Phase 3 is now complete.** Remaining work is Phase 4: PDF/HTML report
+export, and the draft-angle check.

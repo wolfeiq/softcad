@@ -639,3 +639,169 @@ def vent_report(
         choked=choked,
         air_released=air_released,
     )
+
+
+@dataclass
+class NetworkFillReport:
+    """Several identical chambers filling from one shared supply line."""
+    chambers: int
+    #: Resistance of the shared run, Pa s/m^3.
+    supply_resistance: float
+    #: Resistance of each chamber's own branch.
+    branch_resistance: float
+    #: Capacitance of one chamber, m^3/Pa.
+    capacitance: float
+    tau: float
+    #: Time for the RC network to reach the target.
+    tube_time: float
+    #: Time to deliver every chamber's air at the source's capacity, or nan.
+    source_time: float
+    #: What one chamber alone would have taken, same plumbing.
+    single_tube_time: float
+    reynolds: float
+    laminar: bool
+    choked: bool
+    air_required: float
+
+    @property
+    def fill_time(self) -> float:
+        if not np.isfinite(self.source_time):
+            return self.tube_time
+        return max(self.tube_time, self.source_time)
+
+    @property
+    def slowdown(self) -> float:
+        """How much slower than one chamber on the same plumbing.
+
+        **This is the number the feature exists for.** Chambers on a shared
+        line do not fill independently: each one drawing flow drops the
+        supply pressure the others see. A designer who sizes a line for one
+        chamber and then fits five gets this factor, and nothing about the
+        single-chamber calculation hints at it.
+        """
+        return self.tube_time / max(self.single_tube_time, 1e-30)
+
+    @property
+    def trustworthy(self) -> bool:
+        return bool(self.laminar and not self.choked)
+
+    def __str__(self) -> str:
+        return (
+            f"{self.chambers} chambers: fill {1000 * self.fill_time:.1f} ms "
+            f"({self.slowdown:.2f}x one chamber)\n"
+            f"  tau {1000 * self.tau:.2f} ms  supply R {self.supply_resistance:.3g}  "
+            f"branch R {self.branch_resistance:.3g}\n"
+            f"  air {1e6 * self.air_required:.2f} mL  Re {self.reynolds:.0f}  "
+            f"laminar={self.laminar}  choked={self.choked}"
+        )
+
+
+def network_fill_report(
+    chambers: int,
+    volume: float,
+    target_gauge_pressure: float,
+    supply_length: float,
+    supply_diameter: float,
+    branch_length: float,
+    branch_diameter: float,
+    source_gauge_pressure: Optional[float] = None,
+    source_flow: Optional[float] = None,
+    dV_dP: float = 0.0,
+    ambient: float = ATMOSPHERIC_PRESSURE,
+) -> NetworkFillReport:
+    """Fill `chambers` identical chambers through one shared supply run.
+
+    A PneuNet has several chambers on one line, and **they do not fill
+    independently**. Each chamber drawing flow drops the pressure at the
+    junction that the others see, so adding a chamber slows every chamber.
+
+    By symmetry all chambers sit at the same pressure, so the network
+    reduces exactly: the supply carries `N` branches' worth of flow while
+    each branch carries one, giving
+
+        tau = (N * R_supply + R_branch) * C
+
+    — linear in `N`, with an intercept. So the shared run is what makes
+    chambers interact, and a design with all its resistance in the branches
+    scales for free while one with a long shared line does not. Verified
+    against direct integration of the coupled network.
+
+    `chambers=1` reduces to `fill_report` with the two resistances in
+    series, which is the check that the network reduction is right.
+
+    Everything in **SI**, as for `fill_report`.
+    """
+    if chambers < 1:
+        raise ValueError("a network needs at least one chamber")
+    if volume <= 0:
+        raise ValueError("volume must be positive, in m^3")
+    if volume > MAX_PLAUSIBLE_VOLUME:
+        raise ValueError(
+            f"volume {volume} m^3 exceeds {MAX_PLAUSIBLE_VOLUME} m^3; this is "
+            f"SI and the project is mm, so for {volume} mm^3 pass "
+            f"{volume * 1e-9}. Note this is the volume of ONE chamber."
+        )
+    if target_gauge_pressure <= 0:
+        raise ValueError("target_gauge_pressure must be positive, in Pa gauge")
+
+    supply_resistance = tube_resistance(supply_length, supply_diameter)
+    branch_resistance = tube_resistance(branch_length, branch_diameter)
+
+    if source_gauge_pressure is not None:
+        reference = ambient + 0.5 * (source_gauge_pressure + target_gauge_pressure)
+    else:
+        reference = ambient
+    capacitance = chamber_capacitance(volume, reference, dV_dP=dV_dP)
+
+    tau = (chambers * supply_resistance + branch_resistance) * capacitance
+    single_tau = (supply_resistance + branch_resistance) * capacitance
+
+    if source_gauge_pressure is not None:
+        fraction = target_gauge_pressure / source_gauge_pressure
+        if fraction >= 1.0:
+            raise ValueError(
+                f"source at {source_gauge_pressure:g} Pa gauge cannot reach a "
+                f"target of {target_gauge_pressure:g} Pa gauge: an RC fill "
+                "approaches the source asymptotically and never arrives"
+            )
+        steps = -float(np.log(1.0 - fraction))
+    else:
+        steps = 3.0
+    tube_time = tau * steps
+    single_tube_time = single_tau * steps
+
+    # every chamber has to be filled, so the air scales with the count
+    air_required = chambers * volume * target_gauge_pressure / ambient
+    if dV_dP:
+        grown = dV_dP * target_gauge_pressure
+        air_required += chambers * grown * (ambient + target_gauge_pressure) / ambient
+
+    source_time = (air_required / source_flow
+                   if source_flow is not None and source_flow > 0
+                   else float("nan"))
+
+    reference_time = (tube_time if not np.isfinite(source_time)
+                      else max(tube_time, source_time))
+    mean_flow = air_required / max(reference_time, 1e-12)
+    # the shared run carries all of it, so that is where turbulence shows
+    reynolds = reynolds_number(mean_flow, supply_diameter)
+
+    choked = False
+    if source_gauge_pressure is not None:
+        choked = bool(ambient / (ambient + source_gauge_pressure)
+                      < CRITICAL_PRESSURE_RATIO)
+
+    return NetworkFillReport(
+        chambers=int(chambers),
+        supply_resistance=supply_resistance,
+        branch_resistance=branch_resistance,
+        capacitance=capacitance,
+        tau=tau,
+        tube_time=tube_time,
+        source_time=source_time,
+        single_tube_time=single_tube_time,
+        reynolds=reynolds,
+        laminar=bool(reynolds < LAMINAR_REYNOLDS_LIMIT),
+        choked=choked,
+        air_required=air_required,
+    )

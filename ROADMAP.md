@@ -1330,7 +1330,41 @@ self-refuting turbulence check — an unrestricted 2 mm tube empties this
 chamber at Re 10563, so the laminar resistance its own answer came from does
 not apply.
 
-**Not done:** multi-chamber networks sharing one source, and
+**Multi-chamber networks** — *done*
+
+`pneumatic.network_fill_report(chambers, ...)` fills `N` identical chambers
+through one shared supply run. **They do not fill independently**: each
+chamber drawing flow drops the pressure at the junction the others see.
+
+By symmetry every chamber sits at the same pressure, so the network reduces
+exactly to
+
+    tau = (N * R_supply + R_branch) * C
+
+— linear in `N` with an intercept. The shared run is what couples them; a
+design with all its resistance in the branches scales for free.
+
+**Verified three ways.** Against direct integration of the coupled network
+*without* assuming symmetry (ratios 0.998–0.999 across N = 1, 2, 5, 10), and
+against both limits, which are exact rather than approximate:
+
+| | slowdown at N = 1, 5, 20 |
+|---|---|
+| no shared run | 1.000000, 1.000003, 1.000013 |
+| no branches | 1.0000, 5.0000, 19.9999 |
+
+A real PneuNet sits between: five chambers on 1 m of 3 mm supply and 0.3 m
+of 2 mm branches fill **2.59×** slower than one — neither the naive 1× nor
+the worst-case 5×.
+
+**And on a real machine the coupling is masked.** With a 2 L/min pump the
+source binds and the air required scales exactly with the chamber count, so
+five chambers take exactly **5×** as long and the 2.59× tube coupling never
+surfaces — it is two orders of magnitude below the binding term. Worth
+knowing before optimising a manifold: the sophisticated effect is real and
+the simple one is what you feel.
+
+**Not done:**
 
 ## Phase 4 — make it deliverable
 
