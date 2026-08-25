@@ -15,7 +15,7 @@ number — not a crash.
 | | works | measured limit |
 |---|---|---|
 | Geometry | SDF/F-Rep feature tree, CSG, smooth blends, domain warps | no explicit B-rep; no fillets on demand |
-| Materials | 10 presets, Voigt/Reuss blending, graded fields, uniaxial fitting and solving for neo-Hookean / Yeoh / Ogden on both Tier 2 and P2 | uniaxial fit data only; Ogden needs an eigendecomposition, so it carries a 1e-8 eigenvalue split |
+| Materials | 10 presets, Voigt/Reuss blending, graded fields, uniaxial/biaxial/planar fitting and solving for neo-Hookean / Yeoh / Ogden on both Tier 2 and P2 | Ogden needs an eigendecomposition, so it carries a 1e-8 eigenvalue split; multi-mode fitting is Yeoh/neo-Hookean only, and no measured biaxial dataset ships |
 | Tier 1 (XPBD) | fast ranking of silicones | ν capped 0.45; E ≲ 1 MPa; 0.36–0.56× closed form |
 | Tier 2 (hyperelastic) | Yeoh / Mooney-Rivlin / Neo-Hookean; cavities preserved | 0.71–0.75× closed form with linear tets |
 | Tier 2 with `order=2` | quadratic tets — **0.873×** closed form on the same mesh | expensive: ~10 nodes/element, so coarsen the mesh when raising the order |
@@ -630,7 +630,57 @@ neo-Hookean value bit-identical at 120 and 600 iterations. Chased down in
 the next session and it was worse than a P2 quirk: see "The convergence flag"
 under 2.3.
 
-**Not done:** biaxial/planar test data.
+**Biaxial and planar data** — *done, and the finding is not the better fit*
+
+`fit.stress(model, coeffs, stretch, mode)` covers all three of
+`uniaxial`, `equibiaxial` and `planar`, and `fit.fit_modes({mode: (L, s)})`
+fits one coefficient set across several at once. For Yeoh and neo-Hookean
+the mode changes only the basis functions, so it stays **one least-squares
+solve** — no starting guess, no local minimum, the property that makes those
+two trustworthy here.
+
+**Cross-checked nine ways.** Ogden at one term with `α=2`, neo-Hookean, and
+Yeoh with the higher terms zeroed are the same material; across three laws
+and three modes they agree to **0.00e+00**.
+
+**What uniaxial-only data costs.** Truth was a three-term Ogden — fitting a
+law to data generated from itself would prove nothing. A Yeoh fit to
+uniaxial alone reports relative residual **0.0056** and `is_trustworthy`
+True, then predicts:
+
+| mode | mean error | at λ=2.2 |
+|---|---|---|
+| uniaxial | 1.69% | 1.004 |
+| planar | 6.10% | 0.948 |
+| **equibiaxial** | **16.21%** | **0.874** |
+
+Equibiaxial is the mode a pressurised chamber wall actually runs in, and it
+is where the fit is worst — under-predicting stress by 13% at stretch 2.2.
+
+**The real result: multi-mode data does not fix the fit, it exposes the
+law.** Adding equibiaxial improves that mode 16.2% → 10.0% but *degrades*
+uniaxial 1.7% → 6.4%; the error is redistributed, not removed. What changes
+is the residual: **0.0056 → 0.0905**, which is above
+`MAX_RELATIVE_RESIDUAL = 0.05`, so `is_trustworthy` flips to **False**. A
+three-parameter Yeoh cannot satisfy both modes at once, and single-mode data
+had no way to reveal that. The value of biaxial data is finding out the law
+is not good enough — at almost exactly the residual (0.095) that set that
+threshold originally, for a neo-Hookean fit to a Yeoh curve.
+
+Controlled: a Yeoh *truth* fitted by Yeoh across two modes recovers its
+coefficients to **8.4e-14**, so the 0.09 is model inadequacy and not an
+artifact of fitting across modes.
+
+**Written into the code:** `MaterialFit.modes` records what was fitted,
+`covers(mode)` answers whether a mode was exercised, and
+`material_from_fit` **warns** when a uniaxial-only fit is turned into a
+`Material`, quoting the 16.2% figure. A warning rather than a refusal
+because uniaxial-only is the common case and still useful — the caller just
+should not learn the number afterwards.
+
+**Not done:** multi-mode Ogden (`fit_ogden` is single-mode; the restart
+machinery would carry over but the stacking is not written), and no real
+measured biaxial dataset ships with the project.
 
 **2.3 Substep-dependent equilibrium** — *fixed point derived and confirmed; which convergence is still open*
 

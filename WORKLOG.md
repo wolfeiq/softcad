@@ -1747,3 +1747,64 @@ rather than left to mislead.
 **Still open:** which convergence — inner solve, outer rest, or both — in
 2.3. Unchanged by this; that is about XPBD's substep dependence, not the
 Tier 2 flag.
+
+---
+
+## Session 34 — biaxial and planar data: the value is not a better fit
+
+**Built** `fit.stress(model, coeffs, stretch, mode)` across `uniaxial`,
+`equibiaxial` and `planar`, plus `fit.fit_modes(...)` fitting one
+coefficient set to several modes at once. For Yeoh and neo-Hookean the mode
+changes only the basis functions, so it stays **one least-squares solve** —
+keeping the no-starting-guess, no-local-minimum property that makes those
+two trustworthy.
+
+**Cross-checked nine ways.** Ogden at one term with `α=2`, neo-Hookean, and
+Yeoh with the higher terms zeroed are the same material. Three laws × three
+modes, all agreeing to **0.00e+00**. That is what makes the six new closed
+forms believable — each is checked against two others.
+
+**What uniaxial-only data costs.** Truth was a three-term Ogden, chosen
+because fitting a law to data generated from itself recovers it exactly in
+every mode and proves nothing. A Yeoh fit to uniaxial alone reports relative
+residual **0.0056**, `is_trustworthy` True, and then predicts:
+
+| mode | mean error | at λ=2.2 |
+|---|---|---|
+| uniaxial | 1.69% | 1.004 |
+| planar | 6.10% | 0.948 |
+| **equibiaxial** | **16.21%** | **0.874** |
+
+Equibiaxial is the mode a pressurised chamber wall runs in, and it is where
+the fit is worst — under-predicting stress by 13% at stretch 2.2, while
+passing every check this module had.
+
+**The result I did not expect: multi-mode data does not fix the fit, it
+exposes the law.** Adding equibiaxial improves that mode 16.2% → 10.0% but
+*degrades* uniaxial 1.7% → 6.4%. The error is redistributed, not removed.
+
+What actually changes is the residual: **0.0056 → 0.0905**, above
+`MAX_RELATIVE_RESIDUAL = 0.05`, so `is_trustworthy` flips to **False**. A
+three-parameter Yeoh cannot satisfy both modes at once and the single-mode
+data had no way to say so. So the value of biaxial data is not accuracy —
+it is discovering the law is inadequate. And it lands at almost exactly the
+residual (0.095) that set that threshold in the first place, for a
+neo-Hookean fit to a Yeoh curve.
+
+I nearly wrote this up as "multi-mode fitting improves the membrane
+prediction". That would have been true and would have missed the point.
+
+**Controlled**, because an inadequacy claim needs one: a Yeoh *truth* fitted
+by Yeoh across two modes recovers its coefficients to **8.4e-14** and stays
+trustworthy. So the 0.09 is the law failing, not the stacking.
+
+**Written into the code:** `MaterialFit.modes` records what was fitted,
+`covers(mode)` answers whether a mode was exercised, and `material_from_fit`
+**warns** when a uniaxial-only fit becomes a `Material`, quoting the 16.2%.
+A warning and not a refusal: uniaxial-only is the common case and still
+useful, the caller just should not find out afterwards.
+
+**Not done:** multi-mode Ogden (`fit_ogden` stays single-mode; the restart
+machinery carries over but the stacking is unwritten), and no real measured
+biaxial dataset ships with the project — every number here is against a
+synthetic Ogden standing in for rubber.

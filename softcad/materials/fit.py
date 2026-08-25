@@ -26,7 +26,8 @@ where the data is most precise and least interesting.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import warnings
+from dataclasses import dataclass, field
 from typing import Dict, Optional, Sequence
 
 import numpy as np
@@ -119,6 +120,10 @@ class MaterialFit:
     #: A term carrying essentially no weight, so its `alpha` is arbitrary and
     #: the model has more terms than the data supports.
     redundant_terms: bool = False
+    #: Deformation modes this was actually fitted to. A law reproduces the
+    #: modes it saw far better than the ones it did not -- see
+    #: `UNIAXIAL_EXTRAPOLATION_ERROR`.
+    modes: tuple = ("uniaxial",)
 
     @property
     def is_trustworthy(self) -> bool:
@@ -146,6 +151,18 @@ class MaterialFit:
                 return False
         return True
 
+    def covers(self, mode: str) -> bool:
+        """Whether `mode` was among the data this was fitted to.
+
+        Predicting an uncovered mode is extrapolation across deformation
+        space, not interpolation along a curve: a Yeoh fit to uniaxial data
+        alone reproduces uniaxial to 1.7% and **equibiaxial to only 16.2%**,
+        while passing every other check in this module.
+        """
+        if mode not in DEFORMATION_MODES:
+            raise ValueError(f"unknown mode {mode!r}; use one of {DEFORMATION_MODES}")
+        return mode in self.modes
+
     @property
     def well_determined(self) -> Dict[str, bool]:
         """Which coefficients the data actually pins down, one-sigma inside
@@ -157,6 +174,86 @@ class MaterialFit:
             k: abs(self.uncertainty[k]) < 0.10 * abs(v) if v else False
             for k, v in self.coeffs.items()
         }
+
+
+#: Deformation modes a uniaxial-style test can be run in, and the
+#: incompressible principal stretches each imposes.
+#:
+#:      uniaxial      L, L^-1/2, L^-1/2     a dumbbell pull
+#:      equibiaxial   L, L,      L^-2       a membrane under pressure
+#:      planar        L, 1,      L^-1       a wide strip, "pure shear"
+DEFORMATION_MODES = ("uniaxial", "equibiaxial", "planar")
+
+#: Mean error measured when a Yeoh law fitted to **uniaxial data alone** is
+#: asked to predict the other modes.
+#:
+#: Truth was a three-term Ogden (real rubber is not exactly Yeoh, and fitting
+#: a law to data generated from itself would prove nothing). The fit passes
+#: every existing guard -- relative residual 0.0056, `is_trustworthy` True:
+#:
+#:      predicted mode   mean err   max err   ratio at L=2.2
+#:      uniaxial           1.69%     6.45%        1.004
+#:      planar             6.10%     7.32%        0.948
+#:      equibiaxial       16.21%    19.34%        0.874
+#:
+#: Equibiaxial is the one that matters here: a pressurised chamber wall is a
+#: membrane, so it is the mode a PneuNet actually runs in, and it is where a
+#: uniaxial fit is worst -- under-predicting stress by 13% at stretch 2.2.
+#: Hence `MaterialFit.covers` and the warning in `material_from_fit`.
+UNIAXIAL_EXTRAPOLATION_ERROR = {"uniaxial": 0.017, "planar": 0.061,
+                                "equibiaxial": 0.162}
+
+
+def _mode_terms(mode: str, L: np.ndarray):
+    """`(I1, base)` for a mode, where engineering stress is `base * dW/dI1`.
+
+    `base` is `dI1/dL` for the mode, halved for equibiaxial because there
+    both in-plane stretches vary together and `dW/dL` is then `P1 + P2`.
+    Checked against each other: Ogden with one term at `alpha=2` reproduces
+    the neo-Hookean form in all three modes to 0.00e+00.
+    """
+    if mode == "uniaxial":
+        return L ** 2 + 2.0 / L, 2.0 * (L - L ** -2.0)
+    if mode == "equibiaxial":
+        return 2.0 * L ** 2 + L ** -4.0, 2.0 * (L - L ** -5.0)
+    if mode == "planar":
+        return L ** 2 + 1.0 + L ** -2.0, 2.0 * (L - L ** -3.0)
+    raise ValueError(f"unknown mode {mode!r}; use one of {DEFORMATION_MODES}")
+
+
+def _ogden_mode_stress(coeffs: Dict[str, float], L: np.ndarray, mode: str):
+    total = np.zeros_like(L)
+    terms = sum(1 for k in coeffs if k.startswith("mu"))
+    for p in range(1, terms + 1):
+        mu, alpha = coeffs[f"mu{p}"], coeffs[f"alpha{p}"]
+        if mode == "uniaxial":
+            total = total + mu * (L ** (alpha - 1.0) - L ** (-alpha / 2.0 - 1.0))
+        elif mode == "equibiaxial":
+            total = total + mu * (L ** (alpha - 1.0) - L ** (-2.0 * alpha - 1.0))
+        elif mode == "planar":
+            total = total + mu * (L ** (alpha - 1.0) - L ** (-alpha - 1.0))
+        else:
+            raise ValueError(f"unknown mode {mode!r}; use one of {DEFORMATION_MODES}")
+    return total
+
+
+def stress(model: str, coeffs: Dict[str, float], stretch, mode: str = "uniaxial"):
+    """Engineering stress a law predicts, in any of `DEFORMATION_MODES`.
+
+    Engineering rather than Cauchy: force over the *original* area, which is
+    what a test machine reports and what a datasheet quotes.
+    """
+    L = np.asarray(stretch, dtype=np.float64)
+    if model == "ogden":
+        return _ogden_mode_stress(coeffs, L, mode)
+    I1, base = _mode_terms(mode, L)
+    d = I1 - 3.0
+    if model == "neo_hookean":
+        return base * coeffs["C10"]
+    if model == "yeoh":
+        return base * (coeffs["C10"] + 2.0 * coeffs["C20"] * d
+                       + 3.0 * coeffs["C30"] * d ** 2)
+    raise ValueError(f"unsupported model {model!r}")
 
 
 def _uniaxial_stress(model: str, coeffs: Dict[str, float], stretch: np.ndarray) -> np.ndarray:
@@ -425,6 +522,106 @@ def uniaxial_stress(model: str, coeffs: Dict[str, float], stretch) -> np.ndarray
     return _uniaxial_stress(model, coeffs, np.asarray(stretch, dtype=np.float64))
 
 
+def fit_modes(data: Dict[str, tuple], model: str = "yeoh",
+              name: Optional[str] = None) -> MaterialFit:
+    """Fit one coefficient set to several deformation modes at once.
+
+    `data` maps a mode name to `(stretch, stress)`, e.g.
+    `{"uniaxial": (Lu, su), "equibiaxial": (Lb, sb)}`.
+
+    **Still one least-squares solve.** The mode changes only the basis
+    functions multiplying the coefficients, not the linearity, so Yeoh and
+    neo-Hookean keep the property that makes them trustworthy here: no
+    starting guess to get wrong and no local minimum to converge into
+    badly. That is why this is worth doing for them even though `fit_ogden`
+    exists.
+
+    **Why bother.** A law reproduces the modes it saw far better than the
+    ones it did not. Fitted to uniaxial alone, Yeoh reproduces uniaxial to
+    1.7% and equibiaxial to **16.2%** — while passing every other check in
+    this module. A pressurised chamber wall is a membrane, so equibiaxial is
+    the mode a PneuNet actually runs in.
+
+    Modes are weighted by their own stress scale, so a stiff mode does not
+    dominate the fit simply by carrying larger numbers.
+    """
+    if not data:
+        raise ValueError("fit_modes needs at least one mode of data")
+    for mode in data:
+        if mode not in DEFORMATION_MODES:
+            raise ValueError(f"unknown mode {mode!r}; use one of {DEFORMATION_MODES}")
+
+    terms = {"neo_hookean": 1, "yeoh": 3}
+    if model not in terms:
+        raise ValueError(
+            f"{model!r} is not linear in its coefficients, so it cannot be fitted "
+            f"this way; use {sorted(terms)} or fit_ogden for a single mode"
+        )
+
+    rows, targets, stretches, points = [], [], [], 0
+    for mode, (stretch, measured) in data.items():
+        L = np.asarray(stretch, dtype=np.float64)
+        y = np.asarray(measured, dtype=np.float64)
+        if L.shape != y.shape:
+            raise ValueError(f"{mode}: stretch and stress must match in length")
+        if np.any(L <= 0):
+            raise ValueError(f"{mode}: stretch must be positive")
+        I1, base = _mode_terms(mode, L)
+        d = I1 - 3.0
+        if model == "neo_hookean":
+            design = np.column_stack([base])
+        else:
+            design = np.column_stack([base, 2.0 * base * d, 3.0 * base * d ** 2])
+        # weight each mode by its own scale so a stiff mode does not win on
+        # magnitude alone
+        weight = 1.0 / max(float(np.sqrt(np.mean(y ** 2))), 1e-30)
+        rows.append(design * weight)
+        targets.append(y * weight)
+        stretches.append(L)
+        points += len(L)
+
+    keys = ["C10"] if model == "neo_hookean" else ["C10", "C20", "C30"]
+    if points < len(keys):
+        raise ValueError(
+            f"{model} has {len(keys)} coefficients and needs at least that many "
+            f"points, got {points}"
+        )
+
+    solution, *_ = np.linalg.lstsq(np.vstack(rows), np.concatenate(targets), rcond=None)
+    coeffs = {k: float(v) for k, v in zip(keys, solution)}
+
+    # residual reported in the data's own units, unweighted, over every mode
+    predicted, actual = [], []
+    for mode, (stretch, measured) in data.items():
+        predicted.append(stress(model, coeffs, np.asarray(stretch, dtype=np.float64), mode))
+        actual.append(np.asarray(measured, dtype=np.float64))
+    predicted = np.concatenate(predicted)
+    actual = np.concatenate(actual)
+    residual = float(np.sqrt(np.mean((predicted - actual) ** 2)))
+    scale = float(np.sqrt(np.mean(actual ** 2)))
+
+    dof = max(points - len(keys), 1)
+    variance = float(np.sum((predicted - actual) ** 2)) / dof
+    stacked = np.vstack(rows)
+    try:
+        covariance = variance * np.linalg.inv(stacked.T @ stacked)
+        sigma = np.sqrt(np.abs(np.diag(covariance)))
+    except np.linalg.LinAlgError:
+        sigma = np.full(len(keys), np.inf)
+
+    return MaterialFit(
+        model=model,
+        coeffs=coeffs,
+        residual=residual,
+        relative_residual=residual / max(scale, 1e-30),
+        youngs_modulus=6.0 * coeffs["C10"],
+        max_stretch=float(max(L.max() for L in stretches)),
+        n_points=points,
+        uncertainty={k: float(v) for k, v in zip(keys, sigma)},
+        modes=tuple(data),
+    )
+
+
 def material_from_fit(
     fit: MaterialFit,
     name: str,
@@ -455,6 +652,18 @@ def material_from_fit(
     only if you intend to use it knowing that.
     """
     from .model import Material
+
+    if not fit.covers("equibiaxial"):
+        warnings.warn(
+            f"fitted to {list(fit.modes)} only: a pressurised chamber wall is a "
+            "membrane, and equibiaxial is the mode it runs in. Measured, a Yeoh "
+            "law fitted to uniaxial data alone reproduces uniaxial to 1.7% and "
+            "equibiaxial to 16.2%, under-predicting stress by 13% at stretch "
+            "2.2 -- while passing every other check here. Add equibiaxial data "
+            "and use fit_modes if the part is pressurised.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     if strict and not fit.is_trustworthy:
         reason = (
