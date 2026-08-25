@@ -33,6 +33,26 @@ import numpy as np
 #: sub-percent mesh convergence would be measuring the wrong thing).
 CONVERGED_CHANGE = 0.02
 
+#: Observed order above which the sequence is not converging fast, it is
+#: doing something else.
+#:
+#: A displacement element converges at order `p+1` in displacement for
+#: degree-`p` shape functions — 2 for linear tets, 3 for quadratic — and
+#: *lower* than that for a quantity derived from its gradient, which strain
+#: is. An observed order above 4 is therefore not achievable by refinement;
+#: it means the sequence turned around and made the last difference small by
+#: cancellation rather than by settling.
+#:
+#: Twice measured, both times on a peak-strain study whose values reverse:
+#:
+#:      Tier 1 peak   0.00775 0.01047 0.01226 0.01148   order 4.53
+#:      P2 p95        0.0457  0.0298  0.0282  0.0286    order 8.94
+#:
+#: The second reported `converged=True` on a 1.4% final change — arrived at
+#: by the value going down, then up. Requiring a plausible order catches
+#: that, where requiring the *changes* to shrink does not: they did.
+ORDER_PLAUSIBILITY_CEILING = 4.0
+
 
 @dataclass
 class ConvergenceReport:
@@ -58,7 +78,27 @@ class ConvergenceReport:
         settled = self.changes[-1] < CONVERGED_CHANGE
         # two changes are enough to see a trend; with only one there is no
         # trend to see, so a single small change is taken at face value
-        return bool(settled and (len(self.changes) < 2 or self.monotone))
+        trending = len(self.changes) < 2 or self.monotone
+        return bool(settled and trending and self.plausible_order)
+
+    @property
+    def plausible_order(self) -> bool:
+        """Whether the observed order is one refinement could produce.
+
+        An order above `ORDER_PLAUSIBILITY_CEILING` is not fast convergence;
+        it is a sequence that reversed direction and made its last
+        difference small by cancellation. Measured twice on peak-strain
+        studies whose values go down then up — 4.53 and 8.94 — the second of
+        which otherwise reported a settled 1.4% change.
+
+        This catches what `monotone` cannot: those changes *were* shrinking.
+        It is the values that turned around, and the order is where that
+        shows up.
+        """
+        order = self.order
+        if not np.isfinite(order):
+            return True          # too few points to judge, not evidence against
+        return bool(order <= ORDER_PLAUSIBILITY_CEILING)
 
     @property
     def monotone(self) -> bool:
@@ -100,9 +140,10 @@ class ConvergenceReport:
         Only meaningful when the sequence is converging geometrically, so it
         returns the last value unchanged when it is not — an extrapolation
         from a wandering sequence is a confident number with nothing behind
-        it, which is the exact failure this module exists to avoid.
+        it, which is the exact failure this module exists to avoid. An
+        implausible order means exactly that, so it is refused here too.
         """
-        if not self.monotone or len(self.values) < 3:
+        if not self.monotone or not self.plausible_order or len(self.values) < 3:
             return float(self.values[-1])
         p = self.order
         if not np.isfinite(p) or p <= 0:
@@ -120,7 +161,9 @@ class ConvergenceReport:
             rows.append(f"{r:5.0f} {v:10.4f} {change}")
         rows.append(
             f"converged={self.converged}  monotone={self.monotone}  "
-            f"order={self.order:.2f}  extrapolated={self.extrapolated:.4f}"
+            f"order={self.order:.2f}"
+            f"{'' if self.plausible_order else ' (IMPLAUSIBLE)'}"
+            f"  extrapolated={self.extrapolated:.4f}"
         )
         return "\n".join(rows)
 

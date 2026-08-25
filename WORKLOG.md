@@ -2099,3 +2099,56 @@ optimiser landing on 3.9999979 against a 1e-6 tolerance, because passing
 and is fixed in the follow-up, but the guard that should have caught it was
 defeated by shell plumbing rather than by anything about the work. Run the
 suite as its own command before committing.
+
+
+---
+
+## Session 40 — is fatigue really blocked? Measuring an asserted blocker
+
+ROADMAP 3.3 has carried, unmeasured, that fatigue "waits on either P2 or a
+conforming mesh clearing the convergence bar". P2 was never actually tried.
+
+Measured on a 60mm cantilever refined 4/5/6/7 — grid mesh throughout, so the
+stair-stepping that Session 24 blamed is identical across tiers:
+
+| | changes | order | converged |
+|---|---|---|---|
+| Tier 2, linear tets | 0.154 → 0.122 → **0.119** | **−0.63** | no |
+| **P2** | 0.201 → 0.040 → **0.025** | 2.88 | no, by 0.5pp |
+| P2 p95 | 0.535 → 0.056 → 0.014 | **8.94** | reported **yes** |
+
+**Linear tets do not converge in peak strain at all**, which is a sharper
+statement than Session 24's. 12% per refinement, changes barely shrinking
+(0.154 → 0.119), and a **negative** observed order — the differences are not
+decreasing. Refining resolves more of a peak that has no finite limit, which
+is what a stress singularity at a clamped edge does.
+
+**P2 is dramatically better and still misses the bar**, at 2.5% against 2%,
+with a plausible order of 2.88 and a clean upward approach after the first
+refinement. So fatigue stays blocked — but on a **half-percentage-point
+margin**, not the open question it was. That is worth having measured: the
+roadmap implied P2 might or might not help, and the answer is "it nearly
+does".
+
+**P2's p95 reported converged and should not be believed.** 1.4% final
+change, inside the bar, with the changes shrinking monotonically so
+`monotone` passed too. But the values go 0.0298 down to 0.0282 then back up
+to 0.0286 — the reversal makes the last difference small by cancellation
+rather than by settling. The observed order of **8.94** is where it shows.
+
+I nearly wrote this up as "P2's p95 converges where Tier 1's did not". The
+thing that stopped me was my own note from Session 24, which recorded an
+order of 4.53 on a reversing Tier 1 sequence and said an implausibly good
+order is a warning. It was a note; it should have been a guard.
+
+**Written into the code:** `ORDER_PLAUSIBILITY_CEILING = 4.0`. A degree-`p`
+displacement element converges at order `p+1` at best — 3 for quadratic —
+and a strain is a gradient of that, so lower still. An order above 4 is not
+fast convergence, it is a sequence that turned around. `converged` and
+Richardson extrapolation both refuse it. Verified against both historical
+cases (4.53 and 8.94, both now refused) and against a genuine `h²` sequence,
+which still recovers order 2.00 and extrapolates exactly to 1.000000.
+
+That guard catches what `monotone` structurally cannot: `monotone` asks
+whether the *changes* shrink, and in both artifacts they did. It is the
+*values* that reversed, and the order is where that becomes visible.

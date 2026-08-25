@@ -1114,10 +1114,40 @@ a flattering order is the tell that the sequence reversed rather than settled.
 one; `PEAK_CONVERGENCE_CHANGE = 0.05` is set from what a fatigue number needs
 (life goes as a high power of strain amplitude), and Tier 1 does not meet it.
 
-**Not done: fatigue proper.** Cycles-to-failure needs the magnitude, so it
-waits on either P2 or a conforming mesh clearing the convergence bar — this
-is now a measured prerequisite rather than a guess about which to build.
-**3.4 Pneumatic system model** — *done, and it refuted its own premise*
+**Fatigue: still blocked, now on a measured margin rather than an assumed
+one.** The blocker said cycles-to-failure "waits on either P2 or a
+conforming mesh clearing the convergence bar". P2 was never tested. Measured
+on a 60mm cantilever refined 4/5/6/7 (grid mesh, so the stair-stepping is
+identical across tiers):
+
+| | changes | order | converged |
+|---|---|---|---|
+| Tier 2, linear tets | 0.154 → 0.122 → **0.119** | **−0.63** | no |
+| **P2** | 0.201 → 0.040 → **0.025** | 2.88 | no, by 0.5pp |
+| P2 p95 | 0.535 → 0.056 → 0.014 | **8.94** | *reported yes — see below* |
+
+**Linear tets do not converge in peak strain at all.** 12% per refinement,
+changes barely shrinking, and a **negative** observed order — the
+differences are not decreasing. That is stress-singularity behaviour at the
+clamped edge: refining resolves more of a peak with no finite limit.
+
+**P2 is dramatically better and still misses**, at 2.5% against the 2% bar
+with a plausible order of 2.88. So fatigue stays blocked — but the margin is
+half a percentage point, not the open question it was, and a conforming mesh
+or one more refinement level would likely close it.
+
+**And P2's p95 reported converged, wrongly.** 1.4% final change, changes
+shrinking monotonically — but the values go 0.0298 down to 0.0282 then back
+up to 0.0286, and that reversal shrinks the last difference by cancellation
+rather than by settling. The observed order of **8.94** is the tell.
+
+`ORDER_PLAUSIBILITY_CEILING = 4.0` now refuses it: a degree-`p` displacement
+element converges at order `p+1` at best (3 for quadratic) and a strain is a
+gradient of that, so lower still. Session 24 hit the same artifact at order
+4.53 and recorded "an implausibly good order is a warning"; two independent
+occurrences is why it is a guard now rather than a note. It catches what
+`monotone` cannot — those changes *were* shrinking. Richardson extrapolation
+refuses an implausible order too.
 
 `sim.pneumatic.fill_report(...)` gives fill time from tube resistance,
 chamber capacitance and source capacity — and says **which** of them binds.
