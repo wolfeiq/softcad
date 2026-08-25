@@ -1119,9 +1119,39 @@ strain rather than scaling. **Seven of eight regression cases are
 bit-identical** across the change — neo-Hookean, Yeoh, both Ogdens, graded,
 pressure and P2 — and only Mooney moved, by +11.72%.
 
-**Still not done:** extracting the energy so the adjoint can run on a real
-Tier 2 solve. The refactor is unchanged in scope; this session spent itself
-on what the refactor was for.
+**Wired into Tier 2** — `tier2.modulus_gradient(mesh, bcs, result,
+response)` gives `dJ/dk` for a converged solve, where `k` scales the
+material's modulus.
+
+**With respect to E, not the coefficients**, because last session measured
+that a solve is invariant to the coefficients' magnitude — `C10` cancels
+against `_stiffness_scale`, so an adjoint over it is identically zero. What
+drives the solve is `E`.
+
+**The energy is exactly linear in `k`.** `mu`, `bulk` and `stiffness_scale`
+are all proportional to `E`, so the strain energy is too — every term but
+the inversion barrier, which is inactive at equilibrium. That turns the
+parameterisation into one multiplication rather than a reassembly.
+
+**`_assemble` extracted, and the extraction verified as behaviour-neutral.**
+Baselines were captured first across five constitutive laws, a graded
+material, a pressure BC and P2: **8 of 8 bit-identical** afterwards. The
+solver and the gradient now share one definition rather than two.
+
+**Verified three ways.** Against the closed form (`dJ/dk = -J` at `k=1`
+while deflection goes as `1/k`): ratio **0.9983**. Against finite
+differences through real re-solves: **0.9996** — tighter, and it should be,
+since finite differences measure the same nonlinear system where `1/k`
+assumes exact linearity. And the gradient is negative, as a stiffer material
+must be.
+
+**A flag that lied, in the safe-looking direction.** `adjoint_gradient`'s
+default budget of 500 CG iterations stopped at a linear residual of 1.4e-5
+and reported `trustworthy=False` — on a gradient already correct to 5.8e-10.
+A nearly incompressible solid needs most of its degrees of freedom in CG
+steps: 579 for a 375-DOF mesh, more than the dimension because of rounding.
+The budget now scales with the problem. A flag that makes a caller discard a
+good answer is the same failure as one that passes a bad answer.
 
 **Also still true: it does not help geometry parameters at all.** A wall
 thickness changes the mesh, and remeshing is not differentiable by any

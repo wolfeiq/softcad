@@ -2610,3 +2610,56 @@ failing. An `assert old in s` guards against a *missing* anchor and says
 nothing about an anchor matched twice. Committing before starting the next
 edit, and diffing `--stat` before believing a change is what it claims,
 would both have caught it sooner.
+
+
+---
+
+## Session 49 — the adjoint on a real solve, and a stdlib module I shadowed
+
+**Built** `tier2.modulus_gradient`: `dJ/dk` for a converged Tier 2 solve,
+`k` scaling the material's modulus. Closes the item deferred twice.
+
+**With respect to E rather than the coefficients**, on last session's
+measurement that a solve is invariant to coefficient magnitude — `C10`
+cancels against `_stiffness_scale`, so an adjoint over it is identically
+zero.
+
+**`_assemble` extracted from `solve_static`**, so the gradient uses the
+solver's own energy instead of a fifth copy of that setup. Baselines were
+captured *before* touching anything — five constitutive laws, graded
+material, pressure BC, P2 — and are **8 of 8 bit-identical** afterwards.
+
+**Verified three ways**, in increasing tightness:
+
+| check | ratio |
+|---|---|
+| closed form `dJ/dk = -J` at `k=1` | 0.9983 |
+| finite differences through real re-solves | **0.9996** |
+| sign (stiffer must deflect less) | negative |
+
+The finite-difference agreement being tighter than the closed form is the
+expected ordering: FD measures the same nonlinear system, while `1/k` is
+exact only in the linear limit. Had the closed form agreed *better*, that
+would have been the thing to chase.
+
+**A flag that lied, in the direction that looks safe.**
+`adjoint_gradient`'s default 500 CG iterations stopped at a linear residual
+of 1.4e-5 and reported `trustworthy=False` — on a gradient already correct
+to 5.8e-10. A nearly incompressible solid needs most of its degrees of
+freedom in CG steps: **579 for a 375-DOF mesh**, more than the dimension
+because of rounding. My first fix, `n + 100`, was still too small (475) and
+I only caught that because the flag stayed False. The budget now scales.
+A flag that makes a caller discard a good answer is the same failure as one
+that passes a bad answer.
+
+**Root cause found for last session's duplication.** `report.py` acquired
+three copies of `to_html` again this session, and the mechanism is worth
+recording: `report.py` does `import html`, and running any script *from the
+scratchpad* puts that directory first on `sys.path` — so `import html`
+resolved to my own `scratchpad/html.py`, a patch script, and **executed
+it**. Every baseline run silently re-patched the source tree.
+
+A scratchpad file named after a stdlib module turns every unrelated script
+run from that directory into a loaded gun. The file is deleted, `report.py`
+restored from git, and the scratchpad swept for other stdlib names — `html`
+was the only one.

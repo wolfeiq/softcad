@@ -496,22 +496,40 @@ def _resolve_coefficients(model: str, coeffs: Optional[dict], mu: np.ndarray) ->
     return resolved
 
 
-def solve_static(
-    mesh: TetMesh,
-    bcs: List,
-    model: str = "auto",
-    coeffs: Optional[dict] = None,
-    poisson_override: Optional[float] = DEFAULT_POISSON,
-    max_iterations: int = 400,
-    tolerance: float = 1e-8,
-) -> Tier2Result:
-    """Minimize total potential energy to find static equilibrium.
 
-    `model` selects the constitutive law; `"auto"` takes it from the mesh's
-    material where one is available. `coeffs` overrides the law's parameters.
+
+@dataclass
+class _Assembly:
+    """Everything a Tier 2 solve needs, built once.
+
+    Extracted from `solve_static` so the energy is reachable from
+    outside it. `modulus_gradient` needs the same Hessian the solver
+    uses, and rebuilding that separately is the copy-paste divergence
+    that has already bitten this project four times.
     """
+    total_potential: object
+    strain_energy_of: object
+    positions_from: object
+    rest: object
+    rest_j: object
+    forces: object
+    forces_j: object
+    fixed: object
+    free: object
+    free_idx: object
+    coeffs: object
+    model: str
+    u_scale: float
+    energy_scale: float
+    force_scale: float
+    volumes: object
+
+
+def _assemble(mesh: TetMesh, bcs: List, model: str,
+              coeffs: Optional[dict], poisson_override: Optional[float]) -> "_Assembly":
+    """Build the mesh state, loads and energy for a Tier 2 solve."""
+    n = len(mesh.vertices)
     rest = mesh.vertices * MM_TO_M
-    n = len(rest)
 
     fixed = np.zeros(n, dtype=bool)
     for bc in bcs:
@@ -617,6 +635,48 @@ def solve_static(
         work = jnp.sum(forces_j * u)
         return (strain_energy_of(pos) - work) / energy_scale
 
+
+    return _Assembly(
+        total_potential=total_potential,
+        strain_energy_of=strain_energy_of,
+        positions_from=positions_from,
+        rest=rest, rest_j=rest_j,
+        forces=forces, forces_j=forces_j,
+        fixed=fixed, free=free, free_idx=free_idx,
+        coeffs=coeffs, model=model,
+        u_scale=u_scale, energy_scale=energy_scale, force_scale=force_scale,
+        volumes=volumes,
+    )
+
+def solve_static(
+    mesh: TetMesh,
+    bcs: List,
+    model: str = "auto",
+    coeffs: Optional[dict] = None,
+    poisson_override: Optional[float] = DEFAULT_POISSON,
+    max_iterations: int = 400,
+    tolerance: float = 1e-8,
+) -> Tier2Result:
+    """Minimize total potential energy to find static equilibrium.
+
+    `model` selects the constitutive law; `"auto"` takes it from the mesh's
+    material where one is available. `coeffs` overrides the law's parameters.
+    """
+    built = _assemble(mesh, bcs, model, coeffs, poisson_override)
+    rest = built.rest
+    n = len(rest)
+    fixed = built.fixed
+    free = built.free
+    forces = built.forces
+    free_idx = built.free_idx
+    coeffs = built.coeffs
+    model = built.model
+    u_scale = built.u_scale
+    energy_scale = built.energy_scale
+    force_scale = built.force_scale
+    positions_from = built.positions_from
+    strain_energy_of = built.strain_energy_of
+    total_potential = built.total_potential
     value_and_grad = jax.jit(jax.value_and_grad(total_potential))
     grad_only = jax.jit(jax.grad(total_potential))
 
@@ -770,3 +830,83 @@ def solve_accurate(
 
         return mesh, solve_static_p2(mesh, bcs, **kwargs)
     return mesh, solve_static(mesh, bcs, **kwargs)
+
+
+def modulus_gradient(
+    mesh: TetMesh,
+    bcs: List,
+    result: Tier2Result,
+    response,
+    model: str = "auto",
+    coeffs: Optional[dict] = None,
+    poisson_override: Optional[float] = DEFAULT_POISSON,
+):
+    """`dJ/dk` for a response `J`, where `k` scales the material's modulus.
+
+    The gradient of a *converged* solve with respect to stiffness, obtained
+    without re-solving and without differentiating the solver — which is not
+    possible, since `solve_static` minimises through scipy. See
+    `sim.adjoint` for the identity this rests on.
+
+    **Why the modulus and not the coefficients.** A Tier 2 solve is
+    invariant to the coefficients' magnitude: `_stiffness_scale` divides by
+    the shear modulus those same coefficients imply, so `C10` cancels
+    outright and a gradient with respect to it is identically zero. What
+    drives the solve is the material's `E`, which is what `k` scales.
+
+    **The energy is exactly linear in `k`.** `mu`, `bulk` and
+    `stiffness_scale` are all proportional to `E`, so the strain energy is
+    too — every term except the inversion barrier, which is inactive at any
+    equilibrium. That linearity is what makes this a one-line
+    parameterisation rather than a reassembly.
+
+    `response(u_free)` takes the scaled free-displacement vector the solver
+    works in and returns a scalar. Use `free_displacement` to pick nodes out
+    of it.
+    """
+    import jax.numpy as jnp
+
+    from .adjoint import adjoint_gradient
+
+    built = _assemble(mesh, bcs, model, coeffs, poisson_override)
+
+    displacement = np.asarray(result.displacement, dtype=np.float64) * MM_TO_M
+    u_free = jnp.asarray(displacement[built.free].ravel() / built.u_scale)
+
+    def energy(u, k):
+        pos, u_full = built.positions_from(u)
+        work = jnp.sum(built.forces_j * u_full)
+        return (k[0] * built.strain_energy_of(pos) - work) / built.energy_scale
+
+    # CG stops as soon as it converges, so a generous cap costs nothing and
+    # a tight one costs correctness signalling. Measured on a 375-degree-of-
+    # freedom mesh at nu=0.45: CG needed **579** iterations -- more than the
+    # dimension, which rounding does cause -- while `adjoint_gradient`'s
+    # default budget of 500 stopped at a linear residual of 1.4e-5 and
+    # reported `trustworthy=False` on a gradient already correct to 5.8e-10.
+    # A flag that makes a caller discard a good answer is the same failure as
+    # one that passes a bad one.
+    #
+    # `n + 100` was tried first and was still too small (475 for n=375), which
+    # is why this is a multiple rather than an offset.
+    return adjoint_gradient(energy, u_free, jnp.asarray([1.0]), response,
+                            load_scale=1.0,
+                            max_iterations=max(4 * int(u_free.size), 1000))
+
+
+def free_displacement(mesh: TetMesh, bcs: List, node: int,
+                      poisson_override: Optional[float] = DEFAULT_POISSON):
+    """Index of `node`'s x/y/z entries within the free-displacement vector.
+
+    Returns `None` if the node is fixed, which is the honest answer: a
+    clamped node's displacement is a boundary condition, not a response, and
+    its gradient is zero by construction rather than by physics.
+    """
+    fixed = np.zeros(len(mesh.vertices), dtype=bool)
+    for bc in bcs:
+        if isinstance(bc, FixedSupport):
+            fixed |= bc.selector.mask(mesh.vertices)
+    free = ~fixed
+    if fixed[node]:
+        return None
+    return int(np.cumsum(free)[node] - 1)
