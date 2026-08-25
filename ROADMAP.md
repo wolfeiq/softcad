@@ -1248,10 +1248,43 @@ so a cavity encloses a **negative** volume and the outer skin a positive
 one. `abs()` would hide a caller who passed the wrong shell, and at a cavity
 that sign is the difference between inflating a chamber and collapsing it.
 
-**Not done:** `dV_dP` itself — the differencing is now trivial but the
-E-scaling verification (halving the modulus must double the compliance) had
-not finished when this landed, and an unverified compliance is exactly the
-kind of plausible number this project exists to refuse. Also exhaust/venting
+**`dV_dP`** — *done, and it only exists in a regime*
+
+`pneumatic.cavity_compliance(volume_at, pressures)` measures a chamber's
+`dV/dP` by solving it at several pressures and differencing the cavity
+volume, returning SI so it drops into `chamber_capacitance`.
+
+**Compliance is a property of the chamber only where the response is
+linear**, and the plateau test is what says so. On a hollow sphere
+(shell r=10, cavity r=6, E=300 kPa):
+
+| pressure | 1 kPa | 2 kPa | 5 kPa | | 20 kPa |
+|---|---|---|---|---|---|
+| dV/dP mm³/kPa | 15.106 | 14.956 | 15.183 | | **40.55** |
+| dV/V₀ | 1.65% | 3.27% | 8.29% | | **89%** |
+
+Flat to **1.5% across a 5× range**, then **2.7× larger** at 20 kPa where the
+chamber has nearly doubled — the wall thins as it inflates and geometric
+stiffening takes over. `MAX_COMPLIANCE_SPREAD = 0.05` refuses to call that a
+compliance. It matters because `chamber_capacitance` cannot tell the two
+apart: fed the 20 kPa slope it over-states capacitance, and so fill time, by
+about a fifth.
+
+**The first attempt at verifying it was my own test design.** I measured at
+20 kPa and got an E-halving ratio of 1.39 against a theoretical 2.0, and
+nearly recorded that as a solver problem. The 91% volume change should have
+told me immediately that nothing there is linear.
+
+**In the linear regime it is still 1.58, not 2.0.** Halving the modulus
+multiplies the measured compliance by 1.579 / 1.598 / 1.638 at 1 / 2 / 5
+kPa — and it does **not** approach 2.0 as pressure falls, so this is the
+tier and not the regime. That is 0.79 of exact scaling, which sits inside
+Tier 1's documented **0.73–0.94** band for ranking under pressure: the known
+degradation showing up in a new measurement rather than a fresh defect.
+Written into the function: use it to compare chambers, not to quote an
+absolute fill time.
+
+**Not done:** exhaust/venting
 
 ## Phase 4 — make it deliverable
 

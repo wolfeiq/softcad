@@ -358,3 +358,122 @@ def fill_report(
         choked=choked,
         air_required=air_required,
     )
+
+
+#: Spread in `dV/dP` across the sampled pressures, above which the chamber
+#: is not in its linear regime and a single compliance is not a property of
+#: it.
+#:
+#: Measured on a hollow sphere (shell r=10, cavity r=6, E=300 kPa, nu=0.45):
+#:
+#:      pressure   1 kPa    2 kPa    5 kPa   |   20 kPa
+#:      dV/dP      15.106   14.956   15.183  |   41.103
+#:      dV/V0       1.65%    3.27%    8.29%  |     91%
+#:
+#: Flat to **1.5% across a 5x pressure range**, and then 2.7x that value at
+#: 20 kPa where the chamber has nearly doubled in volume. So the compliance
+#: is a real property at small pressure and a local slope on a stiffening
+#: curve beyond it -- the wall thins as it inflates, and geometric
+#: stiffening takes over.
+#:
+#: That is worth guarding because `chamber_capacitance` takes `dV_dP` as a
+#: single number. Handed the 20 kPa slope it would over-predict fill time by
+#: the same 2.7x, and nothing about 41.103 looks wrong on its own.
+MAX_COMPLIANCE_SPREAD = 0.05
+
+#: mm^3/kPa -> m^3/Pa. The solver works in millimetres and this module is
+#: SI, so a compliance crossing that boundary is off by 10^12 if it is not
+#: converted -- the same class of error `MAX_PLAUSIBLE_VOLUME` guards.
+MM3_PER_KPA_TO_SI = 1e-12
+
+
+@dataclass
+class ComplianceReport:
+    """`dV/dP` of a chamber, measured by solving it at several pressures."""
+    #: Gauge pressures sampled, kPa.
+    pressures: np.ndarray
+    #: Cavity volume at each, mm^3.
+    volumes: np.ndarray
+    #: Volume at zero gauge pressure, mm^3.
+    reference_volume: float
+    #: Secant slope at each pressure, mm^3/kPa.
+    slopes: np.ndarray
+
+    @property
+    def compliance(self) -> float:
+        """Mean `dV/dP` in **SI**, m^3/Pa, ready for `chamber_capacitance`.
+
+        Read `linear` first. Outside the linear regime this is the average
+        of slopes that are not the same quantity.
+        """
+        return float(np.mean(self.slopes)) * MM3_PER_KPA_TO_SI
+
+    @property
+    def spread(self) -> float:
+        """Relative spread of the slopes — the plateau test."""
+        lo, hi = float(np.min(self.slopes)), float(np.max(self.slopes))
+        return abs(hi - lo) / max(abs(lo), 1e-30)
+
+    @property
+    def linear(self) -> bool:
+        """Whether `dV/dP` is flat enough to be a property of the chamber.
+
+        A real linear regime shows a plateau. A slope that grows with
+        pressure is geometric stiffening, and averaging over it produces a
+        number that belongs to no pressure in particular.
+        """
+        return bool(len(self.slopes) >= 2 and self.spread < MAX_COMPLIANCE_SPREAD)
+
+    @property
+    def volume_change(self) -> np.ndarray:
+        """Fractional volume change at each pressure — the quickest read on
+        whether the sampling is anywhere near linear."""
+        return (self.volumes - self.reference_volume) / max(
+            abs(self.reference_volume), 1e-30)
+
+    def __str__(self) -> str:
+        rows = ["  kPa    volume     dV/V0     dV/dP"]
+        for i, kpa in enumerate(self.pressures):
+            rows.append(f"  {kpa:5.2f} {self.volumes[i]:9.3f} "
+                        f"{self.volume_change[i]:9.4f} {self.slopes[i]:9.4f}")
+        rows.append(f"compliance {self.compliance:.4e} m^3/Pa  "
+                    f"spread {self.spread:.4f}  linear={self.linear}")
+        return "\n".join(rows)
+
+
+def cavity_compliance(volume_at, pressures) -> ComplianceReport:
+    """Measure a chamber's `dV/dP` by solving it at several pressures.
+
+    `volume_at(kilopascals)` returns the cavity volume in mm^3 — see
+    `tetmesh.cavity_volume`, which takes the solved positions. Pressure 0 is
+    solved as the reference whether or not it is in `pressures`.
+
+    **Sample low, and check `linear`.** Compliance is a property of the
+    chamber only where the response is; beyond that the wall thins as it
+    inflates and the slope grows. Measured on a hollow sphere, `dV/dP` is
+    flat to 1.5% from 1 to 5 kPa and then **2.7x larger at 20 kPa**, where
+    the chamber has nearly doubled in volume.
+
+    **What this inherits from the tier.** On Tier 1 the compliance carries
+    that tier's pressure-ranking error: halving the modulus multiplies the
+    measured compliance by **1.58**, not the 2.0 exact scaling requires.
+    That is 0.79 of theory, which sits inside Tier 1's documented 0.73-0.94
+    band for ranking under pressure — it is the known degradation showing up
+    in a new place, not a fresh defect. Use it to compare chambers, not to
+    quote an absolute fill time.
+    """
+    pressures = np.asarray(list(pressures), dtype=float)
+    if len(pressures) < 1:
+        raise ValueError("cavity_compliance needs at least one pressure")
+    if np.any(pressures <= 0):
+        raise ValueError(
+            "pressures must be positive gauge values; 0 is solved as the "
+            "reference automatically"
+        )
+
+    reference = float(volume_at(0.0))
+    volumes = np.array([float(volume_at(float(p))) for p in pressures], dtype=float)
+    slopes = (volumes - reference) / pressures
+
+    return ComplianceReport(pressures=pressures, volumes=volumes,
+                            reference_volume=reference, slopes=slopes)

@@ -2215,3 +2215,55 @@ verification — halving the modulus must double the compliance, exact in the
 linear regime — had not finished when this landed. An unverified compliance
 is precisely the plausible-looking number this project exists to refuse, so
 it waits rather than shipping on construction alone. Recorded in ROADMAP.
+
+
+---
+
+## Session 42 — chamber compliance, and a regime I forgot to check
+
+Picked up the `dV_dP` measurement left running from the previous fire rather
+than starting something new, and finished it.
+
+**Compliance plateaus, and only in a regime.** Hollow sphere, shell r=10,
+cavity r=6, E=300 kPa, Tier 1:
+
+| pressure | 1 kPa | 2 kPa | 5 kPa | 20 kPa |
+|---|---|---|---|---|
+| dV/dP mm³/kPa | 15.106 | 14.956 | 15.183 | **40.55** |
+| dV/V₀ | 1.65% | 3.27% | 8.29% | **89%** |
+
+Flat to 1.5% across a 5× pressure range, then 2.7× larger at 20 kPa where
+the chamber has nearly doubled. The wall thins as it inflates and geometric
+stiffening takes over, so beyond the plateau `dV/dP` is a local slope on a
+curve rather than a property of the chamber.
+
+`MAX_COMPLIANCE_SPREAD = 0.05` refuses that, and it earns its place because
+`chamber_capacitance` takes `dV_dP` as one number and cannot tell the two
+apart: fed the 20 kPa slope it over-states capacitance — and fill time — by
+about a fifth.
+
+**My first verification failed because of my own test design.** I measured
+at 20 kPa, got an E-halving ratio of **1.39** against a theoretical 2.0, and
+was set up to record it as a solver problem. It was not: halving E doubles
+compliance only where the response is linear, and a 91% volume change is
+nowhere near it. The 91% was printed in the same table and I read past it.
+
+**In the linear regime it is 1.58, still not 2.0** — 1.579, 1.598, 1.638 at
+1, 2, 5 kPa. I checked whether that improves as pressure falls, since a
+large-strain effect would; it does not, so this is the tier rather than the
+regime. 0.79 of exact scaling sits inside Tier 1's documented **0.73–0.94**
+band for ranking under pressure, so it is the known degradation appearing in
+a new place rather than something new. That is now stated in
+`cavity_compliance`: compare chambers with it, do not quote an absolute fill
+time from it.
+
+**Also confirms the previous session's geometry independently.** The
+unloaded cavity volume came out 904.131 mm³ at resolution 20 against an
+analytic 904.78 — 0.07% — from a solve rather than from the rest mesh the
+closed-form check used.
+
+**Method note.** Both the plateau and the ratio-versus-pressure check were
+cheap and both were necessary: the plateau said *where* a compliance exists,
+and the ratio trend said the residual error is not something more sampling
+would fix. Either alone would have supported a wrong conclusion — the first
+attempt is what that looks like.
