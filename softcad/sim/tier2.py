@@ -440,7 +440,24 @@ def _stiffness_scale(model: str, coeffs: dict, mu) -> np.ndarray:
     on-a-graded-one bug that had just been fixed in this file. One
     definition, used twice.
     """
-    if model in ("yeoh", "mooney_rivlin", "neo_hookean"):
+    if model == "mooney_rivlin":
+        # 2*(C10 + C01), not 2*C10. Mooney-Rivlin's small-strain shear
+        # modulus takes both terms -- `mu = 2(C10 + C01)` -- and using only
+        # C10 as the reference leaves the C01 term unnormalised, so the part
+        # solves **stiffer than the E it was given** by roughly
+        # `1 + C01/C10`.
+        #
+        # Measured on a cantilever at small strain, every law set to the
+        # same material E (they must then agree exactly, and the others do
+        # to 1.000000):
+        #
+        #     C01 = 0        ratio to neo-Hookean 1.000000
+        #     C01 = 4000     0.894    -- 12% stiff
+        #     C01 = 10000    0.773    -- 29% stiff
+        #
+        # Nothing about those deflections looks wrong on its own.
+        reference_mu = max(2.0 * (coeffs["C10"] + coeffs.get("C01", 0.0)), 1e-12)
+    elif model in ("yeoh", "neo_hookean"):
         reference_mu = max(2.0 * coeffs["C10"], 1e-12)
     elif model == "ogden":
         # Ogden has no C10; its small-strain shear modulus is

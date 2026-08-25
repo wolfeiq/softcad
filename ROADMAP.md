@@ -1079,12 +1079,49 @@ not obviously broken. `adjoint_gradient` measures the residual it was given
 against the load scale and refuses, at the same bar
 `tier2.CONVERGED_RESIDUAL_FRACTION` uses.
 
-**Not done: wiring it into Tier 2.** The energy is built inside
-`solve_static` as a closure over locally computed forces, volumes, `dm_inv`
-and moduli, so using it from outside means extracting that construction —
-one definition, two callers. That is a core-solver refactor rather than an
-addition, and doing it in the same session as the adjoint would have put an
-unverified solver behind a newly verified gradient.
+**Wiring it into Tier 2: found a reason not to, and a bug on the way.**
+Setting out to extract the energy from `solve_static` so the adjoint could
+use it, reading the setup raised a question worth answering first — and the
+answer changes what an adjoint over coefficients would even mean.
+
+**A Tier 2 solve is invariant to the coefficients' magnitude.**
+`_stiffness_scale` divides `mu / reference_mu`, and `reference_mu` is the
+shear modulus those same coefficients imply — so the magnitude cancels.
+Measured on a cantilever, deflection against `C10`:
+
+| C10 | 10 000 | 25 000 | 50 000 | 200 000 |
+|---|---|---|---|---|
+| deflection | 4.232981829 | 4.232981835 | 4.232981835 | 4.232981835 |
+
+Identical to nine figures, while doubling the mesh's E halves the deflection
+as it should. The same holds for Yeoh scaled ×10 and Ogden with every `mu`
+×3. What survives is the **ratios** — Yeoh's C20 alone moves the answer, and
+Ogden's `alpha` does.
+
+So the material's E governs the stiffness, and the coefficients supply only
+shape. A caller turning a knob labelled `C10` sees no change and no error,
+and **an adjoint with respect to an absolute coefficient would be
+identically zero** — which is worth knowing before building one.
+
+**And Mooney-Rivlin was solving too stiff.** Its small-strain shear modulus
+is `2(C10 + C01)`, but the reference used only `2*C10`, leaving the C01 term
+unnormalised. Every law reduces to the same small-strain stiffness given the
+same E, so at small strain they must agree — and they did not:
+
+| C01 | 0 | 4 000 | 10 000 |
+|---|---|---|---|
+| ratio to neo-Hookean, before | 1.000000 | **0.894** | **0.773** |
+| after | 1.000000 | 0.999953 | 0.999902 |
+
+12% and 29% too stiff, with nothing in the deflection looking wrong. Fixed;
+the residual 0.01% afterwards is the genuine I2-vs-I1 difference at finite
+strain rather than scaling. **Seven of eight regression cases are
+bit-identical** across the change — neo-Hookean, Yeoh, both Ogdens, graded,
+pressure and P2 — and only Mooney moved, by +11.72%.
+
+**Still not done:** extracting the energy so the adjoint can run on a real
+Tier 2 solve. The refactor is unchanged in scope; this session spent itself
+on what the refactor was for.
 
 **Also still true: it does not help geometry parameters at all.** A wall
 thickness changes the mesh, and remeshing is not differentiable by any

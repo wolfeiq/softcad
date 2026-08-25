@@ -2542,3 +2542,71 @@ gradient. Recorded in ROADMAP with the reason.
 parameters at all. A wall thickness changes the mesh, and remeshing is not
 differentiable by any route — so the adjoint covers material parameters on a
 fixed mesh, a smaller set than "inverse design" suggests.
+
+
+---
+
+## Session 48 — the coefficient knob that does nothing, and a law solving too stiff
+
+Set out to extract Tier 2's energy so `adjoint_gradient` could run on a real
+solve. Reading the setup raised a question first, and answering it took the
+session somewhere better.
+
+**A Tier 2 solve is invariant to the coefficients' magnitude.**
+`_stiffness_scale` divides by `reference_mu`, the shear modulus the
+coefficients themselves imply — so for neo-Hookean the energy is
+`(mu/(2 C10)) * C10 * d`, and the `C10` cancels outright. Measured:
+
+| C10 | 10 000 | 25 000 | 50 000 | 200 000 |
+|---|---|---|---|---|
+| deflection | 4.232981829 | 4.232981835 | 4.232981835 | 4.232981835 |
+
+Identical to nine figures, while doubling the mesh's E halves the deflection
+as it should. Yeoh scaled ×10 and Ogden with every `mu` ×3 likewise change
+nothing; Yeoh's C20 alone and Ogden's `alpha` do. So the material's **E**
+governs stiffness and the coefficients supply only **shape**.
+
+That is the project's usual failure shape in a new place: a knob labelled
+`C10` that produces no change and no error. It also settles the thing I was
+about to build — **an adjoint with respect to an absolute coefficient is
+identically zero**, so the gradient path over material parameters has to
+target ratios or E, not the coefficients as given.
+
+**And it exposed a real bug.** Mooney-Rivlin's small-strain shear modulus is
+`2(C10 + C01)`, but `_stiffness_scale` used `2*C10`, leaving the C01 term
+unnormalised. Every law reduces to the same small-strain stiffness given the
+same E, so at small strain they must agree — the closed-form check — and:
+
+| C01 | 0 | 4 000 | 10 000 | 25 000 |
+|---|---|---|---|---|
+| ratio to neo-Hookean, before | 1.000000 | **0.894** | **0.773** | — |
+| after | 1.000000 | 0.999953 | 0.999902 | 0.999831 |
+
+A Mooney-Rivlin part solved **12% stiffer at C01/C10 = 0.16 and 29% at
+0.4** than the modulus it was handed, and no deflection looked wrong. The
+0.01% residual afterwards is the genuine I2-vs-I1 difference at finite
+strain, which is physics rather than scaling.
+
+**Regression, because this edits a shared function.** Baselines were
+captured before touching anything, across five constitutive laws, a graded
+material, a pressure BC and P2. **Seven of eight are bit-identical** after
+the fix; only Mooney moved, by +11.72% — which is the bug, matching the
+predicted ~12%.
+
+**Still not done: extracting the energy.** The refactor is the same size it
+was; this session spent itself establishing what it was for, which was worth
+more. Recorded in ROADMAP.
+
+**A tooling accident worth recording.** Partway through this session
+`report.py` acquired **three copies** of `to_html`, `figures` and
+`line_chart` — the previous session's patch script re-executed and applied
+itself twice more. The full suite caught it (5 report tests failing on work
+that never touched reports), and `git checkout softcad/report.py` restored
+the committed version, since this session made no intentional change there.
+
+The lesson is about the method, not the code: applying edits by running a
+patch script is not idempotent, and a re-run silently duplicates rather than
+failing. An `assert old in s` guards against a *missing* anchor and says
+nothing about an anchor matched twice. Committing before starting the next
+edit, and diffing `--stat` before believing a change is what it claims,
+would both have caught it sooner.
