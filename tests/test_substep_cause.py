@@ -19,9 +19,11 @@ SWEEP = {
     50: (4.8013, 105, 2.0814, 45),
     200: (2.4414, 80, 1.9671, 50),
     400: (2.1897, 75, 1.9668, 55),
-    # sub=16 is not re-run at 800: it stopped moving at 200 (0.015% from
-    # 200 to 400), so its settled value is reused rather than paid for again
-    800: (2.0704, 70, 1.9668, 55),
+    # sub=16 at 800 was initially skipped as unnecessary (it stopped moving
+    # at 200) and its settled 1.9668 reused, giving 5.27%. Run anyway, it
+    # came back 1.9682 -- so the reuse was sound to 0.07%, and this is the
+    # measured value rather than the assumed one.
+    800: (2.0704, 70, 1.9682, 45),
 }
 
 
@@ -38,7 +40,7 @@ def test_the_spread_shrinks_with_iterations():
     assert _spread(50) == pytest.approx(1.307, abs=0.01)
     assert _spread(200) == pytest.approx(0.241, abs=0.01)
     assert _spread(400) == pytest.approx(0.113, abs=0.01)
-    assert _spread(800) == pytest.approx(0.053, abs=0.01)
+    assert _spread(800) == pytest.approx(0.052, abs=0.01)
     assert _spread(800) < _spread(400) < _spread(200) < _spread(50)
 
 

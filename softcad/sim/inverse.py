@@ -41,7 +41,7 @@ than evaluation count when a wrong answer looks like a right one.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Optional, Tuple
+from typing import Callable, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -249,4 +249,195 @@ def solve_for_target(
         response_noise=noise,
         monotone=monotone,
         noise_limited=noise_limited,
+    )
+
+
+#: Jacobian condition number above which the parameters are trading off
+#: rather than being determined separately.
+#:
+#: The multi-parameter analogue of a flat response. In one dimension a root
+#: is only as sharp as `noise / sensitivity`; in several, the sensitivity is
+#: a matrix and its *conditioning* decides whether the individual parameters
+#: are pinned or only some combination of them is. A design where thickening
+#: the wall and shortening the beam do nearly the same thing to the response
+#: has a well-determined product and two undetermined factors -- and the
+#: solver will still return two confident numbers.
+#:
+#: Set from the same reasoning as `MAX_RELATIVE_UNCERTAINTY`: at a condition
+#: number of 100, a 1% response error becomes a 100% parameter error, which
+#: is the point at which "use 14.0mm and 60mm" stops being a design.
+MAX_JACOBIAN_CONDITION = 100.0
+
+
+@dataclass
+class MultiInverseResult:
+    """Several parameters solved against several targets at once."""
+    parameters: Tuple[str, ...]
+    #: Parameter values found, in the order given.
+    values: np.ndarray
+    #: Responses achieved there -- measured, where `values` is inferred.
+    achieved: np.ndarray
+    targets: np.ndarray
+    evaluations: int
+    #: d(response_i)/d(parameter_j) at the solution.
+    jacobian: np.ndarray
+    #: Response noise as a fraction of each target, or nan if unmeasured.
+    response_noise: float = float("nan")
+
+    @property
+    def condition(self) -> float:
+        """Condition number of the Jacobian.
+
+        How much the parameter answer amplifies response error. 1 is
+        perfectly separated; large means the parameters trade off and only
+        some combination of them is determined.
+        """
+        if self.jacobian.size == 0:
+            return float("inf")
+        try:
+            return float(np.linalg.cond(self.jacobian))
+        except np.linalg.LinAlgError:
+            return float("inf")
+
+    @property
+    def uncertainty(self) -> np.ndarray:
+        """Per-parameter tolerance implied by the response noise.
+
+        The multi-dimensional `noise / sensitivity`, taken **worst case over
+        noise direction**. `du = J^-1 dr`, and the response error `dr` is a
+        ball of radius `noise` rather than one particular vector, so each
+        parameter's tolerance is the row-sum `sum_i |J^-1_ji| * eps_i`.
+
+        Solving for a single chosen `dr` instead is a trap I walked into
+        writing this: on a deliberately ill-conditioned problem (condition
+        4e+04) it reported a relative uncertainty of 0.001, because the
+        noise vector I picked happened to lie along the well-conditioned
+        direction. Two reported quantities contradicting each other -- a
+        huge condition number beside a tiny uncertainty -- is what caught
+        it.
+
+        **Read this and not `values`** -- it is the conditioning, not the
+        residual, that says whether the numbers mean anything separately.
+        """
+        if not np.isfinite(self.response_noise):
+            return np.full(len(self.values), np.nan)
+        magnitude = np.abs(self.response_noise * self.targets)
+        try:
+            inverse = np.linalg.pinv(self.jacobian)
+        except np.linalg.LinAlgError:
+            return np.full(len(self.values), np.inf)
+        return np.abs(inverse) @ magnitude
+
+    @property
+    def relative_uncertainty(self) -> np.ndarray:
+        return self.uncertainty / np.maximum(np.abs(self.values), 1e-30)
+
+    @property
+    def trustworthy(self) -> bool:
+        """Whether these are design numbers or a fitted combination.
+
+        Requires a measured noise floor, every parameter determined to
+        better than `MAX_RELATIVE_UNCERTAINTY`, and a Jacobian conditioned
+        well enough that they are separated rather than traded off. As in
+        one dimension, an unmeasured noise floor is not a small one.
+        """
+        if not np.isfinite(self.response_noise):
+            return False
+        if self.condition > MAX_JACOBIAN_CONDITION:
+            return False
+        relative = self.relative_uncertainty
+        return bool(np.all(np.isfinite(relative))
+                    and np.all(relative < MAX_RELATIVE_UNCERTAINTY))
+
+    def __str__(self) -> str:
+        rows = []
+        relative = self.relative_uncertainty
+        for i, name in enumerate(self.parameters):
+            band = (f" +/- {self.uncertainty[i]:.4g}"
+                    if np.isfinite(self.uncertainty[i]) else " +/- unmeasured")
+            rows.append(f"  {name} = {self.values[i]:.6g}{band}"
+                        f"   ({100 * relative[i]:.1f}%)"
+                        if np.isfinite(relative[i]) else
+                        f"  {name} = {self.values[i]:.6g}{band}")
+        return ("\n".join(rows)
+                + f"\n  condition {self.condition:.3g}  "
+                  f"evaluations {self.evaluations}  "
+                  f"trustworthy={self.trustworthy}")
+
+
+def solve_for_targets(
+    solve_at,
+    targets,
+    guess,
+    parameters: Optional[Sequence[str]] = None,
+    bounds: Optional[Tuple] = None,
+    response_noise: Optional[float] = None,
+    tolerance: float = 1e-8,
+    max_evaluations: int = 200,
+) -> MultiInverseResult:
+    """Solve several parameters against several targets simultaneously.
+
+    `solve_at(values)` takes the parameter vector and returns the response
+    vector. `targets` is what those responses should equal.
+
+    **There must be at least as many targets as parameters.** With fewer,
+    the problem has a *family* of solutions and any single one of them is an
+    arbitrary pick from that family -- the optimiser will return one, it
+    will hit every target exactly, and nothing about it will look wrong.
+    That is refused rather than reported, because unlike an unreachable
+    target there is no honest number to give.
+
+    **Conditioning is the thing to read.** In one dimension `solve_for_target`
+    converts response noise into a parameter tolerance through the
+    sensitivity; here the sensitivity is a matrix, and if it is
+    ill-conditioned the parameters trade off so that only a combination of
+    them is pinned. Two confident numbers come back either way. See
+    `MAX_JACOBIAN_CONDITION`.
+
+    Gradient-based (Levenberg-Marquardt via `least_squares`) rather than the
+    bisection `solve_for_target` uses, because bracketing does not
+    generalise to several dimensions. The cost is the usual one: a starting
+    guess that matters and local minima to land in. Checked against
+    bisection on one-dimensional problems, where both apply.
+    """
+    from scipy.optimize import least_squares
+
+    targets = np.asarray(targets, dtype=float).ravel()
+    guess = np.asarray(guess, dtype=float).ravel()
+    names = tuple(parameters) if parameters is not None else tuple(
+        f"p{i}" for i in range(len(guess)))
+    if len(names) != len(guess):
+        raise ValueError(
+            f"{len(names)} parameter names for {len(guess)} starting values")
+    if len(targets) < len(guess):
+        raise ValueError(
+            f"under-determined: {len(guess)} parameters against {len(targets)} "
+            "targets leaves a family of solutions, and any one of them hits "
+            "every target exactly while being an arbitrary pick from that "
+            "family. Add targets, or hold parameters fixed."
+        )
+
+    calls = {"n": 0}
+
+    def residual(values):
+        calls["n"] += 1
+        return np.asarray(solve_at(values), dtype=float).ravel() - targets
+
+    kwargs = {"max_nfev": max_evaluations, "xtol": tolerance, "ftol": tolerance}
+    if bounds is not None:
+        kwargs["bounds"] = bounds
+    found = least_squares(residual, guess, **kwargs)
+
+    values = np.asarray(found.x, dtype=float)
+    achieved = np.asarray(solve_at(values), dtype=float).ravel()
+
+    return MultiInverseResult(
+        parameters=names,
+        values=values,
+        achieved=achieved,
+        targets=targets,
+        evaluations=calls["n"],
+        jacobian=np.atleast_2d(np.asarray(found.jac, dtype=float)),
+        response_noise=(float("nan") if response_noise is None
+                        else float(response_noise)),
     )

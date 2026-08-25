@@ -889,7 +889,7 @@ on every arm rather than assumed — the earlier attempt compared a settled
 | 50 | 4.8013 (rest@105) | 2.0814 (rest@45) | 130.68% |
 | 200 | 2.4414 (rest@80) | 1.9671 (rest@50) | 24.11% |
 | 400 | 2.1897 (rest@75) | 1.9668 (rest@55) | 11.33% |
-| 800 | **2.0704** (rest@70) | *(stationary)* | **5.27%** |
+| 800 | **2.0704** (rest@70) | **1.9682** (rest@45) | **5.19%** |
 
 **The asymmetry is the evidence, not the shrinking spread.** `sub=16` is
 stationary by 200 iterations — 1.9671 → 1.9668, 0.015% — while `sub=4` is
@@ -1007,9 +1007,48 @@ using the value at the root (0.148) leaves 9%. A conservative noise figure
 is doing real work, and a best-case one leaves nothing for the bias. Written
 into the module rather than here.
 
-**Not done:** multi-parameter search, and the JAX-gradient path — Tier 2 is
-differentiable, so a gradient method is available, but bisection had to come
-first to have something trustworthy to check a gradient result against.
+**Multi-parameter inverse design** — *done*
+
+`sim.inverse.solve_for_targets(solve_at, targets, guess)` solves several
+parameters against several targets at once, by Levenberg-Marquardt rather
+than bisection: bracketing does not generalise past one dimension.
+
+**Checked against bisection, which is why it waited.** On a one-dimensional
+problem both methods apply and must agree — measured, the gradient result
+lands within bisection's own uncertainty band, recovering `t = 4.0` to 1e-6
+where bisection stops at its tolerance of 4.0016.
+
+**Two failure modes bisection never had:**
+
+*Under-determination.* Fewer targets than parameters leaves a **family** of
+solutions; the optimiser returns one, hits every target exactly, and nothing
+about it looks wrong — no residual to inspect, no bracket to fail. Refused
+rather than reported, with the message saying to add targets or hold
+parameters fixed.
+
+*Parameters that trade off* — the multi-dimensional flat response. With
+`[a+b, a+1.0001b]` the sum is pinned sharply and the difference barely at
+all, and two confident numbers still come back.
+`MAX_JACOBIAN_CONDITION = 100` catches it: at that conditioning a 1%
+response error is a 100% parameter error, which is where "use 14.0mm and
+60mm" stops being a design.
+
+**A bug found by two reported numbers contradicting each other.** The first
+`uncertainty` solved `J du = dr` for one chosen noise vector and reported
+0.001 relative uncertainty beside a condition number of 4e+04 — because the
+vector picked lay along the well-conditioned direction. Noise is a ball, not
+a direction, so the tolerance is now the worst case over it,
+`sum_i |J^-1_ji| eps_i`:
+
+| problem | condition | relative uncertainty |
+|---|---|---|
+| ill-conditioned | 4e+04 | [25.0, 100.0] |
+| well-conditioned | 4.38 | [0.001, 0.001] |
+
+**Not done:** the JAX-gradient path. Tier 2 is differentiable, so analytic
+derivatives would cut the evaluation count, but finite-difference Jacobians
+were enough to get the guards right and an analytic one changes cost rather
+than correctness.
 **3.3 Stress concentration** — *location and scaling done; magnitude is not
 Tier 1's to give*
 

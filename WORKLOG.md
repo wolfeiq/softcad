@@ -2032,3 +2032,60 @@ discretisation floor rather than a measurement of one. Chasing it further
 costs real time — the 400-iteration `sub=16` run alone was 799s — and would
 not change the practical guidance, which is that substeps and iterations are
 coupled and lowering one needs raising the other.
+
+
+---
+
+## Session 39 — multi-parameter inverse design, and a self-contradiction
+
+**Built** `sim.inverse.solve_for_targets`: several parameters against
+several targets, by Levenberg-Marquardt. Bisection does not generalise past
+one dimension, which is why `solve_for_target` stops there.
+
+**Checked against bisection, which is why this waited.** The roadmap held it
+back so a gradient result would have something trustworthy to be measured
+against. On a one-dimensional problem both apply: the gradient lands within
+bisection's own uncertainty band, recovering `t = 4.0` to 1e-6 where
+bisection stops at its tolerance of 4.0016.
+
+**Two failure modes bisection never had.**
+
+*Under-determination.* Fewer targets than parameters leaves a **family** of
+solutions. The optimiser returns one, hits every target exactly, and nothing
+about it looks wrong — there is no residual to inspect and no bracket to
+fail. Refused, with the message saying to add targets or hold parameters
+fixed.
+
+*Parameters that trade off* — the multi-dimensional flat response. With
+`[a+b, a+1.0001b]` the sum is pinned and the difference is not, and two
+confident numbers come back regardless. `MAX_JACOBIAN_CONDITION = 100`: at
+that conditioning a 1% response error becomes a 100% parameter error.
+
+**A bug of mine, caught by two reported numbers contradicting each other.**
+The first `uncertainty` solved `J du = dr` for one specific noise vector and
+returned 0.001 relative uncertainty **beside a condition number of 4e+04**.
+Those cannot both be true. The cause: the noise vector I passed happened to
+lie along the well-conditioned direction, so it measured the easy case.
+Noise is a ball, not a direction — the tolerance is now the worst case over
+it, `sum_i |J^-1_ji| eps_i`. Same 0.001 noise now gives:
+
+| problem | condition | relative uncertainty |
+|---|---|---|
+| ill-conditioned | 4e+04 | [25.0, 100.0] |
+| well-conditioned | 4.38 | [0.001, 0.001] |
+
+Worth noting how it surfaced: not from a failing test, but from reading two
+fields of the same result together and seeing they disagreed. A guard that
+contradicts another guard is a bug in one of them.
+
+**Also corrected, from the previous session.** The 800-iteration `sub=16`
+run had been skipped as unnecessary — it stopped moving at 200 — and its
+settled 1.9668 reused, giving a spread of 5.27%. It finished after that
+commit anyway and came back **1.9682**, so the reuse was sound to 0.07% and
+the real figure is **5.19%**. The code and test data now carry the measured
+value rather than the assumed one, and say which it is.
+
+**Not done:** the JAX-gradient path. Tier 2 is differentiable so analytic
+derivatives would cut the evaluation count, but finite differences were
+enough to get the guards right, and an analytic Jacobian changes cost rather
+than correctness.

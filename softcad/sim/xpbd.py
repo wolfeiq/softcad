@@ -246,11 +246,13 @@ TIER1_STIFFNESS_CEILING = 1.0e6
 #:         50        4.8013 rest@105     2.0814 rest@45      130.68%
 #:        200        2.4414 rest@80      1.9671 rest@50       24.11%
 #:        400        2.1897 rest@75      1.9668 rest@55       11.33%
-#:        800        2.0704 rest@70          (stationary)         5.27%
+#:        800        2.0704 rest@70      1.9682 rest@45        5.19%
 #:
 #: The spread roughly halves with each doubling of the iteration budget and
-#: shows no sign of a floor. `sub=16` is not re-run at 800 because it stopped
-#: moving at 200; the 800 spread uses its settled 1.9668.
+#: shows no sign of a floor. The 800-substep=16 run was originally skipped
+#: as unnecessary -- it had stopped moving at 200 -- and its settled 1.9668
+#: reused, giving 5.27%. It was then run anyway and came back 1.9682, so the
+#: reuse was sound to 0.07% and the real figure is 5.19%.
 #:
 #: `sub=16` is stationary by 200 iterations — 1.9671 to 1.9668, a change of
 #: 0.015% — while `sub=4` is still moving at 400 (2.4414 to 2.1897, 10%).
