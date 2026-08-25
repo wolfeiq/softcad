@@ -239,8 +239,20 @@ def largest_face_connected_component(tets: np.ndarray) -> np.ndarray:
 def surface_faces(tets: np.ndarray) -> np.ndarray:
     """Triangles on the tet mesh's boundary — those belonging to exactly one
     tet. Interior faces are shared by two, so a simple occurrence count
-    separates them. Used to draw a solved result without shipping the whole
-    volumetric mesh to the viewport."""
+    separates them.
+
+    **The winding is not reliable.** These local orderings give outward
+    normals only when the parent tet is positively oriented, and the Kuhn
+    subdivision this mesher uses produces **exactly half** its tets inverted
+    — 1536 of 3072 on a box, 15282 of 30564 on a hollow sphere. So half of
+    these triangles are wound backwards.
+
+    That was invisible for as long as the only consumer was a double-sided
+    renderer, and it is fatal to anything that integrates over the surface:
+    the signed volume of a box came out as `-2e-13` instead of 8000, the
+    inward and outward halves cancelling almost exactly. Use
+    `oriented_surface_faces` where the winding matters.
+    """
     faces = np.concatenate(
         [
             tets[:, [0, 2, 1]],
@@ -253,21 +265,53 @@ def surface_faces(tets: np.ndarray) -> np.ndarray:
     return faces[index[counts == 1]]
 
 
-def outer_surface_faces(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
-    """Just the outward-facing shell, dropping internal cavity walls.
+def oriented_surface_faces(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
+    """Boundary triangles wound consistently outward from the solid.
 
-    `surface_faces` returns *every* boundary face, which for a hollow part
-    includes the walls of each internal cavity. That is what a solver wants —
-    pressure acts on those walls — but drawing them puts the chamber
-    structure on top of the outer skin, and a PneuNet gripper renders as a
-    sawtoothed mess that reads as a broken mesh rather than as a hollow part.
-
-    The shells are separate connected components, so the outer one is simply
-    the component whose bounding box contains the others.
+    Same faces as `surface_faces`, with the winding of each one corrected
+    against the sign of its parent tet's volume. Needed by anything that
+    integrates over the surface — an area-weighted normal, a flux, an
+    enclosed volume — where half-inverted triangles cancel instead of
+    summing.
     """
-    faces = surface_faces(tets)
+    tets = np.asarray(tets)
+    if len(tets) == 0:
+        return np.empty((0, 3), dtype=int)
+
+    faces = np.concatenate(
+        [
+            tets[:, [0, 2, 1]],
+            tets[:, [0, 1, 3]],
+            tets[:, [0, 3, 2]],
+            tets[:, [1, 2, 3]],
+        ]
+    )
+    parent = np.tile(np.arange(len(tets)), 4)
+
+    inverted = tet_volumes(vertices, tets) < 0.0
+    flip = inverted[parent]
+    faces = np.where(flip[:, None], faces[:, [0, 2, 1]], faces)
+
+    _, index, counts = np.unique(np.sort(faces, axis=1), axis=0,
+                                 return_index=True, return_counts=True)
+    return faces[index[counts == 1]]
+
+
+def _surface_components(vertices: np.ndarray, tets: np.ndarray):
+    """`(faces, roots, outer_label)` for the boundary's connected shells.
+
+    A hollow part's boundary is several closed surfaces — the outer skin and
+    one per cavity — which are separate connected components, so the outer
+    one is simply the component whose bounding box contains the others.
+
+    Shared by `outer_surface_faces` and `cavity_surface_faces` rather than
+    written twice. Duplicated logic between two callers has diverged three
+    separate times in this project (`stiffness_scale`, the Ogden shape
+    handling, `gradient_norm`), each time silently.
+    """
+    faces = oriented_surface_faces(vertices, tets)
     if len(faces) == 0:
-        return faces
+        return faces, np.empty(0, dtype=int), None
 
     # union-find over faces joined by a shared edge
     parent = np.arange(len(faces))
@@ -297,7 +341,65 @@ def outer_surface_faces(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
         extent = float(np.prod(points.max(axis=0) - points.min(axis=0)))
         if extent > best_extent:
             best, best_extent = label, extent
-    return faces[roots == best]
+    return faces, roots, best
+
+
+def outer_surface_faces(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
+    """Just the outward-facing shell, dropping internal cavity walls.
+
+    `surface_faces` returns *every* boundary face, which for a hollow part
+    includes the walls of each internal cavity. That is what a solver wants —
+    pressure acts on those walls — but drawing them puts the chamber
+    structure on top of the outer skin, and a PneuNet gripper renders as a
+    sawtoothed mess that reads as a broken mesh rather than as a hollow part.
+    """
+    faces, roots, outer = _surface_components(vertices, tets)
+    if outer is None:
+        return faces
+    return faces[roots == outer]
+
+
+def cavity_surface_faces(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
+    """The internal cavity walls — every boundary shell except the outer one.
+
+    The complement of `outer_surface_faces`, and what a pneumatic chamber's
+    volume is bounded by. Empty for a solid part, which is the honest answer
+    rather than an error: a part with no cavity has no cavity volume.
+    """
+    faces, roots, outer = _surface_components(vertices, tets)
+    if outer is None:
+        return faces
+    return faces[roots != outer]
+
+
+def enclosed_volume(vertices: np.ndarray, faces: np.ndarray) -> float:
+    """Volume enclosed by a closed triangulated surface, by the divergence
+    theorem: `V = (1/6) sum (v0 x v1) . v2` over the triangles.
+
+    **Sign carries the orientation and is deliberately not taken away.**
+    `surface_faces` winds each triangle outward *from the solid*, which at a
+    cavity wall points into the cavity — so a cavity's enclosed volume comes
+    back **negative** with those faces, and a positive number means the
+    surface is the outer skin. Returning `abs()` would hide a caller who has
+    passed the wrong shell, and at a cavity that is the difference between
+    inflating a chamber and collapsing it (see the pressure-sign note in
+    `xpbd.py`).
+    """
+    if len(faces) == 0:
+        return 0.0
+    v0 = vertices[faces[:, 0]]
+    v1 = vertices[faces[:, 1]]
+    v2 = vertices[faces[:, 2]]
+    return float(np.einsum("ij,ij->i", np.cross(v0, v1), v2).sum() / 6.0)
+
+
+def cavity_volume(vertices: np.ndarray, tets: np.ndarray) -> float:
+    """Volume of the internal cavities, positive, in the mesh's own units.
+
+    Zero for a solid part.
+    """
+    faces = cavity_surface_faces(vertices, tets)
+    return abs(enclosed_volume(vertices, faces))
 
 
 def tet_volumes(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:

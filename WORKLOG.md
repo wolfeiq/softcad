@@ -2152,3 +2152,66 @@ which still recovers order 2.00 and extrapolates exactly to 1.000000.
 That guard catches what `monotone` structurally cannot: `monotone` asks
 whether the *changes* shrink, and in both artifacts they did. It is the
 *values* that reversed, and the order is where that becomes visible.
+
+
+---
+
+## Session 41 — cavity volume, and half the mesh was inside out
+
+Set out to couple `dV_dP` to the solver automatically (ROADMAP 3.4). That
+needs a chamber's enclosed volume, which needs the boundary triangles wound
+consistently, which turned out not to be true.
+
+**The mesher emits exactly half its tets inverted.** 1536 of 3072 on a box;
+15282 of 30564 on a hollow sphere. Exactly half, both times — systematic, a
+property of the Kuhn subdivision rather than anything random.
+`surface_faces` builds triangles from fixed local orderings, which give
+outward normals only when the parent tet is positively oriented, so **half
+of its triangles are wound backwards**.
+
+That was invisible while the only consumer was a double-sided renderer, and
+it is fatal to a surface integral. The signed volume of a 20 mm box came out
+**−2e-13 where it should be 8000** — the inward and outward halves
+cancelling to within rounding. A result of zero is at least loud; what makes
+this the project's usual failure shape is that the *hollow sphere* came out
+0.00 too, and a 0.00 cavity volume on a hollow part reads like an empty
+selector rather than a winding bug.
+
+Found it by checking the formula against a hand-built unit cube (correct,
+1.0) and then against the mesh (0.0). The difference between those two is
+the whole diagnosis.
+
+**Fixed** with `oriented_surface_faces`, which flips each face against its
+parent tet's volume sign. `surface_faces` keeps its old behaviour — the
+renderer depends on it and does not care — with the defect documented on it
+and a pointer to the oriented version.
+
+**Verified against closed forms**, on a mesh that knows nothing about
+spheres:
+
+| | measured | analytic | ratio |
+|---|---|---|---|
+| outer shell (r=10) | 4185.79 | 4188.79 | **0.9993** |
+| cavity (r=6) | −903.40 | −904.78 | **0.9985** |
+
+and a unit cube built by hand encloses 1.0 to 1e-12, which checks the
+formula independently of the mesher.
+
+**The sign is deliberately kept.** Faces wind outward *from the solid*, so a
+cavity encloses a negative volume and the outer skin a positive one.
+Returning `abs()` would hide a caller who passed the wrong shell, and at a
+cavity wall that sign is the difference between inflating a chamber and
+collapsing it — the same trap already documented for pressure BCs in
+`xpbd.py`.
+
+**Also fixed a fourth copy-paste divergence before it happened.**
+`outer_surface_faces` carried a union-find over shared edges; rather than
+write a second one for cavities, both now call `_surface_components`. Three
+separate divergences have already been found in this project
+(`stiffness_scale`, the Ogden shape handling, `gradient_norm`), each silent.
+
+**Not done: `dV_dP` itself.** The differencing is now trivial, but its
+verification — halving the modulus must double the compliance, exact in the
+linear regime — had not finished when this landed. An unverified compliance
+is precisely the plausible-looking number this project exists to refuse, so
+it waits rather than shipping on construction alone. Recorded in ROADMAP.

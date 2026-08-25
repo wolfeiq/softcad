@@ -1210,9 +1210,48 @@ physical plausibility are refused, with the converted value in the message.
 `fill_time` is reported as a **bound**, not a number: the two bottlenecks are
 not independent, so the truth is between `max(tube, source)` and their sum.
 
-**Not done:** coupling `dV_dP` to the solver automatically, exhaust/venting
-(deflation is often slower than inflation and is a separate path), and
-multi-chamber networks sharing one source.
+**Cavity volume** — *done, and it needed a mesher bug fixed first*
+
+`tetmesh.cavity_volume(vertices, tets)` measures the enclosed volume of a
+part's internal chambers, which is what `dV_dP` has to be differenced from.
+`cavity_surface_faces` / `outer_surface_faces` split the boundary shells,
+sharing one `_surface_components` rather than two copies of the union-find —
+duplicated logic between two callers has diverged three separate times in
+this project.
+
+**The mesher emits exactly half its tets inverted.** 1536 of 3072 on a box,
+15282 of 30564 on a hollow sphere — systematic, a property of the Kuhn
+subdivision. `surface_faces` winds triangles from fixed local orderings,
+which give outward normals only for a positively oriented tet, so **half its
+triangles are wound backwards**.
+
+Invisible for as long as the only consumer was a double-sided renderer, and
+fatal to any surface integral: the signed volume of a 20 mm box came out
+**−2e-13 instead of 8000**, the inward and outward halves cancelling almost
+exactly. `oriented_surface_faces` corrects the winding against each parent
+tet's volume sign; `surface_faces` keeps its old behaviour with the defect
+documented on it.
+
+**Verified against closed forms** on a mesh that knows nothing about
+spheres — shell of radius 10 around a cavity of radius 6:
+
+| | measured | analytic | ratio |
+|---|---|---|---|
+| outer | 4185.79 | 4188.79 | **0.9993** |
+| cavity | −903.40 | −904.78 | **0.9985** |
+
+Plus an exact check independent of the mesher: a unit cube as twelve
+triangles encloses 1.0 to 1e-12.
+
+**The sign is kept, not taken away.** Faces wind outward *from the solid*,
+so a cavity encloses a **negative** volume and the outer skin a positive
+one. `abs()` would hide a caller who passed the wrong shell, and at a cavity
+that sign is the difference between inflating a chamber and collapsing it.
+
+**Not done:** `dV_dP` itself — the differencing is now trivial but the
+E-scaling verification (halving the modulus must double the compliance) had
+not finished when this landed, and an unverified compliance is exactly the
+kind of plausible number this project exists to refuse. Also exhaust/venting
 
 ## Phase 4 — make it deliverable
 
