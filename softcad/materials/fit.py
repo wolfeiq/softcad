@@ -48,6 +48,41 @@ MIN_USEFUL_STRETCH = 1.3
 #: wrong one.
 MAX_RELATIVE_RESIDUAL = 0.05
 
+#: Ogden bounds. `alpha` is unbounded in the theory but a fit that wants to
+#: run past these has stopped being identified by the data rather than found
+#: something: `alpha = 10` already means a term that is nearly flat below
+#: stretch 2 and explodes above it.
+OGDEN_ALPHA_BOUNDS = (0.1, 10.0)
+
+#: Fraction of random restarts that must land on the best residual before an
+#: Ogden fit's *coefficients* may be quoted.
+#:
+#: Ogden is not linear in its coefficients, so this is a genuine nonlinear
+#: search with local minima — and measured on clean two-term synthetic data,
+#: **only half of random starts reach the global optimum**. The other half
+#: land on eleven distinct local minima whose relative residuals run 0.008 to
+#: 0.014, i.e. **every one of them passes `MAX_RELATIVE_RESIDUAL`** while
+#: carrying coefficients that are wrong by any amount you like — one reports
+#: `mu = [14778, 346]` against a true `[6000, 24000]`.
+#:
+#: That is the whole reason this constant exists: for a linear fit the
+#: residual certifies the answer, and for Ogden it does not. A single-start
+#: Ogden fit is a coin flip that returns a plausible curve either way.
+MIN_START_AGREEMENT = 0.25
+
+#: Two Ogden terms whose `alpha` agree to within this have collapsed into
+#: one, so the model is carrying a parameter pair the data does not support.
+#: Seen directly in the local-minimum sweep above: two solutions came back
+#: with alpha = (3.576, 3.575) and (3.591, 3.591).
+OGDEN_DEGENERACY_TOLERANCE = 0.05
+
+#: A term whose `mu` is below this fraction of the largest contributes
+#: nothing to the curve, which makes its `alpha` unidentifiable — any value
+#: gives the same prediction. Measured by fitting single-term data with two
+#: terms: the optimiser correctly drives `mu2` to 0.0 and then reports an
+#: `alpha2` of 0.693 that means nothing at all.
+OGDEN_REDUNDANT_FRACTION = 1e-3
+
 
 @dataclass
 class MaterialFit:
@@ -72,19 +107,44 @@ class MaterialFit:
     #: higher-order terms are nearly collinear over a finite stretch range.
     #: The *curve* is the result; the individual coefficients often are not.
     uncertainty: Dict[str, float] = None
+    #: Fraction of random restarts that reached this residual. `None` for the
+    #: linear laws, which have one minimum and need no restarts.
+    start_agreement: Optional[float] = None
+    #: Ogden term pairs whose `alpha` collapsed together, so the model is
+    #: carrying parameters the data does not support.
+    degenerate_terms: bool = False
+    #: A parameter sitting on its bound, which means the optimiser wanted to
+    #: keep going and the data stopped identifying it.
+    at_bounds: bool = False
+    #: A term carrying essentially no weight, so its `alpha` is arbitrary and
+    #: the model has more terms than the data supports.
+    redundant_terms: bool = False
 
     @property
     def is_trustworthy(self) -> bool:
         """Whether the fit is worth using.
 
-        Two ways it is not: the data never left the linear regime, so the
-        curve shape was never exercised; or the law simply does not follow
-        the data.
+        Two ways it is not for the linear laws: the data never left the
+        linear regime, so the curve shape was never exercised; or the law
+        simply does not follow the data.
+
+        For Ogden there is a third, and it is the one that bites. The fit is
+        a nonlinear search with local minima, and **the residual does not
+        distinguish them** — measured, eleven distinct local minima on clean
+        data all sat inside `MAX_RELATIVE_RESIDUAL` while carrying wrong
+        coefficients. So a restart consensus is required, along with terms
+        that have neither collapsed together nor run to their bounds.
         """
-        return (
-            self.max_stretch >= MIN_USEFUL_STRETCH
-            and self.relative_residual < MAX_RELATIVE_RESIDUAL
-        )
+        if self.max_stretch < MIN_USEFUL_STRETCH:
+            return False
+        if self.relative_residual >= MAX_RELATIVE_RESIDUAL:
+            return False
+        if self.start_agreement is not None:
+            if self.start_agreement < MIN_START_AGREEMENT:
+                return False
+            if self.degenerate_terms or self.at_bounds or self.redundant_terms:
+                return False
+        return True
 
     @property
     def well_determined(self) -> Dict[str, bool]:
@@ -109,7 +169,23 @@ def _uniaxial_stress(model: str, coeffs: Dict[str, float], stretch: np.ndarray) 
     if model == "yeoh":
         d = I1 - 3.0
         return base * (coeffs["C10"] + 2.0 * coeffs["C20"] * d + 3.0 * coeffs["C30"] * d ** 2)
-    raise ValueError(f"unsupported model {model!r}; use 'neo_hookean' or 'yeoh'")
+    if model == "ogden":
+        # sum_p mu_p (L^(a_p - 1) - L^(-a_p/2 - 1)), from the incompressible
+        # uniaxial state L1 = L, L2 = L3 = L^-1/2, divided by L to give
+        # engineering rather than Cauchy stress
+        total = np.zeros_like(L)
+        for mu, alpha in _ogden_pairs(coeffs):
+            total = total + mu * (L ** (alpha - 1.0) - L ** (-alpha / 2.0 - 1.0))
+        return total
+    raise ValueError(
+        f"unsupported model {model!r}; use 'neo_hookean', 'yeoh' or 'ogden'"
+    )
+
+
+def _ogden_pairs(coeffs: Dict[str, float]):
+    """`(mu_p, alpha_p)` pairs, ordered as stored."""
+    terms = sum(1 for k in coeffs if k.startswith("mu"))
+    return [(coeffs[f"mu{p}"], coeffs[f"alpha{p}"]) for p in range(1, terms + 1)]
 
 
 def fit_uniaxial(
@@ -193,6 +269,156 @@ def fit_uniaxial(
     )
 
 
+def fit_ogden(
+    stretch: Sequence[float],
+    stress: Sequence[float],
+    terms: int = 2,
+    starts: int = 24,
+    seed: int = 0,
+) -> MaterialFit:
+    """Fit an Ogden law to a measured uniaxial curve.
+
+    Unlike Yeoh and neo-Hookean this is **not** linear in its coefficients,
+    so it is a real nonlinear search — with a starting guess to get wrong
+    and local minima to converge into badly. `fit_uniaxial`'s docstring
+    notes that as the reason those two are one least-squares solve; this is
+    what it costs to give that up.
+
+    **The residual cannot tell you whether the search succeeded.** Measured
+    on clean two-term synthetic data with 24 random restarts, half the
+    starts reach the global optimum and the rest land on eleven distinct
+    local minima with relative residuals from 0.008 to 0.014 — all inside
+    `MAX_RELATIVE_RESIDUAL`, all with wrong coefficients, one reporting
+    `mu = [14778, 346]` against a true `[6000, 24000]`. So the fit restarts
+    from many points and reports `start_agreement`, and `is_trustworthy`
+    requires a consensus rather than a good residual.
+
+    **Even at the global optimum the coefficients are usually not the
+    result.** With 2% measurement noise the recovered curve is good to 1.5%
+    while `mu` comes back as `[1.7, 18326]` against `[6000, 24000]` and one
+    `alpha` runs to its bound. Read `well_determined`, `degenerate_terms`
+    and `at_bounds`, and quote the curve.
+
+    `terms` is the number of `(mu, alpha)` pairs. Two is the usual choice
+    for silicone; more terms fit better and identify worse.
+    """
+    from scipy.optimize import least_squares
+
+    L = np.asarray(stretch, dtype=np.float64)
+    s = np.asarray(stress, dtype=np.float64)
+    if L.shape != s.shape:
+        raise ValueError(
+            f"stretch and stress must match in length, got {L.shape} and {s.shape}")
+    if np.any(L <= 0):
+        raise ValueError("stretch must be positive; it is L = 1 + strain")
+    if terms < 1:
+        raise ValueError("an Ogden fit needs at least one term")
+    if len(L) < 2 * terms:
+        raise ValueError(
+            f"a {terms}-term Ogden law has {2 * terms} coefficients and needs at "
+            f"least that many points, got {len(L)}"
+        )
+
+    alpha_lo, alpha_hi = OGDEN_ALPHA_BOUNDS
+    lower = np.array([0.0, alpha_lo] * terms)
+    upper = np.array([np.inf, alpha_hi] * terms)
+
+    def predict(params):
+        total = np.zeros_like(L)
+        for p in range(terms):
+            mu, alpha = params[2 * p], params[2 * p + 1]
+            total = total + mu * (L ** (alpha - 1.0) - L ** (-alpha / 2.0 - 1.0))
+        return total
+
+    scale = float(np.sqrt(np.mean(s ** 2)))
+    rng = np.random.default_rng(seed)
+    solutions = []
+    for _ in range(starts):
+        guess = np.empty(2 * terms)
+        guess[0::2] = 10.0 ** rng.uniform(2.0, np.log10(max(scale, 10.0)) + 1.0, terms)
+        guess[1::2] = rng.uniform(alpha_lo, min(6.0, alpha_hi), terms)
+        try:
+            found = least_squares(lambda p: predict(p) - s, guess,
+                                  bounds=(lower, upper), max_nfev=4000)
+        except Exception:
+            continue
+        solutions.append((float(np.sqrt(np.mean(found.fun ** 2))), found))
+
+    if not solutions:
+        raise ValueError("no Ogden restart converged; the data may not be a pull curve")
+
+    solutions.sort(key=lambda pair: pair[0])
+    residual, best = solutions[0]
+
+    # Consensus: how many independent starts found this same minimum. A
+    # residual within 1% of the best is the same basin for this purpose.
+    tolerance = max(1e-9 * scale, 1.01 * residual)
+    agreement = sum(1 for r, _ in solutions if r <= tolerance) / len(solutions)
+
+    params = best.x
+    order = np.argsort(-params[1::2])          # descending alpha, so a fit is
+    mu_sorted = params[0::2][order]            # reproducible rather than
+    alpha_sorted = params[1::2][order]         # ordered by the optimiser's luck
+
+    coeffs = {}
+    for p, (mu, alpha) in enumerate(zip(mu_sorted, alpha_sorted), start=1):
+        coeffs[f"mu{p}"] = float(mu)
+        coeffs[f"alpha{p}"] = float(alpha)
+
+    predicted = predict(params)
+    dof = max(len(L) - 2 * terms, 1)
+    variance = float(np.sum((predicted - s) ** 2)) / dof
+    try:
+        covariance = variance * np.linalg.inv(best.jac.T @ best.jac)
+        sigma = np.sqrt(np.abs(np.diag(covariance)))
+    except np.linalg.LinAlgError:
+        sigma = np.full(2 * terms, np.inf)
+    sigma_mu = sigma[0::2][order]
+    sigma_alpha = sigma[1::2][order]
+    uncertainty = {}
+    for p in range(terms):
+        uncertainty[f"mu{p + 1}"] = float(sigma_mu[p])
+        uncertainty[f"alpha{p + 1}"] = float(sigma_alpha[p])
+
+    degenerate = False
+    for i in range(terms):
+        for j in range(i + 1, terms):
+            spread = abs(alpha_sorted[i] - alpha_sorted[j])
+            if spread <= OGDEN_DEGENERACY_TOLERANCE * max(
+                    abs(alpha_sorted[i]), abs(alpha_sorted[j]), 1e-30):
+                degenerate = True
+
+    at_bounds = bool(np.any(alpha_sorted <= alpha_lo * (1.0 + 1e-6))
+                     or np.any(alpha_sorted >= alpha_hi * (1.0 - 1e-6)))
+
+    # A term the optimiser has zeroed contributes nothing, so its alpha is
+    # unidentifiable — any value predicts the same curve. Fitting single-term
+    # data with two terms drives mu2 to 0.0 and leaves an alpha2 of 0.693
+    # that reads like a fitted material property and is not one.
+    largest = float(np.max(np.abs(mu_sorted))) if terms else 0.0
+    redundant = bool(terms > 1 and largest > 0
+                     and np.any(np.abs(mu_sorted) < OGDEN_REDUNDANT_FRACTION * largest))
+
+    return MaterialFit(
+        model="ogden",
+        coeffs=coeffs,
+        residual=residual,
+        relative_residual=residual / max(scale, 1e-30),
+        # 2*G = sum(mu_p * alpha_p) and E = 3G for an incompressible solid,
+        # so E = 1.5 * sum(mu*alpha). Cross-checked against the neo-Hookean
+        # path: Ogden with a single term at alpha=2 reproduces
+        # `2*C10*(L - 1/L^2)` to 2e-15 and gives the same E as `6*C10`.
+        youngs_modulus=1.5 * float(np.sum(mu_sorted * alpha_sorted)),
+        max_stretch=float(L.max()),
+        n_points=len(L),
+        uncertainty=uncertainty,
+        start_agreement=agreement,
+        degenerate_terms=degenerate,
+        at_bounds=at_bounds,
+        redundant_terms=redundant,
+    )
+
+
 def uniaxial_stress(model: str, coeffs: Dict[str, float], stretch) -> np.ndarray:
     """Engineering stress a fitted law predicts — for plotting a fit against
     the data it came from, which is the only honest way to look at one."""
@@ -229,6 +455,27 @@ def material_from_fit(
     only if you intend to use it knowing that.
     """
     from .model import Material
+
+    # Tier 2 has no Ogden energy, and its unknown-model branch falls back to
+    # neo-Hookean driven by the element's own mu -- *silently*. That fallback
+    # matches at small strain, because both carry the same E, and diverges
+    # exactly where an Ogden fit was worth doing:
+    #
+    #     stretch   1.2     1.5     2.0     2.5     3.0
+    #     ratio    1.047   1.171   1.508   2.005   2.663
+    #
+    # So a Material built from an Ogden fit would solve, look entirely
+    # normal, and throw away the large-strain curve that was the whole point
+    # of fitting Ogden rather than Yeoh. Refused rather than downgraded.
+    if fit.model == "ogden":
+        raise ValueError(
+            "the solver has no Ogden energy: Tier 2 would silently fall back to "
+            "neo-Hookean and discard the large-strain curve this fit exists for "
+            "(2.7x off at stretch 3.0, while matching to 5% at stretch 1.2). "
+            "Fit the same data with model='yeoh' via fit_uniaxial, which the "
+            "solver does implement, or use fit.youngs_modulus alone if only the "
+            "small-strain stiffness is wanted."
+        )
 
     if strict and not fit.is_trustworthy:
         reason = (

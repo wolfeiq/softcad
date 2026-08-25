@@ -1509,3 +1509,62 @@ JAX-compiled kernel, so the numpy path is never called, and forcing
 Separating them needs rest *enforced* at low substep counts, which is
 expensive precisely because low substep counts settle slowest. Recorded in
 ROADMAP with the step counts that make the cost concrete.
+
+---
+
+## Session 30 — Ogden fitting, where the residual stops certifying the answer
+
+**Built** `materials.fit.fit_ogden(stretch, stress, terms=2)`, closing the
+last open piece of 2.2. Fits `s = Σ μ_p(L^(α_p−1) − L^(−α_p/2−1))` by
+nonlinear least squares with random restarts.
+
+**Why this fit is a different animal.** Yeoh and neo-Hookean are linear in
+their coefficients, so each is one least-squares solve with one minimum and
+the residual settles it. Ogden is a genuine nonlinear search. Measured on
+clean two-term synthetic data with 24 restarts: **half the starts reach the
+global optimum**, and the rest land on **eleven distinct local minima with
+relative residuals 0.008–0.014 — every one inside `MAX_RELATIVE_RESIDUAL`**.
+One reports `μ = [14778, 346]` against a true `[6000, 24000]`.
+
+That is the finding. For the linear laws the residual certifies the answer;
+here it does not, and nothing about the resulting curve looks wrong. A
+single-start Ogden fit is a coin flip. `MIN_START_AGREEMENT = 0.25` requires
+a restart consensus, and `is_trustworthy` needs it *as well as* the residual.
+
+**Three further ways the coefficients stop meaning anything**, each measured,
+each refused rather than warned:
+
+| failure | measured |
+|---|---|
+| at a bound | 2% noise → curve good to 2.1%, `α₂` on its limit, `μ = [11866, 175198]` vs `[6000, 24000]` |
+| degenerate | two `α` collapsing together, seen at (3.576, 3.575) |
+| redundant | one-term data fitted with two → `μ₂ = 0.0` exactly, `α₂ = 0.693` meaning nothing |
+
+**Cross-checked against the existing code path.** Neo-Hookean is Ogden with
+one term at `α = 2`. Fitting the same curve both ways gives `α = 2.0000`,
+`μ = 2·C10`, and the same Young's modulus from two expressions sharing no
+code — `E = 1.5·Σμα` against `E = 6·C10` — agreeing to 1e-6.
+
+**The guard that matters most is at `material_from_fit`.** Tier 2 has no
+Ogden energy, and its unknown-model branch falls back to neo-Hookean
+**silently**. I checked what that costs rather than assuming it was minor:
+
+| stretch | 1.2 | 1.5 | 2.0 | 2.5 | 3.0 |
+|---|---|---|---|---|---|
+| Ogden / fallback | 1.047 | 1.171 | 1.508 | 2.005 | **2.663** |
+
+The fallback carries the same E, so it agrees where nothing is at stake and
+is off by 2.7× at stretch 3 — where these parts actually run. A `Material`
+built from an Ogden fit would solve, look entirely normal, and discard the
+large-strain curve that was the only reason to fit Ogden rather than Yeoh.
+Now refused, with the conversion route named in the message.
+
+**Test-cost note.** The new tests first took 86s because several recomputed
+the same 24-restart fit. Shared via module fixtures: **30s for the same 13
+tests and the same measurements**. Cutting `starts` would have been the
+cheaper-looking fix and would have changed the very landscape sampling those
+tests exist to measure.
+
+**Not done:** an Ogden energy in Tier 2 — it needs principal stretches, so an
+eigendecomposition of `C` inside the JAX energy — and biaxial/planar data.
+Both in ROADMAP.

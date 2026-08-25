@@ -1,0 +1,217 @@
+"""Ogden fitting — where the residual stops certifying the answer.
+
+Neo-Hookean and Yeoh are linear in their coefficients, so each is one
+least-squares solve with one minimum and the residual settles it. Ogden is
+not, and that difference is the whole content of these tests: a nonlinear
+search has local minima, and on this problem they all sit comfortably inside
+the residual threshold while carrying wrong coefficients.
+"""
+
+import numpy as np
+import pytest
+
+from softcad.materials.fit import (
+    MAX_RELATIVE_RESIDUAL,
+    MIN_START_AGREEMENT,
+    OGDEN_ALPHA_BOUNDS,
+    OGDEN_REDUNDANT_FRACTION,
+    fit_ogden,
+    fit_uniaxial,
+    uniaxial_stress,
+)
+
+TWO_TERM = {"mu1": 6.0e3, "alpha1": 4.2, "mu2": 2.4e4, "alpha2": 1.6}
+STRETCH = np.linspace(1.02, 3.0, 40)
+
+
+def _clean():
+    return STRETCH, uniaxial_stress("ogden", TWO_TERM, STRETCH)
+
+
+# Each Ogden fit runs 24 restarts and costs ~11s, and several of these tests
+# want the *same* fit. Sharing it keeps the fast tier fast without changing
+# what is measured -- the alternative, cutting `starts`, would change the
+# very landscape sampling these tests are about.
+@pytest.fixture(scope="module")
+def clean_fit():
+    stretch, stress = _clean()
+    return fit_ogden(stretch, stress, terms=2, starts=24)
+
+
+@pytest.fixture(scope="module")
+def noisy_fit():
+    stretch, stress = _clean()
+    rng = np.random.default_rng(3)
+    return fit_ogden(stretch, stress * (1.0 + 0.02 * rng.normal(size=len(stress))),
+                     terms=2)
+
+
+def test_recovers_known_coefficients_from_clean_data(clean_fit):
+    fit = clean_fit
+    assert fit.relative_residual < 1e-9
+    assert fit.coeffs["mu1"] == pytest.approx(6.0e3, rel=1e-4)
+    assert fit.coeffs["alpha1"] == pytest.approx(4.2, rel=1e-4)
+    assert fit.coeffs["mu2"] == pytest.approx(2.4e4, rel=1e-4)
+    assert fit.coeffs["alpha2"] == pytest.approx(1.6, rel=1e-4)
+    assert fit.is_trustworthy
+
+
+def test_terms_come_back_ordered_so_a_fit_is_reproducible(clean_fit):
+    """The optimiser's term order is arbitrary, so it is sorted by descending
+    alpha. Without that, two runs of the same fit disagree on which
+    coefficient is which."""
+    assert clean_fit.coeffs["alpha1"] > clean_fit.coeffs["alpha2"]
+
+
+def test_ogden_agrees_with_the_neo_hookean_path_at_alpha_two():
+    """A cross-check between two independently written code paths.
+
+    Neo-Hookean is Ogden with a single term at `alpha = 2`, so fitting the
+    same neo-Hookean curve both ways must give `alpha = 2`, `mu = 2*C10`,
+    and the *same* Young's modulus — `E = 1.5*sum(mu*alpha)` on one side
+    against `E = 6*C10` on the other. Those two expressions share no code.
+    """
+    stretch = np.linspace(1.05, 2.5, 30)
+    stress = uniaxial_stress("neo_hookean", {"C10": 2.5e4}, stretch)
+
+    ogden = fit_ogden(stretch, stress, terms=1)
+    neo = fit_uniaxial(stretch, stress, model="neo_hookean")
+
+    assert ogden.coeffs["alpha1"] == pytest.approx(2.0, rel=1e-5)
+    assert ogden.coeffs["mu1"] == pytest.approx(2.0 * 2.5e4, rel=1e-5)
+    assert ogden.youngs_modulus == pytest.approx(neo.youngs_modulus, rel=1e-6)
+
+
+def test_a_local_minimum_passes_the_residual_guard():
+    """The reason `MIN_START_AGREEMENT` exists.
+
+    These coefficients are an actual local minimum found by a random restart
+    on this exact data. Its relative residual is 0.0143 — inside
+    `MAX_RELATIVE_RESIDUAL` — while `mu` reads [14778, 346] against a true
+    [6000, 24000]. For a linear fit the residual certifies the answer. Here
+    it does not, and nothing about the curve looks wrong.
+    """
+    stretch, stress = _clean()
+    local_minimum = {"mu1": 14778.0, "alpha1": 3.541,
+                     "mu2": 346.3, "alpha2": 1.744}
+    predicted = uniaxial_stress("ogden", local_minimum, stretch)
+
+    relative = float(np.sqrt(np.mean((predicted - stress) ** 2))
+                     / np.sqrt(np.mean(stress ** 2)))
+
+    assert relative < MAX_RELATIVE_RESIDUAL          # passes the guard
+    assert local_minimum["mu1"] / TWO_TERM["mu1"] > 2.0       # and is wrong
+    assert local_minimum["mu2"] / TWO_TERM["mu2"] < 0.05
+
+
+def test_the_landscape_really_does_have_local_minima(clean_fit):
+    """Not all restarts agree even on clean, exactly-representable data —
+    which is why a single-start Ogden fit is a coin flip."""
+    assert clean_fit.start_agreement < 1.0           # some starts miss it
+    assert clean_fit.start_agreement >= MIN_START_AGREEMENT
+
+
+def test_noise_leaves_the_curve_and_destroys_the_coefficients(noisy_fit):
+    """The recurring lesson, worse here than for Yeoh. With 2% measurement
+    noise the curve is still reproduced inside the residual threshold while
+    a term runs to its bound and nothing is well determined."""
+    fit = noisy_fit
+    assert fit.relative_residual < MAX_RELATIVE_RESIDUAL   # curve is fine
+    assert fit.at_bounds                                   # a term is not
+    assert not fit.is_trustworthy
+    assert not any(fit.well_determined.values())
+
+
+def test_an_alpha_on_its_bound_is_refused(noisy_fit):
+    lo, hi = OGDEN_ALPHA_BOUNDS
+    assert lo < hi
+    fit = noisy_fit
+    alphas = [v for k, v in fit.coeffs.items() if k.startswith("alpha")]
+    assert min(alphas) == pytest.approx(lo, abs=1e-6) or max(alphas) == pytest.approx(hi, abs=1e-6)
+    assert not fit.is_trustworthy
+
+
+def test_a_redundant_term_is_refused():
+    """Fitting single-term data with two terms drives `mu2` to zero, which
+    is correct for the curve and leaves `alpha2` meaning nothing — any value
+    predicts the same stress. Reported rather than quoted."""
+    stretch = np.linspace(1.05, 2.8, 35)
+    stress = uniaxial_stress("ogden", {"mu1": 4.0e4, "alpha1": 2.6}, stretch)
+
+    over = fit_ogden(stretch, stress, terms=2)
+    assert over.relative_residual < 1e-9            # fits perfectly
+    assert over.redundant_terms
+    assert not over.is_trustworthy
+
+    exact = fit_ogden(stretch, stress, terms=1)
+    assert exact.coeffs["mu1"] == pytest.approx(4.0e4, rel=1e-4)
+    assert exact.coeffs["alpha1"] == pytest.approx(2.6, rel=1e-4)
+    assert exact.is_trustworthy
+
+
+def test_youngs_modulus_is_one_and_a_half_sum_mu_alpha(clean_fit):
+    """`2G = sum(mu*alpha)` and `E = 3G` for an incompressible solid."""
+    fit = clean_fit
+    expected = 1.5 * (6.0e3 * 4.2 + 2.4e4 * 1.6)
+    assert fit.youngs_modulus == pytest.approx(expected, rel=1e-4)
+
+
+def test_small_strain_data_is_refused_like_the_other_laws():
+    stretch = np.linspace(1.001, 1.1, 20)
+    stress = uniaxial_stress("ogden", TWO_TERM, stretch)
+    fit = fit_ogden(stretch, stress, terms=1)
+    assert fit.max_stretch < 1.3
+    assert not fit.is_trustworthy
+
+
+def test_uniaxial_stress_round_trips_through_the_ogden_form(clean_fit):
+    stretch, stress = _clean()
+    assert np.allclose(uniaxial_stress("ogden", clean_fit.coeffs, stretch), stress,
+                       rtol=1e-6)
+
+
+def test_rejects_malformed_input():
+    stretch, stress = _clean()
+    with pytest.raises(ValueError, match="at least one term"):
+        fit_ogden(stretch, stress, terms=0)
+    with pytest.raises(ValueError, match="must match in length"):
+        fit_ogden(stretch, stress[:-1], terms=2)
+    with pytest.raises(ValueError, match="must be positive"):
+        fit_ogden(-stretch, stress, terms=2)
+    with pytest.raises(ValueError, match="at least that many points"):
+        fit_ogden(stretch[:3], stress[:3], terms=2)
+
+
+def test_the_thresholds_are_where_they_are_documented():
+    assert MIN_START_AGREEMENT == 0.25
+    assert OGDEN_REDUNDANT_FRACTION == 1e-3
+    assert OGDEN_ALPHA_BOUNDS == (0.1, 10.0)
+
+
+def test_an_ogden_fit_is_refused_by_material_from_fit(clean_fit):
+    """Tier 2 has no Ogden energy and its unknown-model branch falls back to
+    neo-Hookean *silently*. That fallback carries the same E, so it agrees at
+    small strain and diverges where the fit mattered — 1.047x at stretch 1.2
+    against 2.663x at stretch 3.0. A Material built from an Ogden fit would
+    solve, look normal, and discard the curve it was fitted for.
+    """
+    from softcad.materials.fit import material_from_fit
+
+    assert clean_fit.is_trustworthy          # a good fit, and still refused
+    with pytest.raises(ValueError, match="no Ogden energy") as excinfo:
+        material_from_fit(clean_fit, name="fitted")
+    assert "yeoh" in str(excinfo.value)      # names the way forward
+
+
+def test_the_silent_fallback_is_what_makes_that_refusal_necessary():
+    """Quantifies the divergence the refusal prevents, so the threshold is
+    not taken on trust."""
+    youngs = 1.5 * (6.0e3 * 4.2 + 2.4e4 * 1.6)
+    fallback_c10 = (youngs / 3.0) / 2.0
+    stretch = np.array([1.2, 3.0])
+
+    ogden = uniaxial_stress("ogden", TWO_TERM, stretch)
+    neo = uniaxial_stress("neo_hookean", {"C10": fallback_c10}, stretch)
+
+    assert ogden[0] / neo[0] == pytest.approx(1.047, abs=0.01)   # agrees small
+    assert ogden[1] / neo[1] == pytest.approx(2.663, abs=0.02)   # not large

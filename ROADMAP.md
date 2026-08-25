@@ -15,7 +15,7 @@ number — not a crash.
 | | works | measured limit |
 |---|---|---|
 | Geometry | SDF/F-Rep feature tree, CSG, smooth blends, domain warps | no explicit B-rep; no fillets on demand |
-| Materials | 10 presets with datasheet moduli, Voigt/Reuss blending, graded fields | no fitting from your own test data |
+| Materials | 10 presets, Voigt/Reuss blending, graded fields, uniaxial fitting (neo-Hookean / Yeoh / Ogden) | Ogden fits but cannot be solved — Tier 2 has no Ogden energy and silently falls back to neo-Hookean, so it is refused; uniaxial data only |
 | Tier 1 (XPBD) | fast ranking of silicones | ν capped 0.45; E ≲ 1 MPa; 0.36–0.56× closed form |
 | Tier 2 (hyperelastic) | Yeoh / Mooney-Rivlin / Neo-Hookean; cavities preserved | 0.71–0.75× closed form with linear tets |
 | Tier 2 with `order=2` | quadratic tets — **0.873×** closed form on the same mesh | expensive: ~10 nodes/element, so coarsen the mesh when raising the order |
@@ -492,8 +492,54 @@ material property. And this is **uniaxial only** — a pull says little about
 biaxial or shear response, which is what a pressurised membrane actually
 experiences.
 
-**Not done:** Ogden (not linear in its coefficients, needs a real
-optimiser), and biaxial/planar test data.
+**Ogden** — *done, and it is a different kind of fit*
+
+`materials.fit.fit_ogden(stretch, stress, terms=2)` fits
+`s = Σ μ_p (L^(α_p−1) − L^(−α_p/2−1))` by nonlinear least squares with
+random restarts.
+
+**The residual stops certifying the answer.** Yeoh and neo-Hookean are
+linear in their coefficients, so each is one solve with one minimum. Ogden
+is a real nonlinear search, and measured on clean two-term synthetic data
+with 24 restarts, **only half the starts reach the global optimum**. The
+rest land on **eleven distinct local minima with relative residuals 0.008 to
+0.014 — every one inside `MAX_RELATIVE_RESIDUAL`**, one reporting
+`μ = [14778, 346]` against a true `[6000, 24000]`. A single-start Ogden fit
+is a coin flip that returns a plausible curve either way.
+
+So `MIN_START_AGREEMENT = 0.25` requires a restart consensus, and
+`is_trustworthy` needs it in addition to the residual.
+
+**Three more ways the coefficients stop meaning anything**, each measured
+and each refused:
+
+* *At a bound.* With 2% noise the curve is still good to 2.1% while `α₂`
+  runs to its limit and `μ = [11866, 175198]` against `[6000, 24000]`.
+* *Degenerate.* Two terms whose `α` collapse together — seen directly in the
+  local-minimum sweep at (3.576, 3.575).
+* *Redundant.* Fitting one-term data with two drives `μ₂` to exactly 0.0 and
+  then reports an `α₂` of 0.693 that predicts nothing.
+
+**Cross-checked against the existing code path.** Neo-Hookean is Ogden with
+one term at `α = 2`, and fitting the same curve both ways gives `α = 2.0000`,
+`μ = 2·C10`, and the *same* Young's modulus from two expressions that share
+no code: `E = 1.5·Σμα` against `E = 6·C10`, agreeing to 1e-6.
+
+**Refused at `material_from_fit`, and this is the important guard.** Tier 2
+has no Ogden energy, and its unknown-model branch falls back to neo-Hookean
+*silently*. That fallback carries the same E, so it agrees where nothing is
+at stake and diverges where the fit was worth doing:
+
+| stretch | 1.2 | 1.5 | 2.0 | 2.5 | 3.0 |
+|---|---|---|---|---|---|
+| Ogden / fallback | 1.047 | 1.171 | 1.508 | 2.005 | **2.663** |
+
+A `Material` built from an Ogden fit would solve, look entirely normal, and
+throw away the large-strain curve that was the reason to fit Ogden rather
+than Yeoh. Refused with the conversion route named.
+
+**Not done:** an Ogden energy in Tier 2 (needs principal stretches, so an
+eigendecomposition of C inside the JAX energy), and biaxial/planar data.
 
 **2.3 Substep-dependent equilibrium** — *fixed point derived and confirmed; which convergence is still open*
 
