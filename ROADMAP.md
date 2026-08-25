@@ -1045,10 +1045,51 @@ a direction, so the tolerance is now the worst case over it,
 | ill-conditioned | 4e+04 | [25.0, 100.0] |
 | well-conditioned | 4.38 | [0.001, 0.001] |
 
-**Not done:** the JAX-gradient path. Tier 2 is differentiable, so analytic
-derivatives would cut the evaluation count, but finite-difference Jacobians
-were enough to get the guards right and an analytic one changes cost rather
-than correctness.
+**The gradient path** — *machinery built and verified; the Tier 2 wiring is
+not, and the premise needed correcting*
+
+This item said "Tier 2 is differentiable, so analytic derivatives are
+available". **Measured, that is imprecise in the way that matters.** The
+*energy* is differentiable — it is how the solver gets its gradient and
+Hessian-vector products — but the *solution map* `p -> u(p)` is not:
+`solve_static` minimises through `scipy.optimize`, and `jax.grad` applied to
+it raises `TracerArrayConversionError`, because scipy calls `__array__` on a
+traced array. No amount of JAX inside the energy changes that.
+
+What *is* available is the implicit function theorem. At equilibrium
+`R(u,p) = dE/du = 0`, so differentiating the condition rather than the
+solver gives `dJ/dp = -(dJ/du)^T K^-1 dR/dp`. Both pieces come from JAX on
+the energy alone, and one linear solve covers **every** parameter — against
+one nonlinear solve per parameter for finite differences.
+
+`sim.adjoint.adjoint_gradient` implements it, **verified against finite
+differences through real re-solves**. Sweeping the FD step gives the
+textbook U — truncation above, roundoff below — with the minimum at 1e-5:
+
+| step | 1e-4 | **1e-5** | 1e-6 | 1e-7 |
+|---|---|---|---|---|
+| relative difference | 2.1e-4 | **8.0e-11** | 5.8e-10 | 5.0e-01 |
+
+The floor is the finite-difference side's, not the adjoint's — an adjoint
+carrying its own error would have flattened the curve at that error instead.
+
+**The guard is that the identity only holds at equilibrium.** Handed a state
+10% from the solution it returns a gradient wrong by about 5% — plausible,
+not obviously broken. `adjoint_gradient` measures the residual it was given
+against the load scale and refuses, at the same bar
+`tier2.CONVERGED_RESIDUAL_FRACTION` uses.
+
+**Not done: wiring it into Tier 2.** The energy is built inside
+`solve_static` as a closure over locally computed forces, volumes, `dm_inv`
+and moduli, so using it from outside means extracting that construction —
+one definition, two callers. That is a core-solver refactor rather than an
+addition, and doing it in the same session as the adjoint would have put an
+unverified solver behind a newly verified gradient.
+
+**Also still true: it does not help geometry parameters at all.** A wall
+thickness changes the mesh, and remeshing is not differentiable by any
+route — the adjoint applies to material parameters on a fixed mesh, which
+is a smaller set than "inverse design" suggests.
 **3.3 Stress concentration** — *location and scaling done; magnitude is not
 Tier 1's to give*
 

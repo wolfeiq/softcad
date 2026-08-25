@@ -2478,3 +2478,67 @@ left by an earlier edit that trimmed its content.
 with a measured reason: the JAX-gradient path (cost-only), a real biaxial
 dataset (needs external data), and the `is_trustworthy`/coefficient note
 under 2.2.
+
+
+---
+
+## Session 47 — the gradient path, and a premise that was wrong
+
+**Built** `sim.adjoint.adjoint_gradient`: `dJ/dp` for a converged solve,
+obtained without differentiating the solver.
+
+**The item's own premise needed correcting first.** ROADMAP 3.2 said "Tier 2
+is differentiable, so analytic derivatives are available". The *energy* is —
+that is how the solver gets its gradient and Hessian-vector products — but
+the *solution map* is not. `jax.grad` through `solve_static` raises
+`TracerArrayConversionError`: scipy calls `__array__` on a traced array, and
+no amount of JAX inside the energy changes that. I checked before building
+on the claim, which is the only reason the fire produced the right thing.
+
+**What is available is the implicit function theorem.** At equilibrium
+`R(u,p) = dE/du = 0`, so differentiate the *condition* rather than the code
+that found it:
+
+    dJ/dp = -(dJ/du)^T K^-1 dR/dp
+
+Both pieces come from JAX on the energy alone, and one linear solve gives
+the gradient for **every** parameter — against one nonlinear solve per
+parameter for finite differences.
+
+**Verified against finite differences through real re-solves**, which is the
+only honest check for a gradient computed without re-solving. The first
+comparison agreed to 7.5e-5, which I did not accept: at a badly chosen step
+that could equally mean the adjoint was 7.5e-5 wrong. Sweeping the step gave
+the textbook U —
+
+| step | 1e-4 | **1e-5** | 1e-6 | 1e-7 |
+|---|---|---|---|---|
+| relative difference | 2.1e-4 | **8.0e-11** | 5.8e-10 | 5.0e-01 |
+
+— truncation above, roundoff below, minimum 8.0e-11. The floor belongs to
+the finite-difference side; an adjoint with its own error would have
+flattened the curve at that error instead. That distinction is what turns
+"they agree" into "the adjoint is exact".
+
+Also checked separately that every component is negative — stiffening a
+spring must reduce the tip displacement — because a sign error would still
+match finite differences if both were wrong.
+
+**The guard is that the identity only holds at equilibrium.** Handed a state
+10% from the solution, the adjoint returns a gradient wrong by about 5%:
+plausible, not obviously broken, and nothing in the returned numbers shows
+it. `adjoint_gradient` measures the residual it was handed against the load
+scale and refuses, at the same bar `tier2.CONVERGED_RESIDUAL_FRACTION` uses
+— deliberately the same, since a state the solver calls converged is exactly
+the state this may be applied to.
+
+**Not done, and why.** Wiring it into Tier 2 needs the energy extracted from
+`solve_static`, where it is a closure over locally computed forces, volumes,
+`dm_inv` and moduli. That is a core-solver refactor, and doing it in the
+same session would have put an unverified solver behind a newly verified
+gradient. Recorded in ROADMAP with the reason.
+
+**And a limit worth stating plainly:** this does not help geometry
+parameters at all. A wall thickness changes the mesh, and remeshing is not
+differentiable by any route — so the adjoint covers material parameters on a
+fixed mesh, a smaller set than "inverse design" suggests.
