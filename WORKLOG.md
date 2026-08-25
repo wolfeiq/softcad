@@ -2425,3 +2425,56 @@ two functions agreeing on one fact.
 
 **Phase 4 now has one item left**: PDF/HTML report export with embedded
 figures.
+
+
+---
+
+## Session 46 — HTML export, and a method that vanished
+
+**Built** `Report.to_html()` and `report.line_chart`, closing 4.1 and with
+it Phase 4.
+
+**Assumption, stated:** HTML with inline SVG rather than PDF. A PDF writer
+needs a new dependency and a browser prints HTML to PDF; a plotting library
+to draw four lines would be the largest dependency in the project.
+
+**A second renderer is a second chance to drop the qualification.** Every
+guard `to_markdown` carries is re-checked in HTML — the mark on each
+unqualified row, the banner before the results table, values surviving at
+`%.6g` — because none of that is automatic when the markup changes.
+
+**HTML adds a failure markdown does not have.** An unescaped `<` opens a tag
+and the browser swallows everything to the next `>`. A basis reading "valid
+where strain < 0.05 & mesh is fine" would lose its qualification — not
+corrupted, *absent*, and absent in the one place a reader looks for it. That
+is the laundering this module exists to prevent, arriving through the
+renderer rather than the caller. Everything is escaped, and the test asserts
+both halves: the markup characters are gone, and the words after them
+survive.
+
+**I broke a method and only noticed because I checked.** The edit that added
+`to_html` also inserted a module-level `line_chart` in the middle of the
+class body. Python did not complain — `to_markdown`, which followed it,
+was silently absorbed as a nested function inside `line_chart`, so
+`Report.to_markdown` **stopped existing**. `import softcad.report` still
+succeeded. I caught it by asserting `hasattr(Report, "to_markdown")` after
+the edit rather than assuming a clean import meant a clean file, and the 16
+existing markdown tests would have caught it a minute later.
+
+Worth recording because the shape is familiar: no error, no crash, a working
+import, and a feature quietly gone.
+
+**One test assumption of mine was wrong too.** I asserted the tier caveats
+appear verbatim, having written that they "contain no markup characters".
+One is `Young's modulus above ~1 MPa is refused`, and `html.escape` escapes
+the apostrophe. The test now compares against the escaped form — comparing
+against raw text would have read as a *missing caveat*, which is the alarm
+this module is built to raise.
+
+**Also fixed:** a dangling empty `**Not done:**` heading in ROADMAP 3.4,
+left by an earlier edit that trimmed its content.
+
+**Phase 4 is complete.** Every roadmap item is now either done or recorded
+with a measured reason: the JAX-gradient path (cost-only), a real biaxial
+dataset (needs external data), and the `is_trustworthy`/coefficient note
+under 2.2.

@@ -24,7 +24,7 @@ number — not a crash.
 | Ranking accuracy | 0.82–0.98 vs exact 1/E in bending | degrades to 0.73–0.94 under pressure |
 | Loads | force, gravity, internal pressure, rigid-obstacle contact | **no self-collision** |
 | Pneumatics | pressure as a boundary condition; fill time with the binding term named | linear RC only — refuses above Re 2300 or a choked 90.5 kPa; no venting, no multi-chamber |
-| Output | STL, multi-material voxels, two-part molds, animation, engineering report | report is markdown only; no PDF/HTML, no figures |
+| Output | STL, multi-material voxels, two-part molds, animation, engineering report in markdown or self-contained HTML with SVG figures | no PDF writer — print the HTML; figures are line charts only |
 | Fabrication | undercuts, draft angle, cure-shrinkage compensation, minimum wall | min-wall pass is absence of evidence, blind below 2 grid spacings; draft decided on a 5th percentile, not the minimum |
 | Peak strain | location + load-scaling verified on Tier 1 | **magnitude does not converge**: 6.8% at res 12, and p95 is worse |
 
@@ -1364,8 +1364,6 @@ surfaces — it is two orders of magnitude below the binding term. Worth
 knowing before optimising a manifold: the sophisticated effect is real and
 the simple one is what you feel.
 
-**Not done:**
-
 ## Phase 4 — make it deliverable
 
 **4.1 Engineering report** — *done*
@@ -1420,7 +1418,30 @@ rather than chosen by the caller** — a caller picking `trustworthy` by hand
 picks the flattering value. A test pins that the same strain field reported
 with and without a second resolution yields different flags.
 
-**Not done:** PDF/HTML export, and embedding figures.
+**HTML export with figures** — *done; PDF deliberately not*
+
+`Report.to_html()` emits a self-contained page, and `report.line_chart` an
+inline SVG for `Report.figures`. No PDF writer and no plotting library: a
+browser prints the page to PDF, and adding `matplotlib` to draw four lines
+would be the largest dependency in the project.
+
+**A second renderer is a second chance to drop the qualification**, so every
+guard is re-checked in HTML: the mark on each unqualified row, the
+uncertifiable banner *before* the results table, and the values surviving at
+`%.6g`.
+
+**And HTML adds a failure markdown does not have.** An unescaped `<` opens a
+tag and a browser swallows everything to the next `>`. A basis reading
+"valid where strain < 0.05 & mesh is fine" would lose its qualification —
+not corrupted, **absent** — which is precisely the laundering this module
+exists to prevent, arriving through the renderer instead of the caller.
+Every field is escaped, and a test asserts both that the markup characters
+are gone *and* that the words after them survive.
+
+**Self-contained is a checked property**, not an aspiration: no `<script>`,
+no `<link>`, no `http` reference except the SVG namespace. A report emailed
+as one file must not fetch anything, or a reader offline gets a different
+document from the one that was reviewed.
 **4.2 Cure shrinkage and mold compensation** — *done*
 
 `fab.shrinkage.compensate(part, s, kind)` enlarges a part so the cured

@@ -29,6 +29,7 @@ has no entry.
 
 from __future__ import annotations
 
+import html as _html
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -178,6 +179,10 @@ class Report:
     material: Dict[str, str] = field(default_factory=dict)
     loads: List[str] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
+    #: `(caption, svg)` pairs, rendered by `to_html`. SVG fragments are
+    #: emitted verbatim — see `line_chart`, which is the only supported
+    #: producer. Markdown output ignores them.
+    figures: List[tuple] = field(default_factory=list)
 
     def __post_init__(self):
         if self.tier not in TIER_ENVELOPES:
@@ -204,6 +209,118 @@ class Report:
         the emptiest possible document the most certifiable one.
         """
         return bool(self.quantities) and not self.unqualified
+
+
+    def to_html(self) -> str:
+        """The same report as a self-contained HTML page.
+
+        No dependency and no external files — a browser prints it to PDF,
+        which is why there is no PDF writer here.
+
+        **Every guard `to_markdown` carries has to survive the format
+        change**, and HTML adds a way to lose a quantity that markdown does
+        not have: an unescaped `<` opens a tag, and a browser then swallows
+        everything up to the next `>`. A quantity whose basis mentions
+        "strain < 0.05" would silently disappear from the table — not
+        corrupt, *absent*, which is precisely the laundering this module
+        exists to prevent, arriving through the renderer instead of through
+        the caller. Every field is escaped.
+        """
+        def esc(text) -> str:
+            return _html.escape(str(text), quote=True)
+
+        rows = [
+            "<!doctype html>",
+            '<html lang="en"><head><meta charset="utf-8">',
+            f"<title>{esc(self.title)}</title>",
+            "<style>",
+            "body{font:14px/1.5 system-ui,sans-serif;max-width:52rem;",
+            "margin:2rem auto;padding:0 1rem;color:#111}",
+            "table{border-collapse:collapse;width:100%;margin:1rem 0}",
+            "th,td{border:1px solid #ccc;padding:.4rem .6rem;text-align:left;",
+            "vertical-align:top}",
+            "th{background:#f4f4f4}",
+            ".unverified{background:#fff4f4}",
+            ".mark{color:#a00;font-weight:700;white-space:nowrap}",
+            ".banner{border-left:4px solid #a00;background:#fff4f4;",
+            "padding:.75rem 1rem;margin:1rem 0}",
+            "figure{margin:1.5rem 0}",
+            "</style></head><body>",
+            f"<h1>{esc(self.title)}</h1>",
+        ]
+
+        if not self.certifiable:
+            rows += [
+                '<div class="banner">',
+                "<strong>This report is not certifiable.</strong><br>",
+                f"{len(self.unqualified)} of {len(self.quantities)} quantities "
+                "were not verified. They are marked in the results table and "
+                "listed below. Do not quote them without repeating the "
+                "qualification attached to each.",
+                "</div>",
+            ]
+
+        envelope = self.envelope
+        rows += [
+            "<h2>Accuracy envelope</h2>",
+            f"<p>Solved with <strong>{esc(envelope.name)}</strong>, measured at "
+            f"{esc(envelope.summary().split(': ', 1)[1])}.</p>",
+            "<p>Every number below inherits these limits:</p><ul>",
+        ]
+        rows += [f"<li>{esc(c)}</li>" for c in envelope.caveats]
+        rows.append("</ul>")
+
+        for heading, mapping in (("Geometry", self.geometry),
+                                 ("Material", self.material)):
+            if mapping:
+                rows.append(f"<h2>{heading}</h2><ul>")
+                rows += [f"<li><strong>{esc(k)}</strong>: {esc(v)}</li>"
+                         for k, v in mapping.items()]
+                rows.append("</ul>")
+
+        if self.loads:
+            rows.append("<h2>Loads</h2><ul>")
+            rows += [f"<li>{esc(load)}</li>" for load in self.loads]
+            rows.append("</ul>")
+
+        rows += [
+            "<h2>Results</h2>",
+            "<table><thead><tr><th>quantity</th><th>value</th><th>unit</th>",
+            "<th>basis</th></tr></thead><tbody>",
+        ]
+        for q in self.quantities:
+            css = "" if q.qualified else ' class="unverified"'
+            mark = "" if q.qualified else f' <span class="mark">{esc(q.mark)}</span>'
+            rows.append(
+                f"<tr{css}><td>{esc(q.name)}</td>"
+                f"<td>{esc(q.rendered_value())}{mark}</td>"
+                f"<td>{esc(q.unit)}</td><td>{esc(q.basis)}</td></tr>"
+            )
+        rows.append("</tbody></table>")
+
+        if self.unqualified:
+            rows.append("<h2>Unverified quantities</h2><ul>")
+            for q in self.unqualified:
+                state = ("checked and failed" if q.trustworthy is False
+                         else "never checked")
+                rows.append(f"<li><strong>{esc(q.name)}</strong> — "
+                            f"{esc(state)}. {esc(q.basis)}</li>")
+            rows.append("</ul>")
+
+        if self.figures:
+            rows.append("<h2>Figures</h2>")
+            for caption, svg in self.figures:
+                rows.append(f"<figure>{svg}"
+                            f"<figcaption>{esc(caption)}</figcaption></figure>")
+
+        if self.notes:
+            rows.append("<h2>Notes</h2><ul>")
+            rows += [f"<li>{esc(n)}</li>" for n in self.notes]
+            rows.append("</ul>")
+
+        rows.append("</body></html>")
+        return "\n".join(rows)
+
 
     def to_markdown(self) -> str:
         lines = [f"# {self.title}", ""]
@@ -268,6 +385,79 @@ class Report:
             lines += ["## Notes", ""] + [f"* {n}" for n in self.notes] + [""]
 
         return "\n".join(lines)
+
+
+def line_chart(xs, ys, caption: str = "", width: int = 480, height: int = 220,
+               x_label: str = "", y_label: str = "") -> str:
+    """A minimal inline SVG line chart, with no plotting dependency.
+
+    Deliberately small. A report needs to show that a sweep settled or that
+    a fit follows its data; it does not need a plotting library, and adding
+    one to draw four lines would be the largest dependency in the project.
+
+    Returns an `<svg>` fragment for `Report.figures`. **Axis values are
+    escaped and the series is clipped to the plot box**, so a stray point
+    cannot draw over the labels and hide them.
+    """
+    import numpy as np
+
+    xs = np.asarray(list(xs), dtype=float)
+    ys = np.asarray(list(ys), dtype=float)
+    if xs.shape != ys.shape:
+        raise ValueError(f"xs and ys must match in length, got {xs.shape} and {ys.shape}")
+    if len(xs) < 2:
+        raise ValueError("a chart needs at least two points")
+    if not (np.all(np.isfinite(xs)) and np.all(np.isfinite(ys))):
+        raise ValueError("a chart cannot plot non-finite values")
+
+    pad_l, pad_b, pad_t, pad_r = 52, 34, 12, 12
+    plot_w = width - pad_l - pad_r
+    plot_h = height - pad_t - pad_b
+
+    x_lo, x_hi = float(xs.min()), float(xs.max())
+    y_lo, y_hi = float(ys.min()), float(ys.max())
+    x_span = (x_hi - x_lo) or 1.0
+    y_span = (y_hi - y_lo) or abs(y_hi) or 1.0
+
+    def place(x, y):
+        px = pad_l + (x - x_lo) / x_span * plot_w
+        py = pad_t + plot_h - (y - y_lo) / y_span * plot_h
+        return f"{px:.2f},{py:.2f}"
+
+    points = " ".join(place(x, y) for x, y in zip(xs, ys))
+    dots = "".join(
+        f'<circle cx="{pad_l + (x - x_lo) / x_span * plot_w:.2f}" '
+        f'cy="{pad_t + plot_h - (y - y_lo) / y_span * plot_h:.2f}" r="2.5" '
+        'fill="#0b6"/>'
+        for x, y in zip(xs, ys)
+    )
+
+    def esc(text):
+        return _html.escape(str(text), quote=True)
+
+    return (
+        f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+        f'role="img" aria-label="{esc(caption)}" '
+        'xmlns="http://www.w3.org/2000/svg">'
+        f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" '
+        'fill="#fff" stroke="#ccc"/>'
+        f'<polyline points="{points}" fill="none" stroke="#0b6" '
+        'stroke-width="2"/>'
+        f'{dots}'
+        f'<text x="{pad_l}" y="{height - 10}" font-size="11">{esc(f"{x_lo:.4g}")}</text>'
+        f'<text x="{pad_l + plot_w}" y="{height - 10}" font-size="11" '
+        f'text-anchor="end">{esc(f"{x_hi:.4g}")}</text>'
+        f'<text x="{pad_l - 6}" y="{pad_t + 10}" font-size="11" '
+        f'text-anchor="end">{esc(f"{y_hi:.4g}")}</text>'
+        f'<text x="{pad_l - 6}" y="{pad_t + plot_h}" font-size="11" '
+        f'text-anchor="end">{esc(f"{y_lo:.4g}")}</text>'
+        f'<text x="{pad_l + plot_w / 2}" y="{height - 10}" font-size="11" '
+        f'text-anchor="middle">{esc(x_label)}</text>'
+        f'<text x="14" y="{pad_t + plot_h / 2}" font-size="11" '
+        f'text-anchor="middle" transform="rotate(-90 14 {pad_t + plot_h / 2:.1f})">'
+        f'{esc(y_label)}</text>'
+        "</svg>"
+    )
 
 
 # --- adapters, so the flags the solvers already computed actually travel ---
