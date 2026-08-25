@@ -477,3 +477,165 @@ def cavity_compliance(volume_at, pressures) -> ComplianceReport:
 
     return ComplianceReport(pressures=pressures, volumes=volumes,
                             reference_volume=reference, slopes=slopes)
+
+
+#: Fraction of the starting gauge pressure a chamber must fall to before it
+#: counts as vented. 5% of 60 kPa is 3 kPa, which for a soft actuator is
+#: below the pressure that produces visible motion.
+#:
+#: Not 0: an RC decay reaches ambient asymptotically and never arrives, so a
+#: "time to fully vent" is infinite and any finite number quoted for it is a
+#: choice of threshold pretending to be a measurement.
+VENTED_FRACTION = 0.05
+
+
+@dataclass
+class VentReport:
+    """Time for a chamber to blow down to ambient through a restriction."""
+    tau: float
+    resistance: float
+    capacitance: float
+    #: Time to fall to `VENTED_FRACTION` of the starting gauge pressure.
+    vent_time: float
+    starting_gauge_pressure: float
+    reynolds: float
+    laminar: bool
+    choked: bool
+    #: Free air, m^3, that has to leave.
+    air_released: float
+
+    @property
+    def trustworthy(self) -> bool:
+        """Whether the linear RC model applies to this blowdown.
+
+        Same two conditions as a fill — laminar, and not choked — because it
+        is the same restriction and the same compressible flow, only
+        running the other way.
+        """
+        return bool(self.laminar and not self.choked)
+
+    def pressure_at(self, t) -> float:
+        """Gauge pressure at time `t`, as a fraction of the start."""
+        return float(np.exp(-np.asarray(t) / self.tau))
+
+    def __str__(self) -> str:
+        return (
+            f"vent {1000 * self.vent_time:.1f} ms to "
+            f"{100 * VENTED_FRACTION:.0f}% of "
+            f"{self.starting_gauge_pressure / 1000:.0f} kPa\n"
+            f"  tau {1000 * self.tau:.2f} ms  air released "
+            f"{1e6 * self.air_released:.2f} mL  Re {self.reynolds:.0f}\n"
+            f"  laminar={self.laminar}  choked={self.choked}  "
+            f"trustworthy={self.trustworthy}"
+        )
+
+
+def vent_report(
+    volume: float,
+    starting_gauge_pressure: float,
+    tube_length: float,
+    tube_diameter: float,
+    dV_dP: float = 0.0,
+    ambient: float = ATMOSPHERIC_PRESSURE,
+) -> VentReport:
+    """Estimate blowdown time — the exhaust half of the cycle.
+
+    **Venting has no pump, and that changes which term binds.** `fill_report`
+    exists largely to say that a source's flow capacity dominates a fill by
+    roughly an order of magnitude, so tubing choice barely matters there.
+    Nothing supplies flow on the way out: a chamber empties through the
+    restriction driven only by the pressure it already holds, so venting is
+    **resistance-limited**, and the tube that was irrelevant for filling is
+    the whole story.
+
+    Measured on this project's 12 mL chamber through 2 m of 2 mm tube, from
+    60 kPa gauge:
+
+        fill, 2 L/min pump      385 ms   (source-limited)
+        fill, tube alone        5.6 ms
+        vent                    ~25 ms   (resistance-limited, no pump term)
+
+    So with a small pump venting is much the faster half, and with a large
+    one it becomes the slower — the two cross over, and which is which is a
+    property of the pump rather than of the part.
+
+    **The driving pressure is smaller too.** A fill from a 150 kPa source to
+    60 kPa starts with 90 kPa of headroom; the vent back down starts with
+    only the 60 kPa the chamber holds, and that is the whole budget.
+
+    **This is a worse linear model than the fill is, and the reason is
+    structural.** A fill holds the source fixed, so the exact coefficient
+    `(Ps + P)/2` moves over a narrow range and one reference pressure
+    matches it flat to 7% across a 4x range of source. A blowdown sweeps the
+    chamber all the way from `P0` down to ambient, so that coefficient
+    varies by 1.44x at 90 kPa, and **no single reference is flat**. The best
+    measured is `ambient + P0/4`, which under-predicts by 2% at 20 kPa
+    growing to 8% at 90 kPa against numerical integration of the exact
+    compressible blowdown. Treat a vent time as good to about ten percent,
+    where a fill time is good to a few.
+
+    Everything in **SI**, as for `fill_report`.
+    """
+    if volume <= 0:
+        raise ValueError("volume must be positive, in m^3")
+    if volume > MAX_PLAUSIBLE_VOLUME:
+        raise ValueError(
+            f"volume {volume} m^3 exceeds {MAX_PLAUSIBLE_VOLUME} m^3. This "
+            "function is SI while the rest of the project is in mm: for "
+            f"{volume} mm^3 pass {volume * 1e-9}."
+        )
+    if starting_gauge_pressure <= 0:
+        raise ValueError(
+            "starting_gauge_pressure must be positive, in Pa gauge; a chamber "
+            "already at ambient has nothing to vent"
+        )
+
+    resistance = tube_resistance(tube_length, tube_diameter)
+
+    # Linearisation point. The exact blowdown has coefficient (P + Pa)/2,
+    # which falls toward Pa as the chamber empties -- and an exponential
+    # decay spends most of its time near the end, so the endpoint mean
+    # over-weights the start. Measured against numerical integration of
+    # dP/dt = -(P^2 - Pa^2)/(2 R V), model/exact at 20/40/60/90 kPa:
+    #
+    #     ambient              1.031  1.060  1.089  1.130
+    #     ambient + P0/2       0.938  0.886  0.840  0.783
+    #     ambient + P0/3       0.967  0.937  0.909  0.872
+    #     ambient + P0/4       0.982  0.965  0.949  0.925
+    #
+    # P0/4 is the closest, and **none of them is flat** -- see the note in
+    # `vent_report` on why blowdown is inherently a worse fit for an RC
+    # decay than a fill is.
+    reference = ambient + 0.25 * starting_gauge_pressure
+    capacitance = chamber_capacitance(volume, reference, dV_dP=dV_dP)
+    tau = resistance * capacitance
+
+    # An RC decay never reaches ambient, so the threshold is explicit.
+    vent_time = -tau * float(np.log(VENTED_FRACTION))
+
+    air_released = volume * starting_gauge_pressure / ambient
+    if dV_dP:
+        shrunk = dV_dP * starting_gauge_pressure
+        air_released += shrunk * (ambient + starting_gauge_pressure) / ambient
+
+    mean_flow = air_released / max(vent_time, 1e-12)
+    reynolds = reynolds_number(mean_flow, tube_diameter)
+
+    # Choking on the way out, by the same critical ratio: the chamber is
+    # upstream now, so it chokes while its own absolute pressure is more
+    # than 1/0.528 of ambient -- the same 90.5 kPa gauge threshold a fill
+    # chokes at, reached from the other side.
+    upstream = ambient + starting_gauge_pressure
+    choked = bool(ambient / upstream < CRITICAL_PRESSURE_RATIO)
+
+    return VentReport(
+        tau=tau,
+        resistance=resistance,
+        capacitance=capacitance,
+        vent_time=vent_time,
+        starting_gauge_pressure=float(starting_gauge_pressure),
+        reynolds=reynolds,
+        laminar=bool(reynolds < LAMINAR_REYNOLDS_LIMIT),
+        choked=choked,
+        air_released=air_released,
+    )

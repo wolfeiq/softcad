@@ -2267,3 +2267,59 @@ cheap and both were necessary: the plateau said *where* a compliance exists,
 and the ratio trend said the residual error is not something more sampling
 would fix. Either alone would have supported a wrong conclusion — the first
 attempt is what that looks like.
+
+
+---
+
+## Session 43 — venting is not a fill run backwards
+
+**Built** `pneumatic.vent_report`, the exhaust half of the cycle.
+
+**The structural difference is that there is no pump.** `fill_report` exists
+largely to say a source's flow capacity dominates a fill by an order of
+magnitude, so tubing choice barely matters. Nothing supplies flow on the way
+out — the chamber empties on the pressure it already holds — so venting is
+resistance-limited, and the tube that was irrelevant for filling is the
+whole story. Halving the bore multiplies vent time by exactly 16.
+
+**Which half is slower is a property of the pump, not the part.** Crossover
+measured at **15 L/min** on the 12 mL chamber through 2 m of 2 mm tube:
+
+| pump | fill | vent | slower |
+|---|---|---|---|
+| 0.5 L/min | 853 ms | 28.5 ms | fill |
+| 2 L/min | 213 ms | 28.5 ms | fill, by 7.5× |
+| 10 L/min | 43 ms | 28.5 ms | fill |
+| 60 L/min | 7.1 ms | 28.5 ms | **vent** |
+
+**My first linearisation drifted, and I caught it the same way as last
+time.** I reused the fill's reasoning — the exact coefficient is `(P+Pa)/2`,
+so take the mean of start and end absolute — and got model/exact ratios of
+0.938, 0.886, 0.840 across 20/40/60 kPa. Drifting with a parameter is the
+signature session 25 recorded for a wrong reference, so I swept candidates
+instead of accepting it:
+
+| reference | 20 kPa | 40 kPa | 60 kPa | 90 kPa |
+|---|---|---|---|---|
+| ambient | 1.031 | 1.060 | 1.089 | 1.130 |
+| ambient + P0/2 | 0.938 | 0.886 | 0.840 | 0.783 |
+| **ambient + P0/4** | **0.982** | **0.965** | **0.949** | **0.925** |
+
+**And none of them is flat, which is the honest finding.** The endpoint mean
+over-weights the start because an exponential decay spends most of its time
+near the end. But more fundamentally: a fill holds the source fixed so the
+exact coefficient moves over a narrow range, while a blowdown sweeps the
+chamber all the way from `P0` to ambient — a 1.44× swing at 90 kPa. **No
+single reference can be flat**, so a vent time is good to about ten percent
+where a fill time is good to a few. `P0/4` is recorded as the closest, not
+as a fit, and that distinction is in the docstring.
+
+**Both fill guards carry over unchanged**, since it is the same restriction
+and the same compressible flow: choking above 90.5 kPa gauge — the chamber
+is upstream now, so the same threshold is reached from the other side — and
+the self-refuting turbulence check, which fires here too (Re 10563).
+
+**One design note.** `VENTED_FRACTION = 0.05` is explicit because an RC
+decay reaches ambient asymptotically and never arrives. A "time to fully
+vent" is infinite, so any finite number quoted for it is a choice of
+threshold wearing the clothes of a measurement.

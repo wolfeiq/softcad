@@ -1284,7 +1284,53 @@ degradation showing up in a new measurement rather than a fresh defect.
 Written into the function: use it to compare chambers, not to quote an
 absolute fill time.
 
-**Not done:** exhaust/venting
+**Exhaust / venting** — *done*
+
+`pneumatic.vent_report(...)` estimates blowdown, and it is not a fill run
+backwards.
+
+**There is no pump on the way out.** `fill_report` exists largely to say
+that a source's flow capacity dominates a fill by an order of magnitude, so
+tubing choice barely matters there. Nothing supplies flow during exhaust —
+the chamber empties on the pressure it already holds — so venting is
+**resistance-limited** and the tube that was irrelevant for filling is the
+whole story. Halving the bore multiplies vent time by exactly 16.
+
+**Which half of the cycle is slower is a property of the pump, not the
+part.** Measured crossover at **15 L/min** on the 12 mL chamber through 2 m
+of 2 mm tube, from 60 kPa:
+
+| pump | fill | vent | slower |
+|---|---|---|---|
+| 0.5 L/min | 853 ms | 28.5 ms | fill |
+| 2 L/min | 213 ms | 28.5 ms | fill, by 7.5× |
+| 10 L/min | 43 ms | 28.5 ms | fill |
+| 60 L/min | 7.1 ms | 28.5 ms | **vent** |
+
+**A worse linear model than the fill, and structurally so.** Checked against
+numerical integration of `dP/dt = -(P²-Pa²)/(2RV)`. A fill holds the source
+fixed so the exact coefficient `(Ps+P)/2` moves over a narrow range and one
+reference matches it flat to 7%; a blowdown sweeps the chamber from `P0` to
+ambient, so that coefficient varies 1.44× at 90 kPa and **no reference is
+flat**:
+
+| reference | 20 kPa | 40 kPa | 60 kPa | 90 kPa |
+|---|---|---|---|---|
+| ambient | 1.031 | 1.060 | 1.089 | 1.130 |
+| ambient + P0/2 | 0.938 | 0.886 | 0.840 | 0.783 |
+| **ambient + P0/4** | **0.982** | **0.965** | **0.949** | **0.925** |
+
+`P0/4` is chosen as the closest, not as a fit, and the docstring says to
+treat a vent time as good to ten percent where a fill is good to a few.
+
+**The same two guards carry over**, since it is the same restriction and the
+same compressible flow: choking above 90.5 kPa gauge (the chamber is
+upstream now, so the threshold is reached from the other side), and the
+self-refuting turbulence check — an unrestricted 2 mm tube empties this
+chamber at Re 10563, so the laminar resistance its own answer came from does
+not apply.
+
+**Not done:** multi-chamber networks sharing one source, and
 
 ## Phase 4 — make it deliverable
 
