@@ -19,6 +19,9 @@ SWEEP = {
     50: (4.8013, 105, 2.0814, 45),
     200: (2.4414, 80, 1.9671, 50),
     400: (2.1897, 75, 1.9668, 55),
+    # sub=16 is not re-run at 800: it stopped moving at 200 (0.015% from
+    # 200 to 400), so its settled value is reused rather than paid for again
+    800: (2.0704, 70, 1.9668, 55),
 }
 
 
@@ -35,7 +38,19 @@ def test_the_spread_shrinks_with_iterations():
     assert _spread(50) == pytest.approx(1.307, abs=0.01)
     assert _spread(200) == pytest.approx(0.241, abs=0.01)
     assert _spread(400) == pytest.approx(0.113, abs=0.01)
-    assert _spread(400) < _spread(200) < _spread(50)
+    assert _spread(800) == pytest.approx(0.053, abs=0.01)
+    assert _spread(800) < _spread(400) < _spread(200) < _spread(50)
+
+
+def test_the_spread_roughly_halves_per_doubling_with_no_floor_in_sight():
+    """130.7 -> 24.1 -> 11.3 -> 5.3%. Each doubling of the iteration budget
+    takes about half of what is left, which is what a purely
+    convergence-driven spread looks like — a genuine time-discretisation
+    floor would show up as the ratio flattening toward 1."""
+    ratios = [_spread(b) / _spread(a)
+              for a, b in ((50, 200), (200, 400), (400, 800))]
+    assert all(r < 0.6 for r in ratios)          # still falling fast
+    assert ratios[-1] < 0.6                       # and not flattening out
 
 
 def test_the_high_substep_arm_is_the_one_that_has_converged():
@@ -95,7 +110,7 @@ def test_the_floor_is_an_upper_bound_not_a_measurement():
     """What is deliberately *not* claimed: that the spread reaches zero.
     `sub=4` had not converged at 400 iterations, so 11.3% bounds any genuine
     time-discretisation floor from above rather than measuring one."""
-    assert _spread(400) > 0.0
-    low_200, _, _, _ = SWEEP[200]
+    assert _spread(800) > 0.0
     low_400, _, _, _ = SWEEP[400]
-    assert low_400 < low_200              # still descending when we stopped
+    low_800, _, _, _ = SWEEP[800]
+    assert low_800 < low_400              # still descending when we stopped

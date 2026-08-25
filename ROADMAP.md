@@ -888,7 +888,8 @@ on every arm rather than assumed — the earlier attempt compared a settled
 |---|---|---|---|
 | 50 | 4.8013 (rest@105) | 2.0814 (rest@45) | 130.68% |
 | 200 | 2.4414 (rest@80) | 1.9671 (rest@50) | 24.11% |
-| 400 | **2.1897** (rest@75) | **1.9668** (rest@55) | **11.33%** |
+| 400 | 2.1897 (rest@75) | 1.9668 (rest@55) | 11.33% |
+| 800 | **2.0704** (rest@70) | *(stationary)* | **5.27%** |
 
 **The asymmetry is the evidence, not the shrinking spread.** `sub=16` is
 stationary by 200 iterations — 1.9671 → 1.9668, 0.015% — while `sub=4` is
@@ -913,9 +914,14 @@ together.
 are *coupled*. Lowering substeps to save work needs **more** iterations, not
 the same number.
 
-**Not claimed:** that the spread reaches zero. `sub=4` had not converged at
-400 iterations, so 11.33% is an upper bound on any genuine
-time-discretisation floor, not a measurement of one.
+The spread roughly **halves with each doubling** of the iteration budget and
+shows no sign of flattening — which is what a purely convergence-driven
+spread looks like, where a real discretisation floor would appear as the
+ratio tending to 1.
+
+**Not claimed:** that the spread reaches exactly zero. `sub=4` was still
+descending at 800 iterations, so 5.27% bounds any genuine
+time-discretisation floor from above rather than measuring one.
 
 `SolveResult.substeps` now carries the count, and a test pins the behaviour
 — it will **start failing if someone fixes this**, which is the signal.

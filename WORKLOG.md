@@ -1999,3 +1999,36 @@ converged even at 400 iterations, so the residual 11.33% bounds any genuine
 time-discretisation floor from above rather than measuring one. Going
 further costs real time — the 400-iteration `sub=16` run alone took 799s —
 and would not change the practical guidance.
+
+
+---
+
+## Session 38 — the fourth point: the substep spread has no visible floor
+
+A follow-up to session 37, whose 800-iteration run landed minutes after the
+commit. `sub=4` at 800 iterations gives **2.0704**, down from 2.1897 at 400.
+
+| iterations | sub=4 | sub=16 | spread |
+|---|---|---|---|
+| 50 | 4.8013 | 2.0814 | 130.68% |
+| 200 | 2.4414 | 1.9671 | 24.11% |
+| 400 | 2.1897 | 1.9668 | 11.33% |
+| **800** | **2.0704** | *(stationary)* | **5.27%** |
+
+The spread **roughly halves with each doubling** of the iteration budget —
+ratios 0.18, 0.47, 0.47 — and shows no sign of flattening. That is what a
+purely convergence-driven spread looks like; a genuine time-discretisation
+floor would appear as the ratio tending toward 1.
+
+`sub=16` was not re-run at 800: it stopped moving at 200 (0.015% from 200 to
+400), so its settled value is reused rather than paid for again. That is
+stated in both the code table and the test data rather than left for a
+reader to infer from a suspiciously round repeat.
+
+This strengthens session 37's conclusion without changing it, and the
+"not claimed" caveat moves from 11.33% down to 5.27%: `sub=4` was still
+descending when I stopped, so that figure remains an upper bound on any
+discretisation floor rather than a measurement of one. Chasing it further
+costs real time — the 400-iteration `sub=16` run alone was 799s — and would
+not change the practical guidance, which is that substeps and iterations are
+coupled and lowering one needs raising the other.
