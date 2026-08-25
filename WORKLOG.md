@@ -2370,3 +2370,58 @@ and on a small pump that would buy nothing.
 
 **Phase 3 is now complete.** Remaining work is Phase 4: PDF/HTML report
 export, and the draft-angle check.
+
+
+---
+
+## Session 45 — draft angle, and a closed form I nearly used that was wrong
+
+**Built** `fab.mold.draft_angles`, reporting the signed draft angle across a
+part's surface. `detect_undercuts` already samples normals against a draw
+direction and keeps the *sign*; this keeps the *magnitude*, which is what a
+mold actually needs — a wall parallel to the draw cannot release however
+cleanly it passes an undercut check.
+
+**The closed form I nearly used was the wrong one.** The obvious check is to
+build a part with `extrude(taper_angle=15)` and confirm the draft reads 15°.
+Both `extrude`'s taper and `transform.taper` are **scale-based domain
+warps**, not per-wall draft offsets, and both docstrings say so. A taper
+angle in does not equal a draft angle out, so that check would have
+validated the new code against a coincidence — or failed and sent me
+debugging correct code.
+
+**Used exact geometry instead, two ways.**
+
+*A sphere*: the normal is radial, so draft is `90 - polar angle` at every
+point — a closed form over the whole surface rather than at a few faces.
+**Max error 0.001°**, mean 0.0003°.
+
+*A cube rotated φ about y*: faces must land at 0, ±φ and 90−φ, which tests
+the sign as well as the magnitude — one side wall gains draft while the
+opposite becomes an undercut. Cluster medians exact to 0.01° at φ = 5, 15,
+30, covering 96–98% of samples.
+
+That second one also caught a mistake in my *test harness* rather than the
+code: at φ=30 I filtered for "side walls" by excluding angles near ±90 and
+got a median of 60°, which looked like a factor-of-two error. It was the top
+face, which rotates to exactly 60° of draft and sailed through the filter.
+Checking the full cluster structure instead of a filtered median showed
+every face where the geometry puts it.
+
+**The minimum must not be the decision.** A cube rotated 30° has a worst
+true draft of exactly −30°. The 5th percentile reports **−30.000**; the
+minimum reports **−34.24**, a 14% overshoot. `detect_undercuts` already
+records the reason — a discretely sampled surface always has grazing-angle
+points near the parting line whose numeric normal is ambiguous — and those
+sit at zero draft by construction, so a minimum reports 0 for every part
+ever checked, including a cone. `DRAFT_PERCENTILE = 5.0`, `passes()` uses
+it, and `minimum` is still reported but documented as not the number to
+decide on. Same lesson as peak strain in session 24: an extremum over
+samples is the noisiest statistic available.
+
+**Cross-checked against the undercut detector** as a second method: the
+share of surface with negative draft matches its undercut fraction to 0.05,
+two functions agreeing on one fact.
+
+**Phase 4 now has one item left**: PDF/HTML report export with embedded
+figures.

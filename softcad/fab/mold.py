@@ -225,3 +225,132 @@ def _gradient(field: Field, points: np.ndarray, eps: float) -> np.ndarray:
         grads[:, axis] = (plus - minus) / (2 * eps)
     norms = np.linalg.norm(grads, axis=1, keepdims=True)
     return grads / np.maximum(norms, 1e-12)
+
+
+#: Percentile of the sampled draft distribution used for the pass/fail
+#: decision, rather than the minimum.
+#:
+#: The minimum over sampled surface points is a single-sample extremum — the
+#: noisiest statistic available, and this project has been caught by that
+#: shape before with peak strain (session 24, where refining the mesh moved
+#: the peak 6.8% and reversed it while the field barely changed).
+#:
+#: Here it is worse than noisy: `detect_undercuts` already records that a
+#: discretely sampled surface "will always show a few grazing-angle points
+#: near the parting line where the numeric normal is ambiguous", and those
+#: points sit at exactly 0 degrees of draft by construction. A minimum would
+#: therefore report 0 for every part ever checked, including a cone.
+#:
+#: The 5th percentile keeps a genuine vertical *wall* — which is a region,
+#: not a sliver — while ignoring the parting-line ring.
+DRAFT_PERCENTILE = 5.0
+
+
+@dataclass
+class DraftReport:
+    """Draft angle over a part's surface, in degrees, signed.
+
+    Positive is draft in the pulling direction; **negative is an undercut**,
+    the same condition `detect_undercuts` reports as a fraction. The two
+    measure the same geometry — this one keeps the magnitude where that one
+    keeps the sign.
+    """
+    #: Signed draft angle at each sampled surface point, degrees.
+    angles: np.ndarray
+    #: The points themselves, so a thin region can be found.
+    points: np.ndarray
+
+    @property
+    def minimum(self) -> float:
+        """Worst single sample. Reported, but do not decide on it — see
+        `DRAFT_PERCENTILE`."""
+        return float(np.min(self.angles)) if len(self.angles) else float("nan")
+
+    @property
+    def critical(self) -> float:
+        """The `DRAFT_PERCENTILE`-th percentile — the number to decide on."""
+        if not len(self.angles):
+            return float("nan")
+        return float(np.percentile(self.angles, DRAFT_PERCENTILE))
+
+    @property
+    def median(self) -> float:
+        return float(np.median(self.angles)) if len(self.angles) else float("nan")
+
+    def fraction_below(self, required_degrees: float) -> float:
+        """Share of the sampled surface with less draft than required."""
+        if not len(self.angles):
+            return 0.0
+        return float(np.mean(self.angles < required_degrees))
+
+    def passes(self, required_degrees: float) -> bool:
+        """Whether the part draws at `required_degrees`.
+
+        Decided on `critical`, not `minimum`, because the minimum is
+        dominated by grazing-angle samples at the parting line that sit at
+        zero by construction.
+        """
+        return bool(np.isfinite(self.critical) and self.critical >= required_degrees)
+
+    def summary(self, required_degrees: float = 1.0) -> str:
+        if not len(self.angles):
+            return "no surface sampled"
+        if self.passes(required_degrees):
+            return (f"draws at {required_degrees:.1f} deg: "
+                    f"{DRAFT_PERCENTILE:.0f}th percentile {self.critical:.2f} deg, "
+                    f"median {self.median:.2f}")
+        return (f"insufficient draft for {required_degrees:.1f} deg: "
+                f"{DRAFT_PERCENTILE:.0f}th percentile {self.critical:.2f} deg over "
+                f"{100 * self.fraction_below(required_degrees):.1f}% of the surface")
+
+
+def draft_angles(
+    part: Field,
+    parting: Optional[Field] = None,
+    resolution: int = 48,
+    bounds: Optional[Tuple] = None,
+) -> DraftReport:
+    """Draft angle across a part's surface, against a draw direction.
+
+    Same sampling as `detect_undercuts` — points near the zero level set,
+    normals from the SDF gradient, draw direction from the parting field's
+    gradient — but reporting the **angle** rather than its sign. A wall
+    parallel to the draw has 0 degrees and cannot release; a face square to
+    it has 90; a wall leaning back has a negative angle and is an undercut.
+
+    `draft = arcsin(n . d)` with both unit vectors, which is exact: the
+    angle between the surface and the draw direction is the complement of
+    the angle between the normal and the draw direction.
+
+    **Decide on `critical`, not `minimum`.** A discretely sampled surface
+    always has grazing-angle points at the parting line whose numeric normal
+    is ambiguous and whose draft is zero by construction, so the minimum is
+    zero for every part including a cone.
+    """
+    if parting is None:
+        parting = parting_plane("z", 0.0)
+    if bounds is None:
+        bounds = _part_bounds(part)
+
+    lo = np.asarray(bounds[0], dtype=np.float64)
+    hi = np.asarray(bounds[1], dtype=np.float64)
+    axes = [np.linspace(lo[d], hi[d], resolution) for d in range(3)]
+    grid = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
+
+    spacing = float(np.max((hi - lo) / (resolution - 1)))
+    values = np.asarray(part(grid))
+    near_surface = np.abs(values) < spacing
+    if not near_surface.any():
+        return DraftReport(angles=np.empty(0), points=np.empty((0, 3)))
+
+    points = grid[near_surface]
+    normals = _gradient(part, points, eps=spacing * 0.25)
+    draw = _gradient(parting, points, eps=spacing * 0.25)
+    side = np.sign(np.asarray(parting(points)))
+    side[side == 0] = 1.0
+
+    # each half pulls along its own outward direction, as in detect_undercuts
+    pull = draw * side[:, None]
+    alignment = np.clip(np.einsum("ij,ij->i", normals, pull), -1.0, 1.0)
+
+    return DraftReport(angles=np.degrees(np.arcsin(alignment)), points=points)

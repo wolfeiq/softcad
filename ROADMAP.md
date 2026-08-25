@@ -25,7 +25,7 @@ number — not a crash.
 | Loads | force, gravity, internal pressure, rigid-obstacle contact | **no self-collision** |
 | Pneumatics | pressure as a boundary condition; fill time with the binding term named | linear RC only — refuses above Re 2300 or a choked 90.5 kPa; no venting, no multi-chamber |
 | Output | STL, multi-material voxels, two-part molds, animation, engineering report | report is markdown only; no PDF/HTML, no figures |
-| Fabrication | undercuts, cure-shrinkage compensation, minimum wall | min-wall pass is absence of evidence, blind below 2 grid spacings; no draft check |
+| Fabrication | undercuts, draft angle, cure-shrinkage compensation, minimum wall | min-wall pass is absence of evidence, blind below 2 grid spacings; draft decided on a 5th percentile, not the minimum |
 | Peak strain | location + load-scaling verified on Tier 1 | **magnitude does not converge**: 6.8% at res 12, and p95 is worse |
 
 **Two holes now, and they are related.** Rigid-obstacle contact works and
@@ -1527,10 +1527,43 @@ never says "clears" on a pass; it says *nothing thinner found*, names the
 blind spot, and calls it absence of evidence. Pinned by a test rather than
 hidden, so closing it would break that test and lead to the reasoning.
 
-**Not done: draft angle.** The machinery is there — `detect_undercuts`
-already takes surface normals against a draw direction — so this is
-reporting the *angle* rather than the sign, but it is a separate check and
-was not built.
+**Draft angle** — *done*
+
+`fab.mold.draft_angles(part, parting)` reports the signed draft across the
+surface: `arcsin(n . d)` with the same sampling `detect_undercuts` uses.
+A wall parallel to the draw has 0 degrees and cannot release however cleanly
+it passes an undercut check; a negative angle *is* an undercut, so the two
+functions measure one fact and keep different halves of it.
+
+**Verified against exact geometry, two ways.**
+
+*A sphere*, where the normal is radial so draft is `90 - polar angle` over
+the whole surface, not just at a few faces: **max error 0.001°**, mean
+0.0003°.
+
+*A cube rotated φ about y*, whose faces must land at 0, ±φ and 90−φ — which
+tests the sign as well as the magnitude, one side wall gaining draft while
+the opposite becomes an undercut. Every cluster median is exact to 0.01° at
+φ = 5, 15, 30, accounting for 96–98% of samples.
+
+**The minimum must not be the decision, and that is measured rather than
+assumed.** A cube rotated 30° has a worst true draft of exactly −30°. The
+5th percentile reports **−30.000**; the **minimum reports −34.24**, a 14%
+overshoot. `detect_undercuts` already records why: a discretely sampled
+surface always carries grazing-angle points near the parting line whose
+numeric normal is ambiguous, and those sit at zero draft by construction, so
+a minimum would report 0 for every part ever checked — including a cone.
+`DRAFT_PERCENTILE = 5.0` and `passes()` decides on it.
+
+**Cross-checked against the undercut detector**, which measures the same
+geometry keeping only the sign: the share of surface with negative draft
+matches its reported undercut fraction to 0.05.
+
+**Note on what was *not* used as a check.** `extrude(taper_angle=)` and
+`transform.taper` are scale-based domain warps, not per-wall draft offsets —
+their own docstrings say so — so a taper angle in does not equal a draft
+angle out, and using one as a closed form would have validated the check
+against a coincidence.
 
 ## How this gets built
 
