@@ -15,7 +15,7 @@ number — not a crash.
 | | works | measured limit |
 |---|---|---|
 | Geometry | SDF/F-Rep feature tree, CSG, smooth blends, domain warps | no explicit B-rep; no fillets on demand |
-| Materials | 10 presets, Voigt/Reuss blending, graded fields, uniaxial fitting and solving for neo-Hookean / Yeoh / Ogden | uniaxial fit data only; Ogden needs an eigendecomposition, so it carries a 1e-8 eigenvalue split and is untested on P2 |
+| Materials | 10 presets, Voigt/Reuss blending, graded fields, uniaxial fitting and solving for neo-Hookean / Yeoh / Ogden on both Tier 2 and P2 | uniaxial fit data only; Ogden needs an eigendecomposition, so it carries a 1e-8 eigenvalue split |
 | Tier 1 (XPBD) | fast ranking of silicones | ν capped 0.45; E ≲ 1 MPa; 0.36–0.56× closed form |
 | Tier 2 (hyperelastic) | Yeoh / Mooney-Rivlin / Neo-Hookean; cavities preserved | 0.71–0.75× closed form with linear tets |
 | Tier 2 with `order=2` | quadratic tets — **0.873×** closed form on the same mesh | expensive: ~10 nodes/element, so coarsen the mesh when raising the order |
@@ -597,8 +597,40 @@ Ogden departs from neo-Hookean monotonically with load -- 1.00002, 0.99751,
 0.99523, 0.99302 across a 50x force range, stiffer, as an `alpha=4.2` term
 should be.
 
-**Not done:** biaxial/planar test data, and Ogden is untested on P2 -- the
-energy is shared so it should work, but no P2 Ogden solve has been run.
+**Ogden on P2** — *now verified; it did not work when first claimed shared*
+
+Last session's note said the energy is shared "so it should work, but no P2
+Ogden solve has been run". Running one found **two** faults, both of which
+that assumption would have shipped.
+
+*Shape.* Tier 2 passes `(elements,)` invariants and P2 passes
+`(elements, quadrature)`, while `F` arrives flattened either way. The Ogden
+branch returned a flat `(elements*quad,)` that broadcast against the
+per-element scale into `(480, 1920)` colliding with `(480, 4)`. It raised
+rather than going quiet — but only because 4 ≠ 1920; a quadrature count that
+divided through would have produced a number instead.
+
+*A duplicated guard that had already diverged.* `p2.py` carried its **own
+copy** of the `stiffness_scale` logic, complete with the `else: ones`
+fallback. Adding Ogden to Tier 2's list last session did not touch the copy,
+so a P2 Ogden solve would have silently used a scale of 1.0 — the exact bug
+(2.4% on a uniform part, material field discarded on a graded one) fixed
+next door one session earlier, reintroduced by copy-paste. Now a single
+`tier2._stiffness_scale` imported by both, with a test asserting `p2.py`
+holds no second copy.
+
+**Verified** on one mesh, one load: P2 Ogden(α=2, μ=2·C10) against P2
+neo-Hookean(C10) gives **7.587426 vs 7.587427 mm, ratio 1.0000001**, and
+Tier 2's exact 1.00000000 survives the reshape unchanged. A two-term Ogden
+also runs on P2.
+
+**Found and not fixed: P2's `converged` flag is not a quality signal.**
+Those two solves agree to 1e-7 while reporting *different* flags —
+neo-Hookean False, Ogden True — and the neo-Hookean value is bit-identical
+at 120 and 600 iterations, so it sits on a stable fixed point scipy calls a
+failure. Tests on P2 therefore assert on the value and not the flag.
+
+**Not done:** biaxial/planar test data.
 
 **2.3 Substep-dependent equilibrium** — *fixed point derived and confirmed; which convergence is still open*
 

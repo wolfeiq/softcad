@@ -368,13 +368,49 @@ def _deviatoric_energy(model: str, coeffs: dict, mu, stiffness_scale, I1_bar, I2
                 "an Ogden energy needs the deformation gradient: it is written in "
                 "principal stretches and cannot be built from I1/I2"
             )
-        density = _ogden_energy(coeffs, _isochoric_stretches(F))
+        # F arrives flattened to (n, 3, 3); `d` already carries the caller's
+        # shape, which is (elements,) for Tier 2 and (elements, quadrature)
+        # for P2. Without this reshape the P2 path broadcasts (480, 4)
+        # against (480, 1920) -- it raised rather than going quiet, but only
+        # by luck of the quadrature count.
+        density = _ogden_energy(coeffs, _isochoric_stretches(F)).reshape(jnp.shape(d))
     else:
         # "linear" and anything unrecognised: Neo-Hookean driven directly by
         # each element's own mu, which reproduces linear elasticity at small
         # strain rather than applying a rubber law to a rigid plastic
         return (mu / 2.0) * d
     return stiffness_scale * density
+
+
+def _stiffness_scale(model: str, coeffs: dict, mu) -> np.ndarray:
+    """Per-element factor that re-imposes the material field on a named law.
+
+    A law's coefficients are single numbers measured on one material, so
+    applying them unscaled gives every element the same stiffness and
+    silently discards the material field. The ratio is `mu` over the shear
+    modulus the coefficients imply at small strain, so it is 1 for an element
+    made of exactly that material.
+
+    **Shared by Tier 2 and P2 deliberately.** This logic used to be copied
+    into `p2.py`, and when Ogden was added to the list here the copy was left
+    behind — so a P2 Ogden solve would have silently fallen back to a scale
+    of 1.0, which is the same 2.4%-on-a-uniform-part, material-field-ignored-
+    on-a-graded-one bug that had just been fixed in this file. One
+    definition, used twice.
+    """
+    if model in ("yeoh", "mooney_rivlin", "neo_hookean"):
+        reference_mu = max(2.0 * coeffs["C10"], 1e-12)
+    elif model == "ogden":
+        # Ogden has no C10; its small-strain shear modulus is
+        # `2G = sum(mu_p*alpha_p)`, which reduces to `2*C10` for a single
+        # term at alpha=2 -- as it must, that case being neo-Hookean.
+        terms = sum(1 for k in coeffs if k.startswith("mu"))
+        implied = sum(coeffs[f"mu{p}"] * coeffs[f"alpha{p}"]
+                      for p in range(1, terms + 1))
+        reference_mu = max(0.5 * implied, 1e-12)
+    else:
+        return np.ones(len(mu))
+    return np.asarray(mu / reference_mu, dtype=np.float64)
 
 
 def _resolve_coefficients(model: str, coeffs: Optional[dict], mu: np.ndarray) -> dict:
@@ -474,30 +510,7 @@ def solve_static(
     # those coefficients imply at small strain, so the ratio is 1 for an
     # element made of exactly that material and scales the whole energy
     # density elsewhere.
-    if model in ("yeoh", "mooney_rivlin", "neo_hookean"):
-        reference_mu = max(2.0 * coeffs["C10"], 1e-12)
-        stiffness_scale = np.asarray(mu / reference_mu, dtype=np.float64)
-    elif model == "ogden":
-        # Ogden has no C10. Its small-strain shear modulus is
-        # `2G = sum(mu_p * alpha_p)`, so the equivalent reference is
-        # `sum(mu_p*alpha_p)/2` -- which for a single term at alpha=2 comes
-        # back to `2*C10` exactly, as it must, since that case *is*
-        # neo-Hookean.
-        #
-        # Leaving this at 1.0 (the old `else` branch) was measured and it is
-        # not a small error in either direction: on a uniform beam whose mesh
-        # mu was 51724 against a coefficient reference of 50000 it made the
-        # Ogden solve 2.4% softer than the identical neo-Hookean one, and on
-        # a *graded* part it would discard the material field entirely and
-        # give every element the same stiffness -- the exact failure
-        # `_deviatoric_energy` documents.
-        terms = sum(1 for k in coeffs if k.startswith("mu"))
-        implied = sum(coeffs[f"mu{p}"] * coeffs[f"alpha{p}"]
-                      for p in range(1, terms + 1))
-        reference_mu = max(0.5 * implied, 1e-12)
-        stiffness_scale = np.asarray(mu / reference_mu, dtype=np.float64)
-    else:
-        stiffness_scale = np.ones(len(mu))
+    stiffness_scale = _stiffness_scale(model, coeffs, mu)
     stiffness_scale_j = jnp.asarray(stiffness_scale)
 
     tets = jnp.asarray(mesh.tets)

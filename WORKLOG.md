@@ -1633,3 +1633,57 @@ force range, stiffer, as an `α=4.2` term should be.
 **Not done:** biaxial/planar data, and **Ogden is untested on P2**. The
 energy is shared and `p2.py` now passes `F` through, so it should work, but
 no P2 Ogden solve has been run and I am not claiming one. In ROADMAP.
+
+---
+
+## Session 32 — Ogden on P2: the "should work" that didn't, twice
+
+Last session I wrote that the Ogden energy is shared with P2 "so it should
+work, but no P2 Ogden solve has been run", and explicitly declined to claim
+it. Running one found **two** faults, both of which that assumption would
+have shipped.
+
+**Fault 1 — shape.** Tier 2 passes `(elements,)` invariants; P2 passes
+`(elements, quadrature)`; `F` arrives flattened either way. The Ogden branch
+returned a flat `(elements*quad,)` which broadcast against the per-element
+scale into `(480, 1920)` colliding with `(480, 4)`.
+
+It **raised** rather than going quiet — but only because 4 ≠ 1920. A
+quadrature count that divided through would have produced a number instead
+of an error, and this project's whole failure mode is numbers rather than
+crashes. Fixed by reshaping to the caller's own shape, which `d` already
+carries.
+
+**Fault 2 — a duplicated guard that had already diverged.** `p2.py` carried
+its **own copy** of the `stiffness_scale` logic, `else: ones` fallback and
+all. Adding Ogden to Tier 2's list last session did not touch that copy, so
+a P2 Ogden solve would have silently used a scale of 1.0 — the *exact* bug
+I fixed one session earlier (2.4% on a uniform part; material field
+discarded entirely on a graded one), reintroduced by copy-paste in a second
+file.
+
+That is the more interesting failure: the fix was correct, the reasoning was
+recorded, and it still did not reach the second call site. Now one
+`tier2._stiffness_scale` imported by both, with a test asserting `p2.py`
+contains no second copy — so the divergence cannot recur silently.
+
+**Verified**, one mesh and one load:
+
+| | deflection | ratio |
+|---|---|---|
+| P2 neo-Hookean(C10) | 7.587426 mm | |
+| P2 Ogden(α=2, μ=2·C10) | 7.587427 mm | **1.0000001** |
+| Tier 2, same pair (regression) | 4.232982 both | **1.00000000** |
+
+Tier 2's exact equivalence survives the reshape unchanged, which is what
+makes the shape fix safe rather than merely working. A two-term Ogden also
+runs on P2 (7.584257 mm).
+
+**Found and not fixed: P2's `converged` flag is not a quality signal.** Those
+two P2 solves agree to 1e-7 while reporting *different* flags — neo-Hookean
+False, Ogden True — and the neo-Hookean value is **bit-identical at 120 and
+600 iterations**, so it is sitting on a stable fixed point that scipy calls a
+failure. Tests on P2 therefore assert on the value, not the flag, and the
+solve-tier test says so in its docstring. Recorded in ROADMAP.
+
+**Not done:** biaxial/planar test data.

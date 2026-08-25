@@ -172,3 +172,97 @@ def test_an_ogden_solve_at_alpha_two_reproduces_the_neo_hookean_solve():
 
     assert neo.converged and ogden.converged
     assert ogden.max_displacement == pytest.approx(neo.max_displacement, rel=1e-6)
+
+
+# --- the P2 path, which shares this energy ---------------------------------
+
+
+def test_the_ogden_branch_matches_the_callers_shape():
+    """Tier 2 hands in `(elements,)` invariants and P2 hands in
+    `(elements, quadrature)`, while `F` arrives flattened either way.
+
+    Without a reshape the Ogden branch returns a flat `(elements*quad,)`
+    that broadcasts against the per-element scale into
+    `(elements, elements*quad)` — measured on a 480-tet P2 mesh as
+    `(480, 1920)` colliding with `(480, 4)`. It raised rather than going
+    quiet, but only because 4 != 1920; a quadrature count that happened to
+    divide through would have produced a number.
+    """
+    elements, quadrature = 5, 4
+    F = jnp.asarray(np.broadcast_to(np.eye(3) * 1.1, (elements * quadrature, 3, 3)))
+    _, _, i1, i2 = _invariants(F)
+
+    flat = _deviatoric_energy("ogden", TWO_TERM, None, 1.0, i1, i2, F=F)
+    assert flat.shape == (elements * quadrature,)
+
+    shaped = _deviatoric_energy("ogden", TWO_TERM, None, 1.0,
+                                i1.reshape(elements, quadrature),
+                                i2.reshape(elements, quadrature), F=F)
+    assert shaped.shape == (elements, quadrature)
+    assert np.allclose(np.asarray(shaped).ravel(), np.asarray(flat))
+
+
+def test_stiffness_scale_is_one_definition_used_by_both_solvers():
+    """It was two, and they diverged.
+
+    `p2.py` carried its own copy, so when Ogden was added to Tier 2's list
+    the copy kept its `else: ones` fallback — meaning a P2 Ogden solve would
+    have silently used a scale of 1.0, the same bug (2.4% on a uniform part,
+    material field discarded on a graded one) that had just been fixed next
+    door. Now imported rather than repeated.
+    """
+    import inspect
+
+    from softcad.sim import p2
+    from softcad.sim.tier2 import _stiffness_scale
+
+    mu = np.array([51724.0, 51724.0])
+    neo = _stiffness_scale("neo_hookean", {"C10": C10}, mu)
+    ogden = _stiffness_scale("ogden", {"mu1": 2 * C10, "alpha1": 2.0}, mu)
+    assert np.allclose(neo, ogden)              # that case IS neo-Hookean
+    assert np.allclose(_stiffness_scale("linear", {}, mu), 1.0)
+
+    source = inspect.getsource(p2)
+    assert "_stiffness_scale(model, coeffs, mu)" in source
+    assert "reference_mu = max(2.0 * coeffs" not in source     # no second copy
+
+
+@pytest.mark.solve
+def test_ogden_on_p2_reproduces_neo_hookean_on_p2():
+    """The claim explicitly not made last session, now measured.
+
+    Same equivalence as Tier 2 — Ogden at one term, `alpha=2`, `mu=2*C10`
+    *is* neo-Hookean with `C10` — but through the quadratic element, which
+    is where the shape bug lived. Measured 7.587426 against 7.587427 mm,
+    ratio 1.0000001.
+
+    **`converged` is not asserted, and that is deliberate.** These two
+    solves agree to 1e-7 while reporting different flags — neo-Hookean
+    False, Ogden True — and the neo-Hookean value is bit-identical at 120
+    and 600 iterations, so it is sitting on a stable fixed point that scipy
+    calls a failure. On P2 the flag is not a quality signal.
+    """
+    import softcad as sc
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim import AppliedLoad, FixedSupport, Selector
+    from softcad.sim.p2 import solve_static_p2
+    from softcad.sim.tetmesh import tetrahedralize
+
+    material = Material(name="m", E=6 * C10, nu=0.45, rho=1070.0)
+    beam = sc.box((10, 20, 60), center=(0, 0, 30)).with_material(
+        mfield.uniform(material))
+    mesh = tetrahedralize(beam, resolution=5)
+    bcs = [
+        FixedSupport(Selector("half_space", {"axis": "z", "value": 6.0, "side": "below"})),
+        AppliedLoad(Selector("half_space", {"axis": "z", "value": 54.0, "side": "above"}),
+                    force=(0.05, 0, 0)),
+    ]
+
+    neo = solve_static_p2(mesh, bcs, model="neo_hookean", coeffs={"C10": C10},
+                          max_iterations=600)
+    ogden = solve_static_p2(mesh, bcs, model="ogden",
+                            coeffs={"mu1": 2 * C10, "alpha1": 2.0},
+                            max_iterations=600)
+
+    assert ogden.max_displacement == pytest.approx(neo.max_displacement, rel=1e-5)

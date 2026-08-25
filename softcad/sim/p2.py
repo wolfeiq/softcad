@@ -271,6 +271,7 @@ def solve_static_p2(
         Tier2Result,
         _deviatoric_energy,
         _invariants,
+        _stiffness_scale,
         _resolve_coefficients,
     )
     from .xpbd import MM_TO_M
@@ -339,11 +340,7 @@ def solve_static_p2(
     if model == "auto":
         model = "neo_hookean"
     coeffs = _resolve_coefficients(model, coeffs, mu)
-    if model in ("yeoh", "mooney_rivlin", "neo_hookean"):
-        reference_mu = max(2.0 * coeffs["C10"], 1e-12)
-        stiffness_scale = np.asarray(mu / reference_mu, dtype=np.float64)
-    else:
-        stiffness_scale = np.ones(len(mu))
+    stiffness_scale = _stiffness_scale(model, coeffs, mu)
 
     elements_j = jnp.asarray(elements)
     dN_j = jnp.asarray(dN_dX)                       # (e, q, 10, 3)
