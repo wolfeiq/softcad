@@ -25,6 +25,7 @@ number — not a crash.
 | Loads | force, gravity, internal pressure, rigid-obstacle contact | **no self-collision** |
 | Pneumatics | pressure as a boundary condition; fill time with the binding term named | linear RC only — refuses above Re 2300 or a choked 90.5 kPa; no venting, no multi-chamber |
 | Output | STL, multi-material voxels, two-part molds, animation, engineering report | report is markdown only; no PDF/HTML, no figures |
+| Fabrication | undercuts, cure-shrinkage compensation, minimum wall | min-wall pass is absence of evidence, blind below 2 grid spacings; no draft check |
 | Peak strain | location + load-scaling verified on Tier 1 | **magnitude does not converge**: 6.8% at res 12, and p95 is worse |
 
 **Two holes now, and they are related.** Rigid-obstacle contact works and
@@ -863,8 +864,61 @@ form.
 part grips cores and corners, shrinks anisotropically and retains residual
 stress. Right for a part that releases cleanly, wrong for one pulling off a
 deep core, and the tool cannot tell them apart.
-**4.3 Fabrication checks** — draft, undercuts (partly done), minimum wall vs
-process capability.
+**4.3 Fabrication checks** — *undercuts and minimum wall done; draft
+remaining*
+
+`fab.wall.minimum_wall(part)` finds the thinnest wall by medial-axis
+sampling of the SDF: distance into the solid is `-phi`, its ridge is the
+medial axis, and twice the distance there is the local thickness.
+
+**The 26-neighbour ridge test is the difference between working and not.**
+Every convex edge has a bisector plane where the distance is maximal *along
+one axis* while still rising toward the interior, so an axis-only test
+reports the near-zero distances beside every edge. On a 20 mm cube:
+**19.62** with 26 neighbours, **0.571** with 6.
+
+**Verified against closed forms** — slab thickness, cube, sphere diameter:
+
+| part | truth | found | error |
+|---|---|---|---|
+| box 3 mm | 3.00 | 2.873 | −0.18 spacings |
+| box 8 mm | 8.00 | 7.810 | −0.27 spacings |
+| cube 20 | 20.00 | 19.619 | −1.00 spacings |
+| sphere r=5 | 10.00 | 9.670 | −1.73 spacings |
+
+All err **low**, the safe direction for a manufacturability check, and the
+residual is first order in spacing: the error/spacing ratio for the 3 mm box
+is identical to six decimals across five resolutions.
+
+**What it cannot do, measured.** A feature thinner than the sampling is not
+reported as thin — it is *absent*, and absence looks like a thick part. A
+0.25 mm fin on a 12 mm block at 0.86 mm spacing reports **11.7 mm**, 47×
+too thick. And it was **stable across two refinements** (11.660, 11.746,
+agreeing to 0.7%) before collapsing at the next, so a two-mesh convergence
+check would have read it as settled.
+
+**A constant that looked usable and was not.** A fin centred on a grid plane
+is detected down to **0.2963** of the spacing — identical to four decimals
+across five resolutions. That is an alignment artifact: moved 0.37 mm
+off-grid or tilted 23°, the same fin scatters between 0.0084 and 0.2448, and
+some of those detections are the wedge where fin meets block rather than the
+fin. `MIN_RESOLVABLE_SPACINGS = 2.0` is therefore conservative against a
+measured best case of 0.30, precisely because alignment cannot be assumed.
+
+**The check is asymmetric, and no resolution fixes it.** A failure is
+conclusive; a pass is not. Measured: the 0.25 mm fin returns
+`certifies(2.0) == True` against a 2 mm process minimum — the process limit
+clears the resolvable floor so the guard does not fire, while the violating
+feature is eight times finer than the grid. Proving no wall thinner than `P`
+exists would require resolving every size below `P`. `explain()` therefore
+never says "clears" on a pass; it says *nothing thinner found*, names the
+blind spot, and calls it absence of evidence. Pinned by a test rather than
+hidden, so closing it would break that test and lead to the reasoning.
+
+**Not done: draft angle.** The machinery is there — `detect_undercuts`
+already takes surface normals against a draw direction — so this is
+reporting the *angle* rather than the sign, but it is a separate check and
+was not built.
 
 ## How this gets built
 

@@ -1377,3 +1377,68 @@ scales about the part's own centre: measured shift **0.000e+00** against
 part grips cores and corners, shrinks anisotropically, and keeps residual
 stress. Correct for a part that releases cleanly, wrong for one pulling off
 a deep core, and nothing here can tell them apart. Recorded in ROADMAP.
+
+---
+
+## Session 28 — minimum wall, a constant that wasn't, and a hole that can't be closed
+
+**Built** `fab/wall.py`: `minimum_wall(part)` finds the thinnest wall by
+medial-axis sampling of the SDF — distance into the solid is `-phi`, its
+ridge is the medial axis, twice the distance there is local thickness.
+
+**The 26-neighbour ridge test is the difference between working and not.**
+Every convex edge has a bisector plane where distance is maximal *along one
+axis* while still rising toward the interior, so an axis-only test reports
+the near-zero distances beside every edge. On a 20 mm cube: **19.62** with
+26 neighbours, **0.571** with 6.
+
+**Verified against closed forms:**
+
+| part | truth | found | error |
+|---|---|---|---|
+| box 3 mm | 3.00 | 2.873 | −0.18 spacings |
+| box 8 mm | 8.00 | 7.810 | −0.27 spacings |
+| cube 20 | 20.00 | 19.619 | −1.00 spacings |
+| sphere r=5 | 10.00 | 9.670 | −1.73 spacings |
+
+All err **low** — the safe direction here — and the residual is first order
+in spacing: error/spacing for the 3 mm box is identical to six decimals
+across five resolutions.
+
+**The dangerous failure, measured.** A feature thinner than the sampling is
+not reported as thin, it is *absent*, and absence looks like a thick part. A
+0.25 mm fin on a 12 mm block at 0.86 mm spacing reports **11.7 mm** — 47×
+too thick. It was also **stable across two refinements** (11.660, 11.746,
+0.7% apart) before collapsing at the next, so a two-mesh convergence check
+would have called it settled. That is worth remembering beyond this module:
+agreement between two resolutions is not convergence when both can be blind
+to the same feature.
+
+**A constant that looked usable and wasn't — caught by testing the case I
+did not want.** A fin centred on a grid plane is detected down to **0.2963**
+of the spacing, identical to four decimals across five resolutions. It
+looked like a clean geometric constant to build the guard on. Moving the fin
+0.37 mm off-grid, or tilting it 23°, scattered the ratio between 0.0084 and
+0.2448 — and some of those "detections" were the wedge where fin meets block
+rather than the fin at all. The clean number was an alignment artifact.
+`MIN_RESOLVABLE_SPACINGS = 2.0` is conservative against a best case of 0.30
+*because* real geometry is not grid-aligned.
+
+Had I stopped at the grid-aligned sweep, I would have shipped a detectability
+guarantee that was wrong by a factor of thirty for tilted features.
+
+**A hole no resolution closes, pinned rather than papered over.** The check
+is asymmetric: a failure is conclusive, a pass is not. The 0.25 mm fin
+returns `certifies(2.0) == True` against a 2 mm process minimum — the
+process limit clears the resolvable floor so the guard does not fire, while
+the violating feature is eight times finer than the grid. Proving no wall
+thinner than `P` exists needs every size below `P` resolved, so this is
+inherent. `explain()` never says "clears" on a pass: it says *nothing
+thinner found*, names the blind spot, and calls it absence of evidence. A
+test asserts the known false pass so that closing it would break the test
+and lead someone to the reasoning.
+
+**Not done: draft angle.** The machinery exists — `detect_undercuts` already
+takes surface normals against a draw direction, so it is reporting the angle
+rather than the sign — but it is a separate check and was not built.
+Recorded in ROADMAP.

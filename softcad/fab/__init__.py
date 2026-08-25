@@ -2,11 +2,17 @@
 
 `mold.py` generates two-part silicone casting molds in SDF space and reports
 undercuts. `shrinkage.py` enlarges the part so the cured casting lands on
-nominal -- pass the compensated part to `two_part_mold`, not the drawn one. `volume.py` samples the co-located material field on a printer's
+nominal -- pass the compensated part to `two_part_mold`, not the drawn one.
+`wall.py` measures the thinnest wall it can find, and is explicit that a
+feature finer than its sampling is absent rather than reported. `volume.py` samples the co-located material field on a printer's
 voxel grid for multi-material or grayscale-DLP output. STL export itself
 lives in `softcad.mesh.repair`, since it is a meshing concern.
 """
 
+from .wall import (
+    MinWallReport,
+    minimum_wall,
+)
 from .shrinkage import (
     ShrinkageCompensation,
     compensate,
