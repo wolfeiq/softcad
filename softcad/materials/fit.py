@@ -49,10 +49,26 @@ MIN_USEFUL_STRETCH = 1.3
 #: wrong one.
 MAX_RELATIVE_RESIDUAL = 0.05
 
-#: Ogden bounds. `alpha` is unbounded in the theory but a fit that wants to
-#: run past these has stopped being identified by the data rather than found
-#: something: `alpha = 10` already means a term that is nearly flat below
-#: stretch 2 and explodes above it.
+#: Bounds on the **magnitude** of `alpha`. Sign is free: real Ogden models
+#: routinely use negative exponents, and the synthetic rubber these guards
+#: were measured against has one at -2.0.
+#:
+#: `alpha` is unbounded in theory, but a fit that wants to run past 10 has
+#: stopped being identified by the data rather than found something -- at
+#: `alpha = 10` a term is nearly flat below stretch 2 and explodes above it.
+#:
+#: **The lower bound is a singularity guard, not taste.** The strain energy
+#: carries `mu/alpha`, so `alpha = 0` is infinite energy while the *stress*
+#: expression stays perfectly finite there -- the term simply vanishes.
+#: Handing the optimiser a plain two-sided box therefore invites it straight
+#: into the hole, and measured, it goes: with bounds (-10, 10) the rubber fit
+#: returns `alpha2 = 0.0000` with `mu2 = 5.9e10`, improving the residual
+#: (0.0381 -> 0.0329) while producing coefficients Tier 2 cannot evaluate at
+#: all. A better-looking number that is physically unusable.
+#:
+#: So the search never sees that region: each restart draws a sign per term
+#: and constrains that term to `[lo, hi]` or `[-hi, -lo]`, which is a box on
+#: each restart while covering both branches across restarts.
 OGDEN_ALPHA_BOUNDS = (0.1, 10.0)
 
 #: Fraction of random restarts that must land on the best residual before an
@@ -139,6 +155,21 @@ class MaterialFit:
         data all sat inside `MAX_RELATIVE_RESIDUAL` while carrying wrong
         coefficients. So a restart consensus is required, along with terms
         that have neither collapsed together nor run to their bounds.
+
+        **True here certifies the curve, not the coefficients.** Read
+        `well_determined` before quoting any `mu` or `alpha`. Measured on a
+        two-term curve with 2% noise: the fit reproduces it to 2.1%, the
+        restarts agree at 0.43, nothing is degenerate or at a bound, and
+        `is_trustworthy` is True — while the coefficients come back as
+        `mu = [10400, -6001]` against a true `[6000, 24000]`.
+        `well_determined` flags three of the four as undetermined, which is
+        the check that catches it.
+
+        That case used to be caught here, by `at_bounds`, but only because
+        the search could not reach negative exponents and so pinned itself
+        against the lower bound. Allowing the negative branch removed an
+        accidental guard; the honest replacement is that this flag was never
+        a coefficient guarantee.
         """
         if self.max_stretch < MIN_USEFUL_STRETCH:
             return False
@@ -405,8 +436,26 @@ def _fit_ogden_modes(data, terms, starts, seed):
         )
 
     alpha_lo, alpha_hi = OGDEN_ALPHA_BOUNDS
-    lower = np.array([0.0, alpha_lo] * terms)
-    upper = np.array([np.inf, alpha_hi] * terms)
+
+    def _bounds_for(signs):
+        """Box bounds for one sign pattern, with `mu*alpha > 0` per term.
+
+        Drucker stability wants each term's `mu*alpha` positive, so a
+        negative exponent needs a negative `mu` -- the synthetic rubber has
+        exactly that pair (mu=-8e3, alpha=-2.0). Tying the two signs
+        together enforces stability and is what makes a negative branch
+        usable rather than merely reachable.
+        """
+        lower = np.empty(2 * terms)
+        upper = np.empty(2 * terms)
+        for p, sign in enumerate(signs):
+            if sign > 0:
+                lower[2 * p], upper[2 * p] = 0.0, np.inf
+                lower[2 * p + 1], upper[2 * p + 1] = alpha_lo, alpha_hi
+            else:
+                lower[2 * p], upper[2 * p] = -np.inf, 0.0
+                lower[2 * p + 1], upper[2 * p + 1] = -alpha_hi, -alpha_lo
+        return lower, upper
 
     def _mode_prediction(params, L, mode):
         total = np.zeros_like(L)
@@ -431,27 +480,50 @@ def _fit_ogden_modes(data, terms, starts, seed):
 
     rng = np.random.default_rng(seed)
     solutions = []
-    for _ in range(starts):
+    for start in range(starts):
+        # first restart is all-positive, so the common case is always tried
+        signs = (np.ones(terms) if start == 0
+                 else rng.choice([-1.0, 1.0], size=terms))
+        lower, upper = _bounds_for(signs)
         guess = np.empty(2 * terms)
-        guess[0::2] = 10.0 ** rng.uniform(2.0, np.log10(max(scale, 10.0)) + 1.0, terms)
-        guess[1::2] = rng.uniform(alpha_lo, min(6.0, alpha_hi), terms)
+        magnitude = 10.0 ** rng.uniform(2.0, np.log10(max(scale, 10.0)) + 1.0, terms)
+        guess[0::2] = magnitude * signs
+        guess[1::2] = rng.uniform(alpha_lo, min(6.0, alpha_hi), terms) * signs
         try:
             found = least_squares(weighted_residual, guess,
                                   bounds=(lower, upper), max_nfev=4000)
         except Exception:
             continue
-        solutions.append((float(np.sqrt(np.mean(found.fun ** 2))), found))
+        solutions.append((float(np.sqrt(np.mean(found.fun ** 2))), found,
+                          tuple(signs)))
 
     if not solutions:
         raise ValueError("no Ogden restart converged; the data may not be a pull curve")
 
-    solutions.sort(key=lambda pair: pair[0])
-    weighted_rms, best = solutions[0]
+    solutions.sort(key=lambda entry: entry[0])
+    weighted_rms, best, best_signs = solutions[0]
 
     # Consensus: how many independent starts found this same minimum. A
     # residual within 1% of the best is the same basin for this purpose.
-    tolerance = max(1e-12, 1.01 * weighted_rms)
-    agreement = sum(1 for r, _ in solutions if r <= tolerance) / len(solutions)
+    #
+    # The floor matters and is easy to get wrong. `weighted_rms` is already
+    # divided by each mode's stress scale, so it is dimensionless -- a bare
+    # 1e-12 floor is effectively zero and makes the comparison count only
+    # starts that match an exact-to-machine-precision residual. That
+    # measured 0.29 agreement on data where the scale-relative floor gives
+    # 0.62, which is near enough MIN_START_AGREEMENT (0.25) to fail by luck.
+    tolerance = max(1e-9, 1.01 * weighted_rms)
+
+    # Counted among restarts that used the **winning sign pattern**, not all
+    # of them. There are 2**terms branches and a restart on the wrong branch
+    # cannot reach the best minimum however easy the landscape is, so a
+    # global fraction is diluted by roughly 2**-terms for reasons that have
+    # nothing to do with identifiability. Measured: a clean two-term
+    # recovery that scored 0.62 before sign patterns existed scored 0.12
+    # after, and an *exact* three-term recovery of the truth scored 0.12 --
+    # both would have been refused for a difficulty they do not have.
+    same_branch = [r for r, _, signs in solutions if signs == best_signs]
+    agreement = sum(1 for r in same_branch if r <= tolerance) / len(same_branch)
 
     params = best.x
     order = np.argsort(-params[1::2])          # descending alpha, so a fit is
@@ -490,8 +562,12 @@ def _fit_ogden_modes(data, terms, starts, seed):
                     abs(alpha_sorted[i]), abs(alpha_sorted[j]), 1e-30):
                 degenerate = True
 
-    at_bounds = bool(np.any(alpha_sorted <= alpha_lo * (1.0 + 1e-6))
-                     or np.any(alpha_sorted >= alpha_hi * (1.0 - 1e-6)))
+    # on magnitude, since alpha may now be negative. The lower edge is the
+    # singularity guard, so sitting on it means the fit wanted an exponent
+    # whose energy Tier 2 cannot evaluate.
+    magnitudes = np.abs(alpha_sorted)
+    at_bounds = bool(np.any(magnitudes <= alpha_lo * (1.0 + 1e-6))
+                     or np.any(magnitudes >= alpha_hi * (1.0 - 1e-6)))
 
     # A term the optimiser has zeroed contributes nothing, so its alpha is
     # unidentifiable -- any value predicts the same curve. Fitting single-term

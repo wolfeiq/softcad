@@ -1868,3 +1868,74 @@ mid-session. In ROADMAP.
 
 **Not done:** no real measured biaxial dataset ships; every number here is
 against a synthetic Ogden standing in for rubber.
+
+
+---
+
+## Session 36 — negative Ogden exponents, and a headline I had to retract
+
+**Built** the sign-pattern restart search: `OGDEN_ALPHA_BOUNDS` now bounds
+|alpha| and the sign is free. Deferred last session for two stated reasons,
+both of which turned out to be real and worth the measuring.
+
+**A plain two-sided box walks into the singularity.** The strain energy
+carries `mu/alpha`, so `alpha = 0` is infinite energy — while the *stress*
+expression stays perfectly finite there. Measured with bounds (-10, 10): the
+fit returns `alpha2 = 0.0000` with `mu2 = 5.9e10`, **improving** the
+residual (0.0381 → 0.0329) while producing coefficients Tier 2 cannot
+evaluate. It was flagged only because an unrelated redundancy guard happened
+to fire on the other term.
+
+So each restart now draws a sign per term and constrains that term to
+`[lo, hi]` or `[-hi, -lo]` — a box per restart, both branches across
+restarts, and the region near zero never in reach. Signs of `mu` and `alpha`
+are tied so `mu*alpha > 0`: Drucker stability, and what makes a negative
+exponent usable rather than merely reachable, since the truth pairs
+`mu = -8000` with `alpha = -2.0`.
+
+| fit | before | after |
+|---|---|---|
+| rubber, 2 terms | 0.0381, pinned at bound, refused | **0.0176**, `alpha = -0.513`, trustworthy |
+| rubber, 3 terms | 0.0476, consensus 0.04, refused | **exact** — `[5.0, 1.3, -2.0]` |
+| membrane error, 2 terms | 5.27% | **2.11%** |
+| clean 2-term control | exact | exact |
+
+**I had to retract last session's headline.** I wrote "more terms made it
+worse, which is the result worth keeping", and that more parameters bought a
+worse fit *and* an unidentifiable one. Both observations were real; the
+conclusion was not. The third term had nowhere useful to go because the
+truth's `alpha = -2.0` was outside the search space. With the negative
+branch, three terms recovers the rubber **exactly** — 0.00% error in all
+three modes. The finding was about the bounds, not about Ogden.
+
+**Two bugs of mine, found by re-measuring rather than by reasoning.**
+
+*A regression from the multi-mode refactor.* I had changed the consensus
+tolerance floor from `1e-9 * scale` to a bare `1e-12`. The residual is now
+weighted, hence dimensionless, so that floor is effectively zero and the
+comparison counted only starts matching to machine precision. Agreement read
+**0.29** where it should read 0.62 — and the test asserts `>= 0.25`, so it
+passed by 0.04. It would have failed on other data for a reason having
+nothing to do with the data.
+
+*A flaw in the sign-pattern search itself.* Global agreement is diluted by
+`2**-terms`: a restart on the wrong branch cannot reach the best minimum
+however benign the landscape. That scored an **exact** three-term recovery
+at 0.12 and would have refused it. Agreement is now counted among restarts
+sharing the winning sign pattern, which measures the landscape rather than
+the branch count. The clean calibration case returned to 0.50, matching the
+"half the starts" figure measured when this constant was first set.
+
+**Found and not fixed: the negative branch removed an accidental guard.** A
+2%-noise fit used to be caught by `at_bounds` — but only because the
+optimiser had nowhere else to go. It now finds a negative-branch solution
+reproducing the noisy curve to 2.1%, agreeing across restarts, tripping
+nothing, and reporting `is_trustworthy` True while carrying
+`mu = [10400, -6001]` against a true `[6000, 24000]`.
+
+`well_determined` still marks three of four coefficients undetermined, which
+is the check that catches it, and `is_trustworthy` is now documented as
+certifying the **curve and never the coefficients**. That was always this
+module's stated position — it was simply being propped up by a guard that
+fired for the wrong reason. Two tests that pinned the accidental behaviour
+were rewritten to pin the real distinction.

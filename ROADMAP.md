@@ -699,12 +699,11 @@ So the 0.0905 really was the law running out of parameters, not the mode
 stacking — and the control settles it: an Ogden *truth* fitted by Ogden
 across two modes recovers its coefficients to 2.1e-16.
 
-**More terms made it worse, which is the result worth keeping.** Going 2 to 3
-terms raises the residual, worsens **every** mode, and collapses the restart
-consensus from 0.50 to **0.04** — one start in twenty-four reaching the best
-minimum — while the terms degenerate together. More parameters bought a
-worse fit *and* an unidentifiable one. Both fits are refused, by different
-guards.
+**"More terms made it worse" — recorded here last session, and it was
+wrong.** Going 2 to 3 terms did raise the residual (0.038 → 0.048) and
+collapse the restart consensus, but that was an artifact of the exponent
+bounds, not a property of Ogden. See "Negative exponents" below: with the
+negative branch reachable, three terms recovers this rubber **exactly**.
 
 **Why even the good one is refused, and correctly.** The 2-term fit clears
 the residual threshold but reports `at_bounds`. That is right: this rubber
@@ -712,12 +711,61 @@ has a **negative** `alpha` and `OGDEN_ALPHA_BOUNDS` starts at 0.1, so the
 optimiser pushes to the edge and says so. The residual alone would have
 passed it.
 
-**Found and not fixed: `OGDEN_ALPHA_BOUNDS` excludes negative exponents.**
-Real Ogden models routinely use them — the synthetic rubber here does. The
-bound is why `at_bounds` fires, and widening it is not free: `mu/alpha` is
-singular at zero, and every measured constant in the Ogden work (the
-local-minimum survey, `MIN_START_AGREEMENT`) was taken under the current
-bounds. Recorded rather than changed mid-session.
+**Negative exponents** — *done, and it overturned last session's headline*
+
+`OGDEN_ALPHA_BOUNDS` now bounds |alpha|; the sign is free. Real Ogden models
+routinely use negative exponents and this rubber's truth has one at -2.0.
+
+**A plain two-sided box walks straight into the singularity.** The strain
+energy carries `mu/alpha`, so `alpha = 0` is infinite energy — while the
+*stress* expression stays finite there, the term simply vanishing. Measured
+with bounds (-10, 10): the fit returns `alpha2 = 0.0000` with
+`mu2 = 5.9e10`, **improving** the residual (0.0381 → 0.0329) while producing
+coefficients Tier 2 cannot evaluate at all. A better-looking number that is
+physically unusable, and it was flagged only because an unrelated redundancy
+guard happened to fire.
+
+So the search never sees that region: each restart draws a sign per term and
+constrains that term to `[lo, hi]` or `[-hi, -lo]` — a box per restart,
+covering both branches across restarts. Signs of `mu` and `alpha` are tied
+together so `mu*alpha > 0`, which is Drucker stability and is what makes a
+negative exponent *usable* rather than merely reachable (the truth pairs
+`mu = -8000` with `alpha = -2.0`).
+
+**Results:**
+
+| fit | before | after |
+|---|---|---|
+| rubber, 2 terms | 0.0381, pinned at bound, refused | **0.0176**, `alpha = -0.513`, trustworthy |
+| rubber, 3 terms | 0.0476, consensus 0.04, refused | **exact** — recovers `[5.0, 1.3, -2.0]` |
+| membrane error, 2 terms | 5.27% | **2.11%** |
+| clean 2-term control | exact | exact |
+
+**Two bugs of mine found on the way.**
+
+*A regression from the multi-mode refactor.* The restart-consensus tolerance
+floor had been changed from `1e-9 * scale` to a bare `1e-12`, but the
+residual is now weighted (dimensionless), so that floor was effectively
+zero. Agreement read 0.29 where it should read 0.62 — and the test only
+asserts `>= 0.25`, so it passed by 0.04.
+
+*A flaw in the sign-pattern search itself.* Global agreement is diluted by
+`2**-terms`, since a restart on the wrong branch cannot reach the best
+minimum however easy the landscape is. That took an **exact** three-term
+recovery to 0.12 and would have refused it. Agreement is now counted among
+restarts sharing the winning sign pattern, which measures the landscape
+rather than the branch count.
+
+**Found and not fixed: allowing the negative branch removed an accidental
+guard.** A 2%-noise fit used to be caught by `at_bounds` — but only because
+the optimiser was pinned for want of anywhere else to go. It now finds a
+negative-branch solution that reproduces the noisy curve to 2.1%, agrees
+across restarts, trips nothing, and reports `is_trustworthy` True while
+carrying `mu = [10400, -6001]` against a true `[6000, 24000]`.
+`well_determined` still marks three of four coefficients undetermined, which
+is the real check. `is_trustworthy` is documented as certifying the *curve*,
+never the coefficients — that was always the module's position, and it was
+being propped up by luck.
 
 **Not done:** no real measured biaxial dataset ships — every number here is
 against a synthetic Ogden standing in for rubber.

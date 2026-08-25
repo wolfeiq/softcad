@@ -86,34 +86,58 @@ def test_ogden_spans_the_modes_better_than_yeoh_could(two_term):
         _err("yeoh", yeoh.coeffs, "equibiaxial") / 1.5
 
 
-def test_more_terms_made_it_worse_not_better(two_term, three_term):
-    """The result worth keeping.
+def test_more_terms_now_recovers_the_truth_exactly(three_term):
+    """This overturns a finding recorded one session earlier.
 
-    Going from two terms to three raises the residual (0.038 -> 0.048),
-    worsens *every* mode, and collapses the restart consensus from 0.50 to
-    0.04 — one start in twenty-four finding the best minimum — while the
-    terms degenerate together. More parameters bought a worse fit and an
-    unidentifiable one.
+    With positive-only exponents, going from two terms to three made things
+    *worse*: residual 0.038 -> 0.048, every mode degraded, restart consensus
+    collapsing to 0.04. That was written up as "more parameters bought a
+    worse fit and an unidentifiable one".
 
-    Both are refused, by different guards, which is the machinery working.
+    It was an artifact of the bounds. This rubber's truth contains
+    `alpha = -2.0`, which the search could not reach, so a third term had
+    nowhere useful to go. With the sign-pattern search the three-term fit
+    recovers the truth **exactly** — `alpha = [5.0, 1.3, -2.0]`,
+    `mu = [2000, 120000, -8000]`, 0.00% error in all three modes.
+
+    The earlier conclusion was about the search space, not about Ogden.
     """
-    assert three_term.relative_residual > two_term.relative_residual
+    assert three_term.relative_residual < 1e-6
+    assert three_term.is_trustworthy
+
+    alphas = sorted(three_term.coeffs[f"alpha{p}"] for p in (1, 2, 3))
+    assert alphas[0] == pytest.approx(-2.0, abs=0.05)      # the negative term
     for mode in ("uniaxial", "equibiaxial", "planar"):
-        assert _err("ogden", three_term.coeffs, mode) > \
-            _err("ogden", two_term.coeffs, mode)
-
-    assert three_term.start_agreement < MIN_START_AGREEMENT
-    assert three_term.degenerate_terms
-    assert not three_term.is_trustworthy
+        assert _err("ogden", three_term.coeffs, mode) < 1e-4
 
 
-def test_the_two_term_fit_is_refused_for_running_to_its_bound(two_term):
-    """And the refusal is correct: this rubber needs a negative `alpha`,
-    which `OGDEN_ALPHA_BOUNDS` excludes, so the optimiser pushes to the edge
-    and says so. The residual alone (0.038) would have passed it."""
-    assert two_term.relative_residual < MAX_RELATIVE_RESIDUAL   # residual passes
-    assert two_term.at_bounds                                    # but a term does not
-    assert not two_term.is_trustworthy
+def test_every_term_is_drucker_stable(two_term, three_term):
+    """`mu*alpha > 0` per term, which is what makes a negative exponent
+    usable rather than merely reachable: the truth pairs `mu = -8000` with
+    `alpha = -2.0`, and forcing `mu >= 0` would make that pair unreachable
+    while also permitting unstable ones."""
+    for fit in (two_term, three_term):
+        n = sum(1 for k in fit.coeffs if k.startswith("mu"))
+        for p in range(1, n + 1):
+            assert fit.coeffs[f"mu{p}"] * fit.coeffs[f"alpha{p}"] > 0
+
+
+def test_the_two_term_fit_no_longer_strains_against_a_bound(two_term):
+    """It used to, and the refusal was correct at the time: this rubber
+    needs a negative `alpha` the positive-only search could not reach, so
+    the optimiser pinned itself at 0.1 with `mu = 1.5e6`.
+
+    With the negative branch it finds `alpha = -0.513` on its own, well
+    clear of the singularity floor, and the residual improves 0.038 -> 0.018
+    with the membrane error more than halved (5.27% -> 2.11%).
+    """
+    assert two_term.relative_residual < 0.025
+    assert not two_term.at_bounds
+    assert two_term.is_trustworthy
+
+    alphas = [two_term.coeffs[f"alpha{p}"] for p in (1, 2)]
+    assert min(alphas) < 0                                # a genuine negative
+    assert min(abs(a) for a in alphas) > 0.11             # clear of the floor
 
 
 def test_fit_modes_routes_ogden_and_keeps_its_guards(two_term):
