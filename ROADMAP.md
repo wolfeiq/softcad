@@ -808,7 +808,61 @@ picks the flattering value. A test pins that the same strain field reported
 with and without a second resolution yields different flags.
 
 **Not done:** PDF/HTML export, and embedding figures.
-**4.2 Cure shrinkage and mold compensation.**
+**4.2 Cure shrinkage and mold compensation** — *done*
+
+`fab.shrinkage.compensate(part, s, kind)` enlarges a part so the cured
+casting lands on the drawn geometry. Pass the result to `two_part_mold`, not
+the nominal part.
+
+**The trap is the datasheet, not the arithmetic.** Shrinkage is quoted both
+linearly and volumetrically, and for small strains volumetric is very nearly
+**three times** linear:
+
+| linear | 0.10% | 0.50% | 1.00% | 2.00% |
+|---|---|---|---|---|
+| volumetric | 0.300% | 1.493% | 2.970% | 5.881% |
+| ratio | 2.997 | 2.985 | 2.970 | 2.940 |
+
+A 3% volumetric figure entered as linear asks for 1.031x instead of 1.010x —
+**+2.07 mm on a 100 mm part**, everything too big, rendering as an entirely
+ordinary mold. So `kind` is **required with no default**: there is no safe
+guess, and naming the convention forces a look at the datasheet. A "linear"
+figure above 5% is refused outright with the volumetric conversion in the
+message.
+
+**The form is `1/(1-s)`, not `1+s`.** They agree to first order and differ by
+`s²` — 0.09 mm on a 100 mm part at 3%, inside a mold register's fit
+tolerance. `ShrinkageCompensation.round_trip_error` reports it: 1.1e-16 for
+the exact form.
+
+**A real bug, found because the first check was too weak.** Verified by the
+invariance `cure(compensate(x)) == x` on the actual zero level set. A
+`tight_bounds` version of the same check reported **exactly 0.000e+00** while
+the level set was **2.6e-3 mm out** — the sampling quantisation was present
+on both sides of the comparison and cancelled itself.
+
+The cause: `compensate` and `cure` each estimated the part centre from
+grid-sampled bounds, and from *different* geometry (nominal vs enlarged). Two
+quantised estimates differing by `e` scale about different points, which does
+not compose to the identity — the round trip keeps about `(k-1)·e`.
+`part_centre` now refines the bounds by bisecting the level set, and the
+residual goes to **0.000e+00** at every shrinkage tested including 4.5%.
+
+Also checked against the closed form rather than only against itself, since
+an inverse pair can both be wrong and still round-trip: the compensated face
+sits at `centre + 10·factor` to **~1e-6 mm**, the underlying box field's own
+level-set precision.
+
+**Scaling about the origin also translates the part** — a chamber drawn at
+`center=(0,0,35)` scaled 1.01 about the origin lands at 35.35, moved relative
+to the parting plane and registration pins. `compensate` scales about the
+part's own centre; measured shift 0.000e+00 against 0.389 mm for the naive
+form.
+
+**Stated, not detected:** this assumes *free isotropic* shrinkage. A real
+part grips cores and corners, shrinks anisotropically and retains residual
+stress. Right for a part that releases cleanly, wrong for one pulling off a
+deep core, and the tool cannot tell them apart.
 **4.3 Fabrication checks** — draft, undercuts (partly done), minimum wall vs
 process capability.
 

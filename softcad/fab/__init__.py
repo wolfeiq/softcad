@@ -1,11 +1,21 @@
 """Fabrication export.
 
 `mold.py` generates two-part silicone casting molds in SDF space and reports
-undercuts. `volume.py` samples the co-located material field on a printer's
+undercuts. `shrinkage.py` enlarges the part so the cured casting lands on
+nominal -- pass the compensated part to `two_part_mold`, not the drawn one. `volume.py` samples the co-located material field on a printer's
 voxel grid for multi-material or grayscale-DLP output. STL export itself
 lives in `softcad.mesh.repair`, since it is a meshing concern.
 """
 
+from .shrinkage import (
+    ShrinkageCompensation,
+    compensate,
+    compensation,
+    cure,
+    linear_from_volumetric,
+    part_centre,
+    volumetric_from_linear,
+)
 from .mold import (
     MoldHalves,
     UndercutReport,
