@@ -495,7 +495,7 @@ experiences.
 **Not done:** Ogden (not linear in its coefficients, needs a real
 optimiser), and biaxial/planar test data.
 
-**2.3 Substep-dependent equilibrium** — *characterised, cause still unknown*
+**2.3 Substep-dependent equilibrium** — *fixed point derived and confirmed; which convergence is still open*
 
 XPBD's `α/dt²` exists so the converged equilibrium does not depend on the
 timestep — at convergence `λ = −C·dt²/α` and the force is `∇Cᵀλ/dt²`, so `dt`
@@ -528,9 +528,50 @@ about one percent of its own timestep-converged answer. Preset-to-preset the
 gap is ~5%, but only ~1.8% of that is substeps; the rest is their differing
 iteration counts (12 vs 25).
 
-**Still unknown:** why `dt` fails to cancel. Suspect is that `λ` resets every
-substep, discarding accumulated constraint force `substeps` times per step,
-so the effective compliance is not the `α` assumed. Untested.
+**The suspect was wrong, and the fixed point is now derived and confirmed.**
+The recorded suspect — `λ` resetting every substep and discarding accumulated
+constraint force — is **refuted**. Resetting `λ` per substep is standard XPBD
+(it is a per-timestep multiplier), and the fixed point does not depend on it.
+
+At an exact fixed point of `step()` the velocity leaving each substep is
+zero, so the constraints must supply `Δ = −a(1−d)·sub_dt²`, while a converged
+inner solve gives `Δ = M⁻¹∇C(−C·sub_dt²/α)`. Equating them:
+
+    f·(1 − d) = ∇C·C/α
+
+**`sub_dt` cancels exactly.** The scheme *is* substep-independent at a
+converged fixed point, so the measured dependence is a convergence deficit,
+not a formulation defect.
+
+**Confirmed by measurement.** The fixed point predicts that removing damping
+multiplies the answer by `1/0.98 = 1.0204`, applied **once** — against
+`1/0.98ⁿ` (1.18 at 8 substeps, 1.91 at 32) if damping compounded per substep.
+With rest required, at 8 substeps:
+
+| substeps | d=0.02 | d=0 | ratio |
+|---|---|---|---|
+| 8 | 2.4749 (65 steps) | 2.5243 (**235** steps) | **1.0200** |
+| 16 | 2.0814 (45 steps) | 2.1234 (**390** steps) | **1.0202** |
+
+Against 1.0204 predicted — and, decisively, **the same ratio at both substep
+counts**, which is exactly what "applied once" means. Compounding would have
+given 1.18 and 1.38.
+
+**Requiring rest was the whole difficulty.** The same comparison at a 60-step
+budget gave **0.956 at 8 substeps and 1.316 at 32** — matching neither
+candidate and disagreeing in direction with itself. Undamped runs need 235
+steps against 65 at 8 substeps and 390 against 45 at 16, so removing damping
+costs nearly an order of magnitude in settling time: a budget adequate for
+one arm silently truncates the other, and the ratio then describes two
+different transients. The same
+contamination sank the attempt to identify *which* convergence is at fault:
+raising iterations 50→200 shrank the 4-vs-16-substep spread from 128% to 24%,
+which looks like the inner solve, except the 4-substep arm never reached rest
+at either setting.
+
+**Still open:** which convergence — inner solve, outer rest, or both.
+Separating them needs rest enforced at low substep counts, which is expensive
+precisely because low substep counts settle slowest.
 
 `SolveResult.substeps` now carries the count, and a test pins the behaviour
 — it will **start failing if someone fixes this**, which is the signal.

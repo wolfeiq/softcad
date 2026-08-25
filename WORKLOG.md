@@ -1442,3 +1442,70 @@ and lead someone to the reasoning.
 takes surface normals against a draw direction, so it is reporting the angle
 rather than the sign — but it is a separate check and was not built.
 Recorded in ROADMAP.
+
+---
+
+## Session 29 — the substep question: suspect refuted, fixed point derived and confirmed
+
+**The recorded suspect was wrong.** ROADMAP 2.3 had carried, untested, that
+`λ` resetting every substep discards accumulated constraint force so the
+effective compliance is not the `α` assumed. Resetting `λ` per substep is
+*standard* XPBD — it is a per-timestep multiplier — and, more decisively,
+the fixed point does not depend on it at all.
+
+**Derived the fixed point.** At an exact fixed point of `step()` the velocity
+leaving each substep is zero, so the constraints must supply
+
+    Δ = −a(1 − d)·sub_dt²
+
+while a converged inner solve gives `Δ = M⁻¹∇C(−C·sub_dt²/α)`. Equating:
+
+    f·(1 − d) = ∇C·C/α
+
+**`sub_dt` cancels exactly.** So XPBD *is* substep-independent at a converged
+fixed point, whatever `λ` does between substeps, and the measured dependence
+must be a convergence deficit rather than a defect in the scheme.
+
+**Confirmed by measurement, and the prediction was sharp.** The fixed point
+says damping enters **once**, not once per substep — so removing it
+multiplies the answer by `1/0.98 = 1.0204` at *every* substep count, against
+`1/0.98ⁿ` (1.18 at 8, 1.38 at 16) if it compounded:
+
+| substeps | d=0.02 | d=0 | ratio |
+|---|---|---|---|
+| 8 | 2.4749 (65 steps) | 2.5243 (235 steps) | **1.0200** |
+| 16 | 2.0814 (45 steps) | 2.1234 (390 steps) | **1.0202** |
+
+Predicted 1.0204. The same ratio at both substep counts is the decisive
+part — that is what "applied once" means, and it is nowhere near 1.18/1.38.
+
+**I got this wrong first, and the reason is worth keeping.** The same
+comparison at a 60-step budget — chosen for cost — gave **0.956 at 8
+substeps and 1.316 at 32**: matching neither candidate and disagreeing in
+direction with itself. I nearly recorded that as refuting the derivation.
+It was measuring transients. **Removing damping costs nearly an order of
+magnitude in settling time** (235 steps against 65 at 8 substeps; 390
+against 45 at 16), so a step budget adequate for the damped arm silently
+truncates the undamped one and the ratio then describes two different
+unsettled states.
+
+That also sank the attempt to identify *which* convergence is at fault:
+raising iterations 50→200 shrank the 4-vs-16-substep spread from 128% to
+24%, which looks like the inner solve — except the 4-substep arm never
+reached rest at either setting, so the spread mixes inner-solve error with
+an unsettled transient. Recorded as inconclusive rather than as support.
+
+**A methodological note.** My script printed "P1 SUPPORTED" from an
+automated threshold while both arms of the comparison carried
+`converged=False`. The verdict was computed correctly and meant nothing. A
+convergence flag that is collected but not asserted on is not a check.
+
+**Also tried and abandoned:** instrumenting `_apply_constraint` to read the
+inner residual `C + α̃λ` directly. `solve_to_rest` dispatches to a
+JAX-compiled kernel, so the numpy path is never called, and forcing
+`backend="numpy"` at 200 iterations exceeded a 900-second budget.
+
+**Still open:** which convergence — inner solve, outer rest, or both.
+Separating them needs rest *enforced* at low substep counts, which is
+expensive precisely because low substep counts settle slowest. Recorded in
+ROADMAP with the step counts that make the cost concrete.

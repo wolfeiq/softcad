@@ -1004,10 +1004,28 @@ def test_the_equilibrium_depends_on_substeps_and_not_on_iterations():
     per-substep damping.
 
     This test pins the *behaviour* rather than a fix, because the cause is
-    unresolved — the suspect is that `lambda` resets every substep, so the
-    accumulated constraint force is discarded and the effective compliance
-    is not the `alpha` the formulation assumes. If someone fixes that, this
-    test should start failing, and that failure is the signal.
+    still open. The earlier suspect — that `lambda` resetting every substep
+    discards accumulated constraint force — is **refuted**: resetting it per
+    substep is standard XPBD, and the fixed point does not depend on it.
+    Working the fixed point out by hand, the velocity leaving each substep
+    is zero at rest, so the constraints must supply
+    `Delta = -a(1-damping)sub_dt^2`, while a converged inner solve gives
+    `Delta = M^-1 grad(C)(-C sub_dt^2/alpha)`. Equating them leaves
+
+        f (1 - damping) = grad(C) C / alpha
+
+    with `sub_dt` cancelled exactly, so the scheme *is* substep independent
+    at a converged fixed point and the measured dependence is a convergence
+    deficit rather than a formulation defect.
+
+    That fixed point is confirmed by measurement: it predicts removing
+    damping multiplies the answer by `1/0.98 = 1.0204` (once, not once per
+    substep, which would give 1.18 at 8 substeps), and with rest required
+    the measured ratio at 8 substeps is **1.0200**. Which convergence —
+    inner, outer, or both — is still open. See `SUBSTEP_SENSITIVITY`.
+
+    If someone closes that, this test should start failing, and that failure
+    is the signal.
     """
     from softcad.sim.xpbd import SUBSTEP_SENSITIVITY
 
@@ -1040,3 +1058,50 @@ def test_the_equilibrium_depends_on_substeps_and_not_on_iterations():
     # while doubling iterations at fixed substeps barely moves it
     few, many = solve(32, 25), solve(32, 50)
     assert abs(many - few) / few < 0.03
+
+
+@pytest.mark.solve
+def test_damping_enters_the_fixed_point_once_not_once_per_substep():
+    """Confirms the fixed point derived for `SUBSTEP_SENSITIVITY`.
+
+    At rest the velocity leaving each substep is zero, so the constraints
+    must supply `Delta = -a(1-damping)sub_dt^2` while a converged inner
+    solve gives `Delta = M^-1 grad(C)(-C sub_dt^2/alpha)`. Equating leaves
+    `f(1-damping) = grad(C)C/alpha`, in which `sub_dt` has cancelled.
+
+    That predicts removing damping multiplies the answer by exactly
+    `1/0.98 = 1.0204`, applied **once**. Were damping instead compounding
+    across substeps the factor would be `1/0.98^n` — 1.18 at 8 substeps —
+    which is not a subtle difference. Measured **1.0200 at 8 substeps and
+    1.0202 at 16** — the same ratio at both, which is what "applied once"
+    means; compounding would give 1.18 and 1.38.
+
+    **Rest has to be required for this to mean anything.** Undamped runs
+    need 235 steps to settle against 65 damped at 8 substeps, and 390
+    against 45 at 16 — removing damping costs nearly an order of magnitude
+    in settling time, so a step budget adequate for one arm truncates the
+    other. At a 60-step budget this same ratio read 0.956 at 8 substeps and
+    1.316 at 32, matching neither candidate and disagreeing in direction
+    with itself.
+    """
+    beam = sc.box((10, 20, 80), center=(0, 0, 40)).with_material(
+        mfield.uniform(Material(name="m", E=3.0e5, nu=0.45, rho=1070.0))
+    )
+    bcs = [
+        FixedSupport(Selector("half_space", {"axis": "z", "value": 6.0, "side": "below"})),
+        AppliedLoad(Selector("half_space", {"axis": "z", "value": 74.0, "side": "above"}),
+                    force=(0.02, 0, 0)),
+    ]
+    mesh = tetrahedralize(beam, resolution=6)
+
+    def solve(damping):
+        solver = XPBDSolver(mesh, bcs, substeps=8, iterations=50)
+        solver.field = beam
+        solver.damping = damping
+        result = solver.solve_to_rest(max_steps=400)
+        assert result.converged, f"damping={damping} never reached rest"
+        return result.max_displacement
+
+    ratio = solve(0.0) / solve(0.02)
+    assert ratio == pytest.approx(1.0 / 0.98, abs=0.01)     # applied once
+    assert ratio < 1.10                                      # not 1/0.98**8

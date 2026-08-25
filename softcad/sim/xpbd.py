@@ -181,10 +181,61 @@ TIER1_STIFFNESS_CEILING = 1.0e6
 #: answers are not interchangeable -- which is the measured basis for the
 #: guard `compare_materials` already applies.
 #:
-#: Why `dt` fails to cancel is unresolved. The suspect is that `lambda` is
-#: reset every substep, so the constraint's accumulated force is discarded
-#: `substeps` times per step and the effective compliance is not the `alpha`
-#: the formulation assumes. Untested.
+#: **The recorded suspect was wrong, and the derivation says why.** That
+#: suspect was that `lambda` resets every substep, discarding accumulated
+#: constraint force. Resetting `lambda` per substep is standard XPBD — it is
+#: a per-timestep multiplier — and more to the point the fixed point does not
+#: care. At an exact fixed point of `step()` the velocity leaving each
+#: substep is zero, so
+#:
+#:      v1    = a * sub_dt * (1 - damping)
+#:      Delta = -v1 * sub_dt = -a * (1 - damping) * sub_dt^2
+#:
+#: is the correction the constraints must supply. With the inner solve
+#: converged, `lambda = -C sub_dt^2/alpha` and `Delta = M^-1 grad(C) lambda`,
+#: so equating the two gives
+#:
+#:      f * (1 - damping) = grad(C) * C / alpha
+#:
+#: in which **`sub_dt` has cancelled exactly**. The formulation is therefore
+#: substep independent *at a converged fixed point*, whatever `lambda` does
+#: between substeps, and the measured dependence has to be a convergence
+#: deficit rather than a defect in the scheme.
+#:
+#: **The derivation is confirmed by measurement.** It predicts that removing
+#: damping (0.02 -> 0) multiplies the answer by `1/0.98 = 1.0204` at *every*
+#: substep count, since damping enters once and not once per substep — the
+#: alternative, `1/0.98^n`, would give 1.18 at 8 substeps and 1.91 at 32.
+#: With rest actually required:
+#:
+#:      substeps   d=0.02              d=0                  ratio
+#:       8         2.4749 (65 steps)   2.5243 (235 steps)   1.0200
+#:      16         2.0814 (45 steps)   2.1234 (390 steps)   1.0202
+#:
+#: against 1.0204 predicted — and, decisively, **the same ratio at both
+#: substep counts**, which is what "applied once" means. Compounding would
+#: have given 1.18 and 1.38. So the fixed point really is
+#: `f(1-damping) = grad(C)C/alpha` and `sub_dt` really does cancel in it.
+#:
+#: **That measurement only worked once rest was required, which is the whole
+#: lesson.** The same comparison at a 60-step budget gave **0.956 at 8
+#: substeps and 1.316 at 32** — matching neither candidate and disagreeing in
+#: direction with itself. Undamped runs need 235 steps to settle against 65
+#: damped at 8 substeps, and **390 against 45** at 16: removing damping costs
+#: nearly an order of magnitude in settling time, so a budget that suffices
+#: for one arm silently truncates the other and the ratio then describes two
+#: different transients.
+#:
+#: The same contamination sank the attempt to identify *which* convergence is
+#: at fault. Raising iterations 50 -> 200 shrank the 4-vs-16-substep spread
+#: from 128% to 24%, which looks like the inner solve, except the 4-substep
+#: arm never reached rest at either setting, so that spread mixes inner-solve
+#: error with an unsettled transient.
+#:
+#: So: the scheme is exonerated by derivation *and* by the damping check, the
+#: old suspect is dead, and the mechanism is narrowed to convergence — inner,
+#: outer, or both. Separating those needs rest enforced at low substep counts,
+#: which is expensive precisely because low substep counts settle slowest.
 #:
 #: One methodological note, because it nearly produced a wrong answer here:
 #: an earlier sweep held `substeps x iterations` constant to control for
