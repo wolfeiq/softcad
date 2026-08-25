@@ -284,7 +284,64 @@ def _invariants(F):
     return J, J_safe, I1 * scale, I2 * (scale ** 2)
 
 
-def _deviatoric_energy(model: str, coeffs: dict, mu, stiffness_scale, I1_bar, I2_bar):
+#: Splitting applied to the isochoric right Cauchy-Green eigenvalues before
+#: differentiating an Ogden energy.
+#:
+#: Ogden needs *principal stretches*, so it needs an eigendecomposition, and
+#: `eigvalsh`'s derivative carries `1/(lam_i - lam_j)` terms. At repeated
+#: eigenvalues those are 0/0 and autodiff returns NaN — and the repeated
+#: cases are not exotic: **uniaxial and equibiaxial states are exactly the
+#: degenerate ones**, along with the undeformed state the solver starts from.
+#: Measured, the first derivative survives this but the Hessian-vector
+#: product does not, and Tier 2's Newton-CG is built on `hessp`.
+#:
+#: The singularity is an artifact rather than physics: for an *isotropic*
+#: energy the eigenvector terms cancel and the limit exists. Measured by
+#: splitting the eigenvalues apart by `delta` and watching the
+#: Hessian-vector product in the degenerate subspace itself:
+#:
+#:      delta    1e-12    1e-10    1e-8     1e-6     1e-4     1e-2
+#:      |hvp|   29.5559  29.5609  29.5609  29.5609  29.5634  29.8108
+#:
+#: It converges rather than diverging. Below ~1e-10 subtractive cancellation
+#: starts to show (29.5559), and by 1e-2 the perturbation is biasing the
+#: answer (0.8% high), so 1e-8 sits in the middle of the measured window at
+#: a relative energy error of ~1e-8.
+OGDEN_EIGEN_PERTURBATION = 1e-8
+
+
+def _isochoric_stretches(F):
+    """Isochoric principal stretches `lam_bar_i`, shape (n, 3).
+
+    Eigenvalues of `C_bar = J^(-2/3) F^T F`, square-rooted. The eigenvalues
+    are split by `OGDEN_EIGEN_PERTURBATION` first — see that constant for why
+    the undeformed and uniaxial states make that necessary rather than
+    merely tidy.
+    """
+    J = jnp.linalg.det(F)
+    J_safe = jnp.maximum(J, 1e-6)
+    C = jnp.einsum("nki,nkj->nij", F, F)
+    C_bar = C * (J_safe ** (-2.0 / 3.0))[:, None, None]
+    split = jnp.diag(jnp.array([0.0, 1.0, 2.0])) * OGDEN_EIGEN_PERTURBATION
+    eigenvalues = jnp.linalg.eigvalsh(C_bar + split)
+    return jnp.sqrt(jnp.maximum(eigenvalues, 1e-12))
+
+
+def _ogden_energy(coeffs: dict, lam_bar):
+    """`sum_p (mu_p/alpha_p) (lam1^a + lam2^a + lam3^a - 3)`."""
+    terms = sum(1 for k in coeffs if k.startswith("mu"))
+    density = 0.0
+    for p in range(1, terms + 1):
+        mu_p = coeffs[f"mu{p}"]
+        alpha_p = coeffs[f"alpha{p}"]
+        density = density + (mu_p / alpha_p) * (
+            jnp.sum(lam_bar ** alpha_p, axis=-1) - 3.0
+        )
+    return density
+
+
+def _deviatoric_energy(model: str, coeffs: dict, mu, stiffness_scale, I1_bar, I2_bar,
+                       F=None):
     """Strain-energy density of the isochoric part, per unit reference volume.
 
     `coeffs` must already be resolved to concrete numbers — see
@@ -305,6 +362,13 @@ def _deviatoric_energy(model: str, coeffs: dict, mu, stiffness_scale, I1_bar, I2
         density = coeffs["C10"] * d + coeffs["C01"] * (I2_bar - 3.0)
     elif model == "neo_hookean":
         density = coeffs["C10"] * d
+    elif model == "ogden":
+        if F is None:
+            raise ValueError(
+                "an Ogden energy needs the deformation gradient: it is written in "
+                "principal stretches and cannot be built from I1/I2"
+            )
+        density = _ogden_energy(coeffs, _isochoric_stretches(F))
     else:
         # "linear" and anything unrecognised: Neo-Hookean driven directly by
         # each element's own mu, which reproduces linear elasticity at small
@@ -329,6 +393,11 @@ def _resolve_coefficients(model: str, coeffs: Optional[dict], mu: np.ndarray) ->
         resolved.setdefault("C30", 0.0)
     if model == "mooney_rivlin":
         resolved.setdefault("C01", 0.0)
+    if model == "ogden" and not any(k.startswith("mu") for k in resolved):
+        # a single term at alpha=2 is neo-Hookean with mu_1 = mu, which is the
+        # small-strain match every other law here falls back to
+        resolved.setdefault("mu1", float(np.mean(mu)))
+        resolved.setdefault("alpha1", 2.0)
     return resolved
 
 
@@ -408,6 +477,25 @@ def solve_static(
     if model in ("yeoh", "mooney_rivlin", "neo_hookean"):
         reference_mu = max(2.0 * coeffs["C10"], 1e-12)
         stiffness_scale = np.asarray(mu / reference_mu, dtype=np.float64)
+    elif model == "ogden":
+        # Ogden has no C10. Its small-strain shear modulus is
+        # `2G = sum(mu_p * alpha_p)`, so the equivalent reference is
+        # `sum(mu_p*alpha_p)/2` -- which for a single term at alpha=2 comes
+        # back to `2*C10` exactly, as it must, since that case *is*
+        # neo-Hookean.
+        #
+        # Leaving this at 1.0 (the old `else` branch) was measured and it is
+        # not a small error in either direction: on a uniform beam whose mesh
+        # mu was 51724 against a coefficient reference of 50000 it made the
+        # Ogden solve 2.4% softer than the identical neo-Hookean one, and on
+        # a *graded* part it would discard the material field entirely and
+        # give every element the same stiffness -- the exact failure
+        # `_deviatoric_energy` documents.
+        terms = sum(1 for k in coeffs if k.startswith("mu"))
+        implied = sum(coeffs[f"mu{p}"] * coeffs[f"alpha{p}"]
+                      for p in range(1, terms + 1))
+        reference_mu = max(0.5 * implied, 1e-12)
+        stiffness_scale = np.asarray(mu / reference_mu, dtype=np.float64)
     else:
         stiffness_scale = np.ones(len(mu))
     stiffness_scale_j = jnp.asarray(stiffness_scale)
@@ -444,7 +532,8 @@ def solve_static(
         ds = jnp.stack([pos[tets[:, i]] - pos[tets[:, 0]] for i in (1, 2, 3)], axis=-1)
         F = ds @ dm_inv
         J, J_safe, I1_bar, I2_bar = _invariants(F)
-        psi = _deviatoric_energy(model, coeffs, mu_j, stiffness_scale_j, I1_bar, I2_bar)
+        psi = _deviatoric_energy(model, coeffs, mu_j, stiffness_scale_j, I1_bar, I2_bar,
+                                 F=F)
         psi = psi + 0.5 * bulk_j * (J_safe - 1.0) ** 2
         # a barrier against inversion: without it the minimizer can find a
         # lower "energy" by turning elements inside out

@@ -188,24 +188,28 @@ def test_the_thresholds_are_where_they_are_documented():
     assert OGDEN_ALPHA_BOUNDS == (0.1, 10.0)
 
 
-def test_an_ogden_fit_is_refused_by_material_from_fit(clean_fit):
-    """Tier 2 has no Ogden energy and its unknown-model branch falls back to
-    neo-Hookean *silently*. That fallback carries the same E, so it agrees at
-    small strain and diverges where the fit mattered — 1.047x at stretch 1.2
-    against 2.663x at stretch 3.0. A Material built from an Ogden fit would
-    solve, look normal, and discard the curve it was fitted for.
+def test_an_ogden_fit_now_reaches_the_solver(clean_fit):
+    """This refusal existed for one fire and is now lifted.
+
+    Tier 2 had no Ogden energy, and its unknown-model branch fell back to
+    neo-Hookean *silently* — carrying the same E, so it agreed to 4.7% at
+    stretch 1.2 and was 2.66x off at stretch 3.0. Rather than keep refusing,
+    the energy was implemented (`tier2._ogden_energy`), so a fitted Ogden
+    law now reaches the solver as itself.
     """
     from softcad.materials.fit import material_from_fit
 
-    assert clean_fit.is_trustworthy          # a good fit, and still refused
-    with pytest.raises(ValueError, match="no Ogden energy") as excinfo:
-        material_from_fit(clean_fit, name="fitted")
-    assert "yeoh" in str(excinfo.value)      # names the way forward
+    material = material_from_fit(clean_fit, name="fitted")
+    assert material.model == "ogden"
+    assert material.coeffs["mu1"] == pytest.approx(clean_fit.coeffs["mu1"])
+    assert material.E == pytest.approx(clean_fit.youngs_modulus)
 
 
-def test_the_silent_fallback_is_what_makes_that_refusal_necessary():
-    """Quantifies the divergence the refusal prevents, so the threshold is
-    not taken on trust."""
+def test_the_fallback_that_made_the_refusal_necessary_is_still_real():
+    """Kept because it is why the energy had to be written rather than the
+    model quietly downgraded: an unrecognised law still falls back to
+    neo-Hookean, and that fallback carries the same E so it agrees where
+    nothing is at stake and diverges where it matters."""
     youngs = 1.5 * (6.0e3 * 4.2 + 2.4e4 * 1.6)
     fallback_c10 = (youngs / 3.0) / 2.0
     stretch = np.array([1.2, 3.0])

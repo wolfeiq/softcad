@@ -456,27 +456,6 @@ def material_from_fit(
     """
     from .model import Material
 
-    # Tier 2 has no Ogden energy, and its unknown-model branch falls back to
-    # neo-Hookean driven by the element's own mu -- *silently*. That fallback
-    # matches at small strain, because both carry the same E, and diverges
-    # exactly where an Ogden fit was worth doing:
-    #
-    #     stretch   1.2     1.5     2.0     2.5     3.0
-    #     ratio    1.047   1.171   1.508   2.005   2.663
-    #
-    # So a Material built from an Ogden fit would solve, look entirely
-    # normal, and throw away the large-strain curve that was the whole point
-    # of fitting Ogden rather than Yeoh. Refused rather than downgraded.
-    if fit.model == "ogden":
-        raise ValueError(
-            "the solver has no Ogden energy: Tier 2 would silently fall back to "
-            "neo-Hookean and discard the large-strain curve this fit exists for "
-            "(2.7x off at stretch 3.0, while matching to 5% at stretch 1.2). "
-            "Fit the same data with model='yeoh' via fit_uniaxial, which the "
-            "solver does implement, or use fit.youngs_modulus alone if only the "
-            "small-strain stiffness is wanted."
-        )
-
     if strict and not fit.is_trustworthy:
         reason = (
             f"data reached only stretch {fit.max_stretch:.2f} (< {MIN_USEFUL_STRETCH}), "

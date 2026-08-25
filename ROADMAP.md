@@ -15,7 +15,7 @@ number — not a crash.
 | | works | measured limit |
 |---|---|---|
 | Geometry | SDF/F-Rep feature tree, CSG, smooth blends, domain warps | no explicit B-rep; no fillets on demand |
-| Materials | 10 presets, Voigt/Reuss blending, graded fields, uniaxial fitting (neo-Hookean / Yeoh / Ogden) | Ogden fits but cannot be solved — Tier 2 has no Ogden energy and silently falls back to neo-Hookean, so it is refused; uniaxial data only |
+| Materials | 10 presets, Voigt/Reuss blending, graded fields, uniaxial fitting and solving for neo-Hookean / Yeoh / Ogden | uniaxial fit data only; Ogden needs an eigendecomposition, so it carries a 1e-8 eigenvalue split and is untested on P2 |
 | Tier 1 (XPBD) | fast ranking of silicones | ν capped 0.45; E ≲ 1 MPa; 0.36–0.56× closed form |
 | Tier 2 (hyperelastic) | Yeoh / Mooney-Rivlin / Neo-Hookean; cavities preserved | 0.71–0.75× closed form with linear tets |
 | Tier 2 with `order=2` | quadratic tets — **0.873×** closed form on the same mesh | expensive: ~10 nodes/element, so coarsen the mesh when raising the order |
@@ -525,10 +525,11 @@ one term at `α = 2`, and fitting the same curve both ways gives `α = 2.0000`,
 `μ = 2·C10`, and the *same* Young's modulus from two expressions that share
 no code: `E = 1.5·Σμα` against `E = 6·C10`, agreeing to 1e-6.
 
-**Refused at `material_from_fit`, and this is the important guard.** Tier 2
-has no Ogden energy, and its unknown-model branch falls back to neo-Hookean
-*silently*. That fallback carries the same E, so it agrees where nothing is
-at stake and diverges where the fit was worth doing:
+**This was refused at `material_from_fit` for one session, then fixed
+properly** (see "Ogden in Tier 2" below). Tier 2 had no Ogden energy and its
+unknown-model branch falls back to neo-Hookean *silently*. That fallback
+carries the same E, so it agrees where nothing is at stake and diverges
+where the fit was worth doing:
 
 | stretch | 1.2 | 1.5 | 2.0 | 2.5 | 3.0 |
 |---|---|---|---|---|---|
@@ -536,10 +537,68 @@ at stake and diverges where the fit was worth doing:
 
 A `Material` built from an Ogden fit would solve, look entirely normal, and
 throw away the large-strain curve that was the reason to fit Ogden rather
-than Yeoh. Refused with the conversion route named.
+than Yeoh. Refusing was the holding action; the energy is now implemented.
 
-**Not done:** an Ogden energy in Tier 2 (needs principal stretches, so an
-eigendecomposition of C inside the JAX energy), and biaxial/planar data.
+**Ogden in Tier 2** — *done*
+
+`tier2._ogden_energy` implements
+`W = sum (mu_p/alpha_p)(lam1^a + lam2^a + lam3^a - 3)`. Unlike every other
+law here it cannot be built from `I1`/`I2`: it needs principal stretches, so
+an eigendecomposition inside the JAX energy. The `material_from_fit` refusal
+is lifted.
+
+**The numerical hazard, measured.** `eigvalsh`'s derivative carries
+`1/(lam_i - lam_j)`, which is 0/0 at repeated eigenvalues -- and **uniaxial
+and equibiaxial states are exactly the degenerate ones**, along with the
+undeformed state every solve starts from. The first derivative survives it;
+the **Hessian-vector product returns NaN**, and Tier 2's Newton-CG is built
+on `hessp`, so that is fatal rather than cosmetic.
+
+The singularity is an autodiff artifact, not physics: for an isotropic
+energy the eigenvector terms cancel and the limit exists. Splitting the
+eigenvalues by delta and watching the HVP *in the degenerate subspace*:
+
+| delta | 1e-12 | 1e-10 | 1e-8 | 1e-6 | 1e-4 | 1e-2 |
+|---|---|---|---|---|---|---|
+| hvp | 29.5559 | 29.5609 | 29.5609 | 29.5609 | 29.5634 | 29.8108 |
+
+It converges rather than diverging. Below ~1e-10 subtractive cancellation
+shows; by 1e-2 the perturbation biases the answer.
+`OGDEN_EIGEN_PERTURBATION = 1e-8` sits mid-window, at ~1e-8 relative energy
+error.
+
+**Verified by exact equivalence.** Ogden with one term at `alpha=2`,
+`mu=2*C10` *is* neo-Hookean with `C10` -- the same energy, one computed from
+`I1_bar` and one from an eigendecomposition, sharing no code. On one mesh
+under one load: **5.527534 mm both ways, ratio 1.00000000**.
+
+**And it caught a real bug, mine.** `stiffness_scale` -- the per-element
+factor that re-imposes the material field on a law whose coefficients are
+single measured numbers -- was computed only for the three invariant-based
+laws and left at **1.0 for anything else**, which now included Ogden. The
+beam's mesh `mu` was 51724 against a coefficient reference of 50000, so the
+Ogden solve came out **2.4% softer** and reported `converged=False`. Both
+symptoms cleared together once the reference came from Ogden's own
+small-strain modulus, `2G = sum(mu*alpha)` -- which reduces to `2*C10` at one
+term with `alpha=2`, as it must.
+
+2.4% is the dangerous size: wrong, but small enough to read as agreement.
+And on a **graded** part the same bug would have discarded the material
+field entirely, giving every element the same stiffness.
+
+**Coefficients demonstrably reach the energy.** This has to be checked at
+*matched* small-strain stiffness, because `stiffness_scale` normalises every
+law to the element's shear modulus and so makes them agree at small strain
+by construction -- an earlier version of this check expected a difference
+there and was measuring the bug above rather than the law. Two laws with
+equal `sum(mu*alpha)` but `alpha = 1.2` against `alpha = 6.0`: ratio **1.008
+at stretch 1.01, 8.34 at stretch 2.5**. Through a full solve a two-term
+Ogden departs from neo-Hookean monotonically with load -- 1.00002, 0.99751,
+0.99523, 0.99302 across a 50x force range, stiffer, as an `alpha=4.2` term
+should be.
+
+**Not done:** biaxial/planar test data, and Ogden is untested on P2 -- the
+energy is shared so it should work, but no P2 Ogden solve has been run.
 
 **2.3 Substep-dependent equilibrium** — *fixed point derived and confirmed; which convergence is still open*
 

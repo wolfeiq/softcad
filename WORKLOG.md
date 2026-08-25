@@ -1568,3 +1568,68 @@ tests exist to measure.
 **Not done:** an Ogden energy in Tier 2 — it needs principal stretches, so an
 eigendecomposition of `C` inside the JAX energy — and biaxial/planar data.
 Both in ROADMAP.
+
+---
+
+## Session 31 — Ogden in the solver, and a 2.4% error that was a real bug
+
+**Built** `tier2._ogden_energy`, closing the item left open last session and
+lifting the `material_from_fit` refusal added then. Ogden cannot be built
+from `I1`/`I2` like every other law here — it is written in principal
+stretches, so it needs an eigendecomposition inside the JAX energy.
+
+**The hazard, measured before building.** `eigvalsh`'s derivative carries
+`1/(λᵢ−λⱼ)`, which is 0/0 at repeated eigenvalues. The repeated cases are
+not exotic: **uniaxial and equibiaxial states are exactly the degenerate
+ones**, plus the undeformed state every solve starts from. Measured, the
+*first* derivative survives this and the **Hessian-vector product returns
+NaN** — and Tier 2's Newton-CG is built on `hessp`, so that is fatal.
+
+The singularity is an autodiff artifact rather than physics: for an
+isotropic energy the eigenvector terms cancel and the limit exists.
+Splitting the eigenvalues by δ and watching the HVP *in the degenerate
+subspace itself*:
+
+| δ | 1e-12 | 1e-10 | 1e-8 | 1e-6 | 1e-4 | 1e-2 |
+|---|---|---|---|---|---|---|
+| hvp | 29.5559 | 29.5609 | 29.5609 | 29.5609 | 29.5634 | 29.8108 |
+
+It **converges** rather than diverging, which is what says the limit is
+real. Below ~1e-10 subtractive cancellation shows; by 1e-2 the perturbation
+biases the answer. `OGDEN_EIGEN_PERTURBATION = 1e-8` sits mid-window.
+
+**Verified by exact equivalence.** Ogden with one term at `α=2`, `μ=2·C10`
+*is* neo-Hookean with `C10` — same energy, one from `I1_bar` and one from an
+eigendecomposition, sharing no code. On one mesh, one load: **5.527534 mm
+both ways, ratio 1.00000000**.
+
+**It did not agree at first, and the 2.4% gap was a real bug.**
+`stiffness_scale` — the per-element factor that re-imposes the material
+field on a law whose coefficients are single measured numbers — was computed
+only for the three invariant-based laws and left at **1.0 for anything
+else**, which now included Ogden. The beam's mesh `mu` was 51724 against a
+coefficient reference of 50000, so Ogden solved **2.4% softer** and reported
+`converged=False`. Both cleared together once the reference came from
+Ogden's own small-strain modulus `2G = Σμα`, which reduces to `2·C10` at one
+term with `α=2` as it must.
+
+2.4% is the dangerous size — wrong, but small enough to read as agreement.
+I only caught it because the two energies are *provably identical*, so
+anything but an exact match had to be a bug. On a **graded** part the same
+error would have discarded the material field entirely.
+
+**A test expectation of mine was also wrong.** I had asserted that a
+two-term Ogden must give a *different* deflection from neo-Hookean. After
+the fix it gives the same one at small strain — correctly, because
+`stiffness_scale` normalises every law to the element's shear modulus, so
+they agree at small strain by construction. My "must not be 1" was
+calibrated against the buggy unscaled behaviour. The right check is at
+*matched* small-strain stiffness: two laws with equal `Σμα` but `α = 1.2`
+against `α = 6.0` give ratio **1.008 at stretch 1.01 and 8.34 at stretch
+2.5**. Through a full solve, a two-term Ogden departs from neo-Hookean
+monotonically with load — 1.00002, 0.99751, 0.99523, 0.99302 across a 50×
+force range, stiffer, as an `α=4.2` term should be.
+
+**Not done:** biaxial/planar data, and **Ogden is untested on P2**. The
+energy is shared and `p2.py` now passes `F` through, so it should work, but
+no P2 Ogden solve has been run and I am not claiming one. In ROADMAP.

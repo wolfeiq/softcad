@@ -373,7 +373,8 @@ def solve_static_p2(
         J = J.reshape(shape)
         J_safe = J_safe.reshape(shape)
         psi = _deviatoric_energy(
-            model, coeffs, mu_j, scale_j, I1_bar.reshape(shape), I2_bar.reshape(shape)
+            model, coeffs, mu_j, scale_j, I1_bar.reshape(shape), I2_bar.reshape(shape),
+            F=F.reshape(-1, 3, 3),
         )
         psi = psi + 0.5 * bulk_j * (J_safe - 1.0) ** 2
         psi = psi + jnp.where(J < 1e-6, 1e6 * (1e-6 - J) ** 2, 0.0)
