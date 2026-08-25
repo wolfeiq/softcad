@@ -880,9 +880,42 @@ did. P2 and Tier 2 residuals were silently incomparable. Same copy-paste
 divergence as `_stiffness_scale` last session, so `_converged` is likewise
 one shared definition with a test asserting P2 holds no second copy.
 
-**Still open:** which convergence — inner solve, outer rest, or both.
-Separating them needs rest enforced at low substep counts, which is expensive
-precisely because low substep counts settle slowest.
+**Answered: it is the inner constraint solve.** Re-run with rest *required*
+on every arm rather than assumed — the earlier attempt compared a settled
+16-substep run against a 4-substep one that never reached rest:
+
+| iterations | sub=4 | sub=16 | spread |
+|---|---|---|---|
+| 50 | 4.8013 (rest@105) | 2.0814 (rest@45) | 130.68% |
+| 200 | 2.4414 (rest@80) | 1.9671 (rest@50) | 24.11% |
+| 400 | **2.1897** (rest@75) | **1.9668** (rest@55) | **11.33%** |
+
+**The asymmetry is the evidence, not the shrinking spread.** `sub=16` is
+stationary by 200 iterations — 1.9671 → 1.9668, 0.015% — while `sub=4` is
+still moving at 400 (10%). The two are not converging toward each other from
+opposite sides; one arrived long ago and the other is still walking toward
+it. Every bit of the spread reduction is the low-substep arm catching up.
+
+**The mechanism follows from the compliance.** `α̃ = α/sub_dt²` grows as
+`substeps²`, so more substeps means a *softer, better-conditioned*
+per-substep constraint that Gauss-Seidel resolves quickly; few substeps
+means a stiff one the same iteration budget cannot reach.
+
+**Two earlier conclusions corrected.** "Holding substeps at 32 and doubling
+iterations moves it −1%, so this is not under-iteration" tested the arm that
+was *already* converged — 32 substeps is the softest per-substep problem in
+the sweep. At 4 substeps the same test moves the answer 10%. And "substep
+count behaves as a time-discretisation parameter" overstates it: a
+convergence study over substeps at fixed iterations measures both effects
+together.
+
+**Practical consequence, written into the code:** substeps and iterations
+are *coupled*. Lowering substeps to save work needs **more** iterations, not
+the same number.
+
+**Not claimed:** that the spread reaches zero. `sub=4` had not converged at
+400 iterations, so 11.33% is an upper bound on any genuine
+time-discretisation floor, not a measurement of one.
 
 `SolveResult.substeps` now carries the count, and a test pins the behaviour
 — it will **start failing if someone fixes this**, which is the signal.

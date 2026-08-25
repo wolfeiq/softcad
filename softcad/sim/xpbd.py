@@ -145,17 +145,25 @@ TIER1_STIFFNESS_CEILING = 1.0e6
 #:      change            -13.9%   -5.0%   -1.8%
 #:
 #: Holding substeps at 32 and doubling *iterations* instead moves it -1%
-#: (1.3347 -> 1.3213), so this is not under-iteration: the inner solve is
-#: essentially converged and the dependence is on the timestep itself.
+#: (1.3347 -> 1.3213). **That was read as ruling out under-iteration, and it
+#: does not** — it probes the arm that is already converged. `alpha_tilde =
+#: alpha/sub_dt^2` is *largest* at 32 substeps, so that per-substep problem
+#: is the softest and easiest one in the sweep. Repeating the same test at
+#: **4** substeps, where the per-substep constraint is stiffest, moves the
+#: answer 10% (2.4414 -> 2.1897 going 200 -> 400 iterations) and it is still
+#: falling. See the iteration sweep below.
 #:
 #: **The changes shrink and the sequence converges**: run through
 #: `convergence_study` it reports `converged=True`, monotone, order **1.47**,
-#: extrapolating to **1.3103**. Substep count therefore behaves as a
-#: *time-discretisation parameter*, like mesh resolution — the scheme is
-#: exact only as `sub_dt -> 0` and the quality presets sample points on that
-#: curve. A real limitation, but not the formulation being broken, and the
-#: right response for a caller is the same as for a mesh: run
-#: `convergence.convergence_study` over substeps and see where it settles.
+#: extrapolating to **1.3103**.
+#:
+#: That was read as substep count behaving like a *time-discretisation
+#: parameter*, exact only as `sub_dt -> 0`. The iteration sweep below says
+#: otherwise: the sequence converges in substeps largely because the
+#: low-substep entries are the under-converged ones, and giving them more
+#: iterations moves them toward the high-substep answer rather than the two
+#: meeting somewhere in between. Running a convergence study over substeps
+#: at a *fixed* iteration count therefore measures the two effects together.
 #:
 #: **Practical exposure is much smaller than the headline.** The -13.9% is
 #: the 4->8 doubling and no preset uses it: `preview` runs 16 substeps and
@@ -227,15 +235,39 @@ TIER1_STIFFNESS_CEILING = 1.0e6
 #: different transients.
 #:
 #: The same contamination sank the attempt to identify *which* convergence is
-#: at fault. Raising iterations 50 -> 200 shrank the 4-vs-16-substep spread
-#: from 128% to 24%, which looks like the inner solve, except the 4-substep
-#: arm never reached rest at either setting, so that spread mixes inner-solve
-#: error with an unsettled transient.
+#: at fault.
 #:
-#: So: the scheme is exonerated by derivation *and* by the damping check, the
-#: old suspect is dead, and the mechanism is narrowed to convergence — inner,
-#: outer, or both. Separating those needs rest enforced at low substep counts,
-#: which is expensive precisely because low substep counts settle slowest.
+#: **It is the inner constraint solve, and the asymmetry is the proof.** Re-run
+#: with rest *required* on every arm rather than assumed (the earlier attempt
+#: compared a settled 16-substep run against a 4-substep one that never
+#: reached rest, mixing inner-solve error with an unsettled transient):
+#:
+#:      iterations   sub=4               sub=16              spread
+#:         50        4.8013 rest@105     2.0814 rest@45      130.68%
+#:        200        2.4414 rest@80      1.9671 rest@50       24.11%
+#:        400        2.1897 rest@75      1.9668 rest@55       11.33%
+#:
+#: `sub=16` is stationary by 200 iterations — 1.9671 to 1.9668, a change of
+#: 0.015% — while `sub=4` is still moving at 400 (2.4414 to 2.1897, 10%).
+#: **Every bit of the spread reduction is the low-substep arm catching up.**
+#: The two are not converging toward each other from opposite sides; one has
+#: arrived and the other is still walking.
+#:
+#: The mechanism follows from the compliance. `alpha_tilde = alpha/sub_dt^2`
+#: *grows* with substep count, so more substeps means a **softer,
+#: better-conditioned per-substep constraint** that Gauss-Seidel resolves
+#: quickly. Few substeps means a stiff per-substep problem where the same
+#: iteration budget gets nowhere near the fixed point.
+#:
+#: **So substeps and iterations are not independent knobs.** Lowering
+#: substeps to save work needs *more* iterations, not the same number, and
+#: the "substep dependence" measured at a fixed iteration count is largely
+#: this coupling rather than a property of the timestep.
+#:
+#: What is *not* established: that the spread goes to exactly zero. `sub=4`
+#: had not converged even at 400 iterations, so the residual 11.33% is an
+#: upper bound on any genuine time-discretisation floor, not a measurement
+#: of one.
 #:
 #: One methodological note, because it nearly produced a wrong answer here:
 #: an earlier sweep held `substeps x iterations` constant to control for

@@ -1939,3 +1939,63 @@ certifying the **curve and never the coefficients**. That was always this
 module's stated position — it was simply being propped up by a guard that
 fired for the wrong reason. Two tests that pinned the accidental behaviour
 were rewritten to pin the real distinction.
+
+
+---
+
+## Session 37 — which convergence: the inner solve, and two corrections
+
+The oldest open question in the project, open since session 22. The fixed
+point was derived and confirmed in session 29 (`sub_dt` cancels exactly, and
+the damping prediction landed at 1.0200 against 1.0204), so the substep
+dependence had to be a convergence deficit — but *which* one was unresolved,
+because the previous attempt compared a settled 16-substep run against a
+4-substep one that never reached rest.
+
+**Re-run with rest required on every arm and reported per run:**
+
+| iterations | sub=4 | sub=16 | spread |
+|---|---|---|---|
+| 50 | 4.8013 (rest@105) | 2.0814 (rest@45) | 130.68% |
+| 200 | 2.4414 (rest@80) | 1.9671 (rest@50) | 24.11% |
+| 400 | **2.1897** (rest@75) | **1.9668** (rest@55) | **11.33%** |
+
+**It is the inner constraint solve, and the asymmetry is what proves it —
+not the shrinking spread.** `sub=16` is stationary by 200 iterations (1.9671
+→ 1.9668, 0.015%) while `sub=4` is still moving at 400 (2.4414 → 2.1897,
+10%). The two are not converging toward each other from opposite sides; one
+arrived long ago and the other is still walking toward it. A shrinking
+spread alone would have been consistent with both arms moving.
+
+**The mechanism falls out of the compliance.** `α̃ = α/sub_dt²` grows as
+`substeps²`, so more substeps is a *softer, better-conditioned* per-substep
+constraint that Gauss-Seidel resolves quickly, and few substeps is a stiff
+one the same budget cannot reach. The "substep dependence" measured at a
+fixed iteration count is largely this coupling.
+
+**Two earlier conclusions of mine, corrected.**
+
+*"Holding substeps at 32 and doubling iterations moves it −1%, so this is not
+under-iteration."* That probed the arm that was **already converged** — 32
+substeps is the softest per-substep problem in the whole sweep, so of course
+more iterations changed nothing. Repeating it at 4 substeps, where the
+constraint is stiffest, moves the answer 10% and it is still falling. The
+original experiment tested the wrong end.
+
+*"Substep count behaves as a time-discretisation parameter, exact only as
+`sub_dt → 0`."* Overstated. The sequence converges in substeps largely
+because the low-substep entries are the under-converged ones, and giving
+them iterations moves them *toward* the high-substep answer rather than the
+two meeting in between. A convergence study over substeps at fixed
+iterations measures both effects at once.
+
+**Practical consequence, now in the code:** substeps and iterations are
+coupled knobs. Halving substeps to save work and keeping iterations fixed is
+not an even accuracy-for-speed trade — it moves onto a stiffer per-substep
+problem the budget no longer solves.
+
+**Deliberately not claimed:** that the spread reaches zero. `sub=4` had not
+converged even at 400 iterations, so the residual 11.33% bounds any genuine
+time-discretisation floor from above rather than measuring one. Going
+further costs real time — the 400-iteration `sub=16` run alone took 799s —
+and would not change the practical guidance.
