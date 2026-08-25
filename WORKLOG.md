@@ -1687,3 +1687,63 @@ failure. Tests on P2 therefore assert on the value, not the flag, and the
 solve-tier test says so in its docstring. Recorded in ROADMAP.
 
 **Not done:** biaxial/planar test data.
+
+---
+
+## Session 33 — the convergence flag was reporting the optimiser's opinion
+
+Last session I recorded, unfixed, that P2's `converged` flag disagreed
+between two solves that agreed to 1e-7. Chasing it found something worse
+than a P2 quirk: **the flag carried no information on either tier.**
+
+`Tier2Result.converged` was `bool(scipy_result.success)`. Measured on one
+cantilever — four genuinely converged solves, four deliberately truncated:
+
+| solver | iters | resid/load | scipy `success` |
+|---|---|---|---|
+| tier2 | 21 | 2.2e-09 | False |
+| tier2 | 20 | 9.0e-08 | False |
+| p2 | 32 | 9.7e-08 | False |
+| p2 | 32 | 6.0e-08 | **True** |
+| tier2 truncated | 2 | 6.1e+00 | False |
+| tier2 truncated | 6 | 7.5e-01 | False |
+| p2 truncated | 2 | 3.3e+00 | False |
+| p2 truncated | 8 | 2.9e-01 | False |
+
+`success` is True **exactly once**, on one of the *converged* runs while
+three equally converged ones report False, and it never separates a
+converged solve from one stopped after two iterations. Newton-CG reports
+"precision loss" on a problem it has solved to 1e-9 of the applied load.
+
+A caller checking that flag would have rejected every good answer. That is
+worse than no flag, and it had been sitting in a field every result carries.
+
+**Replaced with a physical criterion:** the residual (unbalanced) force as a
+fraction of the applied load — checkable, tier-independent, and meaningful
+to read. The two groups separate by **six orders of magnitude** (≤9.7e-8
+against ≥0.29), so `CONVERGED_RESIDUAL_FRACTION = 1e-3` is not a delicate
+choice; it means "unbalanced force under 0.1% of the load". Re-running the
+same eight solves, all eight now classify correctly.
+
+**A second bug found on the way.** P2's `gradient_norm` returned the
+*non-dimensionalised* jacobian norm while the field is documented as
+newtons: Tier 2 multiplies by `energy_scale/u_scale` and carries a comment
+saying "report in physical units, not the scaled ones the optimizer saw",
+and P2's copy of that return block never got it. P2 and Tier 2 residuals
+were silently incomparable — and I only noticed because building a
+cross-tier criterion forced them into the same expression.
+
+That is the **third** copy-paste divergence between `tier2.py` and `p2.py`
+in three sessions (`stiffness_scale`, the Ogden shape handling, now
+`gradient_norm` and the flag). `_converged` is therefore one shared
+definition like `_stiffness_scale`, with a test asserting `p2.py` contains
+no second copy.
+
+**Also updated:** the P2 solve test written last session says `converged` is
+deliberately not asserted because the flag cannot be trusted. That docstring
+was true when written and is not now, so it and the assertion were changed
+rather than left to mislead.
+
+**Still open:** which convergence — inner solve, outer rest, or both — in
+2.3. Unchanged by this; that is about XPBD's substep dependence, not the
+Tier 2 flag.

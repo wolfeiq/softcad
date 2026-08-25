@@ -624,11 +624,11 @@ neo-Hookean(C10) gives **7.587426 vs 7.587427 mm, ratio 1.0000001**, and
 Tier 2's exact 1.00000000 survives the reshape unchanged. A two-term Ogden
 also runs on P2.
 
-**Found and not fixed: P2's `converged` flag is not a quality signal.**
-Those two solves agree to 1e-7 while reporting *different* flags —
-neo-Hookean False, Ogden True — and the neo-Hookean value is bit-identical
-at 120 and 600 iterations, so it sits on a stable fixed point scipy calls a
-failure. Tests on P2 therefore assert on the value and not the flag.
+**`converged` was not a quality signal — now fixed, on both tiers.** Those
+two P2 solves agreed to 1e-7 while reporting *different* flags, with the
+neo-Hookean value bit-identical at 120 and 600 iterations. Chased down in
+the next session and it was worse than a P2 quirk: see "The convergence flag"
+under 2.3.
 
 **Not done:** biaxial/planar test data.
 
@@ -705,6 +705,42 @@ contamination sank the attempt to identify *which* convergence is at fault:
 raising iterations 50→200 shrank the 4-vs-16-substep spread from 128% to 24%,
 which looks like the inner solve, except the 4-substep arm never reached rest
 at either setting.
+
+**The convergence flag** — *fixed; it was reporting the optimiser's opinion*
+
+`Tier2Result.converged` was `bool(scipy_result.success)` on both Tier 2 and
+P2. Measured on one cantilever, four genuinely converged solves against four
+deliberately truncated ones:
+
+| solver | iters | resid/load | scipy `success` |
+|---|---|---|---|
+| tier2 | 21 | 2.2e-09 | False |
+| tier2 | 20 | 9.0e-08 | False |
+| p2 | 32 | 9.7e-08 | False |
+| p2 | 32 | 6.0e-08 | **True** |
+| tier2 truncated | 2 | 6.1e+00 | False |
+| tier2 truncated | 6 | 7.5e-01 | False |
+| p2 truncated | 2 | 3.3e+00 | False |
+| p2 truncated | 8 | 2.9e-01 | False |
+
+`success` is True **exactly once**, on one of the converged runs while three
+equally converged ones say False, and it never separates a converged solve
+from one stopped after two iterations. Newton-CG reports "precision loss" on
+a problem it has solved to 1e-9 of the applied load. A caller trusting that
+flag rejects every good answer — worse than having no flag.
+
+`converged` is now the **residual force as a fraction of the applied load**,
+which is a statement about the physics rather than the optimiser's opinion
+of itself. The two groups separate by six orders of magnitude, so
+`CONVERGED_RESIDUAL_FRACTION = 1e-3` ("unbalanced force under 0.1% of the
+load") is not a delicate choice. All eight cases now classify correctly.
+
+**A second bug found on the way:** P2's `gradient_norm` was returning the
+*non-dimensionalised* jacobian norm while the field is documented as
+newtons — Tier 2 multiplies by `energy_scale/u_scale` and P2's copy never
+did. P2 and Tier 2 residuals were silently incomparable. Same copy-paste
+divergence as `_stiffness_scale` last session, so `_converged` is likewise
+one shared definition with a test asserting P2 holds no second copy.
 
 **Still open:** which convergence — inner solve, outer rest, or both.
 Separating them needs rest enforced at low substep counts, which is expensive

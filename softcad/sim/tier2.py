@@ -382,6 +382,48 @@ def _deviatoric_energy(model: str, coeffs: dict, mu, stiffness_scale, I1_bar, I2
     return stiffness_scale * density
 
 
+#: Residual force, as a fraction of the applied load, below which a solve
+#: counts as converged.
+#:
+#: **This replaces scipy's `success` flag, which was measured to be noise.**
+#: On one cantilever, four genuinely converged solves and four deliberately
+#: truncated ones:
+#:
+#:      solver     iters   resid/load   scipy success
+#:      tier2         21     2.2e-09        False
+#:      tier2         20     9.0e-08        False
+#:      p2            32     9.7e-08        False
+#:      p2            32     6.0e-08        True
+#:      tier2-cut      2     6.1e+00        False
+#:      tier2-cut      6     7.5e-01        False
+#:      p2-cut         2     3.3e+00        False
+#:      p2-cut         8     2.9e-01        False
+#:
+#: `success` is True exactly once, on one of the converged runs, and False on
+#: the other three — so a caller trusting it rejects good answers, and it
+#: does not distinguish a converged solve from one stopped after two
+#: iterations. Newton-CG reports "precision loss" on a problem it has in fact
+#: solved to 1e-9 of the load.
+#:
+#: The residual separates the two groups by six orders of magnitude, so the
+#: threshold is not delicate. 1e-3 means "the unbalanced force is under 0.1%
+#: of the applied load", which is a statement about the physics rather than
+#: about the optimiser's opinion of itself, and leaves four orders of margin
+#: over the converged cluster.
+CONVERGED_RESIDUAL_FRACTION = 1e-3
+
+
+def _converged(gradient_norm: float, force_scale: float) -> bool:
+    """Whether the unbalanced force is small against the applied load.
+
+    Shared by Tier 2 and P2 for the same reason `_stiffness_scale` is: the
+    last time this logic was duplicated the two copies diverged silently.
+    """
+    if not np.isfinite(gradient_norm):
+        return False
+    return bool(gradient_norm <= CONVERGED_RESIDUAL_FRACTION * max(force_scale, 1e-12))
+
+
 def _stiffness_scale(model: str, coeffs: dict, mu) -> np.ndarray:
     """Per-element factor that re-imposes the material field on a named law.
 
@@ -610,15 +652,16 @@ def solve_static(
     internal = np.asarray(jax.grad(strain_energy_of)(positions), dtype=np.float64)
     reactions = np.zeros_like(internal)
     reactions[fixed] = internal[fixed] - forces[fixed]
+    residual_force = float(np.linalg.norm(result.jac)) * energy_scale / u_scale
     return Tier2Result(
         positions=positions_mm,
         displacement=displacement,
         max_displacement=float(np.linalg.norm(displacement, axis=1).max()),
         # report in physical units, not the scaled ones the optimizer saw
         energy=float(result.fun) * energy_scale,
-        gradient_norm=float(np.linalg.norm(result.jac)) * energy_scale / u_scale,
+        gradient_norm=residual_force,
         iterations=int(result.nit),
-        converged=bool(result.success),
+        converged=_converged(residual_force, force_scale),
         model=model,
         reactions=reactions,
     )

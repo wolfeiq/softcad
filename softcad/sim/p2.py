@@ -271,6 +271,7 @@ def solve_static_p2(
         Tier2Result,
         _deviatoric_energy,
         _invariants,
+        _converged,
         _stiffness_scale,
         _resolve_coefficients,
     )
@@ -423,6 +424,8 @@ def solve_static_p2(
     reactions_all[fixed] = internal[fixed] - forces[fixed]
 
     corner = displacement_mm[:n_verts]
+    residual_force = (float(np.linalg.norm(result.jac)) * energy_scale / u_scale
+                      if result.jac is not None else float("nan"))
     return Tier2Result(
         positions=mesh.vertices + corner,
         displacement=corner,
@@ -431,9 +434,13 @@ def solve_static_p2(
         # corners would hide the very thing P2 was added to capture
         max_displacement=float(np.linalg.norm(displacement_mm, axis=1).max()),
         energy=float(result.fun) * energy_scale,
-        gradient_norm=float(np.linalg.norm(result.jac)) if result.jac is not None else float("nan"),
+        # in newtons, like Tier 2's: the optimizer works on a
+        # non-dimensionalised problem, so the raw jacobian norm is not a force
+        # and this field is documented as one. p2 was returning the scaled
+        # value, which made P2 and Tier 2 residuals silently incomparable.
+        gradient_norm=residual_force,
         iterations=int(result.nit),
-        converged=bool(result.success),
+        converged=_converged(residual_force, force_scale),
         model=model,
         # corner slice for shape compatibility; the total is preserved by
         # folding each midside node's share onto the corners of its edge

@@ -236,11 +236,12 @@ def test_ogden_on_p2_reproduces_neo_hookean_on_p2():
     is where the shape bug lived. Measured 7.587426 against 7.587427 mm,
     ratio 1.0000001.
 
-    **`converged` is not asserted, and that is deliberate.** These two
-    solves agree to 1e-7 while reporting different flags — neo-Hookean
-    False, Ogden True — and the neo-Hookean value is bit-identical at 120
-    and 600 iterations, so it is sitting on a stable fixed point that scipy
-    calls a failure. On P2 the flag is not a quality signal.
+    **The flag is asserted now, and was not when this test was written.**
+    These two solves agree to 1e-7 while scipy reported different `success`
+    values — neo-Hookean False, Ogden True — with the neo-Hookean value
+    bit-identical at 120 and 600 iterations, a stable fixed point scipy
+    called a failure. `converged` is now the measured residual force
+    instead, so both report True. See `CONVERGED_RESIDUAL_FRACTION`.
     """
     import softcad as sc
     from softcad.materials import field as mfield
@@ -266,3 +267,4 @@ def test_ogden_on_p2_reproduces_neo_hookean_on_p2():
                             max_iterations=600)
 
     assert ogden.max_displacement == pytest.approx(neo.max_displacement, rel=1e-5)
+    assert neo.converged and ogden.converged      # both, now that it is measured
