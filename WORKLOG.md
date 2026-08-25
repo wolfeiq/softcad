@@ -2089,3 +2089,13 @@ value rather than the assumed one, and say which it is.
 derivatives would cut the evaluation count, but finite differences were
 enough to get the guards right, and an analytic Jacobian changes cost rather
 than correctness.
+
+**Process failure in this session, recorded because it nearly shipped.** I
+chained `pytest ... | tail -3 && git commit`, and the pipe made the exit
+status `tail`'s rather than pytest's — so a failing test did not stop the
+commit, and `59699e8` went in red. The failure was small (a bounded
+optimiser landing on 3.9999979 against a 1e-6 tolerance, because passing
+`bounds` switches scipy from Levenberg-Marquardt to trust-region-reflective)
+and is fixed in the follow-up, but the guard that should have caught it was
+defeated by shell plumbing rather than by anything about the work. Run the
+suite as its own command before committing.

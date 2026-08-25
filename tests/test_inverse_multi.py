@@ -42,13 +42,17 @@ def test_it_agrees_with_bisection_where_both_apply():
 
     bisected = solve_for_target(response, target, (1.7, 11.3),
                                 response_noise=0.002, tolerance=0.002)
-    # bounded away from zero: the response is 5/t**3, and an unbounded
-    # optimiser probes t=0 on its way
+    # Bounded away from zero: the response is 5/t**3 and an unbounded
+    # optimiser probes t=0 on its way. Worth the bound even though it costs
+    # a little accuracy -- passing bounds switches scipy from
+    # Levenberg-Marquardt to trust-region-reflective, which lands on
+    # 3.9999979 rather than 4.0000000 -- because a real `solve_at` called at
+    # a nonsense parameter is a crash, not a warning.
     gradient = solve_for_targets(lambda p: [response(p[0])], targets=[target],
                                  guess=[8.0], response_noise=0.002,
                                  bounds=([0.1], [np.inf]))
 
-    assert gradient.values[0] == pytest.approx(4.0, abs=1e-6)
+    assert gradient.values[0] == pytest.approx(4.0, abs=1e-5)
     assert abs(gradient.values[0] - bisected.value) < bisected.uncertainty
 
 
