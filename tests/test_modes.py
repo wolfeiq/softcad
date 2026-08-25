@@ -167,8 +167,10 @@ def test_building_a_material_from_uniaxial_only_data_warns():
 
 def test_fit_modes_rejects_what_it_cannot_do():
     data = {"uniaxial": (L_UNI, stress("ogden", RUBBER, L_UNI, "uniaxial"))}
-    with pytest.raises(ValueError, match="not linear in its coefficients"):
-        fit_modes(data, model="ogden")
+    # 'ogden' was rejected here when fit_modes was linear-only; it now routes
+    # to the restart search instead, so the refusal is for laws with no path
+    with pytest.raises(ValueError, match="unsupported model"):
+        fit_modes(data, model="mooney_rivlin")
     with pytest.raises(ValueError, match="at least one mode"):
         fit_modes({}, model="yeoh")
     with pytest.raises(ValueError, match="unknown mode"):

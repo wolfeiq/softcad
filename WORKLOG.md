@@ -1808,3 +1808,63 @@ useful, the caller just should not find out afterwards.
 machinery carries over but the stacking is unwritten), and no real measured
 biaxial dataset ships with the project — every number here is against a
 synthetic Ogden standing in for rubber.
+
+
+---
+
+## Session 35 — multi-mode Ogden: more parameters made it worse
+
+**Built** `fit_modes(data, model="ogden")`, routing to the restart search.
+`fit_ogden` and the multi-mode path now share one `_fit_ogden_modes` core —
+a mode changes only which closed form each residual uses, so every guard
+carries over unchanged. All 15 existing Ogden tests pass through the
+refactor.
+
+**It confirms last session's inadequacy diagnosis.** Yeoh could not span
+uniaxial and equibiaxial for this rubber (residual 0.0905, refused). The
+open question was whether that was the law running out of parameters or
+something about mode stacking:
+
+| fit | residual | agreement | flags | equibiaxial err |
+|---|---|---|---|---|
+| Yeoh | 0.0905 | — | — | 9.97% |
+| **Ogden 2-term** | **0.0381** | 0.50 | at_bounds | **5.27%** |
+| Ogden 3-term | 0.0476 | **0.04** | degenerate | 6.18% |
+| control: Ogden truth | **2.1e-16** | — | clean | exact |
+
+The control settles it — an Ogden truth fitted by Ogden across two modes
+recovers its coefficients to 2.1e-16, so stacking is sound and Yeoh's 0.09
+was the law.
+
+**More terms made it worse.** Going 2 to 3 terms raised the residual,
+worsened **every** mode, and collapsed the restart consensus from 0.50 to
+**0.04** — one start in twenty-four finding the best minimum — with the
+terms degenerating together. More parameters bought a worse fit *and* an
+unidentifiable one. I had assumed more terms would at least fit better; they
+did not, and the existing guards caught it without needing anything new.
+
+**Why even the 2-term fit is refused, correctly.** It clears the residual
+threshold (0.038 < 0.05) but reports `at_bounds`. That is right: this
+synthetic rubber has a **negative** `alpha` and `OGDEN_ALPHA_BOUNDS` starts
+at 0.1, so the optimiser pushes to the edge and says so. The residual alone
+would have passed it — the same shape of failure as the local-minimum work.
+
+**Two test errors of mine, both caught by running:**
+
+*The control compared coefficients by key* while the fit sorts terms by
+descending `alpha` for reproducibility, so a truth written in the other
+order came back "wrong". The pairing is the result, not the index; the test
+now compares `(mu, alpha)` pairs.
+
+*A stale assertion.* `test_modes.py` asserted `fit_modes(model="ogden")`
+raises "not linear in its coefficients" — true when written last session,
+false as of this one. Updated to check a model that genuinely has no path.
+
+**Found and not fixed: `OGDEN_ALPHA_BOUNDS` excludes negative exponents.**
+Real Ogden models routinely use them. Widening is not free — `mu/alpha` is
+singular at zero, and every measured constant in the Ogden work was taken
+under the current bounds — so it is recorded rather than changed
+mid-session. In ROADMAP.
+
+**Not done:** no real measured biaxial dataset ships; every number here is
+against a synthetic Ogden standing in for rubber.

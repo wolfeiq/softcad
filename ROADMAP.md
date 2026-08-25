@@ -678,9 +678,49 @@ artifact of fitting across modes.
 because uniaxial-only is the common case and still useful — the caller just
 should not learn the number afterwards.
 
-**Not done:** multi-mode Ogden (`fit_ogden` is single-mode; the restart
-machinery would carry over but the stacking is not written), and no real
-measured biaxial dataset ships with the project.
+**Multi-mode Ogden** — *done, and more parameters made it worse*
+
+`fit_modes(data, model="ogden")` routes to the restart search, sharing one
+`_fit_ogden_modes` core with `fit_ogden`; a mode changes only which closed
+form each residual uses, so every guard carries over unchanged.
+
+**It confirms the Yeoh inadequacy diagnosis.** Yeoh could not span uniaxial
+and equibiaxial for this rubber — residual 0.0905, refused. Ogden with more
+parameters gets 0.0381 and halves the membrane error:
+
+| fit | residual | agreement | flags | equibiaxial err |
+|---|---|---|---|---|
+| Yeoh | 0.0905 | — | — | 9.97% |
+| **Ogden 2-term** | **0.0381** | 0.50 | at_bounds | **5.27%** |
+| Ogden 3-term | 0.0476 | **0.04** | degenerate | 6.18% |
+| control (Ogden truth) | **2.1e-16** | — | clean | exact |
+
+So the 0.0905 really was the law running out of parameters, not the mode
+stacking — and the control settles it: an Ogden *truth* fitted by Ogden
+across two modes recovers its coefficients to 2.1e-16.
+
+**More terms made it worse, which is the result worth keeping.** Going 2 to 3
+terms raises the residual, worsens **every** mode, and collapses the restart
+consensus from 0.50 to **0.04** — one start in twenty-four reaching the best
+minimum — while the terms degenerate together. More parameters bought a
+worse fit *and* an unidentifiable one. Both fits are refused, by different
+guards.
+
+**Why even the good one is refused, and correctly.** The 2-term fit clears
+the residual threshold but reports `at_bounds`. That is right: this rubber
+has a **negative** `alpha` and `OGDEN_ALPHA_BOUNDS` starts at 0.1, so the
+optimiser pushes to the edge and says so. The residual alone would have
+passed it.
+
+**Found and not fixed: `OGDEN_ALPHA_BOUNDS` excludes negative exponents.**
+Real Ogden models routinely use them — the synthetic rubber here does. The
+bound is why `at_bounds` fires, and widening it is not free: `mu/alpha` is
+singular at zero, and every measured constant in the Ogden work (the
+local-minimum survey, `MIN_START_AGREEMENT`) was taken under the current
+bounds. Recorded rather than changed mid-session.
+
+**Not done:** no real measured biaxial dataset ships — every number here is
+against a synthetic Ogden standing in for rubber.
 
 **2.3 Substep-dependent equilibrium** — *fixed point derived and confirmed; which convergence is still open*
 

@@ -366,68 +366,69 @@ def fit_uniaxial(
     )
 
 
-def fit_ogden(
-    stretch: Sequence[float],
-    stress: Sequence[float],
-    terms: int = 2,
-    starts: int = 24,
-    seed: int = 0,
-) -> MaterialFit:
-    """Fit an Ogden law to a measured uniaxial curve.
+def _fit_ogden_modes(data, terms, starts, seed):
+    """Ogden fitted across one or more deformation modes.
 
-    Unlike Yeoh and neo-Hookean this is **not** linear in its coefficients,
-    so it is a real nonlinear search — with a starting guess to get wrong
-    and local minima to converge into badly. `fit_uniaxial`'s docstring
-    notes that as the reason those two are one least-squares solve; this is
-    what it costs to give that up.
-
-    **The residual cannot tell you whether the search succeeded.** Measured
-    on clean two-term synthetic data with 24 random restarts, half the
-    starts reach the global optimum and the rest land on eleven distinct
-    local minima with relative residuals from 0.008 to 0.014 — all inside
-    `MAX_RELATIVE_RESIDUAL`, all with wrong coefficients, one reporting
-    `mu = [14778, 346]` against a true `[6000, 24000]`. So the fit restarts
-    from many points and reports `start_agreement`, and `is_trustworthy`
-    requires a consensus rather than a good residual.
-
-    **Even at the global optimum the coefficients are usually not the
-    result.** With 2% measurement noise the recovered curve is good to 1.5%
-    while `mu` comes back as `[1.7, 18326]` against `[6000, 24000]` and one
-    `alpha` runs to its bound. Read `well_determined`, `degenerate_terms`
-    and `at_bounds`, and quote the curve.
-
-    `terms` is the number of `(mu, alpha)` pairs. Two is the usual choice
-    for silicone; more terms fit better and identify worse.
+    Shared by `fit_ogden` (uniaxial) and `fit_modes(model="ogden")`. A mode
+    changes only which closed form each residual uses, so the restart
+    machinery -- and every guard it carries -- applies unchanged.
     """
     from scipy.optimize import least_squares
 
-    L = np.asarray(stretch, dtype=np.float64)
-    s = np.asarray(stress, dtype=np.float64)
-    if L.shape != s.shape:
-        raise ValueError(
-            f"stretch and stress must match in length, got {L.shape} and {s.shape}")
-    if np.any(L <= 0):
-        raise ValueError("stretch must be positive; it is L = 1 + strain")
     if terms < 1:
         raise ValueError("an Ogden fit needs at least one term")
-    if len(L) < 2 * terms:
+    if not data:
+        raise ValueError("an Ogden fit needs at least one mode of data")
+
+    prepared, points = [], 0
+    for mode, (stretch, measured) in data.items():
+        if mode not in DEFORMATION_MODES:
+            raise ValueError(f"unknown mode {mode!r}; use one of {DEFORMATION_MODES}")
+        L = np.asarray(stretch, dtype=np.float64)
+        y = np.asarray(measured, dtype=np.float64)
+        if L.shape != y.shape:
+            raise ValueError(
+                f"{mode}: stretch and stress must match in length, got "
+                f"{L.shape} and {y.shape}")
+        if np.any(L <= 0):
+            raise ValueError(f"{mode}: stretch must be positive; it is L = 1 + strain")
+        # weight each mode by its own scale so a stiff mode does not win the
+        # fit on magnitude alone -- same reasoning as `fit_modes`
+        weight = 1.0 / max(float(np.sqrt(np.mean(y ** 2))), 1e-30)
+        prepared.append((mode, L, y, weight))
+        points += len(L)
+
+    if points < 2 * terms:
         raise ValueError(
             f"a {terms}-term Ogden law has {2 * terms} coefficients and needs at "
-            f"least that many points, got {len(L)}"
+            f"least that many points, got {points}"
         )
 
     alpha_lo, alpha_hi = OGDEN_ALPHA_BOUNDS
     lower = np.array([0.0, alpha_lo] * terms)
     upper = np.array([np.inf, alpha_hi] * terms)
 
-    def predict(params):
+    def _mode_prediction(params, L, mode):
         total = np.zeros_like(L)
         for p in range(terms):
             mu, alpha = params[2 * p], params[2 * p + 1]
-            total = total + mu * (L ** (alpha - 1.0) - L ** (-alpha / 2.0 - 1.0))
+            if mode == "uniaxial":
+                total = total + mu * (L ** (alpha - 1.0) - L ** (-alpha / 2.0 - 1.0))
+            elif mode == "equibiaxial":
+                total = total + mu * (L ** (alpha - 1.0) - L ** (-2.0 * alpha - 1.0))
+            else:
+                total = total + mu * (L ** (alpha - 1.0) - L ** (-alpha - 1.0))
         return total
 
-    scale = float(np.sqrt(np.mean(s ** 2)))
+    def weighted_residual(params):
+        return np.concatenate([
+            (_mode_prediction(params, L, mode) - y) * weight
+            for mode, L, y, weight in prepared
+        ])
+
+    all_stress = np.concatenate([y for _, _, y, _ in prepared])
+    scale = float(np.sqrt(np.mean(all_stress ** 2)))
+
     rng = np.random.default_rng(seed)
     solutions = []
     for _ in range(starts):
@@ -435,7 +436,7 @@ def fit_ogden(
         guess[0::2] = 10.0 ** rng.uniform(2.0, np.log10(max(scale, 10.0)) + 1.0, terms)
         guess[1::2] = rng.uniform(alpha_lo, min(6.0, alpha_hi), terms)
         try:
-            found = least_squares(lambda p: predict(p) - s, guess,
+            found = least_squares(weighted_residual, guess,
                                   bounds=(lower, upper), max_nfev=4000)
         except Exception:
             continue
@@ -445,26 +446,30 @@ def fit_ogden(
         raise ValueError("no Ogden restart converged; the data may not be a pull curve")
 
     solutions.sort(key=lambda pair: pair[0])
-    residual, best = solutions[0]
+    weighted_rms, best = solutions[0]
 
     # Consensus: how many independent starts found this same minimum. A
     # residual within 1% of the best is the same basin for this purpose.
-    tolerance = max(1e-9 * scale, 1.01 * residual)
+    tolerance = max(1e-12, 1.01 * weighted_rms)
     agreement = sum(1 for r, _ in solutions if r <= tolerance) / len(solutions)
 
     params = best.x
     order = np.argsort(-params[1::2])          # descending alpha, so a fit is
     mu_sorted = params[0::2][order]            # reproducible rather than
-    alpha_sorted = params[1::2][order]         # ordered by the optimiser's luck
+    alpha_sorted = params[1::2][order]         # ordered by the optimiser luck
 
     coeffs = {}
     for p, (mu, alpha) in enumerate(zip(mu_sorted, alpha_sorted), start=1):
         coeffs[f"mu{p}"] = float(mu)
         coeffs[f"alpha{p}"] = float(alpha)
 
-    predicted = predict(params)
-    dof = max(len(L) - 2 * terms, 1)
-    variance = float(np.sum((predicted - s) ** 2)) / dof
+    # residual reported unweighted, in the data own units, over every mode
+    predicted = np.concatenate([_mode_prediction(params, L, mode)
+                                for mode, L, _, _ in prepared])
+    residual = float(np.sqrt(np.mean((predicted - all_stress) ** 2)))
+
+    dof = max(points - 2 * terms, 1)
+    variance = float(np.sum(best.fun ** 2)) / dof
     try:
         covariance = variance * np.linalg.inv(best.jac.T @ best.jac)
         sigma = np.sqrt(np.abs(np.diag(covariance)))
@@ -489,7 +494,7 @@ def fit_ogden(
                      or np.any(alpha_sorted >= alpha_hi * (1.0 - 1e-6)))
 
     # A term the optimiser has zeroed contributes nothing, so its alpha is
-    # unidentifiable — any value predicts the same curve. Fitting single-term
+    # unidentifiable -- any value predicts the same curve. Fitting single-term
     # data with two terms drives mu2 to 0.0 and leaves an alpha2 of 0.693
     # that reads like a fitted material property and is not one.
     largest = float(np.max(np.abs(mu_sorted))) if terms else 0.0
@@ -506,15 +511,55 @@ def fit_ogden(
         # path: Ogden with a single term at alpha=2 reproduces
         # `2*C10*(L - 1/L^2)` to 2e-15 and gives the same E as `6*C10`.
         youngs_modulus=1.5 * float(np.sum(mu_sorted * alpha_sorted)),
-        max_stretch=float(L.max()),
-        n_points=len(L),
+        max_stretch=float(max(L.max() for _, L, _, _ in prepared)),
+        n_points=points,
         uncertainty=uncertainty,
         start_agreement=agreement,
         degenerate_terms=degenerate,
         at_bounds=at_bounds,
         redundant_terms=redundant,
+        modes=tuple(mode for mode, _, _, _ in prepared),
     )
 
+
+def fit_ogden(
+    stretch: Sequence[float],
+    stress_data: Sequence[float],
+    terms: int = 2,
+    starts: int = 24,
+    seed: int = 0,
+) -> MaterialFit:
+    """Fit an Ogden law to a measured **uniaxial** curve.
+
+    Unlike Yeoh and neo-Hookean this is **not** linear in its coefficients,
+    so it is a real nonlinear search -- with a starting guess to get wrong
+    and local minima to converge into badly. `fit_uniaxial` is one
+    least-squares solve for exactly that reason; this is what it costs to
+    give that up.
+
+    **The residual cannot tell you whether the search succeeded.** Measured
+    on clean two-term synthetic data with 24 random restarts, half the
+    starts reach the global optimum and the rest land on eleven distinct
+    local minima with relative residuals from 0.008 to 0.014 -- all inside
+    `MAX_RELATIVE_RESIDUAL`, all with wrong coefficients, one reporting
+    `mu = [14778, 346]` against a true `[6000, 24000]`. So the fit restarts
+    from many points and reports `start_agreement`, and `is_trustworthy`
+    requires a consensus rather than a good residual.
+
+    **Even at the global optimum the coefficients are usually not the
+    result.** With 2% measurement noise the recovered curve is good to 1.5%
+    while `mu` comes back as `[1.7, 18326]` against `[6000, 24000]` and one
+    `alpha` runs to its bound. Read `well_determined`, `degenerate_terms`
+    and `at_bounds`, and quote the curve.
+
+    For several modes at once use `fit_modes(data, model="ogden")`, which
+    shares this machinery.
+
+    `terms` is the number of `(mu, alpha)` pairs. Two is the usual choice
+    for silicone; more terms fit better and identify worse.
+    """
+    return _fit_ogden_modes({"uniaxial": (stretch, stress_data)},
+                            terms=terms, starts=starts, seed=seed)
 
 def uniaxial_stress(model: str, coeffs: Dict[str, float], stretch) -> np.ndarray:
     """Engineering stress a fitted law predicts — for plotting a fit against
@@ -523,7 +568,8 @@ def uniaxial_stress(model: str, coeffs: Dict[str, float], stretch) -> np.ndarray
 
 
 def fit_modes(data: Dict[str, tuple], model: str = "yeoh",
-              name: Optional[str] = None) -> MaterialFit:
+              name: Optional[str] = None, ogden_terms: int = 2,
+              starts: int = 24, seed: int = 0) -> MaterialFit:
     """Fit one coefficient set to several deformation modes at once.
 
     `data` maps a mode name to `(stretch, stress)`, e.g.
@@ -544,6 +590,10 @@ def fit_modes(data: Dict[str, tuple], model: str = "yeoh",
 
     Modes are weighted by their own stress scale, so a stiff mode does not
     dominate the fit simply by carrying larger numbers.
+
+    `model="ogden"` is accepted and routes to the restart search, since
+    Ogden is not linear in its coefficients; `ogden_terms`, `starts` and
+    `seed` apply only to that path.
     """
     if not data:
         raise ValueError("fit_modes needs at least one mode of data")
@@ -551,11 +601,15 @@ def fit_modes(data: Dict[str, tuple], model: str = "yeoh",
         if mode not in DEFORMATION_MODES:
             raise ValueError(f"unknown mode {mode!r}; use one of {DEFORMATION_MODES}")
 
+    if model == "ogden":
+        # not linear in its coefficients, so it takes the restart search
+        # rather than one solve -- but the mode stacking is identical
+        return _fit_ogden_modes(data, terms=ogden_terms, starts=starts, seed=seed)
+
     terms = {"neo_hookean": 1, "yeoh": 3}
     if model not in terms:
         raise ValueError(
-            f"{model!r} is not linear in its coefficients, so it cannot be fitted "
-            f"this way; use {sorted(terms)} or fit_ogden for a single mode"
+            f"unsupported model {model!r}; use {sorted(terms)} or 'ogden'"
         )
 
     rows, targets, stretches, points = [], [], [], 0
