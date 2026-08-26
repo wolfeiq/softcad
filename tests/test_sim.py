@@ -1320,3 +1320,57 @@ def test_xpbd_deflection_is_proportional_to_a_point_load():
     # the project's own plateau test, applied to the solver rather than to a
     # curl estimate: the ratio must hold as the load varies
     assert plateau_spread(loads, peaks) < 0.01
+
+
+@pytest.mark.solve  # measured ~4 min
+def test_the_pressure_boundary_condition_is_proportional_to_pressure():
+    """Six sessions of curl work chased a response that would not scale with
+    the load. The cantilever cleared the solver; this clears the pressure BC.
+
+    A thick-walled sphere exercises the same boundary condition with none of
+    a PneuNet's chambers, ribs or thin flats, and its cavity seals exactly
+    (0.0000% imbalance at every resolution), so the confounds are gone.
+
+    Measured over an 8x range, peak deflection per kPa: 0.07827, 0.07319,
+    0.07173, 0.07592 — an **8.7% spread**, against the finger's **60%**. So
+    the pressure BC is sound and the finger's *geometry* is what breaks
+    proportionality.
+
+    The 2.5 kPa point is excluded deliberately and is a finding of its own:
+    it is the **smallest** load and the only one that fails to converge,
+    running all 200 steps while 5-40 kPa settle in about 25. The rest
+    detector's tolerance is relative, and at tiny deflections it never
+    settles. Including that row inflates the spread from 0.087 to 0.131 —
+    which is what the `converged` gate is for.
+    """
+    import warnings
+
+    import softcad as sc
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim import AppliedPressure, Selector
+    from softcad.sim.curvature import plateau_spread
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.xpbd import XPBDSolver
+
+    inner, outer = 8.0, 14.0
+    material = mfield.uniform(Material(name="m", E=2.0e5, nu=0.45, rho=1070.0))
+    shell = sc.subtract(sc.sphere(outer), sc.sphere(inner)).with_material(material)
+    cavity = Selector("sphere", {"center": [0, 0, 0], "radius": inner + 1.2})
+    mesh = tetrahedralize(shell, resolution=12)
+
+    probe = XPBDSolver(mesh, [AppliedPressure(cavity, kilopascals=10.0)])
+    probe.field = shell
+    assert probe.cavity_imbalance(cavity) == pytest.approx(0.0, abs=1e-9)
+
+    pressures, peaks = [5.0, 10.0, 20.0], []
+    for kpa in pressures:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            solver = XPBDSolver(mesh, [AppliedPressure(cavity, kilopascals=kpa)])
+            solver.field = shell
+            result = solver.solve_to_rest(max_steps=200)
+        assert result.converged, f"{kpa} kPa never reached rest"
+        peaks.append(result.max_displacement)
+
+    assert plateau_spread(pressures, peaks) < 0.15

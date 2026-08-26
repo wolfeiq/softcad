@@ -22,6 +22,7 @@ number — not a crash.
 | Mesh symmetry | `mirror_symmetry_error()` reports the noise floor; the grid mesher's `symmetric_split` makes the element set its own mirror image (66.7% → **0.0%** unpaired), and `projection="jacobi"` removes the solver's ordering bias on top of it — together they reach **1.3e-14**, machine zero | marching cubes + tetgen give **no** mirror symmetry: 95.3% of nodes unpaired. A symmetric mesh alone still leaves a **~1% of peak** floor from XPBD's constraint ordering. Jacobi costs the XLA kernel and ~`max_valence` times the iterations, and is several times too compliant below that budget — the solver warns |
 | Rods | Cosserat, matches analytic cantilever | 1-D only |
 | Ranking accuracy | 0.82–0.98 vs exact 1/E in bending | degrades to 0.73–0.94 under pressure |
+| Tier 1 absolute accuracy | 0.36–0.56x closed form **in bending** | **1.94–2.00x** the Lamé closed form under **pressure** — the other side of 1.0, so the bending band must not be quoted for a pressurised part |
 | Loads | force, gravity, internal pressure, rigid-obstacle contact, self-contact | contact is SDF-based, so an obstacle must be expressible as a field |
 | Pneumatics | pressure as a boundary condition; fill time with the binding term named | linear RC only — refuses above Re 2300 or a choked 90.5 kPa; no venting, no multi-chamber |
 | Output | STL, multi-material voxels, two-part molds, animation, engineering report in markdown or self-contained HTML with SVG figures | no PDF writer — print the HTML; figures are line charts only |
@@ -850,6 +851,49 @@ finger's own geometry**, and that is a much smaller place to look than
 **Next:** a pressurised thick-wall shell, where Lamé gives the closed form,
 swept over pressure. Linear there means the pressure BC is sound and the
 finger's chambers are the cause; sublinear there means the BC is.
+
+**The pressure boundary condition is proportional. The chambers are the
+cause.** A thick-walled sphere exercises the same BC with none of a
+PneuNet's chambers, ribs or thin flats, and its cavity seals *exactly* —
+**0.0000%** imbalance at every resolution tried — so the confounds are gone.
+Lamé gives the closed form.
+
+| kPa | 2.5 | 5 | 10 | 20 | 40 |
+|---|---|---|---|---|---|
+| peak/kPa | 0.06866 | 0.07827 | 0.07319 | 0.07173 | 0.07592 |
+| converged | **False** | True | True | True | True |
+
+Over the converged rows — an 8x range — the spread is **8.7%**, against the
+finger's **60%**. So after six sessions the search narrows to the finger's
+own geometry: the chambers, ribs and thin walls, not the load path.
+
+**The unconverged row is a finding too.** 2.5 kPa is the *smallest* load and
+the only one that fails to reach rest, running all 200 steps while 5–40 kPa
+settle in about 25. `solve_to_rest`'s tolerance is relative, and at tiny
+deflections it never settles. Including that row inflates the spread from
+**0.087 to 0.131** — which is precisely what the `converged` gate exists
+for, catching a row that would otherwise have degraded a clean result.
+
+**Tier 1 over-predicts under pressure, in the opposite direction to its
+bending band.** At the two resolutions whose convergence was verified, peak
+deflection is **1.94x and 2.00x** the Lamé closed form. The envelope's
+"0.36–0.56x closed form" was measured in *bending* and does not carry over
+to pressure loading — it is not merely a different magnitude, it is the
+other side of 1.0.
+
+**Not established, and nearly reported as fact:** whether that ratio
+converges under refinement. A first pass gave 1.94, 2.00, 1.66, 2.28, **2.99**
+for resolutions 10–24, which reads as a pressure load that *diverges* as the
+mesh refines. But that script did not record `converged` — the same omission
+a guard was written for two sessions ago — and the giveaway is runtimes of
+65s, 1228s and 263s for adjacent resolutions.
+
+The re-run settled the first suspect: resolutions 10 and 12 converge in 25
+iterations, and **resolution 16 does not converge at all** —
+`converged=False`, `iterations=200`, budget exhausted. Its 1.661 is a
+transient. So the apparent divergence is at least partly unconverged solves.
+**No claim is made from those three numbers**; re-running 16, 20 and 24 with
+a step budget that actually reaches rest is the next step.
 
 ## Phase 2 — make the numbers certifiable
 
