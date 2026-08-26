@@ -19,21 +19,27 @@ number — not a crash.
 | Tier 1 (XPBD) | fast ranking of silicones | ν capped 0.45; E ≲ 1 MPa; 0.36–0.56× closed form |
 | Tier 2 (hyperelastic) | Yeoh / Mooney-Rivlin / Neo-Hookean; cavities preserved | 0.71–0.75× closed form with linear tets |
 | Tier 2 with `order=2` | quadratic tets — **0.873×** closed form on the same mesh | expensive: ~10 nodes/element, so coarsen the mesh when raising the order |
-| Mesh symmetry | `mirror_symmetry_error()` reports the noise floor | marching cubes + tetgen give **no** mirror symmetry: 95.3% of nodes unpaired |
+| Mesh symmetry | `mirror_symmetry_error()` reports the noise floor; the grid mesher's `symmetric_split` makes the element set its own mirror image (66.7% → **0.0%** unpaired) | marching cubes + tetgen give **no** mirror symmetry: 95.3% of nodes unpaired. A symmetric mesh still leaves a **~1% of peak solver floor** from XPBD's constraint ordering |
 | Rods | Cosserat, matches analytic cantilever | 1-D only |
 | Ranking accuracy | 0.82–0.98 vs exact 1/E in bending | degrades to 0.73–0.94 under pressure |
-| Loads | force, gravity, internal pressure, rigid-obstacle contact | **no self-collision** |
+| Loads | force, gravity, internal pressure, rigid-obstacle contact, self-contact | contact is SDF-based, so an obstacle must be expressible as a field |
 | Pneumatics | pressure as a boundary condition; fill time with the binding term named | linear RC only — refuses above Re 2300 or a choked 90.5 kPa; no venting, no multi-chamber |
 | Output | STL, multi-material voxels, two-part molds, animation, engineering report in markdown or self-contained HTML with SVG figures | no PDF writer — print the HTML; figures are line charts only |
 | Fabrication | undercuts, draft angle, cure-shrinkage compensation, minimum wall | min-wall pass is absence of evidence, blind below 2 grid spacings; draft decided on a 5th percentile, not the minimum |
 | Peak strain | location + load-scaling verified on Tier 1 | **magnitude does not converge**: 6.8% at res 12, and p95 is worse |
 
-**Two holes now, and they are related.** Rigid-obstacle contact works and
-reports a verified reaction force, so "how hard does it press on this object"
-is answerable. **Self-collision is not implemented**, so fingers still pass
-through each other and through a part that curls onto itself. And curl itself
-does not work: linear tetrahedra cannot bend a thin chamber wall (1.1 below),
-which is what a PneuNet's motion is made of.
+**The hole is curl.** Rigid-obstacle contact works and reports a verified
+reaction force, and self-contact is implemented (1.3), so "how hard does it
+press on this object" is answerable and fingers no longer pass through each
+other. Curl is what does not work, and 1.2 now locates why: not element
+order, not signal strength, but a directional bias in the discretisation
+larger than the effect. The mesh's share of that is fixed; the solver's
+share is measured and open.
+
+*(This paragraph and the Loads row claimed self-collision was missing long
+after 1.3 shipped it. Found while orienting, corrected here — a stale
+capability claim in the one document whose whole job is to be precise about
+capability.)*
 
 ## Questions that would change this order
 
@@ -232,11 +238,65 @@ threshold. Correctly reported INCONCLUSIVE.
 * solve a **half-model with a symmetry plane** and mirror the result — the
   bias cannot appear because only one half is discretised;
 * or use a **mirror-symmetric cell split** (reflect the Kuhn diagonal across
-  the plane) so the six-tet pattern is its own mirror image;
+  the plane) so the six-tet pattern is its own mirror image — **BUILT**, see
+  below;
 * or accept the floor and use the **flip-pair differential**, `(base − top)/2`,
   which cancels any bias common to both — though on this data the common mode
   did not match the symmetric control, so that assumption needs checking
   before it is trusted.
+
+**The mirror-symmetric cell split is built** —
+`tetrahedralize(..., symmetric_split=axis)`. Cells below the mid-plane keep
+the normal Kuhn split, cells above take the reflected one; reflection maps
+cell `k` to cell `K-1-k`, so it maps the mesh onto itself.
+
+**It stays conforming, and that is the part that could have failed.** Two
+cells meeting across the plane share a face that *lies in* the plane, and a
+reflection fixes that plane pointwise — so it fixes the face's diagonal too.
+Checked rather than argued: both handednesses cut the interface along the
+corner-(0,0)–(1,1) diagonal. Element count, boundary-face count and total
+volume are all unchanged; only the cuts differ.
+
+**Verified at full strength**, since matching centroids is necessary but not
+sufficient — two different tetrahedra can share one. Comparing elements as
+sets of node positions: the normal split differs in **all 3072** elements,
+the symmetric split in **none**. Element unpaired fraction 66.7% → **0.0%**,
+mean mirrored-centroid offset 0.887mm → **0.000000mm**.
+
+**What it buys, against an exact answer of zero.** On a beam symmetric about
+z=0 loaded symmetrically, `u_z` must be odd, so its even component is pure
+discretisation error:
+
+| split | peak even component of `u_z` |
+|---|---|
+| normal (chiral) | 5.78e-02 mm — **8.84%** of peak |
+| symmetric | 6.27e-03 mm — **0.95%** of peak |
+
+**9.2× smaller, and it does not reach zero — the remainder is not the
+mesh.** The split is provably its own mirror image, so the leftover had to
+come from somewhere else. It is not an unfinished solve: the residue is
+identical to every digit at 60, 120, 240, 480 and 960 steps. It is the
+**order XPBD visits tetrahedra in** — permuting the tet array on the *same*
+mesh moves it (0.953% / 0.872% / 0.989% for original, reversed, shuffled).
+Sequential constraint projection is not mirror-symmetric.
+
+So the mesh's share of the bias is removed and a **solver-level floor of
+~1% of peak** takes its place. Symmetry-aware constraint ordering — colouring
+the projection so mirror-partner elements are relaxed together — is the next
+lever, and is untried.
+
+**Limit written in:** an even cell count along the axis is required and
+refused otherwise, because with an odd count the middle layer mirrors onto
+itself and keeps the full bias while every other layer has none. A seam is
+worse than a uniform bias, since it sits exactly where the plane of interest
+is. Not silently rounded, because changing the resolution would move every
+other number a caller is comparing against.
+
+**Not measured:** what this does on an *asymmetric* part. The split pattern
+is symmetric regardless of geometry, so there is reason to expect the bias
+drops there too, but the check used here needs a symmetry plane and there
+is none. `sim/mirror.py`'s two-solve averaging remains the tool for that
+case.
 
 **Standing practice this establishes:** always run the symmetric control
 *first*. It does not merely pass or fail — it **measures the noise floor**,

@@ -2715,3 +2715,96 @@ Quoting 3–11 as this gripper's envelope would be quoting the sweep. ~37 s
 per size through the solver, left for a session with the time.
 
 14 tests, suite 430 passed.
+
+
+---
+
+## Session 51 — a mesh that is its own mirror image, and the floor underneath it
+
+**Built** `tetrahedralize(..., symmetric_split=axis)`: cells below the
+mid-plane keep the normal Kuhn split, cells above take the reflected one.
+Reflection maps cell `k` to cell `K-1-k`, so it maps the mesh onto itself.
+This is the second of the three levers 1.2 listed and never tried; the third
+(flip-pair averaging) was built last time, and this one removes the bias
+instead of cancelling it, at one solve rather than two.
+
+**The risk was conformity, and it was checked rather than argued.** Cutting
+two halves with opposite handedness could leave a face cut one way from
+below and the other from above — a hanging face, which a solver integrates
+into a smooth wrong answer rather than rejecting. It holds because the
+interface *lies in* the mirror plane and a reflection fixes that plane
+pointwise, so it fixes the face's diagonal too. Confirmed before writing any
+library code: both handednesses cut the interface along the corner-(0,0)–(1,1)
+diagonal. After: no face shared by three tets, and boundary-face count,
+element count and total volume all identical to the normal split.
+
+**Verified at full strength, because centroids were not enough.** Two
+different tetrahedra can share a centroid, so the existing centroid check is
+necessary and not sufficient. Comparing elements as sets of node positions:
+
+| | elements differing under mirror |
+|---|---|
+| normal split | **3072 of 3072** |
+| symmetric split | **0** |
+
+Element unpaired fraction 66.7% → **0.0%**; mean mirrored-centroid offset
+0.887mm → **0.000000mm**.
+
+**The physical payoff, against an exact answer of zero.** On a beam
+symmetric about z=0 loaded symmetrically, `u_z` must be an odd function of
+z, so its even component is pure discretisation error with a known true
+value of zero:
+
+| split | peak even component of `u_z` | as % of peak |
+|---|---|---|
+| normal (chiral) | 5.78e-02 mm | **8.84%** |
+| symmetric | 6.27e-03 mm | **0.95%** |
+
+**9.2× smaller — and being suspicious of the leftover is what made the
+session worth it.** The split is provably its own mirror image, so 0.95%
+should not have survived. Two candidates: an unfinished solve, or something
+outside the mesh.
+
+Not the solve. The residue is **identical to every printed digit** at 60,
+120, 240, 480 and 960 steps — converged, and the asymmetry converged with
+it.
+
+It is the **order XPBD visits tetrahedra in**. Permuting the tet array on
+the same mesh, same geometry, same physics:
+
+| tet order | even component | % of peak |
+|---|---|---|
+| original | 6.267e-03 | 0.953% |
+| reversed | 5.777e-03 | 0.872% |
+| shuffled | 6.454e-03 | 0.989% |
+
+Sequential constraint projection is not mirror-symmetric. So the mesh's
+share of the bias is gone and a solver-level floor of ~1% of peak takes its
+place, which no mesh change can reach. Symmetry-aware constraint ordering is
+the next lever and is untried. **A symmetric control is still mandatory** —
+that is written into `tetrahedralize`'s docstring and `mirror.py`'s, not
+just here.
+
+**Limit written into the code:** an even cell count along the axis is
+required and refused with a message that says why. With an odd count the
+middle layer mirrors onto itself and keeps the full bias while every other
+layer has none — a seam sitting exactly where the plane of interest is,
+which is worse than a uniform bias. Refused rather than silently rounded,
+since bumping the resolution would move every other number the caller is
+comparing against.
+
+**Not measured, and recorded as such:** what this does on an *asymmetric*
+part. The split pattern is symmetric whatever the geometry, so the bias
+should drop there too, but the check used here needs a symmetry plane and
+an asymmetric part has none. `mirror.py`'s two-solve averaging stays the
+tool for that case.
+
+**Found while orienting: the capability envelope was wrong.** It claimed
+"no self-collision" in the Loads row and again in the prose, long after 1.3
+shipped `SelfContact`. Verified the class exists, then corrected both.
+A stale capability claim is worth more than a stale feature list, because
+that table is the one document whose entire job is to be precise about what
+the tool cannot do.
+
+11 new tests (5 mesh-level, 3 solve-marked); suite 435 passed, 14 passed in
+`tests/test_mirror.py` with the solve tier enabled.

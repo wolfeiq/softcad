@@ -33,6 +33,22 @@ that was never noise.
 Cost is exactly two solves. Use it whenever the quantity of interest has a
 sign and is small compared with the deformation carrying it; skip it when
 you only want a magnitude, where the bias largely cancels anyway.
+
+**When the part has a symmetry plane, prefer
+`tetrahedralize(..., symmetric_split=axis)` instead.** It cuts the two
+halves with opposite handedness so the mesh is its own mirror image, which
+removes the bias rather than cancelling it, at one solve rather than two.
+This module remains the tool for an *asymmetric* part, where there is no
+plane to fold along.
+
+Neither reaches zero, and the reason is not the mesh. On a beam symmetric
+about z=0 the spurious even component of `u_z` — exactly zero for the true
+solution — fell from 8.84% of peak to 0.95% with a symmetric split, and the
+remainder tracks the **order XPBD visits tetrahedra in**: permuting the tet
+array moves it (0.953% / 0.872% / 0.989% for original, reversed, shuffled)
+while raising the iteration count from 60 to 960 does not move it at all.
+Sequential constraint projection is not mirror-symmetric. So a symmetric
+control still measures the floor, and the floor is now the solver's.
 """
 
 from __future__ import annotations

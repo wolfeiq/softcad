@@ -73,6 +73,51 @@ def mirrored_cube_tets(axis: str) -> np.ndarray:
     return flipped[:, [0, 2, 1, 3]]
 
 
+def _symmetric_split_tets(corners, cell_idx, counts, axis: str) -> np.ndarray:
+    """Cut each cell so the *element set* is its own mirror image.
+
+    `mirrored_cube_tets` cancels the chirality by solving twice and
+    averaging. This removes it instead, in one solve, by cutting the two
+    halves with opposite handedness: cells below the mid-plane keep the
+    normal split, cells above take the reflected one. Reflection maps cell
+    `k` to cell `K-1-k`, so it maps the normal-split half onto the
+    reflected-split half and the mesh onto itself.
+
+    **Why this stays conforming**, which is the part that could have failed.
+    Two cells meeting across the mid-plane share a face that *lies in* the
+    plane, and a reflection fixes that plane pointwise — so it fixes the
+    face's diagonal too. Checked rather than argued: the normal split cuts
+    its `k=1` face along the corner-(0,0)–(1,1) diagonal, and the reflected
+    split cuts its `k=0` face along the same one. Both sides agree on the
+    cut, so no face is left hanging.
+
+    **The mid-plane must be a cell boundary**, which means an even cell
+    count along `axis`. With an odd count the middle layer maps to *itself*,
+    and a 6-tet Kuhn split is not its own mirror image, so that layer would
+    carry the full bias while the rest carried none — a mesh that looks
+    symmetric everywhere except one seam, which is worse than a uniform
+    bias because it is localised where the plane of interest is. Refused
+    rather than rounded, since silently changing the resolution would move
+    every other number the caller is comparing against.
+    """
+    index = {"x": 0, "y": 1, "z": 2}[axis]
+    count = int(counts[index])
+    if count % 2 != 0:
+        raise ValueError(
+            f"a symmetric split needs an even number of cells along {axis}, "
+            f"got {count}: the mid-plane must fall on a cell boundary, or "
+            f"the middle layer mirrors onto itself and keeps the full "
+            f"chirality bias. Adjust `resolution` or pass explicit `bounds`."
+        )
+
+    below = cell_idx[:, index] < count // 2
+    mirrored = mirrored_cube_tets(axis)
+    tets = np.empty((len(corners), 6, 4), dtype=np.int64)
+    tets[below] = corners[below][:, _CUBE_TETS]
+    tets[~below] = corners[~below][:, mirrored]
+    return tets.reshape(-1, 4)
+
+
 @dataclass
 class TetMesh:
     vertices: np.ndarray          # (n_verts, 3)
@@ -116,6 +161,7 @@ def tetrahedralize(
     default_E: float = 1.0e5,
     min_cells: int = 4,
     mirror_split: Optional[str] = None,
+    symmetric_split: Optional[str] = None,
 ) -> TetMesh:
     """Build a coarse tet mesh of `field`'s interior.
 
@@ -123,6 +169,19 @@ def tetrahedralize(
     other axes get proportional counts so cells stay near-cubic (anisotropic
     cells would make the solve stiffer in one direction for no physical
     reason).
+
+    `symmetric_split` cuts the two halves either side of the mid-plane with
+    opposite handedness, so the element set is its own mirror image and the
+    Kuhn split's chirality bias is not there to be cancelled. Verified
+    element-for-element against node positions, not centroids. Prefer it to
+    `mirror_split` when the part has a symmetry plane, since it costs one
+    solve rather than two — but read the limit: it removes the **mesh's**
+    share of the asymmetry only. On a symmetric beam the spurious even
+    component of `u_z` fell from 8.84% of peak to 0.95%, and the remainder
+    is XPBD's sequential constraint ordering, which moves when the tet array
+    is permuted and does not move with more iterations. **A symmetric
+    control is still mandatory**; this lowers the floor, it does not remove
+    it. Requires an even cell count along the axis, and refuses otherwise.
 
     `min_cells` floors every axis' count. Proportional counts alone starve
     slender parts: a 100x10x10 beam at `resolution=20` gets a single element
@@ -156,8 +215,16 @@ def tetrahedralize(
     # `mirror_split` reflects the cell subdivision, which is chiral: see
     # `mirrored_cube_tets`. Node positions are untouched, so the two meshes
     # occupy the same space and differ only in how each cell is cut.
-    split = _CUBE_TETS if mirror_split is None else mirrored_cube_tets(mirror_split)
-    tets = corners[:, split].reshape(-1, 4)
+    if symmetric_split is not None:
+        if mirror_split is not None:
+            raise ValueError(
+                "mirror_split and symmetric_split cannot both be set: one "
+                "reflects the whole split, the other reflects half of it"
+            )
+        tets = _symmetric_split_tets(corners, cell_idx, counts, symmetric_split)
+    else:
+        split = _CUBE_TETS if mirror_split is None else mirrored_cube_tets(mirror_split)
+        tets = corners[:, split].reshape(-1, 4)
 
     centroids = vertices[tets].mean(axis=1)
     inside = np.asarray(field(centroids)) < 0
