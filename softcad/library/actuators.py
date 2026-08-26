@@ -94,25 +94,38 @@ def bellows(
 
     The effect is real and monotonic — thinning the groove root from 3.5mm
     to 2.0mm takes the ratio from 0.46 to 0.64 — but it never reaches parity
-    in the range that can be meshed. A plain tube of the same wall measures
-    0.43, so at the shallow end a bellows is barely distinguishable from no
-    bellows at all. **Both shapes bulge more than they extend**, which is the
-    opposite of what "extends far more readily than it bulges" promised.
+    in the range measured. A plain tube of the same wall measures 0.43, so at
+    the shallow end a bellows is barely distinguishable from no bellows at
+    all. **Both shapes bulge more than they extend**, which is the opposite
+    of what "extends far more readily than it bulges" promised.
 
-    The two dashes are the point. A real bellows works because its groove
-    nearly severs the wall, and at a 1.0mm root the stair-stepped grid
-    punches through and the cavity vents — `cavity_node_indices` returns
-    nothing at all. The regime where this mechanism becomes useful is the
-    regime this mesher cannot represent, which is the same wall-resolution
-    limit that caps every other pneumatic result here.
+    **The two dashes were two different problems, and only one was the
+    mesher.** At a 1.0mm root the stair-stepped grid punches through the wall
+    and the cavity vents; a *conforming* mesh of the same part seals it to
+    0.99 of design volume, so that half is a Tier 1 meshing limit and is
+    liftable. But those columns are also past the **groove-merge** limit
+    below: at `groove_radius` 3.5 with this spacing the grooves overlap and
+    the part is no longer a bellows at all, just a thinner plain tube. Its
+    outer radius collapses from 7.99mm to 6.14mm. Measure a deep-groove
+    bellows on a conforming mesh, and keep the grooves apart.
 
-    So: check `cavity_node_indices` on the meshed part before believing any
-    pressure result from a deeply grooved bellows. Grooves are blended
-    rather than sharp for the same tear-initiation reason as
-    `pneumatic_cavity`'s fillet.
+    Grooves are blended rather than sharp for the same tear-initiation reason
+    as `pneumatic_cavity`'s fillet — which also erodes the peaks slightly
+    before the hard limit bites, measured at 7.57mm when `2*groove_radius`
+    exactly equals the spacing.
     """
     if count < 1:
         raise ValueError("a bellows needs at least one groove")
+    spacing = length / count
+    if 2.0 * groove_radius >= spacing:
+        raise ValueError(
+            f"groove_radius {groove_radius} spans {2.0 * groove_radius} "
+            f"axially but the grooves are only {spacing} apart, so they "
+            "merge into one continuous cut and the result is a plain thin "
+            "tube rather than a bellows. Measured: the outer radius collapses "
+            "from 7.99mm to 6.14mm as this limit is crossed. Reduce "
+            "groove_radius, reduce count, or lengthen the tube."
+        )
     if groove_radius >= radius:
         raise ValueError(
             f"groove_radius {groove_radius} reaches the axis of a tube of "
@@ -126,7 +139,6 @@ def bellows(
 
     tube = cylinder(radius, length, center=tuple(center), axis=axis)
 
-    spacing = length / count
     grooves = None
     for i in range(count):
         offset = -length / 2.0 + spacing * (i + 0.5)

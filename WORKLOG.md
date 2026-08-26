@@ -4193,3 +4193,64 @@ a deeply grooved bellows is untested, and is the obvious next probe.
 Recorded in ROADMAP.
 
 2 new tests; suite 487 passed, 75 deselected.
+
+
+## Session 71 — the ceiling is a meshing limit, and it lifts
+
+The open probe was whether a conforming mesh seals a wall the background
+grid cannot. It does.
+
+**The measurement.** The bellows whose 1.0mm groove root the grid punches
+straight through, so that `cavity_node_indices` returns nothing:
+
+| mesher | root wall | tets | cavity nodes | vol/design |
+|---|---|---|---|---|
+| grid, res 22 | 1.0mm | 3476 | **0** | **0.00** |
+| conforming, sr 40 | 1.0mm | 31895 | 5172 | **0.99** |
+| conforming, sr 64 | 1.0mm | 213388 | 94051 | **1.00** |
+
+So the single cause named last session behind every pneumatic ceiling — the
+stair-stepped grid's inability to resolve a thin wall — is a **Tier 1
+meshing limit rather than a physical one**, and Tier 2 already accepts
+conforming meshes. This is the first route out of the pneumatic dead end
+that has been demonstrated instead of proposed.
+
+**`conforming_tetmesh` is brittle about which resolutions it accepts.** The
+same part meshes at `surface_resolution` 40 and 64 and raises
+`RuntimeError: The input surface mesh contain self-intersections` at 48 and
+72. The first attempt this session died on that and looked like a hard
+failure; it is not, and a caller should treat it as "try another
+resolution".
+
+**Then a second degeneracy, found by chasing a crash.** The follow-up solve
+died with `zero-size array to reduction` — the code selecting outer-surface
+nodes at `r > 6.5` matched nothing on a tube of radius 8. That was not a
+bug in the selection.
+
+A groove of minor radius `g` spans `2g` axially, so once that exceeds the
+spacing `length/count` adjacent grooves overlap into one continuous cut.
+Measured on a 30mm tube of radius 8 with 5 grooves (6mm spacing), the
+largest outer radius still present anywhere:
+
+| groove_radius | 1.0 | 1.5 | 2.5 | 3.0 | 3.5 | 4.0 |
+|---|---|---|---|---|---|---|
+| 2 x radius | 2.0 | 3.0 | 5.0 | 6.0 | 7.0 | 8.0 |
+| outer radius | 7.99 | 7.99 | **7.99** | 7.57 | **6.14** | **5.30** |
+
+Past the limit the part is a plain thin tube, not a bellows. **Last
+session's `groove_radius` 3.5 and 4.0 rows were past it**, so their failure
+was attributed wholly to the mesher when they were also a degenerate shape.
+The docstring table and ROADMAP now say so, and `bellows` refuses a merging
+groove with the measured collapse in the message.
+
+The blend erodes the peaks slightly before the hard limit bites — 7.57mm
+where `2*groove_radius` exactly equals the spacing — so the guard fires at
+`>=` rather than pretending the transition is sharp.
+
+**Not done:** the mechanism has not been re-measured on a conforming mesh at
+a legal groove depth. Extension over bulge topped out at 0.64 on the grid
+and never reached parity; whether a conforming mesh just under the merge
+limit clears it is the open question, and it is now askable rather than
+blocked.
+
+2 new tests, 1 rewritten; suite 488 passed, 75 deselected.

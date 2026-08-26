@@ -220,14 +220,17 @@ def test_the_supply_channel_stops_short_of_the_end_walls():
 def test_a_bellows_groove_may_not_sever_the_tube():
     """`groove_radius` reaching the axis turns a grooved tube into a stack of
     loose rings. Only `count` was validated before."""
+    # widely spaced grooves, so only the sever condition can bite: spacing
+    # is 50mm and each groove spans at most 16mm
     with pytest.raises(ValueError, match="reaches the axis"):
-        bellows(length=30.0, radius=6.0, count=5, groove_radius=6.0)
+        bellows(length=100.0, radius=6.0, count=2, groove_radius=6.0)
     with pytest.raises(ValueError, match="reaches the axis"):
-        bellows(length=30.0, radius=6.0, count=5, groove_radius=8.0)
+        bellows(length=100.0, radius=6.0, count=2, groove_radius=8.0)
     with pytest.raises(ValueError, match="at least one groove"):
         bellows(length=30.0, radius=6.0, count=0)
 
     assert bellows(length=30.0, radius=8.0, count=5, groove_radius=2.5) is not None
+    assert bellows(length=100.0, radius=6.0, count=2, groove_radius=5.0) is not None
 
 
 @pytest.mark.solve  # meshes several grooved tubes
@@ -265,8 +268,40 @@ def test_a_deeply_grooved_bellows_stops_being_meshable_before_it_works():
         mesh = tetrahedralize(part, resolution=22)
         return len(cavity_node_indices(mesh.vertices, mesh.tets))
 
-    # a 2.0mm root still encloses a chamber
+    # a 2.0mm root still encloses a chamber on the grid
     assert cavity_nodes(2.5) > 0
-    # a 1.0mm root does not: the grid punches through and it vents
-    assert cavity_nodes(3.5) == 0
-    assert cavity_nodes(4.0) == 0
+
+    # A 1.0mm root does not — but that groove is now refused outright,
+    # because with this spacing it also merges with its neighbours. The two
+    # failures were separate and only one was the mesher: see
+    # `test_grooves_that_merge_are_refused` and the conforming-mesh row
+    # below.
+    with pytest.raises(ValueError, match="merge into one continuous cut"):
+        bellows(length=length, radius=radius, count=5, groove_radius=3.5)
+
+
+def test_grooves_that_merge_are_refused():
+    """A second unguarded degeneracy, found while attributing the first.
+
+    A groove of minor radius `g` spans `2g` axially. Once that exceeds the
+    spacing `length/count` the grooves overlap into one continuous cut and
+    the part is a plain thin tube, not a bellows. Measured on a 30mm tube of
+    radius 8 with 5 grooves (spacing 6mm), the largest outer radius present:
+
+        groove_radius  1.0   1.5   2.5   3.0   3.5   4.0
+        2*radius       2.0   3.0   5.0   6.0   7.0   8.0
+        outer radius  7.99  7.99  7.99  7.57  6.14  5.30
+
+    The previous session measured `groove_radius` 3.5 and 4.0 and attributed
+    their failure to the mesher. They were also past this limit, so those
+    rows were of a degenerate shape.
+    """
+    # 2*2.5 = 5.0 < 6.0 spacing: a real bellows
+    assert bellows(length=30.0, radius=8.0, count=5, groove_radius=2.5) is not None
+    # 2*3.0 = 6.0 reaches the spacing exactly, and beyond it they merge
+    for groove_radius in (3.0, 3.5, 4.0):
+        with pytest.raises(ValueError, match="merge into one continuous cut"):
+            bellows(length=30.0, radius=8.0, count=5, groove_radius=groove_radius)
+    # more grooves in the same length is the same failure from the other side
+    with pytest.raises(ValueError, match="merge into one continuous cut"):
+        bellows(length=30.0, radius=8.0, count=12, groove_radius=1.5)

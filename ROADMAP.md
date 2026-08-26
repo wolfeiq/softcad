@@ -1269,6 +1269,48 @@ exist in this codebase (`conforming_tetmesh`) and Tier 2 already accepts
 them; whether they seal a deeply grooved bellows is untested and is the
 obvious next probe.
 
+**The wall-resolution ceiling is liftable: a conforming mesh seals what the
+grid vents.** The deeply grooved bellows whose 1.0mm root the background
+grid punches straight through:
+
+| mesher | root wall | tets | cavity nodes | vol/design |
+|---|---|---|---|---|
+| grid, res 22 | 1.0mm | 3476 | **0** | **0.00** |
+| conforming, sr 40 | 1.0mm | 31895 | 5172 | **0.99** |
+| conforming, sr 64 | 1.0mm | 213388 | 94051 | **1.00** |
+
+So the single named cause behind every pneumatic ceiling in this log is a
+**Tier 1 meshing limit**, not a physical one, and Tier 2 already accepts
+conforming meshes. That is the first route out of the pneumatic dead end
+that has been demonstrated rather than proposed.
+
+**`conforming_tetmesh` is brittle about it.** The same part meshes at
+`surface_resolution` 40 and 64 and raises `RuntimeError: The input surface
+mesh contain self-intersections` at 48 and 72. A caller cannot predict which
+resolutions work, so treat a failure as "try another" rather than "this part
+cannot be meshed".
+
+**And a second unguarded degeneracy in `bellows`, found while attributing
+the first.** A groove of minor radius `g` spans `2g` axially, so once that
+exceeds `length/count` the grooves merge into one continuous cut and the
+part is a plain thin tube. Measured on a 30mm tube of radius 8 with 5
+grooves (6mm spacing), the largest outer radius still present:
+
+| groove_radius | 1.0 | 1.5 | 2.5 | 3.0 | 3.5 | 4.0 |
+|---|---|---|---|---|---|---|
+| 2 x radius | 2.0 | 3.0 | 5.0 | 6.0 | 7.0 | 8.0 |
+| outer radius | 7.99 | 7.99 | **7.99** | 7.57 | **6.14** | **5.30** |
+
+**Last session's deep-groove rows were past this limit**, so their failure
+was attributed entirely to the mesher when they were also a degenerate
+shape. Both the docstring table and this entry now say so. `bellows` refuses
+a merging groove, with the measured collapse in the message.
+
+**Not done:** the bellows mechanism has not been re-measured on a conforming
+mesh at a legal groove depth. The extension/bulge ratio topped out at 0.64
+on the grid; whether a conforming mesh at `groove_radius` just under the
+merge limit clears parity is the open question, and it is now askable.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*
