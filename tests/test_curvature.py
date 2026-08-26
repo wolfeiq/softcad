@@ -884,3 +884,59 @@ def test_a_plateau_within_tolerance_is_accepted_and_reported():
     report = curl_report(vertices, displacement, axis="x", plane="xz", plateau=0.05)
     assert report.trustworthy
     assert "plateau 5%" in str(report)
+
+
+def test_a_solve_that_never_reached_rest_is_refused():
+    """`solve_to_rest` already knows whether it converged — it returns the
+    flag in a `SolveResult` a caller can simply not look at. This project's
+    own long-finger rig did exactly that, and the tell was a peak deflection
+    that grew **1.17x for a doubling of pressure** while the fitted
+    curvature went *down*.
+
+    A shape still in motion has a curvature; it is the curvature of a
+    transient.
+    """
+    from softcad.sim.curvature import curl_report
+
+    vertices, displacement = _synthetic_arc(radius=300.0)
+
+    moving = curl_report(vertices, displacement, axis="x", plane="xz",
+                         converged=False)
+    assert not moving.trustworthy
+    assert "never reached rest" in str(moving)
+
+    settled = curl_report(vertices, displacement, axis="x", plane="xz",
+                          converged=True)
+    assert settled.trustworthy
+    assert "at rest" in str(settled)
+
+
+def test_an_unreported_convergence_says_so_rather_than_assuming_rest():
+    """Same rule as the control and the plateau: what was not measured is
+    named in the output instead of quietly passing."""
+    from softcad.sim.curvature import curl_report
+
+    vertices, displacement = _synthetic_arc(radius=300.0)
+    report = curl_report(vertices, displacement, axis="x", plane="xz")
+
+    assert report.converged is None
+    assert "convergence not reported" in str(report)
+    assert report.trustworthy      # not refused, just not claimed
+
+
+def test_the_three_unmeasurables_are_all_named_in_one_report():
+    """A curl can be wrong in three ways the displacement field cannot show:
+    an unmeasured noise floor, an unswept load, and an unfinished solve.
+    Each is reported by name so an omission is visible rather than absent."""
+    from softcad.sim.curvature import curl_report
+
+    vertices, displacement = _synthetic_arc(radius=300.0)
+    bare = str(curl_report(vertices, displacement, axis="x", plane="xz"))
+    for phrase in ("control not run", "plateau not checked",
+                   "convergence not reported"):
+        assert phrase in bare
+
+    full = str(curl_report(vertices, displacement, axis="x", plane="xz",
+                           noise_floor=1e-9, plateau=0.04, converged=True))
+    for phrase in ("control at zero", "plateau 4%", "at rest"):
+        assert phrase in full

@@ -760,9 +760,10 @@ class XPBDSolver:
         number is worth having on its own:
 
         * the **selector** misses part of the cavity wall — widen it;
-        * the **mesh** perforates the wall, because a stair-stepped grid
-          keeps a cell only when its centroid is inside, so a wall landing
-          near a half-integer number of cells is straddled and vents.
+        * the **mesh** perforates a thin feature, because a stair-stepped
+          grid keeps a cell only when its centroid is inside, so anything
+          landing near a half-integer number of cells is straddled and the
+          chamber vents.
 
         **Refining does not monotonically fix the second one.** Measured on
         a 3mm-walled PneuNet, as wall thickness in cells:
@@ -772,8 +773,25 @@ class XPBDSolver:
 
         The spikes sit near the half-integers. `resolution=40` (2.45 cells)
         is **far worse than 26** (1.72), so a caller refining "to be safe"
-        can silently unseal a chamber that was sealed. Sweep this and pick a
-        resolution that reads zero.
+        can silently unseal a chamber that was sealed.
+
+        **Do not turn that into a rule about the wall.** It is whichever
+        thin feature lands badly, and on a different finger it was the
+        cavity. Measured on a 96mm finger with a 3mm wall over a **4mm**
+        cavity:
+
+            wall/cell    1.46   1.95   2.19   2.44
+            cavity/cell  1.95   2.60   2.92   3.25
+            imbalance    0.40%  32.5%  0.84%  11.4%
+
+        Here the wall rule is exactly inverted — 1.95 cells of wall, the
+        value that sealed perfectly above, reads **32.5%** — while the
+        cavity's fractional part predicts it. The two coincided on the first
+        finger because its wall and cavity happened to be similar
+        multiples of the cell.
+
+        So there is no shortcut: sweep this and pick a resolution that reads
+        near zero for the geometry in hand.
         """
         mask = selector.mask(self.mesh.vertices)
         vectors = self._node_area_vectors()[mask]
@@ -781,6 +799,52 @@ class XPBDSolver:
         if total <= 0:
             return 0.0
         return float(np.linalg.norm(vectors.sum(axis=0))) / total
+
+    def _warn_if_cavity_walls_passed_through(self, displacement) -> None:
+        """Flag a pressurised chamber that has deformed further than it is
+        thick, with no self-contact to stop it.
+
+        A converged solve is not necessarily a physical one. Without a
+        `SelfContact` boundary condition the chamber's own walls pass
+        straight through each other, and the result is smooth, settled and
+        impossible — the deformation then *saturates*, because the structure
+        has stopped resisting in the way a real one would.
+
+        Measured on a 96mm PneuNet with a **6mm** cavity: peak displacement
+        **10.67mm at 5 kPa and 12.54mm at 10 kPa**. Both converged (at
+        iterations 50 and 55, bit-identical at three times the step budget),
+        so nothing in the convergence flag says anything is wrong. What gives
+        it away is that doubling the pressure moved the peak by only 1.17x
+        while the fitted curvature went *down*.
+
+        The span is taken from the selected nodes themselves rather than
+        from the geometry, so it works whatever the selector is.
+        """
+        if any(isinstance(bc, SelfContact) for bc in self.bcs):
+            return
+        for bc in self.bcs:
+            if not isinstance(bc, AppliedPressure):
+                continue
+            mask = bc.selector.mask(self.mesh.vertices)
+            if mask.sum() < 4:
+                continue
+            selected = self.mesh.vertices[mask]
+            span = float((selected.max(axis=0) - selected.min(axis=0)).min())
+            peak = float(np.linalg.norm(displacement, axis=1).max())
+            if span > 0 and peak > span:
+                warnings.warn(
+                    f"pressure region {getattr(bc, 'name', 'AppliedPressure')!r} "
+                    f"deformed {peak:.2f}mm, more than the {span:.2f}mm span of "
+                    "the region itself, and no SelfContact boundary condition is "
+                    "present — so the chamber walls have passed through each "
+                    "other. The solve still converges, and to a shape that "
+                    "cannot exist: deflection saturates because the structure "
+                    "has stopped resisting. Add SelfContact, or lower the "
+                    "pressure until the deformation is smaller than the cavity.",
+                    RuntimeWarning,
+                    stacklevel=3,
+                )
+            break
 
     def _node_area_vectors(self) -> np.ndarray:
         """Each boundary node's tributary *area vector* (normal x area), m^2.
@@ -1396,9 +1460,16 @@ class XPBDSolver:
         `tolerance` is *relative*: the peak deflection must vary by less than
         this fraction of itself across a window of steps. See `REST_WINDOW`
         for why it is neither absolute nor measured over a single step.
+
+        Reaching rest is not the same as reaching a *physical* state — see
+        `_warn_if_cavity_walls_passed_through`, which fires when a
+        pressurised chamber has deformed further than the chamber is wide
+        and nothing was there to stop its walls meeting.
         """
         if self.backend == "jax":
-            return self._solve_to_rest_jax(max_steps, tolerance)
+            result = self._solve_to_rest_jax(max_steps, tolerance)
+            self._warn_if_cavity_walls_passed_through(result.displacement)
+            return result
 
         detector = _RestDetector(rel_tolerance=tolerance)
         converged = False
@@ -1413,6 +1484,8 @@ class XPBDSolver:
 
         positions_mm = self.positions / MM_TO_M
         displacement = positions_mm - self.mesh.vertices
+        # both backends, or the warning would depend on which kernel ran
+        self._warn_if_cavity_walls_passed_through(displacement)
         return SolveResult(
             positions=positions_mm,
             displacement=displacement,

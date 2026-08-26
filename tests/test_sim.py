@@ -1152,3 +1152,123 @@ def test_refining_the_grid_does_not_monotonically_seal_a_cavity():
 
     # the point, stated as the assertion: finer is not safer
     assert imbalance(40) > imbalance(26)
+
+
+@pytest.mark.solve  # meshes two ~30k-element grids
+def test_the_wall_in_cells_rule_does_not_generalise():
+    """A rule this project wrote into a docstring, falsified by the next
+    geometry it was applied to.
+
+    The first measurement found imbalance spiking when the **wall** landed
+    near a half-integer number of cells, and sealing when it landed near a
+    whole one. On a 96mm finger with a 3mm wall over a **4mm cavity** the
+    correlation inverts:
+
+        wall/cell    1.46   1.95   2.19   2.44
+        cavity/cell  1.95   2.60   2.92   3.25
+        imbalance    0.40%  32.5%  0.84%  11.4%
+
+    1.95 cells of wall — the value that sealed perfectly on the other finger
+    — reads 32.5% here, while the cavity's fractional part predicts it. What
+    is straddled is whichever thin feature lands badly, and the two
+    coincided on the first finger by accident of proportions.
+
+    So `cavity_imbalance` must be swept per geometry rather than reasoned
+    about, which is why it exists.
+    """
+    import numpy as np
+
+    from softcad.library.actuators import finger_actuator
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim import AppliedPressure, Selector
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.xpbd import XPBDSolver
+
+    material = mfield.uniform(Material(name="sil", E=3.0e5, nu=0.45, rho=1070.0))
+    length, wall, slb, height = 96.0, 3.0, 5.0, 12.0
+    finger = finger_actuator(length=length, width=16.0, height=height, wall=wall,
+                             chamber_count=8,
+                             strain_limiting_layer=slb).with_material(material)
+    cavity_z = (slb - wall) / 2.0
+    cavity_height = height - wall - slb
+    cavity = Selector("box", {
+        "lo": [-(length / 2 - wall - 0.5), -(16.0 / 2 - wall - 0.5),
+               cavity_z - cavity_height / 2 - 0.5],
+        "hi": [length / 2 - wall - 0.5, 16.0 / 2 - wall - 0.5,
+               cavity_z + cavity_height / 2 + 0.5]})
+
+    def imbalance(resolution):
+        mesh = tetrahedralize(finger, resolution=resolution)
+        solver = XPBDSolver(mesh, [AppliedPressure(cavity, kilopascals=40.0)])
+        solver.field = finger
+        return solver.cavity_imbalance(cavity)
+
+    coarse = imbalance(48)      # wall at 1.46 cells — "bad" by the old rule
+    sweet = imbalance(64)       # wall at 1.95 cells — "good" by the old rule
+
+    assert coarse < 0.01        # and it seals
+    assert sweet > 0.05         # and it does not: the rule is inverted here
+    assert sweet > 10 * coarse
+
+
+def test_a_chamber_that_deformed_further_than_it_is_wide_is_flagged():
+    """A converged solve is not necessarily a physical one.
+
+    Without a `SelfContact` boundary condition a pressurised chamber's own
+    walls pass straight through each other. The result is smooth, settled
+    and impossible, and the deformation then *saturates* because the
+    structure has stopped resisting.
+
+    Measured on a 96mm PneuNet with a **6mm** cavity: peak displacement
+    10.67mm at 5 kPa and 12.54mm at 10 kPa. Both converged — at iterations
+    50 and 55, **bit-identical at three times the step budget** — so the
+    convergence flag says nothing is wrong. The tell was that doubling the
+    pressure moved the peak only 1.17x while the fitted curvature went down.
+    """
+    import warnings
+
+    import numpy as np
+
+    import softcad as sc
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim import AppliedPressure, SelfContact, Selector
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.xpbd import XPBDSolver
+
+    material = mfield.uniform(Material(name="m", E=3.0e5, nu=0.45, rho=1070.0))
+    part = sc.box((40, 20, 20), center=(0, 0, 0)).with_material(material)
+    mesh = tetrahedralize(part, resolution=8)
+    region = Selector("box", {"lo": [-8, -8, -8], "hi": [8, 8, 8]})
+
+    solver = XPBDSolver(mesh, [AppliedPressure(region, kilopascals=10.0)])
+    solver.field = part
+    selected = mesh.vertices[region.mask(mesh.vertices)]
+    span = float((selected.max(axis=0) - selected.min(axis=0)).min())
+
+    small = np.zeros_like(mesh.vertices)
+    small[0] = [0.0, 0.0, span * 0.5]
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        solver._warn_if_cavity_walls_passed_through(small)
+    assert [w for w in caught if "passed through" in str(w.message)] == []
+
+    huge = np.zeros_like(mesh.vertices)
+    huge[0] = [0.0, 0.0, span * 1.5]
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        solver._warn_if_cavity_walls_passed_through(huge)
+    fired = [w for w in caught if "passed through" in str(w.message)]
+    assert len(fired) == 1
+    assert "SelfContact" in str(fired[0].message)
+
+    # with self-contact present there is something to stop the walls, so the
+    # deformation is not evidence of interpenetration
+    with_contact = XPBDSolver(mesh, [AppliedPressure(region, kilopascals=10.0),
+                                     SelfContact()])
+    with_contact.field = part
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with_contact._warn_if_cavity_walls_passed_through(huge)
+    assert [w for w in caught if "passed through" in str(w.message)] == []

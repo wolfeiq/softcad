@@ -3328,3 +3328,80 @@ been caught only by sweeping the load, so one load is structurally never
 enough and the report says so.
 
 3 new tests; suite 470 passed.
+
+
+## Session 58 — length works, and then the chamber walls go through each other
+
+Last session's conclusion was that the lever is length, not wall thinness:
+sagitta goes as `L^2 * kappa / 8` while scatter is a cell-size property, so
+a longer finger buys S/N without leaving the linear regime. This tested it.
+
+**It works.** A 96mm finger (3mm wall, 6mm strain-limiting base, 15mm tall)
+at `resolution=64` — chosen with `cavity_imbalance` before solving, 0.96% —
+gives **S/N 20.35 at 5 kPa**, against 3.2 on the 48mm original. Converged at
+iteration 50.
+
+**And then it saturates.**
+
+| | 5 kPa | 10 kPa |
+|---|---|---|
+| peak (mm) | 10.6664 | 12.5358 |
+| kappa (1/mm) | −2.8882e-04 | −2.6521e-04 |
+| converged | True (iter 50) | True (iter 55) |
+
+Doubling the pressure moved the peak **1.17x**, and the curvature went
+*down*.
+
+**The first suspect was my own rig, and it was checked before being
+believed.** The sweep script discarded `SolveResult.converged`, so an
+unfinished solve was the obvious explanation. It is not: both pressures
+converge, and both are **bit-identical at three times the step budget**.
+
+**The real cause: the chamber walls pass through each other.** Peak
+displacement is **10.67mm at the lowest pressure tested, against a 6mm
+cavity**. The walls met and kept going, because no `SelfContact` boundary
+condition was present. The solve converges to an impossible shape, and the
+deformation saturates precisely *because* the structure has stopped
+resisting — which is why the symptom looks like a stiffening nonlinearity
+rather than an error.
+
+**Written into the code, both of them:**
+
+* `_warn_if_cavity_walls_passed_through` fires when a pressurised region
+  deforms further than the region's own smallest span with no `SelfContact`
+  present. Hooked into **both** backends — it was on the JAX path only at
+  first, which would have made the warning depend on which kernel ran.
+* `CurlReport.converged`, the flag that ruled out the alternative. It is
+  returned by `solve_to_rest` in a `SolveResult` a caller can simply not
+  look at, which is exactly what happened here. A report now prints
+  "convergence not reported" when it is absent and refuses when it is False
+  — the same pattern as the noise floor and the plateau.
+
+**A rule I wrote into code last session is wrong.** `cavity_imbalance`
+claimed a *wall* near a half-integer cell count is what gets straddled. On a
+96mm finger with a 3mm wall over a 4mm cavity the correlation inverts:
+
+| wall/cell | 1.46 | **1.95** | 2.19 | 2.44 |
+|---|---|---|---|---|
+| cavity/cell | 1.95 | 2.60 | 2.92 | 3.25 |
+| imbalance | 0.40% | **32.5%** | 0.84% | 11.4% |
+
+1.95 cells of wall — the value that sealed perfectly on the other finger —
+reads **32.5%** here, while the cavity's fractional part predicts it. The
+two coincided on the first finger by accident of proportions. Corrected in
+the docstring, with a test pinning the counterexample, because a rule of
+thumb that does not generalise is worse than no rule.
+
+**Not done:** the long finger re-run with `SelfContact` enabled, or at
+pressures low enough to keep the deformation under the cavity height. Until
+the walls stop interpenetrating no curl number from this geometry means
+anything, so the plateau was not read. Recorded in ROADMAP.
+
+**The guard was verified end to end on the real finger, both sides of the
+threshold:** at 5 kPa peak 10.74mm against the 6mm cavity, converged, and it
+**warns**; at 0.2 kPa peak 0.97mm, converged, and it is **silent**. A unit
+test pins the same behaviour cheaply, including that it stays quiet when a
+`SelfContact` boundary condition is present.
+
+6 new tests; suite 474 passed, and the cavity/seal/interpenetration tests
+pass with the solve tier enabled.

@@ -762,6 +762,61 @@ been caught only by sweeping the load**, the last with S/N 34 and every
 other gate green — so one load is structurally never enough, and the report
 says so instead of implying otherwise.
 
+**Length is a real S/N lever, and it is the right one.** Sagitta goes as
+`L^2 * kappa / 8` while centreline scatter is a property of the cell size,
+so doubling the length buys roughly 4x the S/N at the *same* wall strain —
+unlike thinning the wall, which buys S/N by leaving the linear regime.
+Measured on a 96mm finger (3mm wall, 6mm base, 15mm tall, `resolution=64`
+chosen by `cavity_imbalance` at 0.96%): **S/N 20.35 at 5 kPa**, against 3.2
+on the 48mm finger. Converged at iteration 50.
+
+**And the long finger saturates — not because the solve was unfinished.**
+
+| | 5 kPa | 10 kPa |
+|---|---|---|
+| peak (mm) | 10.6664 | 12.5358 |
+| kappa (1/mm) | −2.8882e-04 | −2.6521e-04 |
+| converged | True (iter 50) | True (iter 55) |
+
+Doubling the pressure moved the peak **1.17x** and the curvature went
+*down*. The first suspect was an unfinished solve, and it was ruled out
+rather than assumed: both converge, and both are **bit-identical at three
+times the step budget**.
+
+**The cause: the chamber walls pass through each other.** Peak displacement
+is **10.67mm at the lowest pressure tested, against a 6mm cavity** — the
+walls met and kept going, because no `SelfContact` boundary condition was
+present. The solve converges to a shape that cannot exist, and the
+deformation saturates precisely because the structure has stopped resisting.
+
+**Written into the code:** `_warn_if_cavity_walls_passed_through`, on both
+backends, fires when a pressurised region deforms further than the region's
+own smallest span with no `SelfContact` present. And `CurlReport.converged`
+— the flag that ruled the alternative out — is now a gate: `solve_to_rest`
+returns it in a `SolveResult` a caller can simply not look at, which is
+exactly what this project's own rig did.
+
+**A rule this project wrote into code last session is wrong, and is
+corrected.** `cavity_imbalance` claimed a *wall* near a half-integer cell
+count is what gets straddled. On a 96mm finger with a 3mm wall over a 4mm
+cavity the correlation inverts:
+
+| wall/cell | 1.46 | **1.95** | 2.19 | 2.44 |
+|---|---|---|---|---|
+| cavity/cell | 1.95 | 2.60 | 2.92 | 3.25 |
+| imbalance | 0.40% | **32.5%** | 0.84% | 11.4% |
+
+1.95 cells of wall — the value that sealed perfectly on the other finger —
+reads 32.5% here, while the *cavity's* fractional part predicts it. It is
+whichever thin feature lands badly; the two coincided on the first finger by
+accident of proportions. The docstring now says so and a test pins the
+counterexample.
+
+**Next:** re-run the long finger with `SelfContact` enabled, or at pressures
+low enough that the deformation stays under the cavity height, and only then
+read the plateau. Until the walls stop interpenetrating, no curl number from
+this geometry means anything.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

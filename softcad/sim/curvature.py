@@ -262,6 +262,12 @@ class CurlReport:
     #: `None` when no control was run — which is the case this project spent
     #: five sessions failing to notice.
     noise_floor: float = None
+    #: Whether the solve behind this report reached rest. `None` when the
+    #: caller did not pass it on — which is easy, because `solve_to_rest`
+    #: returns it in a `SolveResult` a caller can simply not look at. Done
+    #: exactly that in this project's own long-finger rig, and the tell was
+    #: a peak deflection that grew 1.17x for a doubling of pressure.
+    converged: bool = None
     #: `plateau_spread` measured over a load sweep. `None` for a single-load
     #: report, which cannot check the one property that separates a curl
     #: from an artifact: that it scales with the load. Three distinct
@@ -284,6 +290,13 @@ class CurlReport:
 
     def __str__(self) -> str:
         if not self.trustworthy:
+            if self.converged is False:
+                return (
+                    f"curl NOT MEASURABLE (sweep would read "
+                    f"{self.sweep_degrees:+.2f}deg, but the solve never "
+                    f"reached rest — the shape is still moving, so its "
+                    f"curvature is a snapshot of a transient)"
+                )
             if self.plateau is not None and self.plateau > MAX_PLATEAU_SPREAD:
                 return (
                     f"curl NOT MEASURABLE (sweep would read "
@@ -314,10 +327,12 @@ class CurlReport:
             floor = f"{self.floor_ratio:.0f}x the control"
         sweep_note = ("plateau not checked" if self.plateau is None
                       else f"plateau {self.plateau:.0%}")
+        rest_note = ("convergence not reported" if self.converged is None
+                     else "at rest")
         return (
             f"{self.sweep_degrees:+.2f}deg sweep  (R={self.radius:.1f}mm, "
             f"tip {self.tip_deflection:+.3f}mm, bias was {self.bias_ratio:.1f}x, "
-            f"{floor}, {sweep_note})"
+            f"{floor}, {sweep_note}, {rest_note})"
         )
 
 
@@ -379,7 +394,7 @@ def _straightened(line: np.ndarray, axis: str, plane: str) -> np.ndarray:
 
 def curl_report(vertices, displacement, bias=None, axis="x", plane="xz", bins=12,
                 noise_floor=None, rest_corrected=True,
-                plateau=None) -> CurlReport:
+                plateau=None, converged=None) -> CurlReport:
     """Measure how far a bending actuator swept, from a solved displacement.
 
     Sweep angle rather than tip deflection, because that is the actuator's
@@ -470,6 +485,7 @@ def curl_report(vertices, displacement, bias=None, axis="x", plane="xz", bins=12
         fit=fit,
         noise_floor=None if noise_floor is None else float(noise_floor),
         plateau=None if plateau is None else float(plateau),
+        converged=None if converged is None else bool(converged),
     )
     # A bias, not noise: if the curl is only twice the control's reading,
     # up to half of it is artifact. Requiring MIN_FLOOR_RATIO bounds the
@@ -480,6 +496,10 @@ def curl_report(vertices, displacement, bias=None, axis="x", plane="xz", bins=12
     # checked from one solve, so it is only enforced when a sweep was run --
     # and `__str__` names the omission when it was not.
     if report.plateau is not None and report.plateau > MAX_PLATEAU_SPREAD:
+        report.trustworthy = False
+    # A shape still in motion has a curvature, and it is the curvature of a
+    # transient. `solve_to_rest` already knows; it just has to be passed on.
+    if report.converged is False:
         report.trustworthy = False
     return report
 
