@@ -1374,3 +1374,116 @@ def test_the_pressure_boundary_condition_is_proportional_to_pressure():
         peaks.append(result.max_displacement)
 
     assert plateau_spread(pressures, peaks) < 0.15
+
+
+def test_a_sphere_selector_can_select_the_outside():
+    """Anchoring an *outer* surface needs the complement of a sphere, and
+    there was no way to ask for it.
+
+    Without it a hollow sphere cannot be held anywhere, and
+    `tier2.solve_static` refuses an unanchored body — correctly, since a free
+    static solve is singular in its rigid modes. So the only closed-form
+    pressure case the tool could run was the free shell on the dynamic tier,
+    which is exactly the case whose refined solves fail to reach rest.
+    """
+    import numpy as np
+
+    from softcad.sim import Selector
+
+    points = np.array([[0, 0, 0], [3, 0, 0], [6, 0, 0], [10, 0, 0]], dtype=float)
+    inside = Selector("sphere", {"center": [0, 0, 0], "radius": 5.0})
+    outside = Selector("sphere", {"center": [0, 0, 0], "radius": 5.0, "outside": True})
+
+    assert list(inside.mask(points)) == [True, True, False, False]
+    assert list(outside.mask(points)) == [False, False, True, True]
+    # exact complement, and the default is unchanged for existing callers
+    assert (inside.mask(points) == ~outside.mask(points)).all()
+    assert (Selector("sphere", {"center": [0, 0, 0], "radius": 5.0,
+                                "outside": False}).mask(points)
+            == inside.mask(points)).all()
+
+
+def test_the_fixed_outer_shell_closed_form_matches_its_own_limit():
+    """The reference this project's pressure checks now rest on, verified
+    before anything was measured against it.
+
+    A shell with its outer surface fixed and internal pressure p:
+
+        u(r) = C1 r + C2/r^2,  u(b) = 0,  sigma_r(a) = -p
+        C1 = -p (1+v)(1-2v) / ( E [ (1+v) + 2 b^3 (1-2v)/a^3 ] )
+        u(a) = C1 (a - b^3/a^2)
+
+    As `b -> infinity` the outer wall stops mattering and this must reduce to
+    the known pressurised cavity in an infinite medium, `p a (1+v) / 2E`.
+    """
+    E, nu, p, a = 2.0e5, 0.45, 1.0e4, 8.0
+
+    def fixed_outer(b):
+        c1 = -p * (1 + nu) * (1 - 2 * nu) / (
+            E * ((1 + nu) + 2 * b ** 3 * (1 - 2 * nu) / a ** 3))
+        return c1 * (a - b ** 3 / a ** 2)
+
+    def free_outer(b):      # Lame, for the ordering check
+        return (p * a ** 3) / (E * (b ** 3 - a ** 3)) * (
+            (1 - 2 * nu) * a + (1 + nu) * b ** 3 / (2 * a ** 2))
+
+    infinite = p * a * (1 + nu) / (2 * E)
+    assert infinite == pytest.approx(0.29, rel=1e-9)
+
+    assert fixed_outer(2000.0) == pytest.approx(infinite, rel=1e-4)
+    assert fixed_outer(200.0) == pytest.approx(infinite, rel=1e-2)
+
+    # a fixed outer wall constrains most, a free one least
+    assert fixed_outer(14.0) < infinite < free_outer(14.0)
+    assert fixed_outer(14.0) == pytest.approx(0.10026, rel=1e-3)
+
+
+def test_tier1_warns_that_it_over_predicts_pressure_driven_deflection():
+    """The envelope's "0.36-0.56x closed form" was measured in bending. Under
+    pressure Tier 1 errs the *other* way and by more, so quoting the familiar
+    band for a pneumatic part is wrong by roughly an order of magnitude and
+    in the wrong direction.
+
+    Measured on a thick-walled sphere with its outer surface fixed, where
+    `u(a) = C1 (a - b^3/a^2)` is exact, on the same mesh and the same
+    boundary conditions for both tiers:
+
+        resolution        10      12
+        Tier 1 / exact    4.15    4.41    (worsening with refinement)
+        Tier 2 / exact    1.40    1.29    (improving with refinement)
+
+    Tier 2 tracks the closed form; Tier 1 does not. The warning fires only
+    when an `AppliedPressure` is actually present.
+    """
+    import warnings
+
+    import softcad as sc
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim import AppliedLoad, AppliedPressure, FixedSupport, Selector
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.xpbd import TIER1_PRESSURE_OVERPREDICTION, XPBDSolver
+
+    material = mfield.uniform(Material(name="m", E=2.0e5, nu=0.45, rho=1070.0))
+    part = sc.box((20, 20, 20), center=(0, 0, 0)).with_material(material)
+    mesh = tetrahedralize(part, resolution=6)
+
+    low, high = TIER1_PRESSURE_OVERPREDICTION
+    assert low > 1.0 and high > low        # over-predicts, on the far side of 1
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        XPBDSolver(mesh, [AppliedPressure(
+            Selector("sphere", {"center": [0, 0, 0], "radius": 5.0}),
+            kilopascals=10.0)])
+    fired = [w for w in caught if "over-predicts pressure" in str(w.message)]
+    assert len(fired) == 1
+    assert "solve_accurate" in str(fired[0].message)
+
+    # a part with no pressure load must not be told about a pressure limit
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        XPBDSolver(mesh, [
+            FixedSupport(Selector("half_space", {"axis": "z", "value": -8.0, "side": "below"})),
+            AppliedLoad(Selector("all", {}), force=(0.01, 0, 0))])
+    assert [w for w in caught if "over-predicts pressure" in str(w.message)] == []

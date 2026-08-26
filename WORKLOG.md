@@ -3547,3 +3547,73 @@ number.
 
 1 new test; suite 474 passed, 70 deselected. The new test is solve-marked
 and passes separately with the solve tier (7m24s).
+
+
+## Session 61 — Tier 1 over-predicts pressure by 2-4x, and Tier 2 does not
+
+The item was to settle whether the pressure result converges to Lamé under
+refinement. It does not, but not for the reason the numbers suggested.
+
+**The free shell is a bad rig, and that is why it would not settle.** A free
+body has rigid-body modes. `tier2.solve_static` refuses one outright — "no
+FixedSupport: an unanchored body has no static equilibrium" — and Tier 1 has
+to damp them out, which is why resolution 16 burned its entire 200-step
+budget without reaching rest and reported a transient.
+
+**Fixing the outer surface removes the modes, and could not be expressed.**
+The sphere selector could only select its *inside*, so a hollow sphere could
+not be held anywhere. `outside: True` added — six lines, and it unlocks the
+only well-posed closed-form pressure case the tool can run on both tiers.
+
+**A second closed form, verified before anything was measured against it.**
+For a shell with the outer surface fixed under internal pressure,
+`u(r) = C1 r + C2/r^2` with `u(b)=0`, `sigma_r(a) = -p`:
+
+    C1 = -p (1+v)(1-2v) / ( E [ (1+v) + 2 b^3 (1-2v)/a^3 ] )
+    u(a) = C1 (a - b^3/a^2)
+
+Checked by its own limit: as `b -> infinity` it converges to **0.29000mm**,
+exactly the textbook pressurised cavity in an infinite medium
+`p a (1+v)/2E`, ratio **1.00000** at b=2000. And the ordering is physical —
+fixed-outer 0.100 < infinite 0.290 < free-outer (Lamé) 0.366. A reference
+derived by hand needed that before it was trusted to judge a solver.
+
+**Both tiers, one problem, same mesh and boundary conditions:**
+
+| resolution | 10 | 12 |
+|---|---|---|
+| tets | 2412 | 3936 |
+| cavity imbalance | 0.0000% | 0.0000% |
+| **Tier 1 / exact** | 4.146 | 4.414 |
+| **Tier 2 / exact** | **1.398** | **1.292** |
+
+Tier 2 tracks the closed form and **improves** with refinement. Tier 1 is
+four times out and **worsens**. This is the second-solver check working
+exactly as the project intends: the two tiers fail differently, so their
+disagreement localises the fault — and it is Tier 1's. The pressure BC, the
+mesh, the sealing and the closed form are all exonerated in one measurement.
+
+On the free shell the Tier 1 factor was ~2x rather than 4x, so its size
+depends on the restraint. The sign does not, and it is the opposite of the
+envelope's bending band.
+
+**Written into the code:** `TIER1_PRESSURE_OVERPREDICTION = (2.0, 4.4)` with
+the measured table, and a warning that fires when an `AppliedPressure` is
+present, naming `solve_accurate` for a number worth quoting. It stays quiet
+for a part with no pressure load. Tier 1 remains fine for ranking and
+preview; what it is not fine for is a pneumatic magnitude.
+
+**What this does to the last six sessions.** Every PneuNet curl number in
+this log was measured on Tier 1 under pressure — the single loading where it
+is worst. The finger's *non-proportionality* is still the chambers, since
+the sphere is proportional to 8.7% on the same BC. But every curl
+*magnitude* carries a 2–4x factor that was never in the capability envelope,
+and the envelope now carries both tiers' pressure bands separately.
+
+**Not finished:** resolution 16 on the fixed-outer rig was still solving
+when this fire closed — Tier 2's minimisation on 9564 elements is slow. Two
+resolutions already show the trends in opposite directions, so the
+conclusion does not rest on it, but a third point would firm up "improves"
+and "worsens".
+
+4 new tests; suite 477 passed, 70 deselected.

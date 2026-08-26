@@ -22,7 +22,8 @@ number — not a crash.
 | Mesh symmetry | `mirror_symmetry_error()` reports the noise floor; the grid mesher's `symmetric_split` makes the element set its own mirror image (66.7% → **0.0%** unpaired), and `projection="jacobi"` removes the solver's ordering bias on top of it — together they reach **1.3e-14**, machine zero | marching cubes + tetgen give **no** mirror symmetry: 95.3% of nodes unpaired. A symmetric mesh alone still leaves a **~1% of peak** floor from XPBD's constraint ordering. Jacobi costs the XLA kernel and ~`max_valence` times the iterations, and is several times too compliant below that budget — the solver warns |
 | Rods | Cosserat, matches analytic cantilever | 1-D only |
 | Ranking accuracy | 0.82–0.98 vs exact 1/E in bending | degrades to 0.73–0.94 under pressure |
-| Tier 1 absolute accuracy | 0.36–0.56x closed form **in bending** | **1.94–2.00x** the Lamé closed form under **pressure** — the other side of 1.0, so the bending band must not be quoted for a pressurised part |
+| Tier 1 absolute accuracy | 0.36–0.56x closed form **in bending** | **2–4.4x** under **pressure** (2x free shell, 4.1–4.4x fixed-outer) — the other side of 1.0, so the bending band must not be quoted for a pressurised part. `XPBDSolver` warns |
+| Tier 2 under pressure | **1.29–1.40x** the fixed-outer closed form, improving with refinement | the tier to use for a pneumatic magnitude |
 | Loads | force, gravity, internal pressure, rigid-obstacle contact, self-contact | contact is SDF-based, so an obstacle must be expressible as a field |
 | Pneumatics | pressure as a boundary condition; fill time with the binding term named | linear RC only — refuses above Re 2300 or a choked 90.5 kPa; no venting, no multi-chamber |
 | Output | STL, multi-material voxels, two-part molds, animation, engineering report in markdown or self-contained HTML with SVG figures | no PDF writer — print the HTML; figures are line charts only |
@@ -894,6 +895,50 @@ iterations, and **resolution 16 does not converge at all** —
 transient. So the apparent divergence is at least partly unconverged solves.
 **No claim is made from those three numbers**; re-running 16, 20 and 24 with
 a step budget that actually reaches rest is the next step.
+
+**Tier 1 over-predicts pressure by 2–4x, and Tier 2 does not.** The
+free-shell refinement study could not be settled because a free body has
+rigid-body modes: `tier2.solve_static` refuses one outright, and Tier 1 has
+to damp them, which is why resolution 16 burned its whole 200-step budget
+without reaching rest. Fixing the outer surface removes the modes — and
+there was no way to ask for that, because the sphere selector could only
+select its *inside*. `outside: True` added.
+
+**A second closed form, verified before anything was measured against it.**
+For a shell with the outer surface fixed under internal pressure,
+`u(r) = C1 r + C2/r^2` with `u(b)=0` and `sigma_r(a) = -p` gives
+`u(a) = C1 (a - b^3/a^2)`. As `b -> infinity` it converges to **0.29000mm**,
+exactly the known pressurised-cavity-in-an-infinite-medium result
+`p a (1+v)/2E`, ratio **1.00000** — and the ordering is physical:
+fixed-outer 0.100 < infinite 0.290 < free-outer (Lamé) 0.366.
+
+**Both tiers, one problem, same mesh and boundary conditions:**
+
+| resolution | 10 | 12 |
+|---|---|---|
+| **Tier 1 / exact** | 4.146 | 4.414 |
+| **Tier 2 / exact** | **1.398** | **1.292** |
+
+Tier 2 tracks the closed form and **improves** with refinement; Tier 1 is
+four times out and **worsens**. That is the second-solver check doing its
+job — they fail differently, so the disagreement localises the fault, and it
+is Tier 1's. The pressure BC, the mesh, the sealing (0.0000% imbalance) and
+the closed form are all exonerated.
+
+On the *free* shell the Tier 1 factor is ~2x rather than 4x, so its size
+depends on the restraint. The sign does not, and it is opposite to the
+bending band.
+
+**Written into the code:** `TIER1_PRESSURE_OVERPREDICTION = (2.0, 4.4)` and
+a warning that fires when an `AppliedPressure` is present, naming
+`solve_accurate` for a number worth quoting. Tier 1 stays fine for ranking
+and preview; what it is not fine for is a pneumatic magnitude.
+
+**This reframes the curl work.** Six sessions of PneuNet curl numbers were
+measured on Tier 1 under pressure — the one loading where it is worst. The
+finger's non-proportionality is still the chambers (the sphere is
+proportional to 8.7%), but every *magnitude* recorded from Tier 1 under
+pressure carries a 2–4x factor that was never in the envelope.
 
 ## Phase 2 — make the numbers certifiable
 

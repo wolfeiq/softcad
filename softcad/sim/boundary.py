@@ -50,7 +50,14 @@ class Selector:
         if self.kind == "sphere":
             center = np.asarray(self.params["center"], dtype=np.float64)
             radius = float(self.params["radius"])
-            return np.linalg.norm(points - center, axis=1) <= radius
+            inside = np.linalg.norm(points - center, axis=1) <= radius
+            # `outside` selects the complement, which is what anchoring an
+            # outer surface needs. Without it a hollow sphere cannot be held
+            # anywhere, and a static solve of one has no equilibrium at all
+            # -- `tier2.solve_static` refuses an unanchored body, correctly,
+            # so the only closed-form pressure case the tool could run was
+            # the free shell on the dynamic tier.
+            return ~inside if self.params.get("outside", False) else inside
         raise ValueError(f"unknown selector kind {self.kind!r}")
 
     def to_dict(self) -> Dict[str, Any]:

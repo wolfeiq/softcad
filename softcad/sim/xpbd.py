@@ -130,6 +130,25 @@ DEFAULT_POISSON = 0.45
 #: actually matters is `mu*V*dt^2` -- treat it as a flag, not a cliff.
 TIER1_STIFFNESS_CEILING = 1.0e6
 
+#: What Tier 1 does to a *pressure*-driven deflection, measured against a
+#: closed form rather than against another solve.
+#:
+#: The envelope's familiar "0.36-0.56x closed form" was measured in
+#: **bending**, where Tier 1 is too compliant. Under pressure it errs the
+#: other way and by more. On a thick-walled sphere with its outer surface
+#: fixed, where `u(a) = C1 (a - b^3/a^2)` is exact:
+#:
+#:      resolution        10      12
+#:      Tier 1 / exact    4.15    4.41     (and worsening with refinement)
+#:      Tier 2 / exact    1.40    1.29     (and improving with refinement)
+#:
+#: Same mesh, same boundary conditions, same reference. Tier 2 tracks the
+#: closed form and converges toward it; Tier 1 does not. On the *free* shell
+#: the Tier 1 factor is about 2x rather than 4x, so the size depends on the
+#: restraint -- but the sign does not, and it is the opposite of the bending
+#: band. Do not quote the bending accuracy for a pneumatic part.
+TIER1_PRESSURE_OVERPREDICTION = (2.0, 4.4)
+
 #: Fractional change in the converged answer per doubling of `substeps`.
 #:
 #: XPBD's compliance is written `alpha/dt^2` precisely so the converged
@@ -455,6 +474,20 @@ class XPBDSolver:
         # cause was found. A knob that silently does nothing is worse than
         # one that refuses, because the caller reads the number as evidence
         # about the setting they asked for.
+        if any(isinstance(bc, AppliedPressure) for bc in bcs):
+            warnings.warn(
+                "Tier 1 over-predicts pressure-driven deflection: measured "
+                f"{TIER1_PRESSURE_OVERPREDICTION[0]:.1f}-"
+                f"{TIER1_PRESSURE_OVERPREDICTION[1]:.1f}x a closed form, "
+                "against 0.36-0.56x in bending — the other side of 1.0, so "
+                "the familiar band does not apply. Tier 2 on the same mesh "
+                "and boundary conditions reads 1.29-1.40x and improves with "
+                "refinement, where Tier 1 gets worse. Use `solve_accurate` "
+                "for a pneumatic number you intend to quote; Tier 1 remains "
+                "fine for ranking and for interactive preview.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         if backend == "jax" and projection == "jacobi":
             warnings.warn(
                 "projection='jacobi' has no XLA kernel, so the JAX backend "
