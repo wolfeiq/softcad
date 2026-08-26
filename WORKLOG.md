@@ -2808,3 +2808,115 @@ the tool cannot do.
 
 11 new tests (5 mesh-level, 3 solve-marked); suite 435 passed, 14 passed in
 `tests/test_mirror.py` with the solve tier enabled.
+
+
+---
+
+## Session 52 — the projection knob that did nothing, and the equilibrium it moved
+
+Last session left one lever named and untried: symmetry-aware constraint
+ordering, to attack the ~1% solver floor that survived a provably symmetric
+mesh. The codebase already had the order-independent mode it needed —
+`projection="jacobi"` — and it was broken three ways.
+
+**Dead on the default path.** `solve_to_rest` routes to
+`_solve_to_rest_jax` whenever the backend is JAX, which is the default, and
+the XLA kernel has no Jacobi path. The flag was accepted, stored, and
+discarded.
+
+How it showed: jacobi and colored returned **bit-identical** displacements
+across two meshes and a 5x range of step counts. Two identical numbers where
+the physics should differ is the same evidence as a wrong number.
+Instrumenting `_solve_constraints`, where the flag is read, showed it ran
+**zero times**. No caller or test in the repo had ever set the parameter,
+which is why it rotted unnoticed.
+
+Fixed the way the contact fallback *directly above it* already did: a
+setting that cannot be honoured selects the backend that can, with a warning
+saying what it costs. An unrecognised value is refused now instead of
+falling through to the colored branch, where a typo silently bought the
+default.
+
+**The equilibrium had moved.** With the knob reachable, Jacobi solved the
+same beam **7.8x too soft** — 5.15mm against colored's 0.657mm. The code
+claimed the valence averaging "only slows convergence — it does not move the
+fixed point".
+
+It moves it. XPBD's equilibrium is `x - x_pred = W @ lambda`. The averaging
+was applied to the *positions* while lambda still took full steps, so the
+pair converges to `x - x_pred = (1/v) W @ lambda` — substituting, the
+colored system with compliance multiplied by the valence, a material `v`
+times too soft. Mean tet valence here is 13.7.
+
+Derivation is not measurement, so it was measured. If it were merely slow
+convergence, more iterations would close the gap:
+
+| old jacobi | 20 iters | 80 | 320 |
+|---|---|---|---|
+| ratio to colored | 7.752 | 6.753 | **6.527** |
+
+**A plateau, not a convergence** — still 6.5x after 16x the work. Against
+the fixed path, relaxing `delta` itself so lambda and the positions stay on
+one relation:
+
+| fixed jacobi | 20 iters | 100 | 400 |
+|---|---|---|---|
+| ratio to colored | 5.431 | 1.635 | **1.019** |
+
+It converges, and it converges onto the colored answer — **1.9% out at 400
+iterations**, where the old path had flattened at 6.5x. The odd component
+agrees too: 1.706e-02 mm against colored's 1.778e-02. The colored path is
+**bit-identical** before and after the change on both meshes, so nothing but
+the Jacobi branch moved.
+
+**What it buys.** Jacobi projects every tet from the same input state, so
+the sweep is order-independent and therefore mirror-symmetric. On the
+symmetric split the spurious even component of `u_z` — exactly zero for the
+true solution — falls from 6.2e-03 mm to **1.3e-14**. Machine precision.
+
+That is the kind of result this project says to distrust, so it was checked
+for the trivial explanation: an even part of zero also follows from `u_z`
+being identically zero, which would be a collapsed field rather than a
+symmetric one. It is not. The odd part is the whole of `u_z`, 3.9e-02 mm —
+the Poisson lateral contraction that has to be there. The symmetry is real.
+
+**And the trap in it, written into the code.** Relaxing by `1/max_valence`
+means a Jacobi sweep does that fraction of a colored sweep's work, so at
+`preview`'s 12 iterations the answer is smooth, converged-looking and
+several times too compliant. The solver now warns below
+`iterations x max_valence`. My first version of that guard scaled the
+requirement by `self.iterations`, so it receded as fast as a caller could
+raise it and could never be satisfied — caught by the test that asserts it
+goes quiet at the stated number. It is keyed to the quality preset's colored
+budget instead.
+
+**A trap I have on record and fell into anyway.** The control run was
+launched as `timeout 900 python ... | tail -8`. It reported **exit code 0
+with no output**: the pipeline's status is `tail`'s, not python's, and
+python was killed at the timeout with its buffered stdout unflushed. This is
+the same shape as the `pytest ... | tail -3 && git commit` bug recorded in
+session 43 — a pipe swallowing the exit status of the thing that mattered.
+The run was redone without the pipe and with `flush=True`.
+
+**Still untried:** a mirror-symmetric *colouring*, which would keep the XLA
+kernel. Elements touching the mirror plane share nodes with their own mirror
+images, so they cannot take the same colour under the no-shared-vertex rule
+— an obstruction Jacobi sidesteps by having no colours at all.
+
+**What was run, and what was not.** `pytest tests/ -q` **441 passed** (six
+new fast tests), and `tests/test_mirror.py` with the solve tier enabled
+**21 passed**, which covers every new solve-marked test including the
+machine-zero symmetry one.
+
+The full `--override-ini` sweep across *all* files was started and stopped
+at 14% after 45 minutes — it projects to roughly five hours, longer than a
+fire. The judgement is that the risk it would catch is close to zero here:
+every behavioural change is confined to the Jacobi branch, and **no caller
+or test in the repo sets `projection` at all**, so every solve-tier test
+runs the colored path. The one edit that touches shared code is moving
+`lagrange[index] += delta` below the Jacobi scaling, a pure statement
+reorder for the colored path — checked numerically rather than by reading:
+colored peak deflection is **bit-identical** before and after on both the
+normal and the symmetric mesh, 0.65413 and 0.65730. Recorded here rather
+than assumed silently, because "I judged it safe" is exactly what the
+session-49 flag and the session-52 dead knob both had going for them.

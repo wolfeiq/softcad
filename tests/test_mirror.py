@@ -385,3 +385,208 @@ def test_the_residue_is_converged_not_unfinished():
     _, short = _even_part(part, bcs, mesh, max_steps=60)
     _, long = _even_part(part, bcs, mesh, max_steps=480)
     assert short == pytest.approx(long, rel=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# The projection knob that did nothing
+# ---------------------------------------------------------------------------
+
+def _clamped_beam_mesh():
+    import softcad as sc
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim.tetmesh import tetrahedralize
+
+    part = sc.box((60, 20, 20), center=(0, 0, 0)).with_material(
+        mfield.uniform(Material(name="m", E=3.0e5, nu=0.45, rho=1070.0)))
+    return part, tetrahedralize(part, resolution=8)
+
+
+def test_jacobi_projection_is_not_silently_ignored_on_the_jax_backend():
+    """`projection="jacobi"` was accepted, stored, and then discarded.
+
+    `solve_to_rest` routes to `_solve_to_rest_jax` whenever the backend is
+    JAX — which is the default — and the XLA kernel has no Jacobi path, so
+    the solve ran colored. The tell was that jacobi and colored returned
+    **bit-identical** displacements across two different meshes and a 5x
+    range of step counts; `_solve_constraints`, where the flag is read, was
+    called **zero** times.
+
+    Same rule the contact fallback above it already applied: a setting that
+    cannot be honoured selects the backend that can honour it, because a
+    caller reads the number as evidence about the setting they asked for.
+    """
+    import warnings
+
+    from softcad.sim import FixedSupport, Selector
+    from softcad.sim.xpbd import XPBDSolver
+
+    _, mesh = _clamped_beam_mesh()
+    bcs = [FixedSupport(Selector("half_space", {"axis": "x", "value": -24.0, "side": "below"}))]
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        solver = XPBDSolver(mesh, bcs, quality="preview", projection="jacobi")
+
+    assert solver.backend == "numpy"          # honoured, not discarded
+    # the iteration-budget warning fires here too, so match this one exactly
+    fallback = [w for w in caught if "no XLA kernel" in str(w.message)]
+    assert len(fallback) == 1
+    assert issubclass(fallback[0].category, RuntimeWarning)
+
+
+def test_the_fast_path_is_kept_when_jacobi_is_not_asked_for():
+    """The fallback must not cost every other caller the XLA kernel."""
+    from softcad.sim import FixedSupport, Selector
+    from softcad.sim.xpbd import XPBDSolver
+
+    _, mesh = _clamped_beam_mesh()
+    bcs = [FixedSupport(Selector("half_space", {"axis": "x", "value": -24.0, "side": "below"}))]
+
+    solver = XPBDSolver(mesh, bcs, quality="preview")
+    assert solver.backend == "jax"
+    assert solver.projection == "colored"
+
+
+def test_an_explicit_numpy_backend_honours_jacobi_without_warning():
+    """The documented way to ask for Jacobi and mean it."""
+    import warnings
+
+    from softcad.sim import FixedSupport, Selector
+    from softcad.sim.xpbd import XPBDSolver
+
+    _, mesh = _clamped_beam_mesh()
+    bcs = [FixedSupport(Selector("half_space", {"axis": "x", "value": -24.0, "side": "below"}))]
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        solver = XPBDSolver(mesh, bcs, quality="preview",
+                            projection="jacobi", backend="numpy")
+
+    assert solver.backend == "numpy"
+    # no *fallback* warning: the backend was asked for, not substituted.
+    # The iteration-budget warning is a separate concern and may still fire.
+    assert [w for w in caught if "no XLA kernel" in str(w.message)] == []
+
+
+def test_an_unrecognised_projection_is_refused():
+    """It fell through to the colored branch, so a typo bought the default
+    and looked like it had been applied."""
+    from softcad.sim import FixedSupport, Selector
+    from softcad.sim.xpbd import PROJECTIONS, XPBDSolver
+
+    _, mesh = _clamped_beam_mesh()
+    bcs = [FixedSupport(Selector("half_space", {"axis": "x", "value": -24.0, "side": "below"}))]
+
+    assert PROJECTIONS == ("colored", "jacobi")
+    with pytest.raises(ValueError, match="projection must be one of"):
+        XPBDSolver(mesh, bcs, quality="preview", projection="jacobbi")
+
+
+def test_the_jacobi_relaxation_is_per_tet_and_matches_the_worst_valence():
+    """It was applied to the positions only, leaving lambda taking full
+    steps — see the module docstring in `_apply_constraint`. It now scales
+    `delta`, so it has to be per *tet*, and it takes the highest-valence
+    node of each tet so the total arriving at any shared node stays within
+    one full step."""
+    import numpy as np
+
+    from softcad.sim import FixedSupport, Selector
+    from softcad.sim.xpbd import XPBDSolver
+
+    _, mesh = _clamped_beam_mesh()
+    bcs = [FixedSupport(Selector("half_space", {"axis": "x", "value": -24.0, "side": "below"}))]
+    solver = XPBDSolver(mesh, bcs, quality="preview")
+
+    valence = np.bincount(mesh.tets.reshape(-1), minlength=len(mesh.vertices))
+    expected = 1.0 / np.maximum(valence[mesh.tets].max(axis=1), 1)
+
+    assert solver.jacobi_relaxation.shape == (mesh.n_tets,)
+    assert np.allclose(solver.jacobi_relaxation, expected)
+    assert solver.all_data["jacobi_relaxation"] is solver.jacobi_relaxation
+
+
+def test_jacobi_warns_when_the_iteration_budget_cannot_converge_it():
+    """Relaxing by `1/max_valence` means a Jacobi sweep does that fraction of
+    a colored sweep's work. At `preview`'s 12 iterations the answer is
+    smooth, converged-looking and several times too compliant — measured
+    5.4x at 20 iterations and 1.6x at 100 on a beam of max valence 24.
+
+    The requirement is keyed to the quality preset's colored budget, not to
+    `iterations`: scaling it by the current setting would make it recede as
+    fast as a caller could raise it.
+    """
+    import warnings
+
+    import numpy as np
+
+    from softcad.sim import FixedSupport, Selector
+    from softcad.sim.xpbd import QUALITY_LEVELS, XPBDSolver
+
+    _, mesh = _clamped_beam_mesh()
+    bcs = [FixedSupport(Selector("half_space", {"axis": "x", "value": -24.0, "side": "below"}))]
+    worst = int(np.bincount(mesh.tets.reshape(-1), minlength=len(mesh.vertices)).max())
+    needed = QUALITY_LEVELS["preview"][1] * worst
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        stingy = XPBDSolver(mesh, bcs, quality="preview",
+                            projection="jacobi", backend="numpy")
+    assert stingy.jacobi_iterations_needed == needed
+    assert [w for w in caught if "too compliant" in str(w.message)]
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        XPBDSolver(mesh, bcs, quality="preview", projection="jacobi",
+                   backend="numpy", iterations=needed)
+    assert [w for w in caught if "too compliant" in str(w.message)] == []
+
+
+@pytest.mark.solve
+def test_jacobi_on_a_symmetric_split_is_exactly_mirror_symmetric():
+    """The combination that reaches zero, and the check that it is not zero
+    for the trivial reason.
+
+    A sequential sweep is not mirror-symmetric; Jacobi projects every tet
+    from the same input state, so it is. On the symmetric split the spurious
+    even component of `u_z` drops from 6.2e-03 mm to **1.3e-14** — machine
+    precision, not "small".
+
+    An even part of zero would also follow from `u_z` being identically
+    zero, which would be a collapsed field rather than a symmetric one. It is
+    not: the odd part is 3.9e-02 mm, the whole of `u_z`, exactly as a Poisson
+    lateral contraction should be.
+    """
+    import warnings
+
+    from softcad.sim.tetmesh import tetrahedralize
+
+    part, bcs = _symmetric_beam()
+    mesh = tetrahedralize(part, resolution=8, symmetric_split="z")
+
+    _, colored_even = _even_part(part, bcs, mesh)
+    assert colored_even > 1e-4                      # the ordering floor
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        from scipy.spatial import cKDTree
+
+        from softcad.sim.xpbd import MM_TO_M, XPBDSolver
+
+        verts = mesh.vertices
+        mirrored = verts.copy()
+        mirrored[:, 2] = 2 * verts[:, 2].mean() - mirrored[:, 2]
+        _, partner = cKDTree(verts).query(mirrored, k=1)
+
+        solver = XPBDSolver(mesh, bcs, quality="preview",
+                            projection="jacobi", backend="numpy")
+        solver.field = part
+        solver.solve_to_rest(max_steps=120)
+        u = solver.positions / MM_TO_M - verts
+
+    even = float(np.abs(0.5 * (u[:, 2] + u[partner, 2])).max())
+    odd = float(np.abs(0.5 * (u[:, 2] - u[partner, 2])).max())
+
+    assert even < 1e-12                             # exact, not merely small
+    assert odd > 1e-3                               # and not a collapsed field
+    assert even / odd < 1e-9

@@ -19,7 +19,7 @@ number — not a crash.
 | Tier 1 (XPBD) | fast ranking of silicones | ν capped 0.45; E ≲ 1 MPa; 0.36–0.56× closed form |
 | Tier 2 (hyperelastic) | Yeoh / Mooney-Rivlin / Neo-Hookean; cavities preserved | 0.71–0.75× closed form with linear tets |
 | Tier 2 with `order=2` | quadratic tets — **0.873×** closed form on the same mesh | expensive: ~10 nodes/element, so coarsen the mesh when raising the order |
-| Mesh symmetry | `mirror_symmetry_error()` reports the noise floor; the grid mesher's `symmetric_split` makes the element set its own mirror image (66.7% → **0.0%** unpaired) | marching cubes + tetgen give **no** mirror symmetry: 95.3% of nodes unpaired. A symmetric mesh still leaves a **~1% of peak solver floor** from XPBD's constraint ordering |
+| Mesh symmetry | `mirror_symmetry_error()` reports the noise floor; the grid mesher's `symmetric_split` makes the element set its own mirror image (66.7% → **0.0%** unpaired), and `projection="jacobi"` removes the solver's ordering bias on top of it — together they reach **1.3e-14**, machine zero | marching cubes + tetgen give **no** mirror symmetry: 95.3% of nodes unpaired. A symmetric mesh alone still leaves a **~1% of peak** floor from XPBD's constraint ordering. Jacobi costs the XLA kernel and ~`max_valence` times the iterations, and is several times too compliant below that budget — the solver warns |
 | Rods | Cosserat, matches analytic cantilever | 1-D only |
 | Ranking accuracy | 0.82–0.98 vs exact 1/E in bending | degrades to 0.73–0.94 under pressure |
 | Loads | force, gravity, internal pressure, rigid-obstacle contact, self-contact | contact is SDF-based, so an obstacle must be expressible as a field |
@@ -281,9 +281,66 @@ mesh moves it (0.953% / 0.872% / 0.989% for original, reversed, shuffled).
 Sequential constraint projection is not mirror-symmetric.
 
 So the mesh's share of the bias is removed and a **solver-level floor of
-~1% of peak** takes its place. Symmetry-aware constraint ordering — colouring
-the projection so mirror-partner elements are relaxed together — is the next
-lever, and is untried.
+~1% of peak** takes its place.
+
+**That floor can be driven to machine zero, and the lever was already in the
+codebase — broken.** `projection="jacobi"` projects every tet from the same
+input state, so the sweep is order-independent and therefore mirror-
+symmetric. On the symmetric split the spurious even component of `u_z` falls
+from 6.2e-03 mm to **1.3e-14** — machine precision, not "small". Checked for
+the trivial explanation, since a zero even part also follows from `u_z`
+being identically zero: it is not, the odd part is the whole of `u_z`
+(3.9e-02 mm), the Poisson lateral contraction that must be there.
+
+It was broken three ways, all found this session:
+
+* **Dead on the default path.** `solve_to_rest` routes to
+  `_solve_to_rest_jax` whenever the backend is JAX — the default — and the
+  XLA kernel has no Jacobi path, so the flag was accepted, stored and
+  discarded. The tell was *bit-identical* answers to `"colored"` across two
+  meshes and a 5x range of step counts; `_solve_constraints`, where the flag
+  is read, ran **zero** times. No caller or test in the repo had ever set
+  the parameter. Now it selects the backend that implements it, with a
+  warning — the same rule the contact fallback directly above it applied.
+* **An unrecognised value fell through to the colored branch**, so a typo
+  silently bought the default. Refused now.
+* **The equilibrium had moved.** Jacobi solved the same beam **7.8x too
+  soft**, 5.15mm against colored's 0.657mm. The averaging was applied to the
+  positions while lambda still took full steps, so the pair converges to
+  `x - x_pred = (1/v) W @ lambda` instead of XPBD's `W @ lambda` — the
+  colored system with compliance multiplied by the valence.
+
+  Measured, not merely derived. If it were slow convergence, more
+  iterations would close the gap:
+
+  | iterations | 20 | 80 | 320 |
+  |---|---|---|---|
+  | old jacobi, ratio to colored | 7.752 | 6.753 | **6.527** |
+
+  A **plateau** — still 6.5x after 16x the work. Relaxing `delta` itself,
+  before lambda takes it, puts both back on one relation:
+
+  | iterations | 20 | 100 | 400 |
+  |---|---|---|---|
+  | fixed jacobi, ratio to colored | 5.431 | 1.635 | **1.019** |
+
+  It lands on the colored answer to **1.9%**, and the colored path is
+  bit-identical before and after on both meshes, so nothing but the Jacobi
+  branch moved.
+
+**The cost is real and written into the code.** Relaxing by
+`1/max_valence` means a Jacobi sweep does that fraction of a colored
+sweep's work, so at `preview`'s 12 iterations the answer is smooth,
+converged-looking and several times too compliant. The solver warns below
+`iterations x max_valence`, keyed to the quality preset's colored budget
+rather than the current setting — scaling the requirement by what the caller
+just raised would make it recede as fast as they could chase it. Jacobi also
+costs the XLA kernel.
+
+**Still untried:** a mirror-symmetric *colouring*, which would keep the XLA
+kernel. Elements touching the mirror plane share nodes with their own mirror
+images, so they cannot take the same colour under the no-shared-vertex rule
+— an obstruction Jacobi sidesteps by having no colours at all.
 
 **Limit written in:** an even cell count along the axis is required and
 refused otherwise, because with an odd count the middle layer mirrors onto

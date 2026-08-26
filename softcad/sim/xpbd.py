@@ -286,6 +286,38 @@ SUBSTEP_SENSITIVITY = 0.12
 
 REST_WINDOW = 12
 REST_REL_TOLERANCE = 1e-3
+
+#: How the material constraints are projected each iteration.
+#:
+#: ``"colored"`` groups tets so no two in a group share a vertex and applies
+#: each group as one batch — Gauss-Seidel across groups, and the only mode
+#: with an XLA kernel. ``"jacobi"`` projects every tet from the same input
+#: state and scatter-adds the corrections, which makes the sweep independent
+#: of the order tets are visited in.
+#:
+#: That order-independence is the reason to reach for Jacobi: it is what a
+#: signed quantity on a symmetric part needs, since a sequential sweep is not
+#: mirror-symmetric. It costs the JAX backend — see the fallback in
+#: `XPBDSolver.__init__`.
+PROJECTIONS = ("colored", "jacobi")
+
+#: Jacobi under-relaxes every constraint by `1/max_valence` so the
+#: simultaneous corrections arriving at a shared node cannot overshoot. The
+#: relaxation multiplies `delta`, before lambda takes it, which keeps lambda
+#: and the positions on XPBD's `x - x_pred = W @ lambda` — so the equilibrium
+#: is the colored path's. Each sweep then does `1/max_valence` of a colored
+#: sweep's work, and matching it needs that many times the iterations.
+#:
+#: Measured on a 60x20x20 beam, max valence 24, as a ratio to the colored
+#: answer:
+#:
+#:      iterations   20      100     400
+#:      ratio        5.43    1.64    1.019
+#:
+#: So `preview`'s 12 iterations are nowhere near enough, and what comes back
+#: is *smooth, converged-looking and several times too compliant* — the
+#: failure this project keeps finding. `XPBDSolver` warns when the budget is
+#: below the quality preset's colored iterations times `max_valence`.
 REST_MIN_STEPS = 24
 
 
@@ -401,6 +433,13 @@ class XPBDSolver:
         self.iterations = iterations
         self.damping = damping
         self.poisson_override = poisson_override
+        if projection not in PROJECTIONS:
+            raise ValueError(
+                f"projection must be one of {sorted(PROJECTIONS)}, got "
+                f"{projection!r}. It was accepted silently until anything "
+                "unrecognised fell through to the colored path, so a typo "
+                "bought the default rather than an error."
+            )
         self.projection = projection
         # The XLA kernel has no contact term, so with an obstacle present it
         # would return a perfectly smooth solve of the part passing straight
@@ -408,6 +447,25 @@ class XPBDSolver:
         # available outcome, so contact selects the backend that implements
         # it rather than the fastest one.
         if backend == "jax" and any(isinstance(bc, (Contact, SelfContact)) for bc in bcs):
+            backend = "numpy"
+        # Same rule, and it was being broken. The XLA kernel projects by
+        # color and has no Jacobi path at all, so `projection="jacobi"` on
+        # the JAX backend ran colored and returned a *bit-identical* answer —
+        # measured across two meshes and a 5x range of step counts before the
+        # cause was found. A knob that silently does nothing is worse than
+        # one that refuses, because the caller reads the number as evidence
+        # about the setting they asked for.
+        if backend == "jax" and projection == "jacobi":
+            warnings.warn(
+                "projection='jacobi' has no XLA kernel, so the JAX backend "
+                "would have run the colored path and returned an answer "
+                "identical to projection='colored'. Falling back to the "
+                "numpy backend to honour the request — this is much slower; "
+                "pass backend='numpy' explicitly to silence this, or "
+                "projection='colored' to keep the fast path.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
             backend = "numpy"
         self.backend = backend
         self.host_check_every = host_check_every
@@ -490,11 +548,52 @@ class XPBDSolver:
         # re-deriving each color's slice by fancy indexing costs more than
         # the arithmetic. Slice once here instead.
         valence = np.bincount(self.mesh.tets.reshape(-1), minlength=len(self.rest))
-        self.inv_valence = 1.0 / np.maximum(valence, 1)
+        # (`inv_valence` lived here and damped the Jacobi *position* update
+        # while lambda took full steps, which is what moved that path's
+        # equilibrium. It is gone rather than left unused, so the same
+        # per-node factor cannot be reached for again by mistake — the
+        # relaxation is per tet now, on `delta`.)
+
+        # Under-relaxation for the Jacobi path, per tet rather than per node,
+        # because it multiplies `delta` — which is per tet — so that lambda
+        # and the positions stay on XPBD's `x - x_pred = W @ lambda`. Taking
+        # the worst (highest-valence) node of each tet keeps the total
+        # correction arriving at any shared node at or below one full step,
+        # which is what the averaging was there to guarantee.
+        self.jacobi_relaxation = 1.0 / np.maximum(
+            valence[self.mesh.tets].max(axis=1), 1)
+
+        # See JACOBI_ITERATION_WARNING. Relaxing by 1/max_valence means a
+        # Jacobi sweep does that fraction of a colored sweep's work, so the
+        # honest budget scales with the mesh's worst valence. Warned rather
+        # than raised: the answer is not wrong in kind, only under-converged,
+        # and a caller doing a convergence study needs the small counts.
+        # Keyed to the quality preset's *colored* budget, not to
+        # `self.iterations` — scaling the requirement by the current setting
+        # would make it recede as fast as a caller could raise it, so the
+        # warning could never be satisfied.
+        self.jacobi_iterations_needed = int(
+            QUALITY_LEVELS[self.quality][1] * valence.max()
+        ) if self.projection == "jacobi" else 0
+        if self.projection == "jacobi" and self.iterations < self.jacobi_iterations_needed:
+            warnings.warn(
+                f"projection='jacobi' relaxes by 1/{valence.max()} (this "
+                f"mesh's worst node valence), so {self.iterations} iterations "
+                f"do about {self.iterations / valence.max():.2g} colored "
+                f"sweeps' worth of work. Measured on a comparable beam, that "
+                f"reads 5.4x too compliant at 20 iterations and 1.6x at 100 — "
+                f"converged-looking and several times too soft. Raise "
+                f"iterations toward {self.jacobi_iterations_needed}, or use "
+                f"projection='colored' unless you specifically need the "
+                f"order-independence.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
         all_idx = np.arange(n_tets)
         self.all_data = {
             "tets": self.mesh.tets,
+            "jacobi_relaxation": self.jacobi_relaxation,
             "dm_inv": self.dm_inv,
             "dm_inv_t": np.transpose(self.dm_inv, (0, 2, 1)),
             "w": self.inv_mass[self.mesh.tets],
@@ -1114,20 +1213,41 @@ class XPBDSolver:
         index = cd["index"]
         alpha_tilde = alpha / (dt * dt)
         delta = (-C - alpha_tilde * lagrange[index]) / (denom + alpha_tilde)
+
+        if jacobi:
+            # Every tet is projected at once, so a shared vertex collects one
+            # correction per incident tet and must be under-relaxed to avoid
+            # overshooting. The relaxation has to be applied to `delta`
+            # itself, before lambda takes it.
+            #
+            # It was applied to the *positions only*, and the comment claimed
+            # that "only slows convergence — it does not move the fixed
+            # point". It moves the fixed point. XPBD's equilibrium is
+            # `x - x_pred = W @ lambda`; damping the position update alone
+            # accumulates `x - x_pred = (1/valence) * W @ lambda` while
+            # lambda still takes the full step, so the pair converges to a
+            # state satisfying `C + alpha_tilde*lambda = 0` at positions
+            # roughly `valence` times too compliant.
+            #
+            # Measured on a 60x20x20 beam at mean tet valence 13.7: peak
+            # deflection **5.15mm against the colored path's 0.657mm**, a
+            # factor of 7.8 too soft, and it **plateaus** rather than
+            # converging: 7.75x at 20 iterations, 6.75x at 80, 6.53x at 320,
+            # still 6.5x after 16x the work. Scaling `delta` instead
+            # keeps lambda and the positions on the same relation, so the
+            # equilibrium is the colored path's and the under-relaxation
+            # costs only speed: the same beam goes 5.43x at 20 iterations to
+            # 1.64x at 100 to **1.019x at 400**, landing on the colored
+            # answer where the old path had flattened at 6.5x.
+            delta = delta * cd["jacobi_relaxation"]
         lagrange[index] += delta
 
         corrections = w[:, :, None] * grads * delta[:, None, None]
         if jacobi:
-            # Every tet is projected at once, so a shared vertex collects one
-            # correction per incident tet and must be scatter-added, then
-            # averaged over its valence to avoid overshooting. Averaging only
-            # slows convergence — it does not move the fixed point, which is
-            # still C + alpha_tilde * lambda = 0, the same equilibrium the
-            # colored path reaches.
             accumulated = np.zeros_like(pos)
             for i in range(4):
                 np.add.at(accumulated, t[:, i], corrections[:, i, :])
-            pos += accumulated * self.inv_valence[:, None]
+            pos += accumulated
             return
         # no color shares a vertex, so plain indexed assignment is safe here
         # and no scatter-add is needed. Fixed vertices need no re-pinning:
