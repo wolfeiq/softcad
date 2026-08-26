@@ -2999,3 +2999,94 @@ mirror plane share nodes with their own mirror images, so they cannot take
 the same colour under the no-shared-vertex rule — the obstruction Jacobi
 avoids by having no colours. Whether those plane-adjacent elements can be a
 separate synchronised pass is untried.
+
+
+---
+
+## Session 54 — the flip-pair differential, and the load sweep that killed it
+
+Jacobi gets an exactly unbiased curl and costs 3.5 hours a variant. The
+flip-pair differential should get one for two ordinary solves: a part and
+its exact mirror carry `+true + bias` and `-true + bias`, so half their
+difference is the curl. It also works on an *asymmetric* part, where there
+is no symmetry plane and so no control to run.
+
+The roadmap has carried "the common mode did not match the symmetric
+control, so that assumption needs checking" for several sessions. This
+checked it, and then kept going.
+
+**Bias-independence: passed.** The test that decides it is that the
+differential must not care about the bias, so it was run on two meshes whose
+biases differ wildly:
+
+| 40 kPa | normal (chiral) split | symmetric split |
+|---|---|---|
+| control = the bias | +1.5062e-03 | −6.242e-04 |
+| **differential** | **+1.652835e-03** | **+1.5495e-03** |
+| common / differential | 0.1405 | 0.0597 |
+
+The two biases differ by 2.13e-03 — **larger than the signal and opposite in
+sign** — and the differentials agree to **6.7%**. Bias sensitivity is
+suppressed roughly 20-fold. The cancellation is real, not assumed.
+
+**Then the load sweep failed, and that is the session.**
+
+| symmetric split | 20 kPa | 40 kPa |
+|---|---|---|
+| differential (1/mm) | +1.2252e-03 | +1.5495e-03 |
+| curvature per kPa | **6.13e-05** | **3.87e-05** |
+
+Curvature is proportional to pressure at small deflection, so halving the
+pressure must halve the differential. **It fell 21%, not 50%.** Fitting
+`c = a*P + b` puts **58% of the 40 kPa answer at zero pressure**. A quantity
+that survives the load going away is not a response to the load — and it
+survived the flip because it does not flip with the geometry either, which
+is exactly the class of error the differential cannot touch.
+
+This is the check the project's own rules mandate, and it caught something
+that had passed every single-load test: clean common mode, bias-independent
+across two meshes, sign flipping correctly with the asymmetry. The number
+was 6.7%-reproducible and more than half artifact.
+
+Two points give an exact fit, so this cannot separate "affine with an
+offset" from "genuinely nonlinear", and that is not settled here — a third
+pressure would settle it. But peak deflection is 2.4mm at 20 kPa and 4.0mm
+at 40 kPa on a 48mm finger, a few percent strain, where silicone is not 58%
+nonlinear.
+
+**An independent second reason, true before the sweep and still true:** the
+centreline fits sit at **S/N 3.2 and 4.4** against `MIN_SIGNAL_TO_NOISE = 8`.
+`flip_pair_curl` refuses on that alone — differencing cancels the bias the
+two solves share and does nothing about the scatter each carries, so two
+fits the estimator already refused must not become one it accepts. That gate
+was added deliberately, because without it the differential would have
+laundered them.
+
+**Written into the code:**
+
+* `flip_pair_curl(base, mirrored)` — the differential, with `common_mode`,
+  `common_mode_ratio` and `MAX_COMMON_MODE = 0.125`. A ratio above 1.0 is
+  reported as "NOT A FLIP PAIR" rather than as a large bias, because the
+  usual cause is a mirror that was never applied — and `Field.mirror` is the
+  `abs` idiom, which makes a part symmetric rather than reflecting it, so
+  that mistake is one call away.
+* `load_independent_fraction(loads, curvatures)` and
+  `MAX_LOAD_INDEPENDENT = 0.15` — the check that caught this, as a function
+  rather than a paragraph. Verified on exact cases: 0 for proportional, 1
+  for constant, **0.5814** for the measured pair.
+* `flip_pair_curl`'s docstring now says a single-load result is never
+  enough, and points at `actuator_curve`.
+
+**Where curl actually stands.** Four blockers, now separated: bias larger
+than signal (fixed two ways); the unbiased projection too slow (3.5
+h/variant); the arc fit with nothing to bite on (S/N 3.2 vs 8); and a
+load-independent term at 58%. The last two are one fact — at 40 kPa this
+finger sweeps **4.2 degrees** where a real PneuNet sweeps 90 — and it is an
+actuator-design problem, not a solver one. The next lever is load and
+geometry, with `actuator_curve`'s `linear_fraction` as the acceptance test.
+
+**Not run:** the third pressure that would separate affine from nonlinear,
+and the higher-pressure/thinner-wall geometry that might produce a signal
+worth fitting. Both are cheap and both are recorded in ROADMAP.
+
+10 new tests; suite 452 passed.

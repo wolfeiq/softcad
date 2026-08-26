@@ -44,6 +44,19 @@ MIN_SIGNAL_TO_NOISE = 8.0
 #: finger this was built for — the signal was *below* its own floor.
 MIN_FLOOR_RATIO = 8.0
 
+#: Largest share of a flip-pair's answer that may be common-mode bias.
+#:
+#: A part and its mirror carry `+true + bias` and `-true + bias`, so half
+#: their difference is the curl and half their sum is whatever bias they
+#: share. If the sum is an eighth of the difference, an eighth of the answer
+#: is unexplained — the same bound `MIN_FLOOR_RATIO` puts on the control and
+#: `MIN_SIGNAL_TO_NOISE` on the scatter, for the same reason.
+#:
+#: Above 1.0 the two solves are more alike than opposite, which does not mean
+#: a large bias — it means they are not a flip pair at all, and the usual
+#: cause is a mirror that was never applied.
+MAX_COMMON_MODE = 0.125
+
 
 @dataclass
 class ArcFit:
@@ -444,3 +457,183 @@ def actuator_curve(solve_at, pressures, axis="x", plane="xz", bins=12) -> Actuat
         reports=reports,
         response=np.asarray(response, dtype=np.float64),
     )
+
+
+@dataclass
+class FlipPairCurl:
+    """A curl with the discretisation's directional bias differenced out.
+
+    A part and its exact mirror are solved separately. The physics flips
+    sign with the geometry; the mesh's bias does not, because it is a
+    property of the discretisation rather than the part. So half the
+    difference is the curl and half the sum is the bias — and unlike the
+    symmetric control, this works on an *asymmetric* part, where there is no
+    symmetry plane to fold along.
+    """
+
+    curvature: float            # 1/mm, the differential — the actual curl
+    common_mode: float          # 1/mm, the bias both solves shared
+    trustworthy: bool
+    base: "CurlReport" = None
+    mirrored: "CurlReport" = None
+
+    @property
+    def inputs_arc_like(self) -> bool:
+        """Whether both centreline fits were worth believing to begin with.
+
+        Differencing cancels the bias the two solves *share*; it does nothing
+        about the scatter each one has. A pair of shallow fits stays a pair of
+        shallow fits, so this must gate the result — otherwise the
+        differential launders two numbers the estimator already refused into
+        one it accepts.
+        """
+        for report in (self.base, self.mirrored):
+            if report is not None and report.fit is not None:
+                if not report.fit.is_arc_like:
+                    return False
+        return True
+
+    @property
+    def common_mode_ratio(self) -> float:
+        """What share of the answer was bias rather than physics."""
+        if not self.curvature:
+            return float("inf")
+        return abs(self.common_mode) / abs(self.curvature)
+
+    def __str__(self) -> str:
+        if self.common_mode_ratio > 1.0:
+            return (
+                f"NOT A FLIP PAIR: the two solves are more alike than "
+                f"opposite (common mode {self.common_mode:.3e} exceeds the "
+                f"difference {self.curvature:.3e}) — was the mirror applied?"
+            )
+        if not self.inputs_arc_like:
+            worst = min(r.fit.signal_to_noise for r in (self.base, self.mirrored)
+                        if r is not None and r.fit is not None)
+            return (
+                f"curl NOT MEASURABLE ({self.curvature:+.3e} 1/mm; the bias "
+                f"differenced out, but the centreline fits did not clear the "
+                f"scatter — S/N {worst:.1f} < {MIN_SIGNAL_TO_NOISE})"
+            )
+        if not self.trustworthy:
+            return (
+                f"curl NOT MEASURABLE ({self.curvature:+.3e} 1/mm, but "
+                f"{self.common_mode_ratio:.0%} of it is unexplained common "
+                f"mode, over the {MAX_COMMON_MODE:.0%} bound)"
+            )
+        return (f"{self.curvature:+.3e} 1/mm  (common mode "
+                f"{self.common_mode_ratio:.1%}, differenced out)")
+
+
+def flip_pair_curl(base: "CurlReport", mirrored: "CurlReport") -> FlipPairCurl:
+    """Difference a part against its mirror to cancel the shared bias.
+
+    `mirrored` must be the solve of the **exact z-reflection** of `base`'s
+    part — same mesh resolution, same load, same everything but handedness.
+    Rotating 180 degrees about the long axis is one way to build it, and is
+    an exact reflection only if the part is symmetric about the other axis;
+    check that rather than assuming it.
+
+    Why this exists at all: the exactly-unbiased route is an
+    order-independent projection, and on a PneuNet-sized mesh that costs
+    **~3.5 hours a variant** because Jacobi under-relaxes by `1/max_valence`.
+    This costs two ordinary solves.
+
+    What it assumes, and what to check: that the bias is *common* to a part
+    and its mirror. That is not automatic — the roadmap carried it as an
+    unverified assumption for several sessions, because the common mode did
+    not match what the symmetric control was reading. The test that settles
+    it is that the differential must be **independent of the bias**: run it
+    on two meshes whose biases differ by orders of magnitude and the answer
+    must not move.
+
+    `MAX_COMMON_MODE` refuses a result whose unexplained share is too large,
+    and a ratio above 1.0 is reported as "not a flip pair" rather than as a
+    large bias, because the usual cause is a mirror that was never applied.
+
+    It also refuses when either input fit was not arc-like. Differencing
+    cancels the bias the solves share and does nothing about each one's
+    scatter, so two shallow fits must not become one trustworthy answer.
+    On the measured PneuNet pair this is the binding constraint: the bias
+    differences out to a 6% common mode, and the fits still sit at **S/N 3.2
+    and 4.4** against a threshold of 8, which the project's own table puts at
+    better than 100% curvature error.
+
+    **Passing every check here is still not enough — sweep the load.** This
+    function sees one load, so it cannot test the one property that makes a
+    number curl rather than an artifact: curvature is proportional to
+    pressure at small deflection. Measured on the finger, halving 40 kPa to
+    20 kPa dropped the differential only 21% instead of 50%, which puts a
+    **load-independent term at 58% of the answer**. It survived the flip
+    because it does not flip with the geometry either — the differential
+    removes bias that is common to a part and its mirror, and this was.
+
+    Use `actuator_curve` and read its `linear_fraction` before quoting any
+    curl. A differential that does not scale with the load is not a curl
+    measurement no matter how clean its common mode looks.
+    """
+    difference = 0.5 * (base.curvature - mirrored.curvature)
+    common = 0.5 * (base.curvature + mirrored.curvature)
+    report = FlipPairCurl(
+        curvature=float(difference),
+        common_mode=float(common),
+        trustworthy=False,
+        base=base,
+        mirrored=mirrored,
+    )
+    report.trustworthy = bool(
+        difference != 0.0
+        and report.common_mode_ratio <= MAX_COMMON_MODE
+        and report.inputs_arc_like
+    )
+    return report
+
+
+#: Largest share of a response that may fail to scale with the load.
+#:
+#: Curvature is proportional to pressure at small deflection, so a
+#: well-behaved actuator extrapolates to zero curl at zero load. Whatever
+#: does not scale is an artifact — it cannot be the actuation, because the
+#: actuation is what the load supplies.
+#:
+#: Measured on the PneuNet flip-pair differential: **0.58**, against 40 kPa
+#: and 20 kPa. More than half the "curl" was still there in the limit of no
+#: pressure.
+MAX_LOAD_INDEPENDENT = 0.15
+
+
+def load_independent_fraction(loads, curvatures) -> float:
+    """What share of a response does not scale with the load.
+
+    Fits `curvature = a * load + b` and returns `|b|` over the response at
+    the largest load. Zero for a purely proportional response, one for a
+    constant that ignores the load entirely.
+
+    This is the check that caught the PneuNet differential after it had
+    passed every single-load test available. The bias had genuinely
+    differenced out — common mode 6% — and the answer was still 58%
+    something that was there at zero pressure. A quantity that survives the
+    load going away is not a response to the load.
+
+    Two points give an exact fit with no residual, so this cannot tell an
+    affine response from a curved one; it only measures the intercept. Use
+    three or more loads and `actuator_curve`'s `linear_fraction` when the
+    distinction matters.
+    """
+    loads = np.asarray(loads, dtype=np.float64)
+    curvatures = np.asarray(curvatures, dtype=np.float64)
+    if loads.shape != curvatures.shape or loads.ndim != 1:
+        raise ValueError(
+            f"loads and curvatures must be matching 1-D arrays, got "
+            f"{loads.shape} and {curvatures.shape}"
+        )
+    if len(loads) < 2:
+        raise ValueError("a load sweep needs at least two loads")
+    if len(np.unique(loads)) < 2:
+        raise ValueError("the loads are all the same — nothing was swept")
+
+    slope, intercept = np.polyfit(loads, curvatures, 1)
+    at_peak = slope * loads.max() + intercept
+    if at_peak == 0:
+        return float("inf")
+    return float(abs(intercept) / abs(at_peak))

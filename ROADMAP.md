@@ -378,7 +378,79 @@ triad.** That is the real blocker now, and it is a different one from the
 five sessions before it: not "the bias is bigger than the signal" but "the
 only bias-free projection is too slow to converge on a part this size".
 
-**So the next lever is the mirror-symmetric colouring**, which would keep
+**The flip-pair differential is the affordable route, and it is now
+verified.** A part and its exact mirror carry `+true + bias` and
+`-true + bias`, so half their difference is the curl. That costs two
+ordinary colored solves instead of Jacobi's 3.5 hours a variant, and unlike
+the symmetric control it works on an *asymmetric* part, where there is no
+plane to fold along.
+
+The roadmap carried "the common mode did not match the symmetric control, so
+that assumption needs checking" for several sessions. Checked, by the test
+that actually decides it — **the differential must be independent of the
+bias**, so run it on two meshes whose biases differ wildly:
+
+| 40 kPa | normal (chiral) split | symmetric split |
+|---|---|---|
+| control = the bias | **+1.5062e-03** | **−6.242e-04** |
+| thick base | +1.8851e-03 | +1.642e-03 |
+| thick top | −1.4206e-03 | −1.457e-03 |
+| **differential** | **+1.652835e-03** | **+1.5495e-03** |
+| common / differential | 0.1405 | 0.0597 |
+
+The two biases differ by 2.13e-03 — **larger than the signal, and opposite
+in sign** — and the differentials agree to **6.7%**. Bias sensitivity is
+suppressed about 20-fold, which is what makes the cancellation real rather
+than assumed. The guard's own 12.5% bound is the right order for what is
+left over, and it refuses the chiral mesh at 0.1405 while accepting the
+symmetric one at 0.0597.
+
+**And then the load sweep failed, which is the finding.** Bias-independence
+is necessary and not sufficient, so the differential was put through the
+check this project mandates — vary the load and confirm the ratio holds:
+
+| symmetric split | 20 kPa | 40 kPa |
+|---|---|---|
+| differential (1/mm) | +1.2252e-03 | +1.5495e-03 |
+| curvature per kPa | **6.13e-05** | **3.87e-05** |
+| common / differential | 0.1519 | 0.0597 |
+
+Curvature is proportional to pressure at small deflection, so halving the
+pressure must halve the differential. **It fell by 21%.** Fitting
+`differential = a*P + b` across the two points puts the load-independent
+term at **b = 9.0e-04, which is 58% of the 40 kPa answer** — and something
+that does not scale with load is not curl. The flip-pair differencing does
+not remove it, because it does not flip with the geometry either.
+
+Two points cannot separate "affine with an offset" from "genuinely
+nonlinear", and that distinction is not settled here — a third pressure
+would settle it. But the departure is far too large to be the material:
+peak deflection is 2.4mm at 20 kPa and 4.0mm at 40 kPa on a 48mm finger, a
+few percent strain, where silicone is not 58% nonlinear.
+
+**The independent second reason it is not measurable**, which was true
+before the load sweep and remains true: the centreline fits sit at **S/N 3.2
+and 4.4** against `MIN_SIGNAL_TO_NOISE = 8`, and this project's own table
+puts S/N 2.3 at 126% curvature error. `flip_pair_curl` refuses on that
+alone — differencing cancels the bias the two solves *share* and does
+nothing about the scatter each carries, so two shallow fits must not become
+one trustworthy answer.
+
+Both point the same way, and not at the solver: at 40 kPa this finger sweeps
+**48mm x 1.55e-3 = 4.2 degrees**, where a real PneuNet sweeps 90 or more.
+The signal is tiny because the *actuator* barely bends. The next lever is
+load and geometry — higher pressure, thinner top wall, more chambers — with
+`actuator_curve`'s `linear_fraction` as the acceptance test, since it is the
+existing check for exactly the proportionality that just failed.
+
+**Four separate blockers, now separated**, which is the actual progress:
+bias larger than signal (fixed two ways); the unbiased projection being too
+slow (measured, 3.5 h/variant); the arc fit having nothing to bite on (S/N
+3.2 against a threshold of 8); and a load-independent term carrying 58% of
+the differential. The last two are the same underlying fact — the finger
+barely bends — and it is an actuator-design problem, not a solver one.
+
+**Still untried: the mirror-symmetric colouring**, which would keep
 the XLA kernel and carry no relaxation penalty — the same exactness at
 colored's speed. The obstruction is real and known: elements touching the
 mirror plane share nodes with their own mirror images, so they cannot take

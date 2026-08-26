@@ -422,3 +422,182 @@ def test_omitting_the_control_says_so_instead_of_implying_one():
     assert report.noise_floor is None
     assert np.isnan(report.floor_ratio)
     assert "control not run" in str(report)
+
+
+# ---------------------------------------------------------------------------
+# The flip-pair differential: an unbiased curl on an asymmetric part
+# ---------------------------------------------------------------------------
+
+def _report(curvature):
+    from softcad.sim.curvature import CurlReport
+    return CurlReport(sweep_degrees=0.0, curvature=curvature, radius=0.0,
+                      tip_deflection=0.0, bias_ratio=0.0, trustworthy=True)
+
+
+def test_the_flip_pair_differences_out_a_bias_both_solves_share():
+    """A part carries `+true + bias`, its mirror `-true + bias`, because the
+    physics flips with the geometry and the mesh's bias does not. Half the
+    difference is the curl; half the sum is the bias.
+
+    This is the route that works on an *asymmetric* part, where there is no
+    symmetry plane to fold along and so no symmetric control to run.
+    """
+    from softcad.sim.curvature import flip_pair_curl
+
+    true, bias = 2.0e-3, 3.0e-4
+    pair = flip_pair_curl(_report(true + bias), _report(-true + bias))
+
+    assert pair.curvature == pytest.approx(true, rel=1e-12)
+    assert pair.common_mode == pytest.approx(bias, rel=1e-12)
+
+
+def test_the_measured_pneunet_pair_is_recovered():
+    """The real numbers, from the colored triad on the symmetric split:
+    thick base +1.642e-03, thick top -1.457e-03. The differential is the
+    curl, and 6% of the raw answer was bias."""
+    from softcad.sim.curvature import flip_pair_curl
+
+    pair = flip_pair_curl(_report(1.642e-3), _report(-1.457e-3))
+
+    assert pair.curvature == pytest.approx(1.5495e-3, rel=1e-4)
+    assert pair.common_mode_ratio == pytest.approx(0.0597, abs=1e-3)
+    assert pair.trustworthy
+
+
+def test_too_much_unexplained_common_mode_is_refused():
+    """If an eighth of the answer is bias, an eighth of it is unexplained —
+    the same bound the control and the scatter checks use."""
+    from softcad.sim.curvature import MAX_COMMON_MODE, flip_pair_curl
+
+    true = 1.0e-3
+    ok = flip_pair_curl(_report(true + true * MAX_COMMON_MODE * 0.9),
+                        _report(-true + true * MAX_COMMON_MODE * 0.9))
+    bad = flip_pair_curl(_report(true + true * MAX_COMMON_MODE * 1.1),
+                         _report(-true + true * MAX_COMMON_MODE * 1.1))
+
+    assert ok.trustworthy
+    assert not bad.trustworthy
+    assert "unexplained common" in str(bad)
+
+
+def test_two_solves_that_were_never_mirrored_say_so():
+    """The failure that actually happens: someone passes the same part twice,
+    or builds the 'mirror' with `Field.mirror`, which is the `abs` idiom and
+    makes a part symmetric rather than reflecting it.
+
+    Reported as "not a flip pair" rather than as a large bias, because the
+    number is not a bad measurement — it is not a measurement.
+    """
+    from softcad.sim.curvature import flip_pair_curl
+
+    same = flip_pair_curl(_report(1.0e-3), _report(1.0e-3))
+    assert not same.trustworthy
+    assert same.common_mode_ratio == float("inf")
+    assert "NOT A FLIP PAIR" in str(same)
+
+    nearly = flip_pair_curl(_report(1.0e-3), _report(0.9e-3))
+    assert not nearly.trustworthy
+    assert "NOT A FLIP PAIR" in str(nearly)
+
+
+def test_a_perfect_pair_reports_no_common_mode():
+    from softcad.sim.curvature import flip_pair_curl
+
+    pair = flip_pair_curl(_report(1.0e-3), _report(-1.0e-3))
+    assert pair.common_mode == 0.0
+    assert pair.common_mode_ratio == 0.0
+    assert pair.trustworthy
+    assert "differenced out" in str(pair)
+
+
+def _report_with_fit(curvature, signal_to_noise):
+    """A CurlReport carrying a fit of a chosen quality, so the gate can be
+    exercised the way a real solve exercises it."""
+    from softcad.sim.curvature import ArcFit, CurlReport
+
+    radius = 1.0 / abs(curvature)
+    # sagitta/rms_residual is signal_to_noise, and is_arc_like also wants the
+    # residual small against the radius
+    residual = radius * 1e-4
+    fit = ArcFit(radius=radius, curvature=curvature, centre=np.zeros(2),
+                 rms_residual=residual, arc_length=50.0, sweep_angle=0.0,
+                 n_points=12, sagitta=residual * signal_to_noise)
+    return CurlReport(sweep_degrees=0.0, curvature=curvature, radius=radius,
+                      tip_deflection=0.0, bias_ratio=0.0,
+                      trustworthy=bool(fit.is_arc_like), fit=fit)
+
+
+def test_differencing_does_not_launder_two_shallow_fits():
+    """The binding constraint on the real PneuNet, and the one it would be
+    easiest to lose.
+
+    Differencing cancels the bias the two solves *share*. It does nothing
+    about the scatter each one carries, so a pair of fits the estimator
+    already refused must not become an answer it accepts. Measured on the
+    finger: the bias differences out to a 6% common mode while the fits sit
+    at S/N 3.2 and 4.4 against a threshold of 8.
+    """
+    from softcad.sim.curvature import flip_pair_curl
+
+    shallow = flip_pair_curl(_report_with_fit(1.642e-3, 3.2),
+                             _report_with_fit(-1.457e-3, 4.4))
+    assert shallow.common_mode_ratio < 0.125      # the bias DID cancel
+    assert not shallow.inputs_arc_like
+    assert not shallow.trustworthy                # and it is still refused
+    assert "did not clear the scatter" in str(shallow)
+
+    deep = flip_pair_curl(_report_with_fit(1.642e-3, 40.0),
+                          _report_with_fit(-1.457e-3, 40.0))
+    assert deep.inputs_arc_like
+    assert deep.trustworthy
+
+
+# ---------------------------------------------------------------------------
+# The load sweep, which caught what every single-load check passed
+# ---------------------------------------------------------------------------
+
+def test_a_proportional_response_has_no_load_independent_part():
+    """The exact cases first, so the measured number below is known to be
+    the data speaking and not the estimator."""
+    from softcad.sim.curvature import load_independent_fraction
+
+    assert load_independent_fraction([20, 40], [0.5, 1.0]) == pytest.approx(0.0, abs=1e-12)
+    assert load_independent_fraction([10, 20, 40], [0.25, 0.5, 1.0]) == pytest.approx(0.0, abs=1e-12)
+    assert load_independent_fraction([20, 40], [1.0, 1.0]) == pytest.approx(1.0, rel=1e-9)
+
+
+def test_the_measured_pneunet_differential_did_not_scale_with_load():
+    """The finding this exists for.
+
+    The flip-pair differential passed every check available at a single
+    load: the bias differenced out to a 6% common mode, and it agreed to
+    6.7% across two meshes whose biases differed by more than the signal.
+
+    Then the load was halved. Curvature is proportional to pressure at small
+    deflection, so the differential should have halved. Measured
+    **+1.5495e-03 at 40 kPa and +1.2252e-03 at 20 kPa** — a fall of 21%, not
+    50%, which puts **58% of the answer at zero pressure**. A quantity that
+    survives the load going away is not a response to the load.
+    """
+    from softcad.sim.curvature import MAX_LOAD_INDEPENDENT, load_independent_fraction
+
+    fraction = load_independent_fraction([20.0, 40.0], [1.225214e-3, 1.5495e-3])
+
+    assert fraction == pytest.approx(0.5814, abs=1e-3)
+    assert fraction > MAX_LOAD_INDEPENDENT          # refused, and by a long way
+    # and the raw ratio that should have been 0.5
+    assert 1.225214e-3 / 1.5495e-3 == pytest.approx(0.791, abs=0.005)
+
+
+def test_a_load_sweep_that_swept_nothing_is_refused():
+    """Two identical loads fit a line through one point — the intercept is
+    then arbitrary, and reporting a fraction from it would be inventing a
+    number rather than measuring one."""
+    from softcad.sim.curvature import load_independent_fraction
+
+    with pytest.raises(ValueError, match="all the same"):
+        load_independent_fraction([40.0, 40.0], [1.0e-3, 1.1e-3])
+    with pytest.raises(ValueError, match="at least two loads"):
+        load_independent_fraction([40.0], [1.0e-3])
+    with pytest.raises(ValueError, match="matching 1-D arrays"):
+        load_independent_fraction([20.0, 40.0], [1.0e-3])
