@@ -4075,3 +4075,66 @@ sweeps further. `"long"` (72mm, 7 chambers) still finds no even-z resolution
 in the range swept, and is recorded rather than chased.
 
 3 new tests; suite 484 passed, 74 deselected.
+
+
+## Session 69 — the search found a factor of three it cannot rank
+
+Six candidates were evaluable and none had been solved. This solved them.
+
+**The search.** Tier 2 at 20 kPa, topological cavity selector,
+`symmetric_split`, every gate read rather than assumed:
+
+| candidate | vol/design | S/N | sweep | verdict |
+|---|---|---|---|---|
+| baseline | 0.82 | 9.69 | −0.46° | passes |
+| tall cavity | 1.04 | **6.00** | −1.29° | **refused: S/N** |
+| thin wall | 0.95 | 12.67 | −1.40° | passes |
+| many chambers | 1.07 | 17.23 | −1.23° | passes |
+| long+tall | **0.75** | 13.40 | −0.92° | **refused: cavity volume** |
+| deep base | 1.12 | 19.67 | −1.90° | passes |
+
+Two were refused by gates built in earlier sessions. `long+tall` is the one
+worth noting: sealed to **0.000000%** while its meshed cavity held only
+**75%** of the design volume — the mesh had closed a quarter of the chambers
+and the seal check could not see it, which is exactly the blind spot flagged
+when the topological selector replaced the box last session. The volume
+check was added for that and caught it on the first real use.
+
+**Then the ranking was tested against a second discretisation.** The
+baseline had already read −0.46 here and −0.63 last session on a different
+mesh — a 27% shift from discretisation alone — so a 36% gap between
+candidates needed checking before it meant anything.
+
+| candidate | sweeps | spread |
+|---|---|---|
+| thin wall | −1.40, −1.47 | **5%** |
+| many chambers | −1.23, −1.12 | **9%** |
+| deep base | −1.90, −1.53 | **21%** |
+
+**The apparent winner is the least reproducible candidate.** At the coarse
+resolution deep base led thin wall by 36%; at the finer one they read −1.53
+and −1.47 — a **4% gap against deep base's own 21% spread**. The ranking
+between them is discretisation noise, and the first version of this session's
+conclusion had deep base as the winner.
+
+**What survives:** every improved design beats the baseline by **140–300%**,
+far outside any spread measured. The search found a real factor of three and
+cannot say which of its three leaders is best.
+
+**Written into the code:** `discretisation_spread` — the analogue of
+`plateau_spread` for meshes rather than loads, returning `inf` on a sign
+change — `MAX_DESIGN_SPREAD = 0.15`, and `designs_are_distinguishable`,
+which refuses to order two designs whose gap is inside the noise.
+
+**And Phase 1's question still answers no.** The best geometry here sweeps
+**1.5–1.9 degrees at 20 kPa** where a useful PneuNet sweeps ninety. Every
+candidate is a variation on one library part, and a shortfall of two orders
+of magnitude will not close by tuning wall thicknesses. That is a result
+about the part, not the tool: the tool now measures it with every check
+behind it and refuses the two candidates it could not measure.
+
+**Not done:** a fundamentally different actuator — series-bellows, fibre
+reinforcement, or a much thinner extensible layer than this library part can
+express. Recorded in ROADMAP rather than attempted.
+
+2 new tests; suite 486 passed, 74 deselected.

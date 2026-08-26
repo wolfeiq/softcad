@@ -858,3 +858,55 @@ def plateau_spread(loads, responses) -> float:
         # any tolerance, and averaging through the crossing hides it
         return float("inf")
     return float((ratios.max() - ratios.min()) / abs(ratios.mean()))
+
+
+#: Largest share of a design's answer that may be discretisation.
+#:
+#: Solving the same geometry at two valid resolutions does not give the same
+#: sweep, and the difference bounds what a *comparison* between designs can
+#: resolve. Measured on four PneuNets at 20 kPa, each at two resolutions:
+#:
+#:      thin wall       -1.40, -1.47     5%
+#:      many chambers   -1.23, -1.12     9%
+#:      deep base       -1.90, -1.53    21%
+#:
+#: The candidate that looked best was the least stable. At the coarse
+#: resolution deep base led thin wall by 36%; at the fine one the gap was
+#: **4%** -- inside the noise of either. Ranking them is not supportable.
+#:
+#: What survived was the gap to the baseline (-0.46 deg), which every
+#: improved design beat by 140-300%: far outside any spread measured.
+MAX_DESIGN_SPREAD = 0.15
+
+
+def discretisation_spread(values) -> float:
+    """How much a design's answer moves between valid discretisations.
+
+    `(max - min) / |mean|` over the same geometry solved at two or more
+    resolutions. This is the floor on what a comparison between designs can
+    resolve — the analogue of `plateau_spread` for meshes rather than loads.
+
+    Sign changes make the mean meaningless, so a series that is not all one
+    sign returns `inf` rather than a small number that would read as stable.
+    """
+    values = np.asarray(values, dtype=np.float64)
+    if values.ndim != 1 or len(values) < 2:
+        raise ValueError("a discretisation spread needs at least two solves")
+    if not (np.all(values > 0) or np.all(values < 0)):
+        return float("inf")
+    return float((values.max() - values.min()) / abs(values.mean()))
+
+
+def designs_are_distinguishable(a, b, spread) -> bool:
+    """Whether two designs can be ordered, given what discretisation costs.
+
+    Two sweeps differing by less than the discretisation spread are the same
+    number as far as this tool can tell, and reporting an order between them
+    invents information. Measured: deep base and thin wall differ by 4% at
+    the finer resolution against a 21% spread — not distinguishable, despite
+    looking 36% apart at the coarser one.
+    """
+    scale = max(abs(float(a)), abs(float(b)))
+    if scale == 0.0:
+        return False
+    return abs(float(a) - float(b)) > float(spread) * scale

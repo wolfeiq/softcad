@@ -1184,6 +1184,51 @@ failure this project keeps finding.
 they *can* be. `"long"` (72mm, 7 chambers) still finds no even-z resolution
 in the range swept.
 
+**The design search ran, and it found a real 3x improvement it cannot rank
+internally.** Six candidates, solved on Tier 2 at 20 kPa with the
+topological cavity selector and `symmetric_split`, every gate read:
+
+| candidate | vol/design | S/N | sweep | verdict |
+|---|---|---|---|---|
+| baseline | 0.82 | 9.69 | −0.46° | passes |
+| tall cavity | 1.04 | **6.00** | −1.29° | **refused: S/N** |
+| thin wall | 0.95 | 12.67 | −1.40° | passes |
+| many chambers | 1.07 | 17.23 | −1.23° | passes |
+| long+tall | **0.75** | 13.40 | −0.92° | **refused: mesh swallowed a quarter of the cavity** |
+| deep base | 1.12 | 19.67 | −1.90° | passes |
+
+Two candidates were refused by gates built in earlier sessions, which is
+what they are for. The cavity-volume check caught `long+tall` at 0.75 —
+sealed to 0.000000% while a quarter of the chambers had closed up.
+
+**Then the ranking was tested against a second discretisation, and did not
+survive.** Each survivor solved at a second valid resolution:
+
+| candidate | sweeps | spread |
+|---|---|---|
+| thin wall | −1.40, −1.47 | **5%** |
+| many chambers | −1.23, −1.12 | **9%** |
+| deep base | −1.90, −1.53 | **21%** |
+
+The apparent winner is the **least reproducible** candidate. At the coarse
+resolution deep base led thin wall by 36%; at the finer one they read −1.53
+and −1.47, a **4% gap against a 21% spread**. Ordering them is not
+supportable.
+
+**What does survive:** every improved design beats the baseline's −0.46° by
+**140–300%**, far outside any spread measured. So the search found a real
+factor of three and cannot say which of its three winners is best.
+
+**Written into the code:** `discretisation_spread` (the analogue of
+`plateau_spread` for meshes rather than loads, returning `inf` on a sign
+change), `MAX_DESIGN_SPREAD = 0.15`, and `designs_are_distinguishable`,
+which refuses to order two designs whose gap is inside the noise.
+
+**And the answer to Phase 1's question is still no.** The best geometry here
+sweeps **1.5–1.9 degrees at 20 kPa** where a useful PneuNet sweeps ninety.
+Every candidate tried is a variation on one library part; the shortfall is
+two orders of magnitude and will not close by tuning wall thicknesses.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

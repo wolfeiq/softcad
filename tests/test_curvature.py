@@ -994,3 +994,60 @@ def test_measurable_at_this_load_still_needs_the_artifact_gates():
     assert no_control.noise_floor is None
     assert not no_control.measurable_at_this_load
     assert "NOT MEASURABLE" in str(no_control)
+
+
+# ---------------------------------------------------------------------------
+# Ranking designs, and what discretisation costs
+# ---------------------------------------------------------------------------
+
+def test_discretisation_spread_bounds_what_a_comparison_can_resolve():
+    """Solving the same geometry at two valid resolutions does not give the
+    same sweep, and that difference is the floor on any comparison.
+
+    Measured on four PneuNets at 20 kPa, each at two resolutions:
+
+        thin wall       -1.40, -1.47     5%
+        many chambers   -1.23, -1.12     9%
+        deep base       -1.90, -1.53    21%
+    """
+    from softcad.sim.curvature import discretisation_spread
+
+    assert discretisation_spread([-1.40, -1.47]) == pytest.approx(0.049, abs=0.01)
+    assert discretisation_spread([-1.23, -1.12]) == pytest.approx(0.094, abs=0.01)
+    assert discretisation_spread([-1.90, -1.53]) == pytest.approx(0.216, abs=0.01)
+
+    # an exactly reproducible design costs nothing
+    assert discretisation_spread([-1.5, -1.5]) == pytest.approx(0.0, abs=1e-12)
+
+    # a sign change is not a small spread, it is no answer at all
+    assert discretisation_spread([-1.0, 1.0]) == float("inf")
+    with pytest.raises(ValueError, match="at least two solves"):
+        discretisation_spread([-1.0])
+
+
+def test_two_designs_inside_the_discretisation_noise_are_not_ranked():
+    """The finding this exists for, and it reversed a conclusion.
+
+    The design search put **deep base** ahead of **thin wall** by 36% at
+    resolution 20. At the next valid resolution the two read -1.53 and -1.47
+    — a **4% gap against deep base's own 21% spread**. The apparent winner
+    was the least reproducible candidate, and ordering them is not
+    supportable.
+
+    What did survive is the gap to the baseline: every improved design beat
+    -0.46 deg by 140-300%, far outside any spread measured.
+    """
+    from softcad.sim.curvature import designs_are_distinguishable, discretisation_spread
+
+    spread = discretisation_spread([-1.90, -1.53])
+
+    # the two leaders, at the finer resolution: not separable
+    assert not designs_are_distinguishable(-1.53, -1.47, spread)
+    # and at the coarse one they looked far apart — which is the trap
+    assert abs(-1.90 - -1.40) / 1.90 > 0.25
+
+    # the improvement over the baseline is real by the same measure
+    assert designs_are_distinguishable(-1.53, -0.46, spread)
+    assert designs_are_distinguishable(-1.40, -0.46, spread)
+
+    assert not designs_are_distinguishable(0.0, 0.0, spread)
