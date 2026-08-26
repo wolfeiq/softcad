@@ -192,3 +192,26 @@ def test_library_features_carry_material_through():
     assert part.material is not None
     E = float(part.material.youngs_modulus(jnp.array([0.0, 8.0, 0.0])))
     assert E == pytest.approx(preset("ecoflex_00_30").E, rel=1e-3)
+
+
+def test_the_supply_channel_stops_short_of_the_end_walls():
+    """It was cut at the body's full length, so it reached both end faces
+    exactly flush and the finger was a **through-tube**, not a sealed
+    chamber. The part still rendered as a PneuNet, meshed cleanly and solved
+    without complaint — a real cast part would simply have leaked.
+
+    Measured before: the field at the end face on the channel axis read
+    +0.0100 (void). After: -0.0100 (solid).
+    """
+    wall = 3.0
+    finger = finger_actuator(length=48, width=16, height=12, wall=wall,
+                             chamber_count=4, strain_limiting_layer=5.0)
+    cavity_z = (5.0 - wall) / 2.0
+
+    # solid across the whole end wall, on the channel's own axis
+    assert _at(finger, (23.99, 0.0, cavity_z)) < 0
+    assert _at(finger, (-23.99, 0.0, cavity_z)) < 0
+    assert _at(finger, (22.0, 0.0, cavity_z)) < 0
+
+    # and the channel is still there once past the end wall
+    assert _at(finger, (20.9, 0.0, cavity_z)) > 0

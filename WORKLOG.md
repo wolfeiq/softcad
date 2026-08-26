@@ -3189,3 +3189,82 @@ second coordinate. Both orientations are now pinned by tests, and
 
 11 new tests; suite 465 passed, and `test_curvature.py` 43 passed with the
 solve tier enabled.
+
+
+---
+
+## Session 56 — the finger was a tube, and refining the mesh unseals it
+
+The item was "run a finger that actually bends". Before running it I put the
+existing rig through a resolution sweep, and the project's own pressure
+balance guard started firing. Two faults, one of which reframes every curl
+number this project has recorded.
+
+**The roadmap's proposed lever is wrong, and the data was already in hand.**
+It said "higher pressure, thinner top wall, more chambers". But the pressure
+sweep already run gave S/N **3.2, 3.2, 2.9** at 20/40/60 kPa — flat. The
+centreline scatter grows with the deformation as fast as the bend does, so
+load is not the lever.
+
+**Fault 1: `finger_actuator` had a through-hole.** The supply channel was
+cut at the body's full `length`, so it reached both end faces exactly flush.
+The "sealed chamber" was a tube. It rendered as a PneuNet, meshed cleanly,
+solved without complaint; a cast part would have leaked. Field on the
+channel axis at the end face: **+0.0100 (void)** before, **−0.0100 (solid)**
+after. Fixed to `length - 2*wall`.
+
+**And it was not the cause of the imbalance.** That was the easy story and I
+had already half-written it. Measured directly instead: imbalance is
+**identical before and after** — 12.95% vs 12.93% at res=24, 0.0000% vs
+0.0000% at res=32. The selector box spans x in [−22, 22] and never touches
+the end faces, so the opening was never in the pressure region. What
+misled me was reading a warning printed *between* two blocks of output as
+belonging to the block above it; it belonged to the run below.
+
+**Fault 2, and the one that matters: refining the grid does not
+monotonically seal a cavity.** A stair-stepped grid keeps a cell when its
+centroid is inside, so a wall landing near a **half-integer** number of
+cells is straddled and the chamber vents:
+
+| wall/cell | 1.47 | 1.72 | 1.96 | 2.21 | 2.45 | 2.70 | 2.94 |
+|---|---|---|---|---|---|---|---|
+| imbalance | **12.8%** | 0.00% | 0.00% | 0.84% | **9.99%** | 0.00% | 0.00% |
+
+`resolution=40` is far worse than `resolution=26`. The spikes sit near the
+half-integers, and the consequence is not subtle: at res=24 the same finger
+solves to a peak of **29.06mm against 3.95mm at res=32** — a 7.4x error
+driven by a net force the real part never feels.
+
+This retroactively explains the erratic curl numbers across resolutions in
+earlier sessions, and it says which ones to keep: **`resolution=32` had
+imbalance exactly 0**, so those runs were on a sealed chamber. Nothing was
+published from the others.
+
+**Written into the code:** `XPBDSolver.cavity_imbalance(selector)` returns
+the number *before* committing to a solve, carrying the measured table.
+Tier 1's warning previously advised only "widen the selector" — the wrong
+fix when the mesh is the cause, and the cause here was always the mesh. It
+now names both faults and warns that refining is not monotonic. Tier 2's
+`warn_if_cavity_is_unbalanced` already named both; Tier 1 had drifted.
+
+**Verified by the invariance the project already states:** a sealed cavity's
+area vectors must cancel. Exactly zero at res 26, 30, 32, 44, 48; 12.8% and
+9.99% at the half-integer resolutions.
+
+**Not done:** the finger that actually bends. This fire went into the rig
+rather than the experiment, because a rig with an unbalanced pressure load
+would have produced another confident wrong number — which is what the last
+four sessions were spent unpicking. Recorded in ROADMAP as still open, with
+the S/N-vs-pressure result narrowing it: the lever is scatter, not load.
+
+**Tests run:** `pytest tests/ -q` **467 passed** (two new). The geometry
+change touches `finger_actuator`, so the cavity, pressure, finger and
+gripper tests were then run with the solve tier enabled — **14 passed**,
+including `test_a_clipped_cavity_selection_is_flagged` and
+`test_unbalanced_cavity_is_flagged_whatever_broke_it`, which are the two
+that would catch a regression in exactly this area.
+
+The broader `test_sim.py` solve tier was started and stopped: it advances a
+couple of tests per ten minutes and projects to hours, and the risk it would
+cover beyond the 14 above is a part-geometry change reaching a solve test
+that does not use that part.

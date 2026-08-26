@@ -1105,3 +1105,50 @@ def test_damping_enters_the_fixed_point_once_not_once_per_substep():
     ratio = solve(0.0) / solve(0.02)
     assert ratio == pytest.approx(1.0 / 0.98, abs=0.01)     # applied once
     assert ratio < 1.10                                      # not 1/0.98**8
+
+
+def test_refining_the_grid_does_not_monotonically_seal_a_cavity():
+    """The trap in "just use a finer mesh".
+
+    A stair-stepped grid keeps a cell when its centroid is inside, so a wall
+    landing near a **half-integer** number of cells is straddled and the
+    chamber vents to the outside. That is not fixed by refining — it is
+    fixed by landing the wall near a whole number of cells, and refining
+    moves it either way.
+
+    Measured on a 3mm-walled PneuNet, wall thickness in cells against
+    imbalance:
+
+        wall/cell   1.47   1.72   1.96   2.21   2.45   2.70   2.94
+        imbalance   12.8%  0.00%  0.00%  0.84%  9.99%  0.00%  0.00%
+
+    `resolution=40` is far worse than `resolution=26`.
+    """
+    import numpy as np
+
+    from softcad.library.actuators import finger_actuator
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim import AppliedPressure, Selector
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.xpbd import XPBDSolver
+
+    material = mfield.uniform(Material(name="sil", E=3.0e5, nu=0.45, rho=1070.0))
+    finger = finger_actuator(length=48, width=16, height=12, wall=3.0,
+                             chamber_count=4,
+                             strain_limiting_layer=5.0).with_material(material)
+    cavity = Selector("box", {"lo": [-22, -5.5, -3.5], "hi": [22, 5.5, 3.5]})
+
+    def imbalance(resolution):
+        mesh = tetrahedralize(finger, resolution=resolution)
+        solver = XPBDSolver(mesh, [AppliedPressure(cavity, kilopascals=40.0)])
+        solver.field = finger
+        return solver.cavity_imbalance(cavity)
+
+    assert imbalance(26) == pytest.approx(0.0, abs=1e-9)   # coarse and sealed
+    assert imbalance(32) == pytest.approx(0.0, abs=1e-9)
+    assert imbalance(40) > 0.05                            # finer and NOT sealed
+    assert imbalance(48) == pytest.approx(0.0, abs=1e-9)   # finer still, sealed
+
+    # the point, stated as the assertion: finer is not safer
+    assert imbalance(40) > imbalance(26)

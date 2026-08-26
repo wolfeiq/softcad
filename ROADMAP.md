@@ -670,6 +670,52 @@ It now ranks only sizes held. A test caught that, not a review.
 would be quoting the sweep. Widening it costs ~37 s per size through the
 solver and is left for a session with the time.
 
+**Two faults found in the rig every curl number was measured on**, which
+reframes all of them.
+
+**1. `finger_actuator` had a through-hole.** The supply channel was cut at
+the body's full `length`, so it reached both end faces exactly flush: the
+"sealed chamber" was a tube. The part rendered as a PneuNet, meshed cleanly
+and solved without complaint; a cast part would have leaked. Field on the
+channel axis at the end face read **+0.0100 (void)** before, **−0.0100
+(solid)** after. Fixed to `length - 2*wall`.
+
+*It was not the cause of the pressure imbalance*, and saying so would have
+been the easy wrong story: the selector box spans x ∈ [−22, 22] and never
+touched the end faces, so imbalance is **identical before and after**
+(12.95% vs 12.93% at res=24, 0.0000% at both at res=32). Measured rather
+than assumed, after the first reading looked like a clean causal link.
+
+**2. Refining the grid does not monotonically seal a cavity** — and that is
+the one that matters. A stair-stepped grid keeps a cell when its centroid is
+inside, so a wall landing near a **half-integer** number of cells is
+straddled and the chamber vents. Measured on the 3mm wall:
+
+| wall/cell | 1.47 | 1.72 | 1.96 | 2.21 | 2.45 | 2.70 | 2.94 |
+|---|---|---|---|---|---|---|---|
+| imbalance | **12.8%** | 0.00% | 0.00% | 0.84% | **9.99%** | 0.00% | 0.00% |
+
+`resolution=40` is far worse than `resolution=26`. A caller refining "to be
+safe" can silently unseal a chamber that was sealed, and the consequence is
+not subtle: at res=24 the same finger solves to a peak of **29.06mm against
+3.95mm at res=32**, a 7.4x error from a net force the real part never feels.
+
+This also explains the erratic curl numbers across resolutions in earlier
+sessions, and it means **the `resolution=32` results were the sealed ones**
+(imbalance exactly 0) while other resolutions were not.
+
+**Written into the code:** `XPBDSolver.cavity_imbalance(selector)` returns
+the number *before* committing to a solve, with the measured table in its
+docstring. Tier 1's warning previously advised only "widen the selector",
+which is the wrong fix when the mesh is the cause; it now names both causes
+and says refining is not monotonic.
+
+**Also measured: raising the pressure does not raise the arc fit's S/N.**
+The sweep gave S/N 3.2, 3.2, 2.9 at 20/40/60 kPa — flat, because the
+centreline scatter grows with the deformation as fast as the bend does. So
+"higher pressure" is not the lever for the remaining blocker, and the
+roadmap said it was.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

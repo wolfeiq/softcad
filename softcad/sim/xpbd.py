@@ -742,10 +742,45 @@ class XPBDSolver:
                 f"{imbalance * 100:.1f}% unbalanced — it looks like a cavity the selector "
                 "does not quite enclose. A sealed chamber's surface cancels to zero, so the "
                 "leftover applies a large net force the real part would never feel, and a "
-                "sub-millimetre gap can change the answer a hundredfold. Widen the selector "
-                "to cover the whole cavity wall.",
+                "sub-millimetre gap can change the answer a hundredfold. Either widen "
+                "the selector to cover the whole cavity wall, or change `resolution` "
+                "until `cavity_imbalance` reads zero -- refining is NOT monotonic, so "
+                "a finer mesh is as likely to break the seal as to fix it.",
                 stacklevel=3,
             )
+
+    def cavity_imbalance(self, selector) -> float:
+        """How far a pressure region is from enclosing a sealed cavity.
+
+        Zero for a closed surface, because its area vectors cancel. Returned
+        as a fraction of the region's total area, the same quantity the
+        warning reports — but callable **before** committing to a solve.
+
+        Two faults produce it and they need opposite fixes, which is why the
+        number is worth having on its own:
+
+        * the **selector** misses part of the cavity wall — widen it;
+        * the **mesh** perforates the wall, because a stair-stepped grid
+          keeps a cell only when its centroid is inside, so a wall landing
+          near a half-integer number of cells is straddled and vents.
+
+        **Refining does not monotonically fix the second one.** Measured on
+        a 3mm-walled PneuNet, as wall thickness in cells:
+
+            wall/cell   1.47   1.72   1.96   2.21   2.45   2.70   2.94
+            imbalance   12.8%  0.00%  0.00%  0.84%  9.99%  0.00%  0.00%
+
+        The spikes sit near the half-integers. `resolution=40` (2.45 cells)
+        is **far worse than 26** (1.72), so a caller refining "to be safe"
+        can silently unseal a chamber that was sealed. Sweep this and pick a
+        resolution that reads zero.
+        """
+        mask = selector.mask(self.mesh.vertices)
+        vectors = self._node_area_vectors()[mask]
+        total = float(np.linalg.norm(vectors, axis=1).sum())
+        if total <= 0:
+            return 0.0
+        return float(np.linalg.norm(vectors.sum(axis=0))) / total
 
     def _node_area_vectors(self) -> np.ndarray:
         """Each boundary node's tributary *area vector* (normal x area), m^2.

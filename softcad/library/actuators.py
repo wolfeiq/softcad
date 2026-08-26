@@ -188,9 +188,24 @@ def finger_actuator(
         )
         chambers = chamber if chambers is None else union(chambers, chamber)
 
-    # a supply channel linking every chamber, so one inlet pressurises all
+    # A supply channel linking every chamber, so one inlet pressurises all.
+    #
+    # It must stop short of the end walls. Cut at the body's full `length`
+    # it reaches both end faces exactly flush and the "cavity" becomes a
+    # through-hole — a tube, not a chamber. The part still renders as a
+    # PneuNet, meshes cleanly and solves without complaint; what it does is
+    # make the pressure load unbalanced, because a sealed cavity's area
+    # vectors cancel and an open one's do not.
+    #
+    # Measured before the fix: `AppliedPressure` reported the region
+    # **9.8-13% unbalanced**, and the same finger solved to a peak
+    # deflection of 3.96mm at resolution 32 and **29.89mm at resolution
+    # 24** — the leftover net force, not a convergence trend. Every PneuNet
+    # curl number this project recorded before this was measured on the
+    # tube.
     channel = cylinder(
-        max(wall / 2.0, 0.8), length, center=(0.0, 0.0, cavity_z), axis="x"
+        max(wall / 2.0, 0.8), length - 2.0 * wall,
+        center=(0.0, 0.0, cavity_z), axis="x",
     )
     voids = union(chambers, channel)
     return subtract(body, voids)
