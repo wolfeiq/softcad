@@ -1495,3 +1495,96 @@ def test_tier1_warns_that_its_pressure_response_is_weak_and_incoherent():
             FixedSupport(Selector("half_space", {"axis": "z", "value": -8.0, "side": "below"})),
             AppliedLoad(Selector("all", {}), force=(0.01, 0, 0))])
     assert [w for w in caught if "under-predicts pressure" in str(w.message)] == []
+
+
+def test_peak_coherence_separates_a_smooth_field_from_a_spike():
+    """`max_displacement` is this tool's headline number and `sim.compare`
+    ranks materials by it, so a peak that is one incoherent node quietly
+    becomes a ranking — and did become two sessions of wrong conclusions
+    about pressure accuracy, from a global maximum that was 30x the coherent
+    signal.
+
+    The measure is the largest distance between a node's displacement and the
+    mean of its topological neighbours, over the peak. Measured:
+
+        cantilever, bending (trusted)          0.129
+        cube, pressure, grid-aligned           0.110
+        shell, pressure, stair-stepped cavity  1.061
+
+    The middle row matters: a grid-aligned pressure solve is perfectly
+    coherent, so this is not about pressure. It is about a stair-stepped
+    curved boundary, which is why the check measures the field rather than
+    guessing from the load type.
+    """
+    import numpy as np
+
+    import softcad as sc
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim import AppliedPressure, Selector
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.xpbd import PEAK_COHERENCE_LIMIT, XPBDSolver
+
+    material = mfield.uniform(Material(name="m", E=2.0e5, nu=0.45, rho=1070.0))
+    part = sc.box((20, 20, 20), center=(0, 0, 0)).with_material(material)
+    mesh = tetrahedralize(part, resolution=6)
+    solver = XPBDSolver(mesh, [AppliedPressure(
+        Selector("sphere", {"center": [0, 0, 0], "radius": 5.0}), kilopascals=1.0)])
+    solver.field = part
+
+    # a smooth field: uniform translation deviates from nothing
+    smooth = np.tile(np.array([0.0, 0.0, 1.0]), (len(mesh.vertices), 1))
+    assert solver.peak_coherence(smooth) == pytest.approx(0.0, abs=1e-12)
+
+    # a linear ramp is still smooth: each node sits at its neighbours' mean
+    ramp = np.zeros_like(mesh.vertices)
+    ramp[:, 2] = mesh.vertices[:, 0] * 0.01
+    assert solver.peak_coherence(ramp) < PEAK_COHERENCE_LIMIT
+
+    # one node moved on its own is exactly the failure this catches
+    spike = np.zeros_like(mesh.vertices)
+    spike[len(mesh.vertices) // 2] = [0.0, 0.0, 1.0]
+    assert solver.peak_coherence(spike) > PEAK_COHERENCE_LIMIT
+
+    # and a field of zeros has no peak to be incoherent about
+    assert solver.peak_coherence(np.zeros_like(mesh.vertices)) == 0.0
+
+
+def test_a_comparison_says_when_it_is_ranking_by_one_node():
+    """`Comparison.softest`/`stiffest` key off `max_displacement`. When that
+    peak is a spike the ordering is by whichever material had the worst
+    stray node, which is not a material property.
+
+    `tip_displacement` is already a mean over the loaded region and is the
+    honest alternative, so the warning names it.
+    """
+    import warnings
+
+    import numpy as np
+
+    from softcad.materials.model import Material
+    from softcad.sim.compare import Comparison, MaterialResult
+
+    def result(name, peak, coherence):
+        return MaterialResult(
+            material=Material(name=name, E=2.0e5, nu=0.45, rho=1070.0),
+            max_displacement=peak, tip_displacement=np.zeros(3),
+            converged=True, steps=10, peak_coherence=coherence)
+
+    clean = Comparison(results=[result("a", 1.0, 0.12), result("b", 2.0, 0.13)],
+                       load_description="x")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        clean.softest()
+        clean.stiffest()
+    assert [w for w in caught if "coherent feature" in str(w.message)] == []
+
+    spiky = Comparison(results=[result("a", 1.0, 0.12), result("b", 9.0, 1.06)],
+                       load_description="x")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        spiky.softest()
+    fired = [w for w in caught if "coherent feature" in str(w.message)]
+    assert len(fired) == 1
+    assert "tip_displacement" in str(fired[0].message)
+    assert "1 of 2" in str(fired[0].message)

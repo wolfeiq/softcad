@@ -130,6 +130,30 @@ DEFAULT_POISSON = 0.45
 #: actually matters is `mu*V*dt^2` -- treat it as a flag, not a cliff.
 TIER1_STIFFNESS_CEILING = 1.0e6
 
+#: How far the peak-displacement node may sit from its own neighbours before
+#: the peak stops being a feature of the field and becomes a single spike.
+#:
+#: `max_displacement` is this tool's headline number and `sim.compare` ranks
+#: materials by it, so a peak that is one incoherent node quietly becomes a
+#: ranking. That is not hypothetical: two sessions of this project's own
+#: conclusions about pressure accuracy were drawn from a global maximum that
+#: turned out to be 30x the coherent signal.
+#:
+#: The measure is the largest distance between a node's displacement and the
+#: mean of its topological neighbours, over the peak displacement. A smooth
+#: field keeps it small; a spike does not. Measured:
+#:
+#:      cantilever, bending (trusted)        0.129
+#:      cube, pressure, grid-aligned          0.110
+#:      shell, pressure, stair-stepped cavity 1.061
+#:
+#: The last one exceeds 1.0 — the worst node moves further from its
+#: neighbours than the entire peak displacement. Note the middle row: a
+#: grid-aligned pressure solve is perfectly coherent, so this is not about
+#: pressure. It is about a stair-stepped curved boundary, which is why the
+#: check measures the field instead of guessing from the load type.
+PEAK_COHERENCE_LIMIT = 0.5
+
 #: What Tier 1 does to a *pressure*-driven deflection, measured against a
 #: closed form on a spherically symmetric problem.
 #:
@@ -428,6 +452,10 @@ class SolveResult:
     #: converged equilibrium depends on it -- see SUBSTEP_SENSITIVITY -- so
     #: two results are only comparable when this matches.
     substeps: int = 0
+    #: How far the peak node sits from its own neighbours, over the peak.
+    #: Travels with the result so a downstream ranking can see that its key
+    #: is one spike. See `PEAK_COHERENCE_LIMIT`.
+    peak_coherence: float = 0.0
 
 
 class XPBDSolver:
@@ -904,6 +932,46 @@ class XPBDSolver:
                     stacklevel=3,
                 )
             break
+
+    def peak_coherence(self, displacement) -> float:
+        """How far the peak node sits from its own neighbours, over the peak.
+
+        Zero for a perfectly smooth field. Above `PEAK_COHERENCE_LIMIT` the
+        maximum displacement is a spike rather than a feature, and any number
+        read off it — including `max_displacement`, which `sim.compare` ranks
+        materials by — describes one node instead of the part.
+        """
+        d = np.asarray(displacement, dtype=np.float64)
+        peak = float(np.linalg.norm(d, axis=1).max())
+        if peak <= 0.0:
+            return 0.0
+        tets = self.mesh.tets
+        total = np.zeros_like(d)
+        count = np.zeros(len(d))
+        for i in range(4):
+            for j in range(4):
+                if i == j:
+                    continue
+                np.add.at(total, tets[:, i], d[tets[:, j]])
+                np.add.at(count, tets[:, i], 1)
+        neighbour_mean = total / np.maximum(count, 1)[:, None]
+        return float(np.linalg.norm(d - neighbour_mean, axis=1).max() / peak)
+
+    def _warn_if_the_peak_is_a_spike(self, displacement) -> None:
+        """Flag a peak displacement that no neighbouring node shares."""
+        coherence = self.peak_coherence(displacement)
+        if coherence > PEAK_COHERENCE_LIMIT:
+            warnings.warn(
+                f"peak displacement is not a coherent feature of the field: "
+                f"the worst node sits {coherence:.2f} of the peak away from "
+                f"the mean of its own neighbours, over a limit of "
+                f"{PEAK_COHERENCE_LIMIT}. A smooth solve measures about 0.11-"
+                f"0.13. `max_displacement` here describes one node, not the "
+                f"part — average over a region instead, and note that "
+                f"`sim.compare` ranks materials by exactly this number.",
+                RuntimeWarning,
+                stacklevel=3,
+            )
 
     def _node_area_vectors(self) -> np.ndarray:
         """Each boundary node's tributary *area vector* (normal x area), m^2.
@@ -1528,6 +1596,8 @@ class XPBDSolver:
         if self.backend == "jax":
             result = self._solve_to_rest_jax(max_steps, tolerance)
             self._warn_if_cavity_walls_passed_through(result.displacement)
+            self._warn_if_the_peak_is_a_spike(result.displacement)
+            result.peak_coherence = self.peak_coherence(result.displacement)
             return result
 
         detector = _RestDetector(rel_tolerance=tolerance)
@@ -1545,10 +1615,12 @@ class XPBDSolver:
         displacement = positions_mm - self.mesh.vertices
         # both backends, or the warning would depend on which kernel ran
         self._warn_if_cavity_walls_passed_through(displacement)
+        self._warn_if_the_peak_is_a_spike(displacement)
         return SolveResult(
             positions=positions_mm,
             displacement=displacement,
             max_displacement=float(np.linalg.norm(displacement, axis=1).max()),
+            peak_coherence=self.peak_coherence(displacement),
             iterations=step,
             converged=converged,
             substeps=self.substeps,

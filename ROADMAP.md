@@ -942,6 +942,45 @@ displacement — which is the mistake that produced the wrong claim.
 sound (the sphere is proportional to 8.7% over an 8x range), `outside: True`
 on the sphere selector, and the fixed-outer closed form.
 
+**The metric that caused the last correction is the tool's headline number,
+and now it defends itself.** `SolveResult.max_displacement` is what the
+websocket reports, and `sim.compare.softest`/`stiffest` **rank materials by
+it**. So a peak that is one incoherent node quietly becomes a material
+ranking — which is not hypothetical, since two sessions of this project's
+own pressure conclusions came from exactly that number.
+
+**The discriminator, measured.** For each node, the distance between its
+displacement and the mean of its topological neighbours, over the peak
+displacement. A smooth field keeps it small; a spike does not:
+
+| case | worst-node deviation |
+|---|---|
+| cantilever, bending (trusted) | **0.129** |
+| cube, pressure, grid-aligned | **0.110** |
+| shell, pressure, stair-stepped cavity | **1.061** |
+
+The last exceeds 1.0 — the worst node moves further from its neighbours than
+the entire peak displacement. The **median** deviation is nearly identical
+across cases (0.022 vs 0.024), so this is not general roughness; it is one
+localised spike.
+
+**The middle row is the useful one.** A grid-aligned pressure solve is
+perfectly coherent, so the problem is not pressure — last session's warning
+implied it was. It is a stair-stepped *curved* boundary. The check therefore
+measures the field rather than guessing from the load type.
+
+**Written into the code:** `PEAK_COHERENCE_LIMIT = 0.5`,
+`XPBDSolver.peak_coherence()`, a warning on both backends when a solve's
+peak is a spike, the value carried on `SolveResult` so it travels, and
+`Comparison.softest`/`stiffest` warning that they are ordering materials by
+one node each — pointing at `tip_displacement`, which is already a mean over
+the loaded region.
+
+**Not done:** nothing changes the ranking automatically. `softest` still
+returns the max-displacement winner; it just says when that is one node.
+Switching the ranking key to a robust measure would change every existing
+comparison, and is recorded here rather than done quietly.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

@@ -3691,3 +3691,58 @@ one — and bad numbers get less scrutiny, which is exactly backwards when
 the metric behind them was never checked.
 
 1 test corrected rather than added; suite 477 passed, 70 deselected.
+
+
+## Session 63 — the metric that caused the correction now defends itself
+
+Last session's finding was that `max_displacement` — a global maximum over
+every node — produced two sessions of wrong conclusions, being 30x the
+coherent signal on a stair-stepped pressure solve. Recording that was not
+enough: the same number is the tool's headline, and
+`sim.compare.softest`/`stiffest` **rank materials by it**. A peak that is
+one node becomes a material ranking, silently.
+
+**The discriminator.** For each node, the distance between its displacement
+and the mean of its topological neighbours, over the peak displacement:
+
+| case | worst-node deviation |
+|---|---|
+| cantilever, bending (trusted) | **0.129** |
+| cube, pressure, grid-aligned | **0.110** |
+| shell, pressure, stair-stepped cavity | **1.061** |
+
+8.2x separation, and the last value exceeds 1.0 — the worst node moves
+further from its neighbours than the whole peak displacement. The **median**
+deviation is nearly the same in every case (0.022 vs 0.024), so it is not
+general roughness. It is one localised spike, which is exactly what a
+maximum picks up and an average does not.
+
+**The middle row changed what the guard says.** A grid-aligned pressure
+solve is perfectly coherent at 0.110. So the fault is not pressure — last
+session's warning implied it was — but a stair-stepped *curved* boundary.
+The check measures the field instead of inferring from the load type, which
+makes it both narrower and more general than the warning it supersedes.
+
+**Two incidental things this exposed while calibrating.** A free cube under
+uniform outward pressure reports `max_displacement` of **36mm** on a 20mm
+cube while its volume changes by 0.09% — the number is almost entirely
+rigid-body drift, invisible to a volumetric measure. And my "cube under
+gravity" calibration row returned peak 0.00000 because I passed only a
+`FixedSupport` and no `Gravity`; the row was meaningless and was dropped
+rather than reported.
+
+**Written into the code:** `PEAK_COHERENCE_LIMIT = 0.5`,
+`XPBDSolver.peak_coherence()`, a warning on **both** backends, the value
+carried on `SolveResult` so it survives the trip downstream, and
+`Comparison.softest`/`stiffest` warning that they are ranking by one node
+each and naming `tip_displacement` — already a mean over the loaded region —
+as the alternative. Verified firing on the shell (1.061) and silent on the
+cantilever (0.129).
+
+**Not done, and deliberately:** nothing changes the ranking automatically.
+`softest` still returns the max-displacement winner and merely says when
+that is a spike. Switching the ranking key to a robust measure would move
+every existing comparison in the project, so it is recorded in ROADMAP
+rather than slipped in under a bug fix.
+
+2 new tests; suite 479 passed, 70 deselected.

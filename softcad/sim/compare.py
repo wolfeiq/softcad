@@ -17,6 +17,7 @@ rather than inventing its own.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Sequence
 
@@ -38,6 +39,10 @@ class MaterialResult:
     tip_displacement: np.ndarray     # (3,) mm, mean over the loaded region
     converged: bool
     steps: int
+    #: See `xpbd.PEAK_COHERENCE_LIMIT`. Above it, `max_displacement` is one
+    #: node rather than the part, and every ranking below keys off exactly
+    #: that number.
+    peak_coherence: float = 0.0
 
     @property
     def youngs_modulus(self) -> float:
@@ -49,10 +54,38 @@ class Comparison:
     results: List[MaterialResult]
     load_description: str
 
+    def _warn_if_ranking_on_a_spike(self) -> None:
+        """Ranking by `max_displacement` is ranking by one node when the peak
+        is not a coherent feature of the field.
+
+        `tip_displacement` is already a mean over the loaded region and is
+        the honest alternative; this says so rather than silently ordering
+        materials by whichever one had the worst stray node.
+        """
+        from .xpbd import PEAK_COHERENCE_LIMIT
+
+        spiky = [r for r in self.results
+                 if r.peak_coherence > PEAK_COHERENCE_LIMIT]
+        if spiky:
+            worst = max(spiky, key=lambda r: r.peak_coherence)
+            warnings.warn(
+                f"{len(spiky)} of {len(self.results)} solves have a peak that "
+                f"is not a coherent feature of the field (worst: "
+                f"{worst.material.name} at {worst.peak_coherence:.2f}, limit "
+                f"{PEAK_COHERENCE_LIMIT}). This comparison ranks by "
+                "`max_displacement`, so it is ordering materials by one node "
+                "each. Use `tip_displacement`, which is a mean over the "
+                "loaded region.",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+
     def softest(self) -> MaterialResult:
+        self._warn_if_ranking_on_a_spike()
         return max(self.results, key=lambda r: r.max_displacement)
 
     def stiffest(self) -> MaterialResult:
+        self._warn_if_ranking_on_a_spike()
         return min(self.results, key=lambda r: r.max_displacement)
 
     def table(self) -> str:
@@ -157,6 +190,7 @@ def compare_materials(
                 tip_displacement=np.asarray(tip, dtype=float),
                 converged=bool(result.converged),
                 steps=int(result.iterations),
+                peak_coherence=float(getattr(result, "peak_coherence", 0.0)),
             )
         )
 
