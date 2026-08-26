@@ -3944,3 +3944,74 @@ Because this changes Tier 2's physics, `test_tier2.py` and
 **37 passed** in 9m34s. The full solve-tier sweep across every file projects
 to hours and was not run; the risk it would add is a mesh-orientation change
 reaching a solve test in a file that uses neither tier.
+
+
+## Session 67 — the finger curls, and it is not proportional
+
+With meshes finally valid, the full curl battery ran on Tier 2. Nine solves,
+about two minutes, at resolution 30 with `symmetric_split="z"`.
+
+**Every artifact gate passes.**
+
+| gate | result |
+|---|---|
+| cavity imbalance | **0.0000%** at every pressure |
+| symmetric control (true value exactly 0) | **−1.49887e-11** |
+| flip-pair common mode | **exactly 0.0000** at every pressure |
+| converged | True everywhere |
+| arc fit S/N | 13.01 / 10.94 / 8.14 at 5 / 10 / 20 kPa |
+
+The flip pair is exactly antisymmetric — base and top give identical peaks
+and opposite curvatures to every digit — and the control sits at machine
+zero. There is no detectable artifact left in this measurement, which is the
+first time that has been true in this project.
+
+**And the plateau still fails**, at **0.5562**. `kappa/kPa` runs −1.607e-05,
+−1.400e-05, −1.138e-05, −9.047e-06: a 44% fall across an 8x range.
+
+**So the question became whether that is physics or numerics**, and there is
+an exact invariance for it. A hyperelastic solid under pressure has one
+dimensionless group, `P/E`, so two solves at the same ratio must agree:
+
+| E (Pa) | kPa | P/E | peak mm | kappa |
+|---|---|---|---|---|
+| 3.0e5 | 10 | 3.333e-02 | 0.4541 | −1.3995e-04 |
+| 6.0e5 | 20 | 3.333e-02 | 0.4541 | −1.3995e-04 |
+| 1.5e5 | 5 | 3.333e-02 | 0.4541 | −1.3995e-04 |
+
+Identical to every printed digit, and the same at `P/E = 1.333e-01`. A
+conditioning or meshing artifact would not survive an 8x change of modulus
+untouched. **The nonlinearity is the actuator's.** As the chambers inflate,
+the deformation shifts from bending toward ballooning, so the curl
+coefficient falls with pressure.
+
+**Which means the plateau gate was conflating two things.** It was built to
+catch artifacts — and it has caught three real ones — but a genuinely
+nonlinear actuator fails it forever, and reporting that as "NOT MEASURABLE"
+calls physics a defect.
+
+`CurlReport.measurable_at_this_load` now separates them. With a **clean
+control**, a converged solve and an arc-like fit, a failing plateau reports
+`"+X deg sweep AT THIS LOAD ... real but NOT proportional"`. My first version
+of that property returned True when no control had been run at all, which
+would have let the tool claim "the nonlinearity is the actuator's, not the
+solver's" on no evidence whatsoever — caught by an existing test from
+session 57 that started taking the new branch. It now requires the control
+to have been run *and* passed.
+
+**The measured answer for this finger:** **−0.22, −0.39 and −0.63 degrees**
+of sweep at 5, 10 and 20 kPa, flip-pair debiased, on a machine-zero floor.
+Not a coefficient — at 40 kPa the arc fit falls to S/N 4.81 and the number
+should not be quoted.
+
+That is a real answer to the question Phase 1 opened with, and it is a small
+one: this geometry sweeps under a degree at usable pressures where a real
+PneuNet sweeps ninety. The tool now says so with every check behind it
+rather than guessing.
+
+**Not done:** a geometry that actually sweeps usefully. Everything needed to
+evaluate one is now in place and costs two minutes a candidate, which is the
+first time that has been true.
+
+3 new tests, 1 rewritten; suite 482 passed, 74 deselected, and the P/E
+invariance test passes with the solve tier enabled (36s).

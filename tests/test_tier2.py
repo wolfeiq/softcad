@@ -553,3 +553,54 @@ def test_no_overshoot_warning_when_the_request_is_honoured():
     with _w.catch_warnings():
         _w.simplefilter("error", RuntimeWarning)
         conforming_tetmesh(part, surface_resolution=28, target_elements=20000)
+
+
+@pytest.mark.solve  # measured ~40s
+def test_tier2_pressure_response_depends_only_on_p_over_e():
+    """The invariance that told a nonlinear actuator apart from a broken
+    solver.
+
+    A hyperelastic solid under pressure has one dimensionless group: `P/E`.
+    Two solves at the same ratio must give the same deformation, whatever
+    the separate values.
+
+    This mattered because the PneuNet's curl is **not** proportional to
+    pressure on Tier 2 — `plateau_spread` 0.5562 — while every artifact
+    check passed (control at −1.5e-11, flip-pair common mode exactly
+    0.0000, cavity sealed to 0.0000%). Either the nonlinearity was real, or
+    something numerical drifted with load. A conditioning or meshing artifact
+    would not survive an 8x change of modulus untouched; this does, to every
+    printed digit, so the nonlinearity is the actuator's.
+    """
+    import warnings
+
+    import numpy as np
+
+    from softcad.library.actuators import finger_actuator
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim import AppliedPressure, FixedSupport, Selector
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.tier2 import solve_static
+
+    cavity = Selector("box", {"lo": [-22, -5.5, -3.5], "hi": [22, 5.5, 3.5]})
+    anchor = FixedSupport(Selector("half_space",
+                                   {"axis": "x", "value": -21.0, "side": "below"}))
+
+    def peak(youngs, kilopascals):
+        material = mfield.uniform(Material(name="s", E=youngs, nu=0.45, rho=1070.0))
+        finger = finger_actuator(length=48, width=16, height=12, wall=3.0,
+                                 chamber_count=4,
+                                 strain_limiting_layer=5.0).with_material(material)
+        mesh = tetrahedralize(finger, resolution=24)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = solve_static(mesh, [anchor,
+                                         AppliedPressure(cavity, kilopascals=kilopascals)],
+                                  model="neo_hookean", poisson_override=0.45)
+        assert result.converged
+        return result.max_displacement
+
+    reference = peak(3.0e5, 10.0)
+    assert peak(6.0e5, 20.0) == pytest.approx(reference, rel=1e-9)
+    assert peak(1.5e5, 5.0) == pytest.approx(reference, rel=1e-9)

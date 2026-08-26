@@ -940,3 +940,57 @@ def test_the_three_unmeasurables_are_all_named_in_one_report():
                            noise_floor=1e-9, plateau=0.04, converged=True))
     for phrase in ("control at zero", "plateau 4%", "at rest"):
         assert phrase in full
+
+
+# ---------------------------------------------------------------------------
+# A nonlinear actuator is not a broken measurement
+# ---------------------------------------------------------------------------
+
+def test_a_clean_but_nonlinear_curl_is_reported_not_refused():
+    """`trustworthy` requires the plateau, and the plateau requires the
+    response to be proportional. A genuinely nonlinear actuator never is —
+    so refusing it as "NOT MEASURABLE" confuses physics with an artifact.
+
+    The distinction is evidential: an artifact shows in the control, whose
+    true curl is exactly zero, or in a flip pair's common mode, which the
+    geometry cannot flip. Measured on a PneuNet on Tier 2 — control
+    **−1.5e-11**, common mode **exactly 0.0000** at every pressure, cavity
+    sealed to 0.0000%, converged, S/N above 8 to 20 kPa — and
+    `plateau_spread` **0.5562** all the same.
+    """
+    from softcad.sim.curvature import curl_report
+
+    vertices, displacement = _synthetic_arc(radius=300.0)
+
+    clean = curl_report(vertices, displacement, axis="x", plane="xz",
+                        plateau=0.5562, noise_floor=1e-12, converged=True)
+    assert not clean.trustworthy               # not a proportional coefficient
+    assert clean.measurable_at_this_load       # but a real number at this load
+    assert "AT THIS LOAD" in str(clean)
+    assert "not the solver's" in str(clean)
+
+    # the same non-proportionality with a dirty control is still refused
+    dirty = curl_report(vertices, displacement, axis="x", plane="xz",
+                        plateau=0.5562, noise_floor=abs(clean.curvature) / 2,
+                        converged=True)
+    assert not dirty.measurable_at_this_load
+    assert "NOT MEASURABLE" in str(dirty)
+
+
+def test_measurable_at_this_load_still_needs_the_artifact_gates():
+    """It relaxes only the plateau. An unfinished solve or a fit that never
+    cleared the scatter is still not a measurement."""
+    from softcad.sim.curvature import curl_report
+
+    vertices, displacement = _synthetic_arc(radius=300.0)
+
+    assert not curl_report(vertices, displacement, axis="x", plane="xz",
+                           plateau=0.5, converged=False).measurable_at_this_load
+
+    # and a control that was never run cannot support the claim either:
+    # "the nonlinearity is the actuator's" needs artifact evidence
+    no_control = curl_report(vertices, displacement, axis="x", plane="xz",
+                             plateau=0.5, converged=True)
+    assert no_control.noise_floor is None
+    assert not no_control.measurable_at_this_load
+    assert "NOT MEASURABLE" in str(no_control)

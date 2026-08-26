@@ -278,6 +278,46 @@ class CurlReport:
     plateau: float = None
 
     @property
+    def measurable_at_this_load(self) -> bool:
+        """Whether the curl is real *at the load it was solved at*, even if
+        it does not scale.
+
+        `trustworthy` requires the plateau, and the plateau requires the
+        response to be proportional. A genuinely nonlinear actuator never
+        is — and refusing it as "NOT MEASURABLE" confuses an artifact with
+        physics.
+
+        The distinction is evidential. An artifact shows up in the control
+        (whose true curl is exactly zero) or in a flip pair's common mode
+        (which the geometry cannot flip). Measured on a PneuNet on Tier 2:
+        control **−1.5e-11**, common mode **exactly 0.0000** at every
+        pressure, cavity sealed to 0.0000%, converged, S/N above 8 up to
+        20 kPa — and `plateau_spread` 0.5562 all the same.
+
+        That non-proportionality was then shown to be real rather than
+        numerical: the solve obeys the **P/E scaling** a hyperelastic solid
+        must, giving identical curvature to every digit for (10 kPa, 300 kPa
+        modulus), (20, 600) and (5, 150). A conditioning or meshing artifact
+        would not survive an 8x change of modulus untouched.
+
+        So the honest report is that this finger's curl is measurable and
+        **not proportional** — quote it at a stated pressure, never as a
+        coefficient.
+        The claim rests on artifact *evidence*, so a control that was never
+        run cannot support it: `noise_floor` must be present and clean, not
+        merely absent. Saying "the nonlinearity is the actuator's" with no
+        control run would be exactly the overclaim this whole apparatus
+        exists to prevent.
+        """
+        if self.converged is False:
+            return False
+        if not (self.fit is not None and self.fit.is_arc_like):
+            return False
+        if self.noise_floor is None:
+            return False
+        return self.floor_ratio >= MIN_FLOOR_RATIO
+
+    @property
     def floor_ratio(self) -> float:
         """How far the measured curl stands above the control's own reading.
 
@@ -298,6 +338,16 @@ class CurlReport:
                     f"curvature is a snapshot of a transient)"
                 )
             if self.plateau is not None and self.plateau > MAX_PLATEAU_SPREAD:
+                if self.measurable_at_this_load:
+                    return (
+                        f"{self.sweep_degrees:+.2f}deg sweep AT THIS LOAD "
+                        f"(R={self.radius:.1f}mm) — real but NOT "
+                        f"proportional: curvature spreads {self.plateau:.0%} "
+                        f"across the load sweep, so quote it at a stated "
+                        f"pressure and never as a coefficient. Every artifact "
+                        f"check passed, so the nonlinearity is the actuator's, "
+                        f"not the solver's."
+                    )
                 return (
                     f"curl NOT MEASURABLE (sweep would read "
                     f"{self.sweep_degrees:+.2f}deg with a clean fit, but the "

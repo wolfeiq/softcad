@@ -1096,6 +1096,50 @@ behaviour — "the mesher produces exactly half its tets inverted" and
 "unoriented faces cancel instead of summing" — now assert the corrected
 state while keeping the history in their docstrings.
 
+**The curl battery, run on Tier 2 with valid meshes — and the answer is
+that the finger curls, but not proportionally.** Resolution 30,
+`symmetric_split="z"`, sealed to 0.0000%, 9 solves in about two minutes:
+
+| gate | result |
+|---|---|
+| cavity imbalance | **0.0000%** at every pressure |
+| symmetric control (exact 0) | **−1.49887e-11** — machine zero |
+| flip-pair common mode | **exactly 0.0000** at every pressure |
+| converged | True everywhere |
+| arc fit S/N | 13.01, 10.94, 8.14 at 5/10/20 kPa; 4.81 at 40 |
+| **plateau_spread** | **0.5562** (bound 0.15) |
+
+Every artifact check passes. `kappa/kPa` runs −1.607e-05, −1.400e-05,
+−1.138e-05, −9.047e-06: a **44% fall** across an 8x range.
+
+**And the non-proportionality is real, not numerical.** A hyperelastic solid
+under pressure has one dimensionless group, `P/E`, so two solves at the same
+ratio must agree. They do, to every printed digit:
+
+| E (Pa) | kPa | P/E | peak mm | kappa |
+|---|---|---|---|---|
+| 3.0e5 | 10 | 3.333e-02 | 0.4541 | −1.3995e-04 |
+| 6.0e5 | 20 | 3.333e-02 | 0.4541 | −1.3995e-04 |
+| 1.5e5 | 5 | 3.333e-02 | 0.4541 | −1.3995e-04 |
+
+A conditioning or meshing artifact would not survive an 8x change of modulus
+untouched. So the curl coefficient genuinely varies with pressure — the
+deformation shifts from bending toward ballooning as the chambers inflate.
+
+**So the plateau gate was conflating two different things.** It was built to
+catch artifacts, and a genuinely nonlinear actuator fails it forever.
+`CurlReport.measurable_at_this_load` now separates them: with a **clean
+control** and a converged, arc-like fit, a failing plateau reports
+`"+X deg sweep AT THIS LOAD ... real but NOT proportional"` instead of
+`"NOT MEASURABLE"`. Without a control it still refuses, because the claim
+"the nonlinearity is the actuator's" rests on artifact evidence and a
+control that was never run supplies none.
+
+**The measured answer for this finger:** −0.22, −0.39, −0.63 degrees of
+sweep at 5, 10 and 20 kPa, debiased by the flip pair, on a machine-zero
+floor. It is **not** a coefficient: at 40 kPa the arc fit drops to S/N 4.81
+and the number should not be quoted at all.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*
