@@ -3805,3 +3805,67 @@ move pneumatic work onto a conforming mesh under Tier 2, which already
 behaves on the meshes that defeat Tier 1. Neither is attempted here.
 
 2 new tests; suite 479 passed, 72 deselected.
+
+
+## Session 65 — the repair I proposed does not work
+
+Last session named the fix for pressure-loaded sliver nodes: remove or merge
+them. This tried the removal, and it fails.
+
+**What pruning does.** Dropping every tet touching a node below
+`MIN_LOADED_VALENCE`, repeatedly until none remain, on the pressurised shell
+at resolution 12:
+
+| | slivers | min valence | imbalance | volume | **peak coherence** |
+|---|---|---|---|---|---|
+| as meshed | 12 | 2 | 0.0000% | 9139.9 | 1.061 |
+| pruned (−192 tets) | **0** | **6** | 0.0000% | 8694.1 | **0.822** |
+
+It does exactly what it claims. Every sliver is gone, the worst valence goes
+from 2 to 6, and the seal survives at **0.0000%** — which was the real risk,
+since removing boundary tets could easily have opened the cavity.
+
+**And the peak is still incoherent**, 0.822 against a limit of 0.5, having
+paid **4.9% of the part's volume** for it. Pruning harder costs more volume
+and there is always a next-worst node.
+
+**Why it was never going to be enough, measured.** Over the 176 loaded free
+nodes, correlation with each node's deviation from its neighbours:
+
+| predictor | r |
+|---|---|
+| valence | **−0.689** |
+| nodal mass | −0.689 |
+| tributary \|area\| | −0.352 |
+| area / mass | +0.671 |
+
+Valence is the best single predictor and explains under half the variance.
+Valence and mass are identical predictors because a uniform grid makes mass
+proportional to incident tets — worth knowing, since it means "too little
+material" and "too few neighbours" are the same measurement here, not two.
+
+And my own next hypothesis was wrong: I expected *tributary area over
+supporting mass* to be the real driver — a staircase corner having a large
+area with little material behind it — and it correlates **worse** (+0.671)
+than plain valence. The worst nodes do have area/mass of 1.6–2.2 against a
+median of 0.7, but that is a factor of 2–3, not a separator.
+
+So there is no clean node-level criterion to prune on, which is why pruning
+the one criterion available left 0.822.
+
+**The remaining route is the other one already recorded:** pneumatic work
+belongs on Tier 2, which stays coherent on the very meshes that defeat
+Tier 1 and lands at 0.79–0.82x of the closed form against Tier 1's 0.09–0.13x.
+
+**Written into the code:** the measured pruning outcome now lives in
+`underconstrained_loaded_nodes`, so the next reader sees that the obvious
+repair was tried and what it cost, rather than proposing it again. A test
+pins the mesh-level half of it — slivers removed, seal preserved, 4.9%
+volume lost — because those need no solve and so cannot rot.
+
+**Not attempted:** merging sliver nodes into neighbours instead of deleting
+their tets, which would preserve the volume. Given that valence explains
+under half the variance it is unlikely to fix coherence either, so it is
+recorded rather than tried.
+
+1 new test; suite 479 passed, 73 deselected.

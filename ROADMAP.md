@@ -1018,9 +1018,36 @@ because it seals exactly. It carries **105** pressure-loaded sliver nodes,
 solve, like `cavity_imbalance` — and a warning that states the conflict
 rather than advising a resolution sweep that cannot succeed.
 
-**Not fixed:** the mesher still produces them. Removing or merging sliver
-nodes on a pressure boundary, or moving pneumatic work to a conforming mesh
-for Tier 2, is the real repair and is not attempted here.
+**The removal repair was tried and does not work.** Dropping every tet
+touching a node below `MIN_LOADED_VALENCE`, repeatedly, on the pressurised
+shell at resolution 12:
+
+| | slivers | min valence | imbalance | volume | **peak coherence** |
+|---|---|---|---|---|---|
+| as meshed | 12 | 2 | 0.0000% | 9139.9 | 1.061 |
+| pruned (−192 tets) | **0** | **6** | 0.0000% | 8694.1 | **0.822** |
+
+It does exactly what it claims — the slivers go, the seal survives — and the
+peak is **still incoherent** against a limit of 0.5, at the cost of **4.9% of
+the part's volume**. Pruning harder costs more volume and there is always a
+worst node.
+
+**Why it was never going to be enough.** Valence is the best single
+predictor of a node's deviation but only at **r = −0.689** over the loaded
+set, so it explains under half the variance. The natural next guess — that
+what matters is tributary area over supporting mass — is **not better**, at
+r = +0.671. So there is no clean node-level criterion to prune on.
+
+**So the remaining route is the other one:** pneumatic work belongs on
+Tier 2, which is coherent (non-radial rms 15% of signal) and lands at
+0.79–0.82x of the closed form on the very meshes where Tier 1 gives 0.09–
+0.13x incoherently. Tier 1 stays useful for ranking and preview, which is
+what its warning now says.
+
+**Not attempted:** merging sliver nodes into their neighbours rather than
+deleting their tets, which would preserve volume. Given that valence
+explains under half the variance, it is unlikely to fix coherence either,
+and it is recorded rather than tried.
 
 ## Phase 2 — make the numbers certifiable
 

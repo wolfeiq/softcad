@@ -1690,3 +1690,86 @@ def test_sealing_and_sliver_freedom_conflict_on_a_real_pneunet():
     # the point: neither resolution passes both tests
     for imbalance, slivers in (leaky_but_clean, sealed_but_spiky):
         assert not (imbalance < 0.01 and slivers == 0)
+
+
+@pytest.mark.solve  # meshes a ~4k-element grid and prunes it
+def test_pruning_slivers_costs_volume_and_does_not_fix_the_peak():
+    """A repair this project proposed, tried, and is not adopting.
+
+    Last session named "remove or merge sliver nodes" as the real fix.
+    Dropping every tet touching a node below `MIN_LOADED_VALENCE`,
+    repeatedly, on the pressurised shell at resolution 12:
+
+        slivers          12  ->  0
+        min valence       2  ->  6
+        cavity imbalance      0.0000% both   (the seal survives)
+        volume        9139.9 -> 8694.1       (-4.9% of the part)
+        peak coherence  1.061 -> 0.822       (limit is 0.5)
+
+    It works on its own terms and the answer is still incoherent, at the
+    price of a twentieth of the part. This pins the mesh-level half — the
+    parts that need no solve — so the negative result cannot quietly be
+    re-proposed.
+    """
+    import dataclasses
+    import warnings
+
+    import numpy as np
+
+    import softcad as sc
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim import AppliedPressure, Selector
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.xpbd import MIN_LOADED_VALENCE, XPBDSolver
+
+    material = mfield.uniform(Material(name="m", E=2.0e5, nu=0.45, rho=1070.0))
+    shell = sc.subtract(sc.sphere(14.0), sc.sphere(8.0)).with_material(material)
+    cavity = Selector("sphere", {"center": [0, 0, 0], "radius": 9.2})
+    mesh = tetrahedralize(shell, resolution=12)
+
+    def volume(m):
+        v = m.vertices[m.tets]
+        return float(np.abs(np.einsum(
+            "ij,ij->i", v[:, 1] - v[:, 0],
+            np.cross(v[:, 2] - v[:, 0], v[:, 3] - v[:, 0]))).sum() / 6)
+
+    def probe(m):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            solver = XPBDSolver(m, [AppliedPressure(cavity, kilopascals=10.0)])
+            solver.field = shell
+        return solver.cavity_imbalance(cavity), solver.underconstrained_loaded_nodes(cavity)
+
+    before_imbalance, before_poor = probe(mesh)
+    before_volume = volume(mesh)
+
+    pruned = mesh
+    for _ in range(6):
+        valence = np.bincount(pruned.tets.reshape(-1), minlength=len(pruned.vertices))
+        poor = np.flatnonzero(valence < MIN_LOADED_VALENCE)
+        drop = np.isin(pruned.tets, poor).any(axis=1)
+        if not drop.any():
+            break
+        keep = ~drop
+        tets = pruned.tets[keep]
+        used = np.unique(tets)
+        remap = np.full(len(pruned.vertices), -1, dtype=np.int64)
+        remap[used] = np.arange(len(used))
+        pruned = dataclasses.replace(
+            pruned, vertices=pruned.vertices[used], tets=remap[tets],
+            youngs_modulus=pruned.youngs_modulus[keep],
+            density=pruned.density[keep], poisson_ratio=pruned.poisson_ratio[keep])
+
+    after_imbalance, after_poor = probe(pruned)
+
+    # it does what it says: the slivers go, and the seal survives
+    assert before_poor["count"] > 0 and before_poor["min_valence"] == 2
+    assert after_poor["count"] == 0
+    assert after_poor["min_valence"] >= MIN_LOADED_VALENCE
+    assert before_imbalance == pytest.approx(0.0, abs=1e-9)
+    assert after_imbalance == pytest.approx(0.0, abs=1e-9)
+
+    # and it costs about a twentieth of the part
+    lost = 1.0 - volume(pruned) / before_volume
+    assert lost == pytest.approx(0.049, abs=0.01)

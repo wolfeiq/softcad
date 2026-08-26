@@ -994,6 +994,26 @@ class XPBDSolver:
         generally grow with refinement, because a finer staircase has more
         corners. That is a property of the grid mesher on a cavity, not a
         setting to be tuned around.
+
+        **Pruning them does not fix the peak, and that was measured rather
+        than assumed.** Dropping every tet touching a node below
+        `MIN_LOADED_VALENCE`, repeatedly until none remain, on the
+        pressurised shell at resolution 12:
+
+            slivers        12  ->  0
+            min valence     2  ->  6
+            cavity imbalance    0.0000% both  (the seal survives)
+            volume          9139.9 -> 8694.1  (-4.9% of the part)
+            peak coherence  1.061 -> 0.822    (limit is 0.5)
+
+        So the removal works on its own terms and the answer is still
+        incoherent, at the price of a twentieth of the part. Valence is the
+        best single predictor of a node's deviation (r = -0.689 over the
+        loaded set) but explains under half the variance, and the "large
+        tributary area over little material" story is not better --
+        `|area|/mass` correlates at only +0.671. Do not reach for pruning;
+        the route that works is Tier 2, which is coherent on the very meshes
+        that defeat Tier 1.
         """
         valence = np.bincount(self.mesh.tets.reshape(-1),
                               minlength=len(self.mesh.vertices))
