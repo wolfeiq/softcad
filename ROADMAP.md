@@ -337,10 +337,61 @@ rather than the current setting — scaling the requirement by what the caller
 just raised would make it recede as fast as they could chase it. Jacobi also
 costs the XLA kernel.
 
-**Still untried:** a mirror-symmetric *colouring*, which would keep the XLA
-kernel. Elements touching the mirror plane share nodes with their own mirror
-images, so they cannot take the same colour under the no-shared-vertex rule
-— an obstruction Jacobi sidesteps by having no colours at all.
+**The triad was re-run on the real finger, and the bias is gone.** A
+4-chamber PneuNet, 48x16x12mm, 3mm walls, 40 kPa, grid at `resolution=32`
+(8 even cells through the height, wall = 2.0 cells), `symmetric_split="z"`.
+The control is `strain_limiting_layer == wall`, which puts `cavity_z` at 0
+and makes the part exactly z-symmetric; thick-top is thick-base rotated 180
+about x, which is an exact z-reflection because the finger is y-symmetric
+(checked: 0.0 difference in y, 9.5e-07 for the reflection, and the base is
+genuinely asymmetric at 2.0).
+
+| | colored | **jacobi** | exact answer |
+|---|---|---|---|
+| control curvature (1/mm) | −6.242e-04 | **−7.600e-12** | 0 |
+| thick base | +1.642e-03 | +1.543e-02 | — |
+| thick top | −1.457e-03 | −1.543e-02 | −(base) |
+| top/base | −0.887 | **−1.000001** | −1 |
+| peak, base vs top (mm) | 3.9549 / 3.7877 | **139.4836 / 139.4836** | identical |
+| signal / control floor | 2.63 | 2.03e+09 | ≥ 8 |
+
+Every invariance passes under Jacobi and fails under colored — including one
+that needs no curvature at all: thick-base and thick-top are exact mirror
+images, so their **peak deflection must be identical**, and colored has them
+4.2% apart.
+
+The progression on the floor ratio is worth stating plainly: **0.86** before
+any of this work (the signal was below its own floor), **2.63** with the
+symmetric split alone, and unbounded with Jacobi on top.
+
+**And it is still not an answer, because the magnitude is meaningless.**
+Peak deflection is **139mm on a 48mm finger** — the solve has ballooned, not
+bent. Jacobi under-relaxes by `1/max_valence`, 1/24 here, so at `preview`'s
+12 iterations each substep does about half of one effective sweep and the
+material barely resists 40 kPa. The solver's own guard says so; the triad
+script silences it deliberately, because **symmetry is exact at any
+iteration count** and the invariances were what it was testing.
+
+**Measured cost of doing it properly: 518s per variant at 12 iterations, so
+~3.5 hours per variant at the 288 the guard asks for — 10.5 hours for a
+triad.** That is the real blocker now, and it is a different one from the
+five sessions before it: not "the bias is bigger than the signal" but "the
+only bias-free projection is too slow to converge on a part this size".
+
+**So the next lever is the mirror-symmetric colouring**, which would keep
+the XLA kernel and carry no relaxation penalty — the same exactness at
+colored's speed. The obstruction is real and known: elements touching the
+mirror plane share nodes with their own mirror images, so they cannot take
+the same colour under the no-shared-vertex rule, which is exactly what
+Jacobi sidesteps by having no colours at all. Whether those plane-adjacent
+elements can be handled as a separate synchronised pass is untried.
+
+**Written into the code meanwhile:** `curl_report(..., noise_floor=...)`
+takes the control's curvature and refuses a curl that does not stand
+`MIN_FLOOR_RATIO = 8` clear of it. The standing practice — run the control
+first, because it measures the floor rather than passing or failing — was a
+note in this file that two investigations ran past. It is a guard now, and
+on the colored triad above it correctly refuses at 2.63.
 
 **Limit written in:** an even cell count along the axis is required and
 refused otherwise, because with an odd count the middle layer mirrors onto

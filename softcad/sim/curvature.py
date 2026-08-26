@@ -31,6 +31,19 @@ import numpy as np
 #: See `ArcFit.is_arc_like` for the measured table behind the value.
 MIN_SIGNAL_TO_NOISE = 8.0
 
+#: How far a curl must stand above the symmetric control's own reading.
+#:
+#: The control's true curvature is exactly zero, so whatever it reports is
+#: bias. At 2x the control, half the answer could be artifact; at 8x, an
+#: eighth — the same bound `MIN_SIGNAL_TO_NOISE` puts on centreline scatter,
+#: for the same reason.
+#:
+#: Reachable now: a mirror-symmetric cell split solved with an
+#: order-independent projection puts the control at machine zero, so the
+#: ratio is unbounded rather than marginal. Before that it was 0.86 on the
+#: finger this was built for — the signal was *below* its own floor.
+MIN_FLOOR_RATIO = 8.0
+
 
 @dataclass
 class ArcFit:
@@ -232,20 +245,53 @@ class CurlReport:
     bias_ratio: float           # how much of the raw answer was discretisation
     trustworthy: bool           # arc fit clear of the scatter, and bias removed
     fit: "ArcFit" = None
+    #: Curvature the symmetric control produced, whose true value is zero.
+    #: `None` when no control was run — which is the case this project spent
+    #: five sessions failing to notice.
+    noise_floor: float = None
+
+    @property
+    def floor_ratio(self) -> float:
+        """How far the measured curl stands above the control's own reading.
+
+        `inf` when the control read exactly zero, which a mirror-symmetric
+        mesh solved with an order-independent projection does reach.
+        """
+        if self.noise_floor is None:
+            return float("nan")
+        return abs(self.curvature) / abs(self.noise_floor) if self.noise_floor else float("inf")
 
     def __str__(self) -> str:
         if not self.trustworthy:
+            if (self.noise_floor is not None
+                    and self.floor_ratio < MIN_FLOOR_RATIO):
+                return (
+                    f"curl NOT MEASURABLE (sweep would read "
+                    f"{self.sweep_degrees:+.2f}deg, but the symmetric control "
+                    f"reads {self.noise_floor:.2e} 1/mm and this is only "
+                    f"{self.floor_ratio:.1f}x it)"
+                )
             return (
                 f"curl NOT MEASURABLE (sweep would read {self.sweep_degrees:+.2f}deg, "
                 f"S/N {self.fit.signal_to_noise:.1f} < {MIN_SIGNAL_TO_NOISE})"
             )
+        if self.noise_floor is None:
+            floor = "control not run"
+        elif self.floor_ratio > 1e4:
+            # a control at machine zero gives a ratio with no useful digits;
+            # printing eleven of them reads as garbage rather than as success
+            floor = "control at zero"
+        else:
+            floor = f"{self.floor_ratio:.0f}x the control"
         return (
             f"{self.sweep_degrees:+.2f}deg sweep  (R={self.radius:.1f}mm, "
-            f"tip {self.tip_deflection:+.3f}mm, bias was {self.bias_ratio:.1f}x)"
+            f"tip {self.tip_deflection:+.3f}mm, bias was {self.bias_ratio:.1f}x, "
+            f"{floor})"
         )
 
 
-def curl_report(vertices, displacement, bias=None, axis="x", plane="xz", bins=12) -> CurlReport:
+def curl_report(vertices, displacement, bias=None, axis="x", plane="xz", bins=12,
+                noise_floor=None) -> CurlReport:
     """Measure how far a bending actuator swept, from a solved displacement.
 
     Sweep angle rather than tip deflection, because that is the actuator's
@@ -263,6 +309,24 @@ def curl_report(vertices, displacement, bias=None, axis="x", plane="xz", bins=12
     scatter in the sampled centreline. A circle fit does not fail on a
     too-shallow arc — it returns a confident wrong radius, measured at 24x
     the true sagitta — so refusing is the only safe answer.
+
+    `noise_floor` is the curvature a **symmetric control** produced — the
+    same part, mesh and load with the asymmetry removed, whose true answer
+    is exactly zero. Pass it. The standing practice this project arrived at
+    the expensive way is to run the control *first*, because it does not
+    merely pass or fail: it measures the floor, and no asymmetric result
+    below that floor means anything.
+
+    Two curl investigations ran to completion before anyone had that number.
+    The control was reading **0.2431mm of tip deflection on a part that must
+    have exactly zero by symmetry**, 37% of the peak deformation and larger
+    than the curl being chased — so the answer was never in reach, and four
+    attempts at thicker asymmetry, higher pressure, quadratic elements and a
+    better estimator were all aimed at the wrong term.
+
+    `MIN_FLOOR_RATIO` then refuses a curl that does not stand clear of it.
+    Left `None` the check cannot run, and `__str__` says "control not run"
+    rather than quietly implying one was.
     """
     line = centreline(vertices, displacement, axis=axis, bins=bins)
     fit = fit_arc(line, plane=plane)
@@ -292,7 +356,7 @@ def curl_report(vertices, displacement, bias=None, axis="x", plane="xz", bins=12
         signal = float(np.abs(displacement).max())
         ratio = float(np.abs(bias).max()) / max(signal, 1e-15)
 
-    return CurlReport(
+    report = CurlReport(
         sweep_degrees=float(sweep),
         curvature=fit.curvature,
         radius=fit.radius,
@@ -300,7 +364,14 @@ def curl_report(vertices, displacement, bias=None, axis="x", plane="xz", bins=12
         bias_ratio=ratio,
         trustworthy=bool(fit.is_arc_like),
         fit=fit,
+        noise_floor=None if noise_floor is None else float(noise_floor),
     )
+    # A bias, not noise: if the curl is only twice the control's reading,
+    # up to half of it is artifact. Requiring MIN_FLOOR_RATIO bounds the
+    # artifact's share the same way MIN_SIGNAL_TO_NOISE bounds the scatter's.
+    if report.noise_floor is not None and report.floor_ratio < MIN_FLOOR_RATIO:
+        report.trustworthy = False
+    return report
 
 
 @dataclass

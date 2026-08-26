@@ -324,3 +324,101 @@ def test_actuator_curve_on_a_real_solve_is_linear_at_small_load():
 
     curve = actuator_curve(solve_at, [10, 20, 40], axis="z", plane="xz", bins=8)
     assert curve.linear_fraction > 0.75, f"response drifted: {curve.response}"
+
+
+# ---------------------------------------------------------------------------
+# The symmetric control, written into the guard rather than the practice notes
+# ---------------------------------------------------------------------------
+
+def _synthetic_arc(radius=300.0, n=400, span=50.0):
+    """A centreline bending in z along x, with a known curvature."""
+    x = np.linspace(-span / 2, span / 2, n)
+    vertices = np.column_stack([x, np.zeros(n), np.zeros(n)])
+    displacement = np.column_stack([np.zeros(n), np.zeros(n), x ** 2 / (2 * radius)])
+    return vertices, displacement
+
+
+def test_the_arc_fit_recovers_a_known_radius():
+    """The reference the floor guard is layered on top of — checked first, so
+    a later refusal is known to be about the floor and not the fit."""
+    from softcad.sim.curvature import curl_report
+
+    vertices, displacement = _synthetic_arc(radius=300.0)
+    report = curl_report(vertices, displacement, axis="x", plane="xz", bins=12)
+    assert report.radius == pytest.approx(300.0, rel=0.01)
+    assert report.trustworthy
+
+
+def test_a_curl_below_the_symmetric_control_is_refused():
+    """The standing practice, now enforceable.
+
+    The control is the same part, mesh and load with the asymmetry removed,
+    so its true curvature is exactly zero and whatever it reports is bias.
+    Two curl investigations ran to completion before anyone had that number —
+    the control was reading 0.2431mm of tip deflection on a part that must
+    have exactly zero, larger than the curl being chased, so four attempts at
+    thicker asymmetry, higher pressure, quadratic elements and a better
+    estimator were all aimed at the wrong term.
+    """
+    from softcad.sim.curvature import MIN_FLOOR_RATIO, curl_report
+
+    vertices, displacement = _synthetic_arc(radius=300.0)
+    clean = curl_report(vertices, displacement, axis="x", plane="xz", bins=12)
+    curvature = abs(clean.curvature)
+
+    # a control reading almost as much as the signal: mostly artifact
+    marginal = curl_report(vertices, displacement, axis="x", plane="xz", bins=12,
+                           noise_floor=curvature / 1.5)
+    assert marginal.floor_ratio == pytest.approx(1.5, rel=1e-6)
+    assert not marginal.trustworthy
+    assert "symmetric control" in str(marginal)
+
+    # comfortably clear of it
+    clear = curl_report(vertices, displacement, axis="x", plane="xz", bins=12,
+                        noise_floor=curvature / (MIN_FLOOR_RATIO * 4))
+    assert clear.trustworthy
+
+
+def test_the_threshold_is_where_it_says_it_is():
+    """Pinned on both sides, so the constant cannot drift away from the
+    docstring that justifies it."""
+    from softcad.sim.curvature import MIN_FLOOR_RATIO, curl_report
+
+    vertices, displacement = _synthetic_arc(radius=300.0)
+    curvature = abs(curl_report(vertices, displacement, axis="x", plane="xz").curvature)
+
+    just_under = curl_report(vertices, displacement, axis="x", plane="xz",
+                             noise_floor=curvature / (MIN_FLOOR_RATIO * 0.99))
+    just_over = curl_report(vertices, displacement, axis="x", plane="xz",
+                            noise_floor=curvature / (MIN_FLOOR_RATIO * 1.01))
+    assert not just_under.trustworthy
+    assert just_over.trustworthy
+
+
+def test_a_control_at_machine_zero_reads_as_such():
+    """A mirror-symmetric split solved with an order-independent projection
+    puts the control at machine zero, so the ratio has no useful digits.
+    Printing eleven of them reads as garbage rather than as success."""
+    from softcad.sim.curvature import curl_report
+
+    vertices, displacement = _synthetic_arc(radius=300.0)
+    report = curl_report(vertices, displacement, axis="x", plane="xz",
+                         noise_floor=1e-14)
+    assert report.trustworthy
+    assert "control at zero" in str(report)
+
+    exact = curl_report(vertices, displacement, axis="x", plane="xz", noise_floor=0.0)
+    assert exact.floor_ratio == float("inf")
+    assert exact.trustworthy
+
+
+def test_omitting_the_control_says_so_instead_of_implying_one():
+    """`None` cannot run the check, and the report must not read as though a
+    control had passed."""
+    from softcad.sim.curvature import curl_report
+
+    vertices, displacement = _synthetic_arc(radius=300.0)
+    report = curl_report(vertices, displacement, axis="x", plane="xz")
+    assert report.noise_floor is None
+    assert np.isnan(report.floor_ratio)
+    assert "control not run" in str(report)

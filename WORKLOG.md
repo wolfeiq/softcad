@@ -2920,3 +2920,82 @@ colored peak deflection is **bit-identical** before and after on both the
 normal and the symmetric mesh, 0.65413 and 0.65730. Recorded here rather
 than assumed silently, because "I judged it safe" is exactly what the
 session-49 flag and the session-52 dead knob both had going for them.
+
+
+---
+
+## Session 53 — the curl triad, finally unbiased, and still not an answer
+
+Two sessions removed the two sources of directional bias. This ran the
+thing they were removed for: the PneuNet curl triad, on the real finger.
+
+**The rig, and the assumptions checked rather than assumed.** A 4-chamber
+finger 48x16x12mm, 3mm walls, 40 kPa, grid at `resolution=32` — 8 even cells
+through the height, wall = 2.0 cells, which is the minimum the earlier work
+found usable. The symmetric control is `strain_limiting_layer == wall`,
+which puts `cavity_z` exactly at 0. Thick-top is thick-base rotated 180
+about x.
+
+That rotation is only a z-reflection if the finger is y-symmetric, so that
+was measured first: **0.0** difference under y-flip, **9.5e-07** between the
+rotated part and an explicit z-flip, and **2.0** between base and its own
+z-flip — confirming the asymmetry it is supposed to have. `Field.mirror`
+was *not* used: it is the `abs` idiom, which makes a part symmetric rather
+than reflecting it, and would have built a different finger.
+
+**Result.** Every invariance passes under Jacobi and fails under colored:
+
+| | colored | **jacobi** | exact |
+|---|---|---|---|
+| control curvature (1/mm) | −6.242e-04 | **−7.600e-12** | 0 |
+| top/base ratio | −0.887 | **−1.000001** | −1 |
+| base + top | +1.854e-04 | −8.5e-09 | 0 |
+| peak, base vs top (mm) | 3.9549 / 3.7877 | **139.4836 / 139.4836** | identical |
+| signal / control floor | 2.63 | 2.03e+09 | ≥ 8 |
+
+The peak-deflection row is the one that needs no curve fitting to read:
+thick-base and thick-top are exact mirror images, so their peak deflection
+must be *identical*, and colored has them **4.2% apart**.
+
+Floor ratio across the whole effort: **0.86** originally — the signal was
+below its own floor — **2.63** with the symmetric split alone, unbounded
+with Jacobi.
+
+**And it is still not an answer.** Peak deflection is **139mm on a 48mm
+finger**. That is a ballooned solve, not a bent one. Jacobi under-relaxes by
+`1/max_valence` = 1/24 here, so at `preview`'s 12 iterations each substep
+does about half of one effective sweep and the material barely resists the
+pressure. The solver's own guard says exactly this; the script silences it
+deliberately, because symmetry is exact at *any* iteration count — measured
+1.3e-14 at 20 and 100 last session — so the invariances are trustworthy
+while the magnitude is not.
+
+Reporting "the control is at machine zero" without that sentence would have
+been this project's own failure mode: a beautiful number standing on a
+deformation that is physically nonsense. The invariance is real; what it
+certifies is the *machinery*, not the finger.
+
+**Measured cost of doing it properly:** 518s per variant at 12 iterations,
+so **~3.5 hours per variant** at the 288 the guard asks for, 10.5 hours for
+a triad. That is the blocker now, and it is a different blocker from the
+five sessions before it — not "the bias is larger than the signal" but "the
+only bias-free projection is too slow to converge on a part this size".
+
+**Written into the code:** `curl_report(..., noise_floor=...)` takes the
+control's curvature and refuses a curl that does not stand
+`MIN_FLOOR_RATIO = 8` clear of it, with `floor_ratio` reporting how far it
+stood. The standing practice — run the control *first*, because it measures
+the floor rather than passing or failing — has been a note in ROADMAP that
+two whole investigations ran straight past. It is a guard now. On the
+colored triad above it refuses at 2.63, which is the right answer.
+
+Left `None` it cannot check, and `__str__` says "control not run" rather
+than quietly implying one passed. A control at machine zero prints "control
+at zero" instead of eleven meaningless digits of ratio.
+
+**Not fixed, and recorded in ROADMAP:** the mirror-symmetric *colouring*
+that would give the same exactness at colored's speed. Elements touching the
+mirror plane share nodes with their own mirror images, so they cannot take
+the same colour under the no-shared-vertex rule — the obstruction Jacobi
+avoids by having no colours. Whether those plane-adjacent elements can be a
+separate synchronised pass is untried.
