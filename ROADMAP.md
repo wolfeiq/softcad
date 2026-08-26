@@ -443,12 +443,59 @@ load and geometry — higher pressure, thinner top wall, more chambers — with
 `actuator_curve`'s `linear_fraction` as the acceptance test, since it is the
 existing check for exactly the proportionality that just failed.
 
-**Four separate blockers, now separated**, which is the actual progress:
-bias larger than signal (fixed two ways); the unbiased projection being too
-slow (measured, 3.5 h/variant); the arc fit having nothing to bite on (S/N
-3.2 against a threshold of 8); and a load-independent term carrying 58% of
-the differential. The last two are the same underlying fact — the finger
-barely bends — and it is an actuator-design problem, not a solver one.
+**The load-independent term was found, and it is the mesh's rest shape.**
+`centreline` returns absolute deformed positions, so the fitted arc includes
+the *rest* centreline — and a part straight by construction does not mesh
+straight: a stair-stepped grid puts a different set of nodes in each bin.
+Measured with **no solve at all**, zero displacement:
+
+| rest-shape curvature (1/mm) | |
+|---|---|
+| symmetric control | **+0.0000e+00** exactly |
+| thick base | +9.3364e-04 |
+| thick top | −9.3364e-04 |
+| **rest differential** | **+9.3364e-04** |
+| inferred from the load sweep | +9.005e-04 |
+
+Two independent routes agreeing to **3.7%**. And it is *antisymmetric*, so
+it flips sign with the part exactly as real curl does — which is why the
+flip-pair differential preserved it perfectly and only a load sweep could
+expose it.
+
+**Fixed:** `curl_report(..., rest_corrected=True)`, on by default, subtracts
+the meshed rest centreline's departure from straight. Verified against a
+closed form — a synthetic wiggly rest plus a known arc: **33.34% error
+before, 0.08% after**. A part whose rest centreline really is straight loses
+nothing, since the control's rest curvature is exactly zero.
+
+**It does not rescue the PneuNet, and the three-pressure sweep says why.**
+
+| | 20 kPa | 40 kPa | 60 kPa |
+|---|---|---|---|
+| raw, per kPa | 6.126e-05 | 3.873e-05 | 5.402e-05 |
+| corrected, per kPa | 4.583e-05 | 2.483e-05 | **−2.065e-04** |
+
+Non-monotonic, and the corrected series **changes sign**. At S/N ~3 the
+circle fit is fitting scatter, not shape — the project's own table puts S/N
+2.3 at 126% curvature error. Every one of the six rows reports
+`arc_like=False, trust=False`; the guards refused all of it, correctly.
+
+**A guard of mine was fooled, and that is worth recording.**
+`load_independent_fraction` returned **0.0035** on the raw series — an
+apparently perfect proportional response — because a least-squares line
+through scattered points can pass near the origin by luck. The ratio itself
+spread **43.9%**. Added `plateau_spread` and `MAX_PLATEAU_SPREAD = 0.15`,
+which measures the project's actual rule — a real linear regime shows a
+plateau — and returns `inf` on a sign change rather than a small mean.
+Use both: they catch different failures.
+
+**Four blockers, now separated**, which is the actual progress: bias larger
+than signal (fixed two ways); the unbiased projection too slow (3.5
+h/variant); the rest-shape artifact (found, fixed, closed-form verified);
+and the arc fit having nothing to bite on. Only the last remains, and it is
+one fact — at 40 kPa this finger sweeps **4.2 degrees** where a real PneuNet
+sweeps 90. **It is an actuator-design problem, not a solver one**, and no
+further estimator work will move it.
 
 **Still untried: the mirror-symmetric colouring**, which would keep
 the XLA kernel and carry no relaxation penalty — the same exactness at

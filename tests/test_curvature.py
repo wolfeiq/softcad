@@ -601,3 +601,227 @@ def test_a_load_sweep_that_swept_nothing_is_refused():
         load_independent_fraction([40.0], [1.0e-3])
     with pytest.raises(ValueError, match="matching 1-D arrays"):
         load_independent_fraction([20.0, 40.0], [1.0e-3])
+
+
+# ---------------------------------------------------------------------------
+# The mesh's own rest shape, which is curl at zero load
+# ---------------------------------------------------------------------------
+
+def _wiggly_rest_arc(radius=400.0, n=600, span=48.0, wiggle=0.35):
+    """A centreline whose REST shape is not straight, plus a known arc.
+
+    This is the PneuNet's situation: a part straight by construction whose
+    meshed cross-section means wander, because a stair-stepped grid puts a
+    different set of nodes in each bin.
+    """
+    x = np.linspace(-span / 2, span / 2, n)
+    vertices = np.column_stack([x, np.zeros(n), wiggle * np.sin(x * 0.9)])
+    displacement = np.column_stack([np.zeros(n), np.zeros(n), x ** 2 / (2 * radius)])
+    return vertices, displacement, 1.0 / radius
+
+
+def test_the_rest_shape_is_subtracted_and_the_known_curvature_returns():
+    """Against a closed form, because the true answer is chosen not fitted.
+
+    Measured: 33.34% error with the rest wiggle left in, **0.08%** with it
+    removed.
+    """
+    from softcad.sim.curvature import curl_report
+
+    vertices, displacement, true = _wiggly_rest_arc()
+
+    raw = curl_report(vertices, displacement, axis="x", plane="xz",
+                      rest_corrected=False)
+    fixed = curl_report(vertices, displacement, axis="x", plane="xz",
+                        rest_corrected=True)
+
+    assert abs(raw.curvature / true - 1.0) > 0.2        # badly contaminated
+    assert fixed.curvature == pytest.approx(true, rel=0.01)
+
+
+def test_a_straight_rest_shape_loses_nothing():
+    """The correction must be free for a part that was already straight —
+    the symmetric control's rest curvature is exactly 0.0, so it subtracts
+    exactly zero."""
+    from softcad.sim.curvature import curl_report
+
+    n = 400
+    x = np.linspace(-24, 24, n)
+    vertices = np.column_stack([x, np.zeros(n), np.zeros(n)])
+    displacement = np.column_stack([np.zeros(n), np.zeros(n), x ** 2 / 800.0])
+
+    raw = curl_report(vertices, displacement, axis="x", plane="xz", rest_corrected=False)
+    fixed = curl_report(vertices, displacement, axis="x", plane="xz", rest_corrected=True)
+    assert fixed.curvature == pytest.approx(raw.curvature, rel=1e-9)
+
+
+def test_the_rest_artifact_is_antisymmetric_so_a_flip_pair_keeps_it():
+    """Why differencing could not remove it, and the reason it went unseen.
+
+    Mirroring the part mirrors the mesh, so the rest wiggle flips sign
+    exactly as real curl does. The flip-pair differential is built to cancel
+    what does *not* flip — so it preserves this artifact perfectly, and it
+    showed up only when the load was swept.
+    """
+    from softcad.sim.curvature import curl_report, flip_pair_curl
+
+    vertices, displacement, true = _wiggly_rest_arc()
+    mirrored_vertices = vertices.copy()
+    mirrored_vertices[:, 2] *= -1.0
+    mirrored_displacement = -displacement
+
+    base = curl_report(vertices, displacement, axis="x", plane="xz",
+                       rest_corrected=False)
+    top = curl_report(mirrored_vertices, mirrored_displacement, axis="x",
+                      plane="xz", rest_corrected=False)
+
+    uncorrected = flip_pair_curl(base, top)
+    assert uncorrected.common_mode == pytest.approx(0.0, abs=1e-12)   # clean!
+    assert abs(uncorrected.curvature / true - 1.0) > 0.2              # and wrong
+
+    fixed = flip_pair_curl(
+        curl_report(vertices, displacement, axis="x", plane="xz"),
+        curl_report(mirrored_vertices, mirrored_displacement, axis="x", plane="xz"),
+    )
+    assert fixed.curvature == pytest.approx(true, rel=0.01)
+
+
+def test_the_rest_artifact_does_not_scale_with_load():
+    """What made it findable. Doubling the displacement doubles the real
+    curl; the rest wiggle does not move, so the reading is affine in the
+    load rather than proportional — which is exactly what
+    `load_independent_fraction` measures."""
+    from softcad.sim.curvature import curl_report, load_independent_fraction
+
+    vertices, displacement, _ = _wiggly_rest_arc()
+    loads = [1.0, 2.0, 3.0]
+
+    raw = [curl_report(vertices, scale * displacement, axis="x", plane="xz",
+                       rest_corrected=False).curvature for scale in loads]
+    fixed = [curl_report(vertices, scale * displacement, axis="x", plane="xz",
+                         rest_corrected=True).curvature for scale in loads]
+
+    raw_fraction = load_independent_fraction(loads, raw)
+    fixed_fraction = load_independent_fraction(loads, fixed)
+
+    # the contrast is the claim, not either absolute value: this synthetic
+    # wiggle is milder than the PneuNet's, which reached 0.58
+    assert raw_fraction > 0.1
+    assert fixed_fraction < 0.01
+    assert raw_fraction > 20 * fixed_fraction
+
+
+# ---------------------------------------------------------------------------
+# The plateau, because the intercept test was fooled
+# ---------------------------------------------------------------------------
+
+def test_a_proportional_response_has_a_flat_plateau():
+    from softcad.sim.curvature import plateau_spread
+
+    assert plateau_spread([20, 40, 60], [1.0, 2.0, 3.0]) == pytest.approx(0.0, abs=1e-12)
+    assert plateau_spread([20, 40], [0.5, 1.0]) == pytest.approx(0.0, abs=1e-12)
+
+
+def test_the_intercept_test_alone_was_fooled_and_the_plateau_was_not():
+    """The reason both checks exist.
+
+    Measured on the PneuNet flip-pair across 20/40/60 kPa. The intercept
+    test returned **0.0035** — an apparently perfect proportional response.
+    But the ratio itself ran 6.13e-05, 3.87e-05, 5.40e-05 per kPa: a
+    **43.9% spread**, and not even monotonic. A least-squares line through
+    scattered points can pass near the origin by luck, which says nothing
+    about whether the ratio held.
+
+    The fits behind those numbers sat at S/N ~3, where a circle fit returns
+    a confident wrong radius — so the plateau check is the one that was
+    right.
+    """
+    from softcad.sim.curvature import (
+        MAX_LOAD_INDEPENDENT,
+        MAX_PLATEAU_SPREAD,
+        load_independent_fraction,
+        plateau_spread,
+    )
+
+    pressures = [20.0, 40.0, 60.0]
+    measured = [1.22521e-3, 1.54930e-3, 3.24106e-3]
+
+    intercept = load_independent_fraction(pressures, measured)
+    plateau = plateau_spread(pressures, measured)
+
+    assert intercept == pytest.approx(0.0035, abs=5e-4)
+    assert intercept < MAX_LOAD_INDEPENDENT          # passes, and should not
+    assert plateau == pytest.approx(0.4388, abs=1e-3)
+    assert plateau > MAX_PLATEAU_SPREAD              # caught here instead
+
+
+def test_a_response_that_changes_sign_is_not_a_plateau_at_any_tolerance():
+    """The rest-corrected series flipped sign at 60 kPa. Averaging through a
+    sign change produces a small mean and therefore a small-looking spread,
+    which would read as a plateau — so it returns `inf` instead."""
+    from softcad.sim.curvature import plateau_spread
+
+    flipped = [9.16561e-4, 9.93370e-4, -1.23908e-2]
+    assert plateau_spread([20.0, 40.0, 60.0], flipped) == float("inf")
+
+
+def test_plateau_spread_refuses_input_it_cannot_read():
+    from softcad.sim.curvature import plateau_spread
+
+    with pytest.raises(ValueError, match="at least two loads"):
+        plateau_spread([40.0], [1.0])
+    with pytest.raises(ValueError, match="zero load"):
+        plateau_spread([0.0, 40.0], [1.0, 2.0])
+    with pytest.raises(ValueError, match="matching 1-D arrays"):
+        plateau_spread([20.0, 40.0], [1.0])
+
+
+def test_which_coordinate_is_the_length_depends_on_axis_not_on_spelling():
+    """A bug my own rest correction introduced, caught by an existing solve
+    test rather than by review.
+
+    Which of a plane's two coordinates is the length and which is the
+    deflection is decided by `axis`, not by the order of the letters in the
+    plane's name. Assuming the first letter is the length is right for
+    `axis="x", plane="xz"` and wrong for `axis="z", plane="xz"` — and the
+    failure is silent, because fitting the length against the deflection on
+    a slender part is a nearly rank-deficient least squares that returns a
+    confident meaningless line. It dropped `actuator_curve`'s linear
+    fraction from 0.9985 to 0.0854.
+    """
+    from softcad.sim.curvature import _plane_axes
+
+    assert _plane_axes("x", "xz") == (0, 2)
+    assert _plane_axes("z", "xz") == (2, 0)      # the one that was wrong
+    assert _plane_axes("y", "xy") == (1, 0)
+    assert _plane_axes("z", "yz") == (2, 1)
+
+    with pytest.raises(ValueError, match="does not lie in plane"):
+        _plane_axes("y", "xz")
+
+
+def test_the_rest_correction_works_on_a_part_running_along_z():
+    """The orientation the bug broke, checked end to end against a known
+    curvature rather than only through `_plane_axes`."""
+    from softcad.sim.curvature import curl_report
+
+    n, radius = 600, 400.0
+    z = np.linspace(-24, 24, n)
+    # part runs along z, deflects in x, and its rest centreline wiggles
+    vertices = np.column_stack([0.35 * np.sin(z * 0.9), np.zeros(n), z])
+    displacement = np.column_stack([z ** 2 / (2 * radius), np.zeros(n), np.zeros(n)])
+
+    report = curl_report(vertices, displacement, axis="z", plane="xz", bins=12)
+    raw = curl_report(vertices, displacement, axis="z", plane="xz", bins=12,
+                      rest_corrected=False)
+
+    # magnitude against the known radius: 33% out uncorrected, 0.08% after
+    assert abs(report.curvature) == pytest.approx(1.0 / radius, rel=0.01)
+    assert abs(abs(raw.curvature) / (1.0 / radius) - 1.0) > 0.2
+
+    # `fit_arc` signs curvature in the plane's own frame, so the absolute
+    # sign is a convention for a part running along the plane's *second*
+    # coordinate. What must hold is the invariance: flipping the cause
+    # flips the effect.
+    flipped = curl_report(vertices, -displacement, axis="z", plane="xz", bins=12)
+    assert flipped.curvature == pytest.approx(-report.curvature, rel=1e-6)

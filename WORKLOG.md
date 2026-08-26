@@ -3090,3 +3090,102 @@ and the higher-pressure/thinner-wall geometry that might produce a signal
 worth fitting. Both are cheap and both are recorded in ROADMAP.
 
 10 new tests; suite 452 passed.
+
+
+---
+
+## Session 55 — the curl that was there at zero load, and a guard of mine that was fooled
+
+Last session's load sweep said 58% of the flip-pair differential survived
+the pressure going to zero. This found what it was, in about a minute and
+without solving anything.
+
+**`centreline` returns absolute deformed positions**, so the fitted arc
+includes the *rest* centreline — and a part straight by construction does
+not mesh straight. A stair-stepped grid puts a different set of nodes in
+each bin, so each cross-section's mean sits slightly off.
+
+Measured at **zero displacement, no solve**:
+
+| rest-shape curvature (1/mm) | |
+|---|---|
+| symmetric control | **+0.0000e+00** exactly |
+| thick base | +9.3364e-04 |
+| thick top | −9.3364e-04 |
+| **rest differential** | **+9.3364e-04** |
+| predicted from last session's load sweep | +9.005e-04 |
+
+Two independent routes — a geometric measurement and an extrapolation from
+solved data — agreeing to **3.7%**.
+
+**Why it hid so well.** The wiggle is antisymmetric: mirroring the part
+mirrors the mesh, so it flips sign exactly as real curl does. The flip-pair
+differential is built to cancel what does *not* flip, so it preserved this
+artifact perfectly, and the common mode looked clean at 6%. Only sweeping
+the load could expose it.
+
+**Fixed and verified against a closed form.** `rest_corrected=True` is now
+the default. On a synthetic wiggly rest plus an arc of known radius:
+**33.34% error before, 0.08% after**. A part whose rest centreline really is
+straight loses nothing — the control subtracts exactly zero.
+
+**And it does not rescue the PneuNet.** Three pressures, base and top, six
+solves:
+
+| | 20 kPa | 40 kPa | 60 kPa |
+|---|---|---|---|
+| raw, per kPa | 6.126e-05 | 3.873e-05 | 5.402e-05 |
+| corrected, per kPa | 4.583e-05 | 2.483e-05 | **−2.065e-04** |
+
+Non-monotonic, and the corrected series changes sign. The raw 20 and 40 kPa
+differentials reproduced last session's to six digits, so this is not
+run-to-run noise — it is the estimator. At **S/N ~3** the circle fit is
+fitting scatter, and the project's own table puts S/N 2.3 at 126% curvature
+error. All six rows report `arc_like=False, trust=False`. Every guard
+refused; none of these numbers was ever offered as an answer.
+
+**A guard I added last session was fooled, which is the other finding.**
+`load_independent_fraction` returned **0.0035** on the raw series — a
+seemingly perfect proportional response — while the ratio itself spread
+**43.9%** and ran non-monotonically. A least-squares line through scattered
+points can pass near the origin by luck; the intercept says nothing about
+whether the ratio held.
+
+Added `plateau_spread` with `MAX_PLATEAU_SPREAD = 0.15`, which measures the
+rule this project actually states — a real linear regime shows a plateau —
+and returns `inf` on a sign change rather than a small mean that would read
+as flat. The two checks catch different failures and the docstrings now say
+to use both. On this data: intercept 0.0035 (passed, wrongly), plateau
+0.4388 (refused, rightly).
+
+**Where curl stands.** Four blockers, separated over four sessions: bias
+larger than signal (fixed two ways), the unbiased projection too slow (3.5
+h/variant), the rest-shape artifact (found and fixed here), and the arc fit
+having nothing to bite on. Only the last remains, and it is one fact — at 40
+kPa this finger sweeps **4.2 degrees** where a real PneuNet sweeps 90. That
+is an actuator-design problem, and no further estimator work will move it.
+
+**Not done:** running a finger that actually bends — thinner top wall,
+higher pressure, more chambers — which is the experiment that would finally
+put a number on curl. Recorded in ROADMAP as the next item.
+
+**A bug my own fix introduced, caught by an existing test.** Which of a
+plane's two coordinates is the length and which is the deflection is decided
+by `axis`, not by the order of the letters in the plane's name.
+`_straightened` assumed the first letter, which is right for
+`axis="x", plane="xz"` and wrong for `axis="z", plane="xz"` — and the
+failure is silent, because fitting the length against the deflection on a
+slender part is a nearly rank-deficient least squares that returns a
+confident meaningless line. It dropped `actuator_curve`'s linear fraction
+from **0.9985 to 0.0854** on a cantilever that had been verified for
+sessions.
+
+Found by running the solve tier, not by review. Fixed with `_plane_axes`,
+which also repairs the same latent confusion in the pre-existing
+`perpendicular` lookup — hard-coded per plane, it reported the *axial*
+displacement as `tip_deflection` whenever the part ran along the plane's
+second coordinate. Both orientations are now pinned by tests, and
+`_plane_axes` refuses an axis that does not lie in the plane at all.
+
+11 new tests; suite 465 passed, and `test_curvature.py` 43 passed with the
+solve tier enabled.

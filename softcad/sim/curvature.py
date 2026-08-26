@@ -303,8 +303,64 @@ class CurlReport:
         )
 
 
+def _plane_axes(axis: str, plane: str) -> tuple:
+    """`(axial_index, transverse_index)` for a part running along `axis`
+    measured in `plane`.
+
+    Which of a plane's two coordinates is the length and which is the
+    deflection depends on `axis`, not on the order of the letters in the
+    plane's name. Assuming the first letter is the length is right for the
+    common `axis="x", plane="xz"` and wrong for `axis="z", plane="xz"`, and
+    the failure is silent: fitting the length against the deflection on a
+    slender part is a nearly rank-deficient least squares that returns a
+    confident, meaningless line.
+    """
+    axes = {"xy": (0, 1), "xz": (0, 2), "yz": (1, 2)}
+    if plane not in axes:
+        raise ValueError(f"plane must be one of {sorted(axes)}, got {plane!r}")
+    index = {"x": 0, "y": 1, "z": 2}[axis]
+    pair = axes[plane]
+    if index not in pair:
+        raise ValueError(
+            f"axis {axis!r} does not lie in plane {plane!r}: a part's length "
+            f"must be one of the plane's two coordinates, or there is no "
+            f"deflection to measure"
+        )
+    return index, pair[0] if pair[1] == index else pair[1]
+
+
+def _straightened(line: np.ndarray, axis: str, plane: str) -> np.ndarray:
+    """`line` with its own departure from straight removed.
+
+    The rest centreline of a part that is straight by construction is not
+    straight once it is meshed: a stair-stepped grid puts a different set of
+    nodes in each bin, so each cross-section's mean sits a little off. That
+    wiggle is a property of the mesh, present at zero load, and it lands in
+    the arc fit as curl.
+
+    Measured on the PneuNet: the rest centreline alone, with **no solve at
+    all**, fits an arc of curvature **9.3364e-04 1/mm** — against a total
+    reading of 1.642e-03. Worse, it is *antisymmetric*: mirroring the part
+    mirrors the mesh, so the wiggle flips sign exactly like real curl does
+    and survives a flip-pair differential untouched. It was 58% of that
+    differential, and it is why the load sweep found the answer barely
+    changing when the pressure halved.
+
+    A part whose rest centreline really is straight loses nothing here: the
+    symmetric control's rest curvature is **exactly 0.0**, so the correction
+    subtracts exactly zero.
+    """
+    i, j = _plane_axes(axis, plane)
+    axial, transverse = line[:, i], line[:, j]
+    slope, intercept = np.polyfit(axial, transverse, 1)
+    residual = transverse - (slope * axial + intercept)
+    out = line.copy()
+    out[:, j] -= residual
+    return out
+
+
 def curl_report(vertices, displacement, bias=None, axis="x", plane="xz", bins=12,
-                noise_floor=None) -> CurlReport:
+                noise_floor=None, rest_corrected=True) -> CurlReport:
     """Measure how far a bending actuator swept, from a solved displacement.
 
     Sweep angle rather than tip deflection, because that is the actuator's
@@ -340,8 +396,22 @@ def curl_report(vertices, displacement, bias=None, axis="x", plane="xz", bins=12
     `MIN_FLOOR_RATIO` then refuses a curl that does not stand clear of it.
     Left `None` the check cannot run, and `__str__` says "control not run"
     rather than quietly implying one was.
+
+    `rest_corrected` removes the meshed rest centreline's own departure from
+    straight before fitting — see `_straightened`. It is on by default
+    because leaving it off reports a curl the part has at **zero load**:
+    measured at 9.3364e-04 1/mm on a PneuNet whose total reading was
+    1.642e-03. Numbers recorded in this project before it existed include
+    that artifact.
     """
     line = centreline(vertices, displacement, axis=axis, bins=bins)
+    if rest_corrected:
+        # Subtract the mesh's own rest wiggle, which is there at zero load
+        # and flips sign with the part just as real curl does. See
+        # `_straightened`. Pass `rest_corrected=False` only to reproduce a
+        # measurement made before this existed.
+        rest = centreline(vertices, None, axis=axis, bins=bins)
+        line = line - (rest - _straightened(rest, axis, plane))
     fit = fit_arc(line, plane=plane)
 
     # Sweep from curvature times the part's FULL length, not from the fitted
@@ -358,10 +428,12 @@ def curl_report(vertices, displacement, bias=None, axis="x", plane="xz", bins=12
     # exact for a circular arc. It assumes the neutral axis does not stretch
     # much; a pressurised finger does extend, so read the sweep as the
     # bending part and `tip_deflection` alongside it.
-    axis_index = {"x": 0, "y": 1, "z": 2}[axis]
+    axis_index, perpendicular = _plane_axes(axis, plane)
     rest_length = float(vertices[:, axis_index].max() - vertices[:, axis_index].min())
     sweep = np.degrees(fit.curvature * rest_length)
-    perpendicular = {"xz": 2, "xy": 1, "yz": 2}[plane]
+    # `perpendicular` was hard-coded per plane, which reads the *axial*
+    # displacement as the tip deflection whenever the part runs along the
+    # plane's second coordinate — `axis="z", plane="xz"`, for one.
     tip = float(displacement[np.argmax(vertices[:, axis_index]), perpendicular])
 
     ratio = 0.0
@@ -637,3 +709,57 @@ def load_independent_fraction(loads, curvatures) -> float:
     if at_peak == 0:
         return float("inf")
     return float(abs(intercept) / abs(at_peak))
+
+
+#: Largest spread in curvature-per-unit-load across a sweep.
+#:
+#: The project's rule is that a real linear regime shows a **plateau**: the
+#: ratio holds as the load varies. This measures the plateau directly, and it
+#: exists because `load_independent_fraction` alone was fooled.
+#:
+#: Measured on the PneuNet flip-pair across 20/40/60 kPa, the intercept test
+#: returned **0.0035** — an apparently perfect proportional response — while
+#: the ratio itself ran 6.13e-05, 3.87e-05, 5.40e-05 per kPa, a **43.9%
+#: spread** that is not monotonic. A least-squares line through scattered
+#: points can pass near the origin by luck; that says nothing about whether
+#: the ratio held.
+MAX_PLATEAU_SPREAD = 0.15
+
+
+def plateau_spread(loads, responses) -> float:
+    """How far the response-per-unit-load wanders across a sweep.
+
+    Returns `(max - min) / mean` of `response / load`. Zero for an exactly
+    proportional response. This is the project's stated check — vary the
+    load and confirm the ratio holds — as a number.
+
+    Use it *with* `load_independent_fraction`, not instead of it: they catch
+    different failures. An offset response (curl plus a constant artifact)
+    has a clean plateau only if the artifact is zero, and shows up in the
+    intercept; scattered noise has no reliable intercept and shows up here.
+    On the measured PneuNet the intercept test passed at 0.0035 and this one
+    reported 0.439, and this one was right — the fits behind it sat at S/N
+    3, where a circle fit returns a confident wrong radius.
+
+    Sign changes make the mean ratio meaningless, so a series whose ratios
+    are not all the same sign returns `inf` rather than a small number that
+    would read as a plateau.
+    """
+    loads = np.asarray(loads, dtype=np.float64)
+    responses = np.asarray(responses, dtype=np.float64)
+    if loads.shape != responses.shape or loads.ndim != 1:
+        raise ValueError(
+            f"loads and responses must be matching 1-D arrays, got "
+            f"{loads.shape} and {responses.shape}"
+        )
+    if len(loads) < 2:
+        raise ValueError("a plateau needs at least two loads")
+    if np.any(loads == 0):
+        raise ValueError("a zero load has no response-per-unit-load")
+
+    ratios = responses / loads
+    if not (np.all(ratios > 0) or np.all(ratios < 0)):
+        # a response that changes sign across the sweep is not a plateau at
+        # any tolerance, and averaging through the crossing hides it
+        return float("inf")
+    return float((ratios.max() - ratios.min()) / abs(ratios.mean()))
