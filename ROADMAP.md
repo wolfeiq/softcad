@@ -817,6 +817,40 @@ low enough that the deformation stays under the cavity height, and only then
 read the plateau. Until the walls stop interpenetrating, no curl number from
 this geometry means anything.
 
+**The long finger below the interpenetration limit: every gate green except
+the plateau.** Staying under the 6mm cavity means p <= ~1.2 kPa, calibrated
+from the two measured points (0.2 kPa -> 0.971mm, 5 kPa -> 10.67mm). Four
+pressures over an 8x range, `resolution=64`, `symmetric_split="z"`:
+
+| kPa | 0.15 | 0.30 | 0.60 | 1.20 |
+|---|---|---|---|---|
+| peak (mm) | 0.7446 | 1.3900 | 2.4089 | 3.7475 |
+| **S/N** | **129.5** | **112.3** | **72.3** | **40.4** |
+| kappa/kPa | −2.475e-04 | −2.247e-04 | −1.884e-04 | −1.299e-04 |
+
+All converged, all arc-like, no interpenetration warning, deformation only
+0.8–3.9% of the finger's length. `plateau_spread = 0.595` — **refused**.
+
+**There is no mesh-scatter floor**, which was the standing worry: `rms`
+falls to **0.00029mm** at the lowest pressure and S/N reaches **129**. The
+old finger's flat S/N (3.2, 3.2, 2.9) was flat because all three of those
+runs sat in the large-deformation regime, not because scatter has a floor.
+
+**And the sublinearity is not the estimator: the deformation itself is
+sublinear.** peak/kPa runs 4.96, 4.63, 4.01, 3.12 — a **37% fall** over 8x,
+at deformations under 4% of length where proportionality is not optional.
+
+**The solver is not the cause.** A point-loaded cantilever over a **16x**
+load range gives peak/N = 82.39, 82.54, 82.47, 82.41, 82.25 — a **0.35%
+spread**. XPBD's load response is proportional. So whatever breaks
+proportionality is specific to the **pressure boundary condition or the
+finger's own geometry**, and that is a much smaller place to look than
+"the curl pipeline".
+
+**Next:** a pressurised thick-wall shell, where Lamé gives the closed form,
+swept over pressure. Linear there means the pressure BC is sound and the
+finger's chambers are the cause; sublinear there means the BC is.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

@@ -1272,3 +1272,51 @@ def test_a_chamber_that_deformed_further_than_it_is_wide_is_flagged():
         warnings.simplefilter("always")
         with_contact._warn_if_cavity_walls_passed_through(huge)
     assert [w for w in caught if "passed through" in str(w.message)] == []
+
+
+@pytest.mark.solve  # measured ~90s
+def test_xpbd_deflection_is_proportional_to_a_point_load():
+    """The solver's load response, on trial and acquitted.
+
+    Six sessions of curl work kept finding a response that did not scale
+    with the load, and it was never clear how much of the pipeline was
+    suspect. This narrows it: a point-loaded cantilever over a **16x** load
+    range gives peak/N = 82.39, 82.54, 82.47, 82.41, 82.25 — a **0.35%
+    spread**.
+
+    So XPBD's load response is proportional to better than half a percent,
+    and whatever breaks proportionality on a pressurised finger is specific
+    to the pressure boundary condition or that geometry.
+    """
+    import warnings
+
+    import numpy as np
+
+    import softcad as sc
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim import AppliedLoad, FixedSupport, Selector
+    from softcad.sim.curvature import plateau_spread
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.xpbd import XPBDSolver
+
+    material = mfield.uniform(Material(name="m", E=3.0e5, nu=0.45, rho=1070.0))
+    beam = sc.box((12, 20, 70), center=(0, 0, 35)).with_material(material)
+    mesh = tetrahedralize(beam, resolution=8)
+    anchor = FixedSupport(Selector("half_space", {"axis": "z", "value": 6.0, "side": "below"}))
+    tip = Selector("half_space", {"axis": "z", "value": 64.0, "side": "above"})
+
+    loads = [0.0025, 0.01, 0.04]        # 16x range
+    peaks = []
+    for newtons in loads:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            solver = XPBDSolver(mesh, [anchor, AppliedLoad(tip, force=(newtons, 0, 0))])
+            solver.field = beam
+            result = solver.solve_to_rest(max_steps=200)
+        assert result.converged
+        peaks.append(result.max_displacement)
+
+    # the project's own plateau test, applied to the solver rather than to a
+    # curl estimate: the ratio must hold as the load varies
+    assert plateau_spread(loads, peaks) < 0.01

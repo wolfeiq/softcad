@@ -819,6 +819,18 @@ class XPBDSolver:
 
         The span is taken from the selected nodes themselves rather than
         from the geometry, so it works whatever the selector is.
+
+        **Known false positive.** This compares the *global* peak
+        displacement, which on a strongly bending part is the tip swinging
+        through a rigid rotation rather than any wall meeting another. A
+        long finger that genuinely bends a long way will trip it.
+
+        It was checked rather than assumed for the case above: at 5 kPa the
+        fitted curvature was 2.888e-04 1/mm, so the arc contributes about
+        `L^2 * kappa / 2` = **1.3mm** of the 10.67mm peak. The other 9mm is
+        local, so that finger really had walls through walls. A caller
+        seeing this warning on a part that sweeps a large angle should do
+        the same subtraction before believing it.
         """
         if any(isinstance(bc, SelfContact) for bc in self.bcs):
             return

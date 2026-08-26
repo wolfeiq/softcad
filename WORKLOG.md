@@ -3405,3 +3405,73 @@ test pins the same behaviour cheaply, including that it stays quiet when a
 
 6 new tests; suite 474 passed, and the cavity/seal/interpenetration tests
 pass with the solve tier enabled.
+
+
+## Session 59 — every gate green but the plateau, and the solver is exonerated
+
+The roadmap's next step was the long finger below the interpenetration
+limit. Enabling `SelfContact` would force the numpy backend, ~5x slower on
+33k elements, so this took the other route it names: stay under the cavity
+height. The ceiling is ~1.2 kPa, calibrated from the two measured points
+(0.2 kPa -> 0.971mm, 5 kPa -> 10.67mm).
+
+**Four pressures over an 8x range, every gate read rather than just the one
+that has been failing:**
+
+| kPa | 0.15 | 0.30 | 0.60 | 1.20 |
+|---|---|---|---|---|
+| peak (mm) | 0.7446 | 1.3900 | 2.4089 | 3.7475 |
+| **S/N** | **129.5** | **112.3** | **72.3** | **40.4** |
+| kappa/kPa | −2.475e-04 | −2.247e-04 | −1.884e-04 | −1.299e-04 |
+
+Converged, arc-like, no interpenetration warning, deformation 0.8–3.9% of
+length. `plateau_spread = 0.595` — refused, and the refusal message names
+the load sweep rather than the S/N, which is the gate added last session
+doing its job.
+
+**There is no mesh-scatter floor.** That was the standing worry and it is
+wrong: `rms` falls to **0.00029mm** at 0.15 kPa and S/N reaches **129**. The
+old finger's flat S/N (3.2, 3.2, 2.9 across 20/40/60 kPa) was flat because
+all three sat in the large-deformation regime, not because scatter bottoms
+out. Sessions of reasoning rested on that inference and it needed the clean
+regime to test.
+
+**The sublinearity is not the estimator — the deformation itself is
+sublinear.** peak/kPa runs 4.96, 4.63, 4.01, 3.12: a **37% fall** over 8x,
+at deformations under 4% of length, where a linear-elastic structure under
+proportional loading must scale exactly.
+
+**So the solver went on trial, and was acquitted.** A point-loaded
+cantilever over a **16x** load range:
+
+    N        0.0025  0.005   0.01    0.02    0.04
+    peak/N   82.39   82.54   82.47   82.41   82.25
+
+A **0.35% spread**. XPBD's load response is proportional to better than half
+a percent, so whatever breaks proportionality is specific to the **pressure
+boundary condition or the finger's own geometry** — a far smaller place to
+look than "the curl pipeline", which is where the last six sessions have
+been.
+
+**A weakness in last session's guard, found by re-reading it.**
+`_warn_if_cavity_walls_passed_through` compares the *global* peak
+displacement to the region's span, and on a strongly bending part the global
+peak is the tip swinging through a rigid rotation, not a wall meeting
+another. That is a genuine false-positive mode and it is now documented.
+
+It was also checked rather than waved away for the case it was built on: at
+5 kPa the fitted curvature was 2.888e-04 1/mm, so the arc accounts for about
+`L^2*kappa/2` = **1.3mm of the 10.67mm peak**. The other 9mm is local, so
+that finger really did have walls through walls and last session's
+attribution stands.
+
+**Not finished:** the pressurised thick-wall shell, where Lamé gives a
+closed form, swept over pressure — linear there means the pressure BC is
+sound and the chambers are the cause, sublinear means the BC is. It was
+launched and was still running when this fire closed; nothing is claimed
+from it. Recorded in ROADMAP as the next step.
+
+1 new test pinning the solver's proportionality with the project's own
+`plateau_spread`, applied to the solver rather than to a curl estimate. It
+is solve-marked, so `pytest tests/ -q` reports **474 passed, 69 deselected**
+and the new test passes separately with the solve tier enabled (90s).
