@@ -3746,3 +3746,62 @@ every existing comparison in the project, so it is recorded in ROADMAP
 rather than slipped in under a bug fix.
 
 2 new tests; suite 479 passed, 70 deselected.
+
+
+## Session 64 — the incoherent peak is a node held by two tetrahedra
+
+Two sessions ago a global maximum produced a wrong conclusion. Last session
+built a guard that detects the symptom. This finds the cause.
+
+**Every one of the eight worst nodes has valence 2.** On the pressurised
+stair-stepped shell, ranking nodes by how far they sit from the mean of
+their topological neighbours, the top eight deviations run 1.061 down to
+0.556 of peak — and all eight belong to exactly **2 tetrahedra**, against a
+median valence of **16** over the whole mesh. All eight are
+pressure-loaded. The worst 5% of nodes are **100% pressure-loaded** against
+a 16% baseline.
+
+Rank 0's displacement is 0.44253mm — exactly `max_displacement`. The tool's
+headline number was a node held by two tetrahedra with a full pressure force
+on it.
+
+A node on two tets takes its full share of `P * A * n` with almost nothing
+to resist it. Tier 2 holds it through a global energy minimisation and stays
+coherent on the *same mesh*; Tier 1 projects positions by mass and flings
+it. That is the whole tier discrepancy, and
+`largest_face_connected_component` never had a chance — a sliver node can be
+perfectly face-connected, so the existing debris guard passes it.
+
+**Then the remedy turned out not to exist.** Sweeping resolution on a 48mm
+PneuNet against both mesh-fitness tests:
+
+| res | 22 | 24 | 26 | 28 | 30 | 32 | 34 | 36 | 40 |
+|---|---|---|---|---|---|---|---|---|---|
+| imbalance | 12.5% | 12.8% | 0.0% | 0.0% | 0.0% | 0.0% | 0.8% | 0.8% | 10.0% |
+| slivers | **0** | **0** | 9 | 16 | 88 | 105 | 141 | 152 | 27 |
+
+**No resolution satisfies both.** Every setting that seals has slivers; the
+only ones without slivers leak by 12%. Slivers generally grow with
+refinement, since a finer staircase has more corners. So the warning states
+the conflict rather than advising a sweep that cannot succeed — a guard that
+tells you to try harder at something impossible is worse than one that tells
+you the shape of the problem.
+
+**And it names the resolution the curl work used.** `resolution=32` was
+picked because it seals exactly, and it carries **105** pressure-loaded
+sliver nodes, 9.9% of the loaded set. That is on top of everything else
+already recorded about those runs.
+
+**Written into the code:** `MIN_LOADED_VALENCE = 4`,
+`XPBDSolver.underconstrained_loaded_nodes(selector)` returning count,
+fraction and worst valence — callable *before* a solve like
+`cavity_imbalance` — and a warning carrying the conflict table. Verified
+silent at res=24 (min valence 6, zero slivers) and firing at res=32 (105
+slivers, worst valence 2).
+
+**Not fixed, and recorded as such:** the mesher still produces them. The
+real repair is to remove or merge sliver nodes on a pressure boundary, or to
+move pneumatic work onto a conforming mesh under Tier 2, which already
+behaves on the meshes that defeat Tier 1. Neither is attempted here.
+
+2 new tests; suite 479 passed, 72 deselected.

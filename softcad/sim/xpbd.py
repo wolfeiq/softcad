@@ -154,6 +154,26 @@ TIER1_STIFFNESS_CEILING = 1.0e6
 #: check measures the field instead of guessing from the load type.
 PEAK_COHERENCE_LIMIT = 0.5
 
+#: Fewest tetrahedra a pressure-loaded node may belong to before its
+#: displacement stops meaning anything.
+#:
+#: This is the *cause* behind `PEAK_COHERENCE_LIMIT`, not another symptom. On
+#: a stair-stepped cavity the worst-behaved nodes are slivers: every one of
+#: the eight largest deviations on a pressurised shell belonged to exactly
+#: **2** tetrahedra, against a median of 16, and all eight were
+#: pressure-loaded. The worst 5% of nodes were **100%** pressure-loaded
+#: against a 16% baseline. The peak-displacement node — the value
+#: `max_displacement` reports and `sim.compare` ranks by — was one of them.
+#:
+#: A node on two tets receives its full share of `P * A * n` with almost no
+#: material to resist it. Tier 2 constrains it through a global energy
+#: minimisation and stays coherent on the same mesh; Tier 1 projects
+#: positions by mass and flings it.
+#:
+#: `largest_face_connected_component` does not catch these — a sliver node
+#: can be perfectly face-connected.
+MIN_LOADED_VALENCE = 4
+
 #: What Tier 1 does to a *pressure*-driven deflection, measured against a
 #: closed form on a spherically symmetric problem.
 #:
@@ -515,6 +535,28 @@ class XPBDSolver:
         # cause was found. A knob that silently does nothing is worse than
         # one that refuses, because the caller reads the number as evidence
         # about the setting they asked for.
+        for bc in bcs:
+            if not isinstance(bc, AppliedPressure):
+                continue
+            poor = self.underconstrained_loaded_nodes(bc.selector)
+            if poor["count"]:
+                warnings.warn(
+                    f"{poor['count']} pressure-loaded nodes "
+                    f"({poor['fraction']:.1%}) belong to fewer than "
+                    f"{MIN_LOADED_VALENCE} tetrahedra, the worst to "
+                    f"{poor['min_valence']}. A node on that few tets takes "
+                    "its full share of the pressure with almost nothing to "
+                    "resist it, and becomes the peak displacement without "
+                    "meaning anything. Sweep `resolution` and re-check — but "
+                    "note this is a *separate* test from `cavity_imbalance`, "
+                    "and on a PneuNet the two conflict: every resolution that "
+                    "sealed had slivers, and every one without slivers "
+                    "leaked.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+            break
+
         if any(isinstance(bc, AppliedPressure) for bc in bcs):
             warnings.warn(
                 "Tier 1 under-predicts pressure-driven deflection: measured "
@@ -932,6 +974,38 @@ class XPBDSolver:
                     stacklevel=3,
                 )
             break
+
+    def underconstrained_loaded_nodes(self, selector) -> dict:
+        """Pressure-loaded nodes with too few tetrahedra to resist the load.
+
+        Returns `{"count", "fraction", "min_valence"}`. Callable *before*
+        committing to a solve, like `cavity_imbalance`, because the remedy is
+        the same: change `resolution` and measure again.
+
+        **It is a separate test from sealing, and on a real part the two
+        conflict.** Measured on a 48mm PneuNet, sweeping resolution:
+
+            res          22    24    26    28    30    32    34    36    40
+            imbalance   12.5% 12.8%  0.0%  0.0%  0.0%  0.0%  0.8%  0.8%  10.0%
+            slivers        0     0     9    16    88   105   141   152    27
+
+        Every resolution that seals has slivers; the only ones without
+        slivers do not seal. **No setting satisfies both**, and slivers
+        generally grow with refinement, because a finer staircase has more
+        corners. That is a property of the grid mesher on a cavity, not a
+        setting to be tuned around.
+        """
+        valence = np.bincount(self.mesh.tets.reshape(-1),
+                              minlength=len(self.mesh.vertices))
+        loaded = valence[selector.mask(self.mesh.vertices)]
+        if len(loaded) == 0:
+            return {"count": 0, "fraction": 0.0, "min_valence": 0}
+        poor = loaded < MIN_LOADED_VALENCE
+        return {
+            "count": int(poor.sum()),
+            "fraction": float(poor.mean()),
+            "min_valence": int(loaded.min()),
+        }
 
     def peak_coherence(self, displacement) -> float:
         """How far the peak node sits from its own neighbours, over the peak.

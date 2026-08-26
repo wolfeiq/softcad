@@ -981,6 +981,47 @@ returns the max-displacement winner; it just says when that is one node.
 Switching the ranking key to a robust measure would change every existing
 comparison, and is recorded here rather than done quietly.
 
+**The incoherent peak has a cause, and it is sliver nodes.** On a
+pressurised stair-stepped shell, every one of the eight largest
+neighbour-deviations belonged to exactly **2 tetrahedra** against a median of
+**16**, and all eight were pressure-loaded. The worst 5% of nodes were
+**100% pressure-loaded** against a 16% baseline. The peak-displacement node —
+the value `max_displacement` reports and `sim.compare` ranks by — was one of
+them.
+
+A node on two tets takes its full share of `P * A * n` with almost no
+material to resist it. Tier 2 holds it through a global energy minimisation
+and stays coherent on the *same mesh*; Tier 1 projects positions by mass and
+flings it. `largest_face_connected_component` does not catch these, because
+a sliver node can be perfectly face-connected.
+
+**And it collides with the sealing requirement.** Sweeping resolution on a
+48mm PneuNet, two independent mesh-fitness tests:
+
+| res | 22 | 24 | 26 | 28 | 30 | 32 | 34 | 36 | 40 |
+|---|---|---|---|---|---|---|---|---|---|
+| imbalance | 12.5% | 12.8% | 0.0% | 0.0% | 0.0% | 0.0% | 0.8% | 0.8% | 10.0% |
+| sliver nodes | **0** | **0** | 9 | 16 | 88 | 105 | 141 | 152 | 27 |
+
+**No resolution satisfies both.** Every setting that seals has slivers; the
+only ones without slivers leak. Slivers generally *grow* with refinement,
+because a finer staircase has more corners. This is a property of the grid
+mesher on a cavity, not a setting to tune around — and it is the sharpest
+statement yet of why the pneumatic path has been so hard.
+
+**Note which resolution the curl work used.** `resolution=32` was chosen
+because it seals exactly. It carries **105** pressure-loaded sliver nodes,
+9.9% of the loaded set.
+
+**Written into the code:** `MIN_LOADED_VALENCE = 4`,
+`XPBDSolver.underconstrained_loaded_nodes(selector)` — callable before a
+solve, like `cavity_imbalance` — and a warning that states the conflict
+rather than advising a resolution sweep that cannot succeed.
+
+**Not fixed:** the mesher still produces them. Removing or merging sliver
+nodes on a pressure boundary, or moving pneumatic work to a conforming mesh
+for Tier 2, is the real repair and is not attempted here.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

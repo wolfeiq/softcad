@@ -1588,3 +1588,105 @@ def test_a_comparison_says_when_it_is_ranking_by_one_node():
     assert len(fired) == 1
     assert "tip_displacement" in str(fired[0].message)
     assert "1 of 2" in str(fired[0].message)
+
+
+@pytest.mark.solve  # meshes a ~14k-element grid
+def test_pressure_loaded_sliver_nodes_are_the_cause_of_the_incoherent_peak():
+    """The *cause* behind `PEAK_COHERENCE_LIMIT`, not another symptom.
+
+    On a pressurised stair-stepped shell, every one of the eight largest
+    deviations belonged to exactly **2** tetrahedra against a median of 16,
+    and all eight were pressure-loaded. The worst 5% of nodes were **100%**
+    pressure-loaded against a 16% baseline, and the peak-displacement node —
+    the value `max_displacement` reports and `sim.compare` ranks by — was one
+    of them.
+
+    A node on two tets takes its full share of `P * A * n` with almost no
+    material to resist it. `largest_face_connected_component` does not catch
+    these: a sliver node can be perfectly face-connected.
+    """
+    import warnings
+
+    from softcad.library.actuators import finger_actuator
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim import AppliedPressure, Selector
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.xpbd import MIN_LOADED_VALENCE, XPBDSolver
+
+    material = mfield.uniform(Material(name="m", E=2.0e5, nu=0.45, rho=1070.0))
+    finger = finger_actuator(length=48, width=16, height=12, wall=3.0,
+                             chamber_count=4,
+                             strain_limiting_layer=5.0).with_material(material)
+    cavity = Selector("box", {"lo": [-22, -5.5, -3.5], "hi": [22, 5.5, 3.5]})
+
+    def probe(resolution):
+        mesh = tetrahedralize(finger, resolution=resolution)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            solver = XPBDSolver(mesh, [AppliedPressure(cavity, kilopascals=40.0)])
+            solver.field = finger
+        fired = [w for w in caught if "fewer than" in str(w.message)]
+        return solver.underconstrained_loaded_nodes(cavity), bool(fired)
+
+    clean, warned_clean = probe(24)
+    spiky, warned_spiky = probe(32)
+
+    assert clean["count"] == 0
+    assert clean["min_valence"] >= MIN_LOADED_VALENCE
+    assert not warned_clean
+
+    assert spiky["count"] == 105
+    assert spiky["min_valence"] == 2
+    assert warned_spiky
+
+
+@pytest.mark.solve
+def test_sealing_and_sliver_freedom_conflict_on_a_real_pneunet():
+    """Two independent mesh-fitness tests, and no setting satisfies both.
+
+    Measured sweeping resolution on a 48mm PneuNet:
+
+        res          22    24    26    28    30    32    34    36    40
+        imbalance   12.5% 12.8%  0.0%  0.0%  0.0%  0.0%  0.8%  0.8%  10.0%
+        slivers        0     0     9    16    88   105   141   152    27
+
+    Every resolution that seals has slivers; the only ones without slivers
+    leak. Recorded as a property of the grid mesher on a cavity rather than
+    a setting to tune around — refining generally makes slivers *worse*,
+    because a finer staircase has more corners.
+    """
+    import warnings
+
+    from softcad.library.actuators import finger_actuator
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim import AppliedPressure, Selector
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.xpbd import XPBDSolver
+
+    material = mfield.uniform(Material(name="m", E=2.0e5, nu=0.45, rho=1070.0))
+    finger = finger_actuator(length=48, width=16, height=12, wall=3.0,
+                             chamber_count=4,
+                             strain_limiting_layer=5.0).with_material(material)
+    cavity = Selector("box", {"lo": [-22, -5.5, -3.5], "hi": [22, 5.5, 3.5]})
+
+    def fitness(resolution):
+        mesh = tetrahedralize(finger, resolution=resolution)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            solver = XPBDSolver(mesh, [AppliedPressure(cavity, kilopascals=40.0)])
+            solver.field = finger
+        return (solver.cavity_imbalance(cavity),
+                solver.underconstrained_loaded_nodes(cavity)["count"])
+
+    leaky_but_clean = fitness(24)     # seals badly, no slivers
+    sealed_but_spiky = fitness(32)    # seals exactly, 105 slivers
+
+    assert leaky_but_clean[0] > 0.05 and leaky_but_clean[1] == 0
+    assert sealed_but_spiky[0] == pytest.approx(0.0, abs=1e-9)
+    assert sealed_but_spiky[1] > 0
+
+    # the point: neither resolution passes both tests
+    for imbalance, slivers in (leaky_but_clean, sealed_but_spiky):
+        assert not (imbalance < 0.01 and slivers == 0)
