@@ -39,27 +39,51 @@ def solid():
     return tetrahedralize(part, resolution=10)
 
 
-def test_the_mesher_produces_exactly_half_its_tets_inverted(solid, hollow):
-    """The root cause, and it is systematic rather than incidental: the Kuhn
-    subdivision emits one inverted tet for every positively oriented one."""
+def test_the_mesher_now_orients_every_tet_positively(solid, hollow):
+    """This used to assert the opposite, and the opposite was true.
+
+    The Kuhn subdivision emits one inverted tet for every positively
+    oriented one — systematic, not incidental, and measured at exactly 50%
+    on every mesh. Everything downstream was built to cope with it:
+    `oriented_surface_faces` exists only to re-wind the faces it produced.
+
+    What it also did was leave `XPBDSolver.__init__` correcting the caller's
+    mesh **in place**, so a Tier 2 solve of a fresh mesh ran with half its
+    elements inverted while the same solve after any Tier 1 solver had
+    touched the mesh ran on a corrected one. Same part at 40 kPa: **40.2mm
+    against 1.69mm**, both reporting `converged=True`.
+
+    `tetrahedralize` now orients at construction, so the mesh is valid
+    before any solver sees it.
+    """
     for mesh in (solid, hollow):
         signed = tet_volumes(mesh.vertices, mesh.tets)
-        assert int((signed < 0).sum()) == int((signed > 0).sum())
-        assert int((signed < 0).sum()) == len(signed) // 2
+        assert int((signed < 0).sum()) == 0
+        assert int((signed > 0).sum()) == len(signed)
 
 
-def test_unoriented_faces_cancel_instead_of_summing(solid):
-    """The bug this exposed. `surface_faces` winds each triangle from fixed
-    local orderings, which is outward only for a positively oriented tet —
-    so half of them point inward and a surface integral very nearly
-    cancels. The signed volume of a 20mm box comes out ~0 instead of 8000.
+def test_faces_now_wind_outward_straight_from_the_mesher(solid):
+    """The downstream half of the same fix.
+
+    `surface_faces` winds each triangle from fixed local orderings, which is
+    outward only for a positively oriented tet. While the mesher emitted half
+    its tets inverted, half the triangles pointed inward and a surface
+    integral very nearly cancelled: the signed volume of a 20mm box came out
+    **~0 instead of ~8900**.
+
+    With the mesher orienting at construction the raw integral is right, and
+    `oriented_surface_faces` becomes a no-op on these meshes — it still earns
+    its place for a hand-built or externally supplied one.
     """
     raw = enclosed_volume(solid.vertices, surface_faces(solid.tets))
-    assert abs(raw) < 1.0                       # ~0, not ~8000
+    assert raw > 7000.0                          # was ~0
 
     fixed = enclosed_volume(solid.vertices,
                             oriented_surface_faces(solid.vertices, solid.tets))
-    assert fixed > 7000.0
+    assert fixed == pytest.approx(raw, rel=1e-12)
+    # same triangles, same winding: nothing left to re-wind
+    assert np.array_equal(surface_faces(solid.tets),
+                          oriented_surface_faces(solid.vertices, solid.tets))
 
 
 def test_oriented_faces_are_the_same_triangles_rewound(solid):

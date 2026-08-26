@@ -3869,3 +3869,78 @@ under half the variance it is unlikely to fix coherence either, so it is
 recorded rather than tried.
 
 1 new test; suite 479 passed, 73 deselected.
+
+
+## Session 66 — a solver was editing the mesh it was given
+
+The plan was to move pneumatic work onto Tier 2, which is coherent where
+Tier 1 is not. Tier 2 turned out to be about **fifty times faster** on the
+finger — 7s a solve against 300–600s, because it minimises energy once
+instead of stepping to rest — so the whole verified battery became
+affordable. Then the numbers would not reconcile.
+
+**The inconsistency.** The same call, `solve_static` on the same part at the
+same pressure and resolution, gave **1.6942mm** in one script and
+**40.2179mm** in another. Both `converged=True`, gradient norms ~1e-7.
+Pure Tier 2 turned out to be order-independent — 40.2179 on the first,
+third and fourth call — so it was not caching. The only difference between
+the scripts was that one constructed an `XPBDSolver` on the mesh first.
+
+**`XPBDSolver.__init__` was reordering inverted tets in place on the
+caller's mesh.** The Kuhn split emits **exactly half** its tets inverted —
+4346 of 8688 at resolution 26 — which this project already knew and had
+pinned with a test. What was not noticed is that only Tier 1 fixed them, and
+it did so by writing to its input.
+
+So Tier 2 of a fresh mesh solved with half its elements inverted, and Tier 2
+of a mesh any Tier 1 solver had touched solved on a corrected one. A 24x
+difference, no error, no warning, `converged=True` on both. Checking
+`mesh.vertices` and the material arrays first showed them untouched, which
+nearly closed the investigation — `mesh.tets` was the array I had not
+compared.
+
+**Fixed at the source.** `tetrahedralize` now orients at construction via
+`orient_positively`, and `XPBDSolver` corrects onto a copy. Measured after:
+
+| | before | after |
+|---|---|---|
+| inverted tets, fresh mesh | 4346 of 8688 | **0** |
+| Tier 2 fresh vs probe-first | 40.2179 / 1.6942 | **1.6942 / 1.6942** |
+| `enclosed_volume(surface_faces(...))`, 20mm box | ~0 | **8907.70** |
+| `oriented_surface_faces` | re-wound half the faces | **no-op** |
+| `cavity_volume` (exact 904.8) | 886.6 | 886.6 |
+
+The surface-integral row is the same bug seen from downstream:
+`surface_faces` winds from fixed local orderings, which is outward only for
+a positively oriented tet, so half the triangles pointed inward and the
+integral cancelled. `oriented_surface_faces` existed only to repair that,
+and is now redundant on these meshes — kept for hand-built ones.
+
+**It also improves what the pneumatic work needs.** Tier 2's peak per kPa
+across an 8x range now reads 0.03587, 0.03725, 0.03936, 0.04236 — a
+**16.8% spread** against Tier 1's 60%.
+
+**What it invalidates, and what survives.** Any Tier 2 result computed
+without an `XPBDSolver` touching the mesh first was solved half-inverted.
+That includes this session's own `symmetric_split` battery, whose 16–82mm
+peaks on a 12mm-tall finger were nonsense — and which I had been about to
+interpret as large-deformation nonlinearity. Session 61's fixed-outer shell
+numbers (Tier 2 at 0.79–0.82x of the closed form) **stand**, because that
+script happened to construct a probe before solving.
+
+**Two tests changed rather than added.** `test_the_mesher_produces_exactly_
+half_its_tets_inverted` and `test_unoriented_faces_cancel_instead_of_
+summing` pinned the old behaviour faithfully and correctly; they now assert
+the corrected state and carry the history in their docstrings. A third test
+pins the invariant that made this possible: **a solver must not edit the
+mesh it was given.**
+
+**Not done:** the pneumatic battery on Tier 2 has to be re-run now that its
+meshes are valid. Nothing is claimed about curl from this session.
+
+1 new test, 2 rewritten; `pytest tests/ -q` **480 passed, 73 deselected**.
+Because this changes Tier 2's physics, `test_tier2.py` and
+`test_cavity_volume.py` were then run with the solve tier enabled —
+**37 passed** in 9m34s. The full solve-tier sweep across every file projects
+to hours and was not run; the risk it would add is a mesh-orientation change
+reaching a solve test in a file that uses neither tier.

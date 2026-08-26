@@ -1049,6 +1049,53 @@ deleting their tets, which would preserve volume. Given that valence
 explains under half the variance, it is unlikely to fix coherence either,
 and it is recorded rather than tried.
 
+**A solver was editing the mesh it was given, and Tier 2's answer depended
+on it.** The Kuhn split emits **exactly half** its tets inverted — 4346 of
+8688 on a PneuNet at resolution 26 — which the project knew and had pinned
+with a test. What it did not know is what fixed them:
+`XPBDSolver.__init__` reordered them **in place on the caller's mesh**.
+
+Tier 2 has no such fix. So `solve_static` of a fresh mesh ran with half its
+elements inverted, and the same call after any Tier 1 solver had been
+constructed ran on a corrected one:
+
+| Tier 2, same part, 40 kPa | peak | iterations | converged |
+|---|---|---|---|
+| fresh mesh | **40.2179 mm** | 34 | True |
+| after an `XPBDSolver` existed | **1.6942 mm** | 11 | True |
+
+A 24x swing with no error, no warning, and `converged=True` on both. It was
+found by chasing an inconsistency between two runs that should have matched.
+
+**Fixed at the source.** `tetrahedralize` now calls `orient_positively`
+before returning, and `XPBDSolver` corrects onto a copy instead of the
+caller's array. Verified:
+
+* fresh meshes now carry **0** inverted tets;
+* Tier 2 is **probe-independent** — 1.6942 either way;
+* the raw surface integral works: `enclosed_volume(surface_faces(...))` on a
+  20mm box goes from **~0 to 8907.70**, because half the triangles were
+  wound inward for the same reason;
+* `oriented_surface_faces` is now a **no-op** on these meshes, returning the
+  same triangles with the same winding — it stays for hand-built meshes;
+* `cavity_volume` is unchanged at 886.6 against an exact 904.8.
+
+**And it improves Tier 2's proportionality**, which is what the pneumatic
+work needs. Peak per kPa across an 8x range: 0.03587, 0.03725, 0.03936,
+0.04236 — a **16.8% spread**, against Tier 1's 60%.
+
+**What this invalidates.** Any Tier 2 result in this log computed without an
+`XPBDSolver` having touched the mesh first was solved on a half-inverted
+mesh. That includes this session's `symmetric_split` battery, whose 16–82mm
+peaks were nonsense. Session 61's fixed-outer shell numbers (Tier 2 at
+0.79–0.82x of the closed form) **stand**, because that script built a probe
+before solving.
+
+**Two tests changed rather than added:** the two that pinned the old
+behaviour — "the mesher produces exactly half its tets inverted" and
+"unoriented faces cancel instead of summing" — now assert the corrected
+state while keeping the history in their docstrings.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

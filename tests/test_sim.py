@@ -1773,3 +1773,55 @@ def test_pruning_slivers_costs_volume_and_does_not_fix_the_peak():
     # and it costs about a twentieth of the part
     lost = 1.0 - volume(pruned) / before_volume
     assert lost == pytest.approx(0.049, abs=0.01)
+
+
+def test_a_solver_does_not_edit_the_mesh_it_was_given():
+    """`XPBDSolver.__init__` used to reorder inverted tets **in place on the
+    caller's mesh**, which silently corrected any later solve of it.
+
+    The Kuhn split emits exactly half its tets inverted, so this fired on
+    every grid mesh: 4346 of 8688 on a PneuNet at resolution 26. Tier 2 has
+    no such fix, so `solve_static` of a fresh mesh ran with half its elements
+    inverted, while the same call after a Tier 1 solver had been constructed
+    ran on a corrected one — **40.2mm against 1.69mm at 40 kPa**, both
+    reporting `converged=True`, with nothing in either output looking wrong.
+
+    Orientation now happens in `tetrahedralize`, so every consumer gets a
+    valid mesh and no solver has to edit its input to get one.
+    """
+    import warnings
+
+    import numpy as np
+
+    import softcad as sc
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim import AppliedPressure, Selector
+    from softcad.sim.tetmesh import tet_volumes, tetrahedralize
+    from softcad.sim.xpbd import XPBDSolver
+
+    material = mfield.uniform(Material(name="m", E=2.0e5, nu=0.45, rho=1070.0))
+    part = sc.box((20, 20, 20), center=(0, 0, 0)).with_material(material)
+    mesh = tetrahedralize(part, resolution=8)
+
+    # the mesher hands over a valid mesh in the first place
+    assert int((tet_volumes(mesh.vertices, mesh.tets) < 0).sum()) == 0
+
+    snapshot = mesh.tets.copy()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        solver = XPBDSolver(mesh, [AppliedPressure(
+            Selector("sphere", {"center": [0, 0, 0], "radius": 6.0}),
+            kilopascals=10.0)])
+        solver.field = part
+    assert np.array_equal(snapshot, mesh.tets)
+
+    # and an already-inverted mesh is still corrected, on a copy
+    inverted = tetrahedralize(part, resolution=8)
+    inverted.tets[:5] = inverted.tets[:5][:, [0, 2, 1, 3]]
+    before = inverted.tets.copy()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fixer = XPBDSolver(inverted, [])
+    assert np.array_equal(before, inverted.tets)          # caller untouched
+    assert int((tet_volumes(fixer.mesh.vertices, fixer.mesh.tets) < 0).sum()) == 0

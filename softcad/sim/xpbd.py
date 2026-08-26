@@ -36,6 +36,7 @@ deflection wrong by a factor of 1000 while still looking plausible.
 
 from __future__ import annotations
 
+import dataclasses
 import warnings
 from dataclasses import dataclass
 from typing import List, Optional
@@ -598,10 +599,20 @@ class XPBDSolver:
         volumes = tet_volumes(self.rest, mesh.tets)
         # A negatively-oriented tet has an inverted rest state; its
         # constraint gradients point the wrong way and it explodes rather
-        # than resisting. Reorder instead of dropping so no material is lost.
+        # than resisting. `tetrahedralize` now orients at construction, so
+        # this is a fallback for a hand-built or externally supplied mesh.
+        #
+        # It used to write `mesh.tets` **in place**, which silently corrected
+        # the caller's mesh — and therefore any later Tier 2 solve of it.
+        # Same part, same pressure: 40.2mm on a fresh mesh against 1.69mm
+        # once a Tier 1 solver had touched it. A solver must not edit its
+        # input, so this replaces the local reference instead.
         flipped = volumes < 0
         if flipped.any():
-            mesh.tets[flipped] = mesh.tets[flipped][:, [0, 2, 1, 3]]
+            corrected = mesh.tets.copy()
+            corrected[flipped] = corrected[flipped][:, [0, 2, 1, 3]]
+            mesh = dataclasses.replace(mesh, tets=corrected)
+            self.mesh = mesh
             volumes = np.abs(volumes)
         self.volumes = volumes
 
