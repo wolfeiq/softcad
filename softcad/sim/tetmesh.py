@@ -469,6 +469,29 @@ def cavity_surface_faces(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
     return faces[roots != outer]
 
 
+def cavity_node_indices(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
+    """Indices of the nodes lying on internal cavity walls.
+
+    Built for pressure loading, where the alternative is a hand-tuned box.
+    That box decides whether a design is evaluable at all: sweeping seven
+    PneuNet geometries, five had **no** box padding and resolution that both
+    sealed the cavity and allowed a symmetric split — while one of the five
+    had been measured successfully a session earlier with a box that was
+    *asymmetric* in z. A parameter that arbitrary should not sit between a
+    design and its answer.
+
+    Taking the nodes from `cavity_surface_faces` removes it. The set is
+    exactly the cavity wall by construction, so its area vectors cancel and
+    `cavity_imbalance` is zero without tuning anything.
+
+    Empty for a solid part, which is the honest answer rather than an error.
+    """
+    faces = cavity_surface_faces(vertices, tets)
+    if len(faces) == 0:
+        return np.empty(0, dtype=np.int64)
+    return np.unique(faces)
+
+
 def enclosed_volume(vertices: np.ndarray, faces: np.ndarray) -> float:
     """Volume enclosed by a closed triangulated surface, by the divergence
     theorem: `V = (1/6) sum (v0 x v1) . v2` over the triangles.

@@ -4015,3 +4015,63 @@ first time that has been true.
 
 3 new tests, 1 rewritten; suite 482 passed, 74 deselected, and the P/E
 invariance test passes with the solve tier enabled (36s).
+
+
+## Session 68 — the cavity selector was deciding which designs existed
+
+The item was to find a geometry that sweeps usefully. The evaluation is now
+gated and costs two minutes, so this should have been a design search. It
+turned into one about the rig again, for a reason worth recording.
+
+**The screen.** Seven PneuNet geometries, cavity fractions from 33% to 61%,
+each swept over resolution for one that both seals the cavity and has an
+even cell count through the height so `symmetric_split` can run. No solves —
+mesh fitness is free.
+
+**Only one of seven passed.** Including, oddly, the **baseline finger that
+had been measured successfully the session before**.
+
+That was the tell. The screen was generating its own cavity selector box
+with symmetric padding, and last session's working box was **asymmetric in
+z** — 2.5mm below the cavity, 0.5mm above — which no symmetric sweep
+reproduces. Widening the screen to sweep padding from 0 to 2mm lifted it to
+two of seven, and still failed the baseline.
+
+**So the box was deciding which designs could be evaluated at all**, and it
+is an arbitrary parameter a user has to guess. `cavity_imbalance` was built
+to catch a badly chosen one; it cannot invent a good one.
+
+**Fixed by taking the cavity from topology.** `cavity_node_indices` returns
+the nodes of `cavity_surface_faces` — the boundary shells that are not the
+outer one — and a new `Selector("indices", ...)` applies them. The selection
+is exactly the cavity wall, so its area vectors cancel by construction:
+
+| | box selector | topological |
+|---|---|---|
+| evaluable candidates | **2 of 7** | **6 of 7** |
+| resolution needed | 28–34 | **20–22** |
+| imbalance | 0.0000% | **0.000000%** at every resolution |
+
+Cheaper as well as more permissive, because the seal no longer has to be
+bought with refinement.
+
+**Then the obvious worry, checked rather than waved away.** A topological
+selector seals whatever cavity the mesh contains — including one the mesh
+has partly swallowed, which would read a perfect 0% while the chambers had
+quietly closed up. So the meshed cavity volume was measured against the
+design's: **1.08x at resolution 14** (1428 tets) and **1.01x at 16**. The
+chambers survive even a very coarse mesh on this geometry, so removing the
+box has not hidden a collapse behind a clean number.
+
+**Index selections carry their node count** and raise if handed a different
+mesh. Indices are only meaningful against the mesh they came from, and
+silently selecting the wrong nodes is precisely the class of failure this
+log is full of.
+
+**Not done:** the design search itself. Six candidates are now evaluable at
+about two minutes each and **none has been solved** — the screen established
+only that they *can* be. Nothing is claimed here about which geometry
+sweeps further. `"long"` (72mm, 7 chambers) still finds no even-z resolution
+in the range swept, and is recorded rather than chased.
+
+3 new tests; suite 484 passed, 74 deselected.

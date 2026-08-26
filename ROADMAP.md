@@ -1140,6 +1140,50 @@ sweep at 5, 10 and 20 kPa, debiased by the flip pair, on a machine-zero
 floor. It is **not** a coefficient: at 40 kPa the arc fit drops to S/N 4.81
 and the number should not be quoted at all.
 
+**The hand-tuned cavity box was deciding which designs could be evaluated
+at all.** Screening seven PneuNet geometries for one that sweeps usefully,
+with the selector box's padding swept from 0 to 2mm and resolution from 20
+to 36, only **two of seven** had any combination that both sealed the cavity
+and allowed a symmetric split.
+
+One of the five failures was the **baseline finger measured successfully the
+session before** — because that box happened to be *asymmetric* in z, 2.5mm
+below the cavity and 0.5mm above, which no symmetric sweep reproduces. A
+parameter that arbitrary should not sit between a design and its answer.
+
+**Fixed by taking the cavity from mesh topology.**
+`tetmesh.cavity_node_indices` returns the nodes of `cavity_surface_faces`,
+and `Selector("indices", ...)` applies them. The set is exactly the cavity
+wall, so its area vectors cancel by construction — `cavity_imbalance` is
+**0.000000% at every resolution tried, with nothing tuned**. Empty for a
+solid part, which is an answer rather than an error.
+
+**The same screen, re-run:**
+
+| | box selector | topological |
+|---|---|---|
+| evaluable candidates | **2 of 7** | **6 of 7** |
+| resolutions needed | 28–34 | **20–22** |
+| imbalance | 0.0000% | 0.000000% |
+
+Cheaper as well as more permissive, because the seal no longer has to be
+bought with refinement.
+
+**And the guard it removes does not hide another.** A topological selector
+seals whatever cavity the mesh contains, including one the mesh has partly
+swallowed — so the meshed cavity volume was checked against the design's:
+**1.08x at resolution 14 and 1.01x at 16**, so the chambers survive even a
+very coarse mesh here.
+
+**Index selections carry their node count and refuse a mesh they were not
+built for**, because silently selecting the wrong nodes is the class of
+failure this project keeps finding.
+
+**Not done:** the design search itself. Six candidates are now evaluable at
+~2 minutes each and none has been solved; the screen only established that
+they *can* be. `"long"` (72mm, 7 chambers) still finds no even-z resolution
+in the range swept.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

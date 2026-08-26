@@ -58,6 +58,24 @@ class Selector:
             # so the only closed-form pressure case the tool could run was
             # the free shell on the dynamic tier.
             return ~inside if self.params.get("outside", False) else inside
+        if self.kind == "indices":
+            # An explicit node set, for a selection that geometry cannot
+            # express — a cavity wall found topologically, say. The node
+            # count is stored and checked, because indices are only
+            # meaningful against the mesh they came from and silently
+            # selecting the wrong nodes is exactly the failure this project
+            # keeps finding.
+            expected = int(self.params["n_nodes"])
+            if len(points) != expected:
+                raise ValueError(
+                    f"this selector holds node indices for a mesh of "
+                    f"{expected} nodes but was asked about {len(points)}. "
+                    "Index selections do not transfer between meshes; build "
+                    "a new one from the mesh in hand."
+                )
+            mask = np.zeros(len(points), dtype=bool)
+            mask[np.asarray(self.params["indices"], dtype=np.int64)] = True
+            return mask
         raise ValueError(f"unknown selector kind {self.kind!r}")
 
     def to_dict(self) -> Dict[str, Any]:

@@ -155,3 +155,65 @@ def test_empty_input_is_handled():
     vertices = np.zeros((0, 3))
     assert len(oriented_surface_faces(vertices, empty)) == 0
     assert enclosed_volume(vertices, np.empty((0, 3), dtype=int)) == 0.0
+
+
+def test_the_cavity_can_be_selected_from_topology_instead_of_a_box():
+    """Pressure loading needed a hand-tuned box, and that box decided whether
+    a design was evaluable at all.
+
+    Screening seven PneuNet geometries with a swept box padding, **five had
+    no padding and resolution that both sealed the cavity and allowed a
+    symmetric split** — including one that had been measured successfully a
+    session earlier, because that box happened to be *asymmetric* in z.
+    Taking the nodes from `cavity_surface_faces` removes the parameter: the
+    set is exactly the cavity wall, so its area vectors cancel by
+    construction. The same screen then passed **six of seven**, at lower
+    resolutions.
+    """
+    import warnings
+
+    from softcad.sim import AppliedPressure, Selector
+    from softcad.sim.tetmesh import cavity_node_indices
+    from softcad.sim.xpbd import XPBDSolver
+
+    material = mfield.uniform(Material(name="m", E=3.0e5, nu=0.45, rho=1070.0))
+    hollow = sc.subtract(sc.box((20, 20, 20), center=(0, 0, 0)),
+                         sc.sphere(6.0)).with_material(material)
+
+    for resolution in (10, 12, 14):
+        mesh = tetrahedralize(hollow, resolution=resolution)
+        indices = cavity_node_indices(mesh.vertices, mesh.tets)
+        assert len(indices) > 0
+        selector = Selector("indices", {"indices": indices.tolist(),
+                                        "n_nodes": int(mesh.n_verts)})
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            solver = XPBDSolver(mesh, [AppliedPressure(selector, kilopascals=10.0)])
+            solver.field = hollow
+        # sealed by construction, at every resolution, with nothing tuned
+        assert solver.cavity_imbalance(selector) == pytest.approx(0.0, abs=1e-12)
+
+    # a solid part has no cavity, and that is an answer rather than an error
+    solid = sc.box((20, 20, 20), center=(0, 0, 0)).with_material(material)
+    solid_mesh = tetrahedralize(solid, resolution=8)
+    assert len(cavity_node_indices(solid_mesh.vertices, solid_mesh.tets)) == 0
+
+
+def test_an_index_selector_refuses_a_mesh_it_was_not_built_for():
+    """Node indices are only meaningful against the mesh they came from.
+    Silently selecting the wrong nodes is exactly the class of failure this
+    project keeps finding, so the node count travels with them and is
+    checked."""
+    from softcad.sim import Selector
+
+    material = mfield.uniform(Material(name="m", E=3.0e5, nu=0.45, rho=1070.0))
+    part = sc.box((20, 20, 20), center=(0, 0, 0)).with_material(material)
+    coarse = tetrahedralize(part, resolution=8)
+    fine = tetrahedralize(part, resolution=10)
+    assert coarse.n_verts != fine.n_verts
+
+    selector = Selector("indices", {"indices": [0, 1, 2],
+                                    "n_nodes": int(coarse.n_verts)})
+    assert selector.mask(coarse.vertices).sum() == 3
+    with pytest.raises(ValueError, match="do not transfer between meshes"):
+        selector.mask(fine.vertices)
