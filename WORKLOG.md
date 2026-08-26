@@ -3617,3 +3617,77 @@ conclusion does not rest on it, but a third point would firm up "improves"
 and "worsens".
 
 4 new tests; suite 477 passed, 70 deselected.
+
+
+## Session 62 — the 4x over-prediction was my metric, not the solver
+
+Last session's headline was that Tier 1 over-predicts pressure-driven
+deflection by 2–4.4x. It is wrong. It is wrong in sign, and the quantity
+behind it was not a measurement of anything.
+
+**How it was caught.** The next step was to find the *mechanism* of a 4x
+error rather than just record the band. Reading `_node_area_vectors` first:
+the area vectors are already correct — each facet contributes its own
+area x normal from a single cross product, and the docstring documents the
+1.5x staircase trap being fixed. Imbalance is exactly 0.0000%. So the load
+is right.
+
+That left the material. A direct bulk test — uniform pressure on a cube
+against `dV/V = p/K`, `K = E/(3(1-2v))` = 666667 Pa — gave ratios of
+**0.079 and 0.060** at 5 and 10 kPa. Tier 1 resists volumetric strain about
+13x **too strongly**.
+
+Too stiff volumetrically, too stiff in bending (0.36–0.56x), and supposedly
+4x too *soft* under pressure. Three results, one of which pointed the
+opposite way. That contradiction is what made me re-examine the metric
+rather than the solver.
+
+**The metric was `SolveResult.max_displacement`** — a global maximum over
+every node. On a stair-stepped cavity that is one noisy node. The exact
+solution for a sphere is purely radial, so the right measure is the mean
+*radial* displacement of the cavity's boundary nodes:
+
+| resolution | 10 | 12 |
+|---|---|---|
+| Tier 1 global max | 0.41565 (4.15x) | 0.44253 (4.41x) |
+| **Tier 1 radial mean** | **0.01351 (0.13x)** | **0.00945 (0.09x)** |
+| Tier 1 node scatter | 0.039 | 0.043 |
+| **Tier 1 non-radial rms** | **0.075** | **0.068** |
+| **Tier 2 radial mean** | **0.08181 (0.82x)** | **0.07930 (0.79x)** |
+| Tier 2 non-radial rms | 0.012 | 0.011 |
+
+The global max is **30x** the coherent radial mean for Tier 1, and 1.7x for
+Tier 2. That gap is the whole error.
+
+**Two things are wrong with Tier 1 here and only one is a magnitude.** It
+under-predicts by 8–11x. And its node-to-node scatter *exceeds its own
+mean*, while most of the motion is **non-radial on a problem where
+non-radial displacement is exactly zero by symmetry**. A single node's
+displacement out of a Tier 1 pressure solve is not a measurement.
+
+Tier 2 on the same mesh and boundary conditions is coherent — non-radial rms
+is 15% of the radial signal — and lands at 0.79–0.82x.
+
+**Corrected everywhere it was asserted:** the constant is now
+`TIER1_PRESSURE_UNDERPREDICTION = (0.09, 0.13)`, the warning tells a caller
+to read a pressure result as an average over many nodes rather than as a
+single node's displacement (the exact mistake that produced the wrong
+claim), the test that pinned 2–4.4x now pins the corrected numbers, and the
+capability envelope carries both tiers' real pressure bands. Session 60's
+matching claim earlier in ROADMAP is struck through **in place** rather than
+deleted, because the way it was wrong is the useful part.
+
+**What survives unchanged from the last two sessions:** the pressure BC is
+sound (the sphere is proportional to 8.7% over an 8x range); `outside: True`
+on the sphere selector; and the fixed-outer closed form, which was verified
+against its own `b -> infinity` limit before anything was judged by it and
+is what exposed this.
+
+**The lesson, and it is not a new one here.** This project's rule is to
+distrust a result that looks unexpectedly good. A 4x error in the direction
+nothing else pointed should have been distrusted the same way. What made it
+survive a whole session is that it was a *bad* number rather than a good
+one — and bad numbers get less scrutiny, which is exactly backwards when
+the metric behind them was never checked.
+
+1 test corrected rather than added; suite 477 passed, 70 deselected.

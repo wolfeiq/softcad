@@ -1438,22 +1438,28 @@ def test_the_fixed_outer_shell_closed_form_matches_its_own_limit():
     assert fixed_outer(14.0) == pytest.approx(0.10026, rel=1e-3)
 
 
-def test_tier1_warns_that_it_over_predicts_pressure_driven_deflection():
-    """The envelope's "0.36-0.56x closed form" was measured in bending. Under
-    pressure Tier 1 errs the *other* way and by more, so quoting the familiar
-    band for a pneumatic part is wrong by roughly an order of magnitude and
-    in the wrong direction.
+def test_tier1_warns_that_its_pressure_response_is_weak_and_incoherent():
+    """A claim this project committed and then had to reverse.
 
-    Measured on a thick-walled sphere with its outer surface fixed, where
-    `u(a) = C1 (a - b^3/a^2)` is exact, on the same mesh and the same
-    boundary conditions for both tiers:
+    The first version of this said Tier 1 *over*-predicts pressure by
+    2-4.4x. That number came from `SolveResult.max_displacement`, a global
+    maximum over every node — and on a stair-stepped cavity the maximum is
+    one noisy node, not the coherent expansion a closed form describes.
 
-        resolution        10      12
-        Tier 1 / exact    4.15    4.41    (worsening with refinement)
-        Tier 2 / exact    1.40    1.29    (improving with refinement)
+    Measured properly, as the mean *radial* displacement of the cavity's
+    boundary nodes on a shell whose outer surface is fixed:
 
-    Tier 2 tracks the closed form; Tier 1 does not. The warning fires only
-    when an `AppliedPressure` is actually present.
+        resolution              10       12
+        Tier 1 radial mean     0.13x    0.09x
+        Tier 1 node scatter    0.039    0.043   <- exceeds its own mean
+        Tier 1 non-radial rms  0.075    0.068   <- ZERO by symmetry
+        Tier 2 radial mean     0.82x    0.79x
+        Tier 2 non-radial rms  0.012    0.011
+
+    So Tier 1 under-predicts by 8-11x, and its cavity motion is not coherent
+    at all. The direction now agrees with the bending band and with a direct
+    bulk test, where Tier 1 resists volumetric strain about 13x too
+    strongly. The warning fires only when an `AppliedPressure` is present.
     """
     import warnings
 
@@ -1462,23 +1468,25 @@ def test_tier1_warns_that_it_over_predicts_pressure_driven_deflection():
     from softcad.materials.model import Material
     from softcad.sim import AppliedLoad, AppliedPressure, FixedSupport, Selector
     from softcad.sim.tetmesh import tetrahedralize
-    from softcad.sim.xpbd import TIER1_PRESSURE_OVERPREDICTION, XPBDSolver
+    from softcad.sim.xpbd import TIER1_PRESSURE_UNDERPREDICTION, XPBDSolver
 
     material = mfield.uniform(Material(name="m", E=2.0e5, nu=0.45, rho=1070.0))
     part = sc.box((20, 20, 20), center=(0, 0, 0)).with_material(material)
     mesh = tetrahedralize(part, resolution=6)
 
-    low, high = TIER1_PRESSURE_OVERPREDICTION
-    assert low > 1.0 and high > low        # over-predicts, on the far side of 1
+    low, high = TIER1_PRESSURE_UNDERPREDICTION
+    # under-predicts: both ends below 1, same side as the bending band
+    assert 0.0 < low < high < 1.0
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         XPBDSolver(mesh, [AppliedPressure(
             Selector("sphere", {"center": [0, 0, 0], "radius": 5.0}),
             kilopascals=10.0)])
-    fired = [w for w in caught if "over-predicts pressure" in str(w.message)]
+    fired = [w for w in caught if "under-predicts pressure" in str(w.message)]
     assert len(fired) == 1
     assert "solve_accurate" in str(fired[0].message)
+    assert "not coherent" in str(fired[0].message)
 
     # a part with no pressure load must not be told about a pressure limit
     with warnings.catch_warnings(record=True) as caught:
@@ -1486,4 +1494,4 @@ def test_tier1_warns_that_it_over_predicts_pressure_driven_deflection():
         XPBDSolver(mesh, [
             FixedSupport(Selector("half_space", {"axis": "z", "value": -8.0, "side": "below"})),
             AppliedLoad(Selector("all", {}), force=(0.01, 0, 0))])
-    assert [w for w in caught if "over-predicts pressure" in str(w.message)] == []
+    assert [w for w in caught if "under-predicts pressure" in str(w.message)] == []

@@ -131,23 +131,36 @@ DEFAULT_POISSON = 0.45
 TIER1_STIFFNESS_CEILING = 1.0e6
 
 #: What Tier 1 does to a *pressure*-driven deflection, measured against a
-#: closed form rather than against another solve.
+#: closed form on a spherically symmetric problem.
 #:
-#: The envelope's familiar "0.36-0.56x closed form" was measured in
-#: **bending**, where Tier 1 is too compliant. Under pressure it errs the
-#: other way and by more. On a thick-walled sphere with its outer surface
-#: fixed, where `u(a) = C1 (a - b^3/a^2)` is exact:
+#: **This constant previously said `(2.0, 4.4)` — "over-predicts" — and that
+#: was wrong in both sign and substance.** It came from
+#: `SolveResult.max_displacement`, a global maximum over every node. On a
+#: stair-stepped cavity that maximum is a single noisy node, not the
+#: coherent expansion the closed form describes.
 #:
-#:      resolution        10      12
-#:      Tier 1 / exact    4.15    4.41     (and worsening with refinement)
-#:      Tier 2 / exact    1.40    1.29     (and improving with refinement)
+#: The right measure is the mean *radial* displacement of the cavity's
+#: boundary nodes, since for a sphere the exact displacement is purely
+#: radial. On a shell with its outer surface fixed, where
+#: `u(a) = C1 (a - b^3/a^2)` is exact:
 #:
-#: Same mesh, same boundary conditions, same reference. Tier 2 tracks the
-#: closed form and converges toward it; Tier 1 does not. On the *free* shell
-#: the Tier 1 factor is about 2x rather than 4x, so the size depends on the
-#: restraint -- but the sign does not, and it is the opposite of the bending
-#: band. Do not quote the bending accuracy for a pneumatic part.
-TIER1_PRESSURE_OVERPREDICTION = (2.0, 4.4)
+#:      resolution              10       12
+#:      Tier 1 radial mean     0.13x    0.09x
+#:      Tier 1 node scatter    0.039    0.043   <- exceeds its own mean
+#:      Tier 1 non-radial rms  0.075    0.068   <- must be ZERO by symmetry
+#:      Tier 2 radial mean     0.82x    0.79x
+#:      Tier 2 non-radial rms  0.012    0.011
+#:
+#: So Tier 1 does not over-predict; it **under**-predicts by roughly 8-11x,
+#: and worse than that, its cavity motion is **not coherent**: the
+#: node-to-node scatter is larger than the mean, and most of the movement is
+#: sideways on a problem where sideways displacement is exactly zero. The
+#: direction now agrees with the bending band and with a direct bulk test,
+#: where Tier 1 resists volumetric strain about 13x too strongly.
+#:
+#: Tier 2 on the same mesh and boundary conditions is coherent and lands at
+#: 0.79-0.82x.
+TIER1_PRESSURE_UNDERPREDICTION = (0.09, 0.13)
 
 #: Fractional change in the converged answer per doubling of `substeps`.
 #:
@@ -476,15 +489,16 @@ class XPBDSolver:
         # about the setting they asked for.
         if any(isinstance(bc, AppliedPressure) for bc in bcs):
             warnings.warn(
-                "Tier 1 over-predicts pressure-driven deflection: measured "
-                f"{TIER1_PRESSURE_OVERPREDICTION[0]:.1f}-"
-                f"{TIER1_PRESSURE_OVERPREDICTION[1]:.1f}x a closed form, "
-                "against 0.36-0.56x in bending — the other side of 1.0, so "
-                "the familiar band does not apply. Tier 2 on the same mesh "
-                "and boundary conditions reads 1.29-1.40x and improves with "
-                "refinement, where Tier 1 gets worse. Use `solve_accurate` "
-                "for a pneumatic number you intend to quote; Tier 1 remains "
-                "fine for ranking and for interactive preview.",
+                "Tier 1 under-predicts pressure-driven deflection: measured "
+                f"{TIER1_PRESSURE_UNDERPREDICTION[0]:.2f}-"
+                f"{TIER1_PRESSURE_UNDERPREDICTION[1]:.2f}x a closed form, and "
+                "the response is not coherent — on a spherically symmetric "
+                "case the node-to-node scatter exceeded the mean and most of "
+                "the motion was non-radial, where the exact answer is zero. "
+                "Read a pressure result as an average over many nodes, never "
+                "as a single node's displacement, and use `solve_accurate` "
+                "(0.79-0.82x, coherent) for a number you intend to quote. "
+                "Tier 1 remains fine for ranking and interactive preview.",
                 RuntimeWarning,
                 stacklevel=2,
             )
