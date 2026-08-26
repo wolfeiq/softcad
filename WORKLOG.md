@@ -4138,3 +4138,58 @@ reinforcement, or a much thinner extensible layer than this library part can
 express. Recorded in ROADMAP rather than attempted.
 
 2 new tests; suite 486 passed, 74 deselected.
+
+
+## Session 70 — the bellows meets the same wall, literally
+
+The open item was a fundamentally different actuator: series-bellows, fibre
+reinforcement, or a thinner extensible layer than the PneuNet part can
+express. `library.bellows` already existed, and its docstring made a
+physical claim that had never been measured — that grooves "make a bellows
+extend far more readily than it bulges".
+
+**First attempt found nothing at all.** A bellows hollowed to a 3.5mm bore
+in a 6mm tube gave **zero cavity nodes at every resolution**, while a plain
+tube of the same bore sealed at 0.99–1.08 of design volume. The groove root
+sat at `radius - groove_radius` = 4.5mm against a 3.5mm bore — a **1.0mm
+wall** the grid punches straight through, venting the chamber. Re-proportioning
+to an 8mm tube (3.0mm root) sealed properly.
+
+**Then the claim, measured.** 20 kPa on Tier 2, topological cavity selector,
+axial extension over peak radial bulge:
+
+| groove_radius | 1.0 | 1.5 | 2.5 | 3.5 | 4.0 |
+|---|---|---|---|---|---|
+| root wall | 3.5mm | 3.0mm | 2.0mm | 1.0mm | 0.5mm |
+| **extension/bulge** | 0.46 | 0.52 | **0.64** | — | — |
+
+The claim is **directionally right and quantitatively false**. The effect is
+real and monotonic — thinning the root from 3.5mm to 2.0mm takes the ratio
+from 0.46 to 0.64 — and it never reaches parity. A plain tube of the same
+wall measures **0.43**, so a shallow bellows is barely distinguishable from
+no bellows at all: 0.52 against 0.43 is a 17% gap against its own 14%
+discretisation spread, marginal by the rule added last session. **Both
+shapes bulge about twice as much as they extend**, which is the opposite of
+what the docstring promised.
+
+**The dashes are the finding.** A real bellows works because its groove
+nearly severs the wall. At a 1.0mm root the grid punches through, the cavity
+vents, and `cavity_node_indices` returns nothing. *The regime where the
+mechanism becomes useful is the regime this mesher cannot represent.*
+
+That is the same wall-resolution limit that capped the PneuNet, that made
+sealing and sliver-freedom irreconcilable, and that refinement cannot fix
+because refining a staircase adds corners. Four ceilings in this log now
+have one named cause rather than four.
+
+**Written into the code:** `bellows` refuses a `groove_radius` reaching the
+axis — it would sever the tube into rings, and only `count` was validated
+before — and the docstring carries the measured table in place of the claim.
+A test pins the meshability half, which needs no solve and so cannot rot.
+
+**Not done:** a mesher that resolves a thin wall. `conforming_tetmesh`
+exists here and Tier 2 already accepts conforming meshes; whether one seals
+a deeply grooved bellows is untested, and is the obvious next probe.
+Recorded in ROADMAP.
+
+2 new tests; suite 487 passed, 75 deselected.

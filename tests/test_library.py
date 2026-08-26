@@ -215,3 +215,58 @@ def test_the_supply_channel_stops_short_of_the_end_walls():
 
     # and the channel is still there once past the end wall
     assert _at(finger, (20.9, 0.0, cavity_z)) > 0
+
+
+def test_a_bellows_groove_may_not_sever_the_tube():
+    """`groove_radius` reaching the axis turns a grooved tube into a stack of
+    loose rings. Only `count` was validated before."""
+    with pytest.raises(ValueError, match="reaches the axis"):
+        bellows(length=30.0, radius=6.0, count=5, groove_radius=6.0)
+    with pytest.raises(ValueError, match="reaches the axis"):
+        bellows(length=30.0, radius=6.0, count=5, groove_radius=8.0)
+    with pytest.raises(ValueError, match="at least one groove"):
+        bellows(length=30.0, radius=6.0, count=0)
+
+    assert bellows(length=30.0, radius=8.0, count=5, groove_radius=2.5) is not None
+
+
+@pytest.mark.solve  # meshes several grooved tubes
+def test_a_deeply_grooved_bellows_stops_being_meshable_before_it_works():
+    """The library claimed a bellows "extends far more readily than it
+    bulges". Measured on Tier 2 at 20 kPa, an 8mm tube bored to 3.5mm:
+
+        groove_radius   1.0    1.5    2.5    3.5    4.0
+        root wall      3.5mm  3.0mm  2.0mm  1.0mm  0.5mm
+        extension/bulge 0.46   0.52   0.64    --     --
+
+    The effect is real and monotonic, and never reaches parity: **both a
+    bellows and a plain tube of the same wall bulge about twice as much as
+    they extend** (0.52 against 0.43 at `groove_radius=1.5`).
+
+    The dashes are the finding. A real bellows works because its groove
+    nearly severs the wall, and at a 1.0mm root the stair-stepped grid
+    punches through it — the cavity vents and `cavity_node_indices` returns
+    nothing. This pins the meshability half, which needs no solve.
+    """
+    import softcad as sc
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim.tetmesh import cavity_node_indices, tetrahedralize
+
+    material = mfield.uniform(Material(name="sil", E=3.0e5, nu=0.45, rho=1070.0))
+    length, radius, bore_radius = 30.0, 8.0, 3.5
+    bore = sc.cylinder(bore_radius, length - 6.0, center=(0, 0, 0), axis="z")
+
+    def cavity_nodes(groove_radius):
+        part = sc.subtract(
+            bellows(length=length, radius=radius, count=5,
+                    groove_radius=groove_radius, axis="z"), bore
+        ).with_material(material)
+        mesh = tetrahedralize(part, resolution=22)
+        return len(cavity_node_indices(mesh.vertices, mesh.tets))
+
+    # a 2.0mm root still encloses a chamber
+    assert cavity_nodes(2.5) > 0
+    # a 1.0mm root does not: the grid punches through and it vents
+    assert cavity_nodes(3.5) == 0
+    assert cavity_nodes(4.0) == 0

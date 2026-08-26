@@ -1229,6 +1229,46 @@ sweeps **1.5–1.9 degrees at 20 kPa** where a useful PneuNet sweeps ninety.
 Every candidate tried is a variation on one library part; the shortfall is
 two orders of magnitude and will not close by tuning wall thicknesses.
 
+**The bellows was the "fundamentally different actuator", and it runs into
+the same wall — literally.** `library.bellows` claimed in its docstring that
+grooves "make a bellows extend far more readily than it bulges". That had
+never been measured. Hollowed to a 3.5mm bore in an 8mm tube, 20 kPa on
+Tier 2, topological cavity selector, axial extension over peak radial bulge:
+
+| groove_radius | 1.0 | 1.5 | 2.5 | 3.5 | 4.0 |
+|---|---|---|---|---|---|
+| root wall | 3.5mm | 3.0mm | 2.0mm | 1.0mm | 0.5mm |
+| **extension/bulge** | 0.46 | 0.52 | **0.64** | — | — |
+
+**The claim is directionally right and quantitatively false.** The effect is
+real and monotonic — thinning the root from 3.5mm to 2.0mm takes the ratio
+from 0.46 to 0.64 — but it never reaches parity. A plain tube of the same
+wall measures **0.43**, so a shallow bellows is barely distinguishable from
+no bellows: 0.52 against 0.43 is a 17% gap against a 14% discretisation
+spread, marginal by this project's own `designs_are_distinguishable`. **Both
+shapes bulge about twice as much as they extend.**
+
+**The dashes are the finding.** A real bellows works because its groove
+nearly severs the wall. At a 1.0mm root the stair-stepped grid punches
+through it, the cavity vents, and `cavity_node_indices` returns nothing at
+all. *The regime where the mechanism becomes useful is the regime this
+mesher cannot represent* — the same wall-resolution limit that caps the
+PneuNet, that made sealing and sliver-freedom irreconcilable, and that no
+amount of refinement fixes because refining a staircase adds corners.
+
+That is now the single named cause behind every pneumatic ceiling in this
+log, rather than four separate ones.
+
+**Written into the code:** `bellows` refuses a `groove_radius` that reaches
+the axis — it would sever the tube into rings, and only `count` was
+validated before — and its docstring carries the measured table instead of
+the claim.
+
+**Not done:** a mesher that can resolve a thin wall. Conforming tetgen meshes
+exist in this codebase (`conforming_tetmesh`) and Tier 2 already accepts
+them; whether they seal a deeply grooved bellows is untested and is the
+obvious next probe.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

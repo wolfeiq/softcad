@@ -83,13 +83,44 @@ def bellows(
 ) -> Field:
     """A bellows tube: a cylinder with `count` circumferential grooves.
 
-    The grooves are what make a bellows extend far more readily than it
-    bulges — they locally remove hoop material, so pressure preferentially
-    lengthens the tube. Grooves are blended rather than sharp for the same
-    tear-initiation reason as `pneumatic_cavity`'s fillet.
+    The grooves locally remove hoop material, so pressure lengthens the tube
+    in preference to bulging it. **Measured, and weaker than this docstring
+    used to claim.** Hollowed to a 3.5mm bore in an 8mm tube, pressurised to
+    20 kPa on Tier 2, axial extension over peak radial bulge:
+
+        groove_radius   1.0    1.5    2.5    3.5    4.0
+        root wall      3.5mm  3.0mm  2.0mm  1.0mm  0.5mm
+        extension/bulge 0.46   0.52   0.64    --     --
+
+    The effect is real and monotonic — thinning the groove root from 3.5mm
+    to 2.0mm takes the ratio from 0.46 to 0.64 — but it never reaches parity
+    in the range that can be meshed. A plain tube of the same wall measures
+    0.43, so at the shallow end a bellows is barely distinguishable from no
+    bellows at all. **Both shapes bulge more than they extend**, which is the
+    opposite of what "extends far more readily than it bulges" promised.
+
+    The two dashes are the point. A real bellows works because its groove
+    nearly severs the wall, and at a 1.0mm root the stair-stepped grid
+    punches through and the cavity vents — `cavity_node_indices` returns
+    nothing at all. The regime where this mechanism becomes useful is the
+    regime this mesher cannot represent, which is the same wall-resolution
+    limit that caps every other pneumatic result here.
+
+    So: check `cavity_node_indices` on the meshed part before believing any
+    pressure result from a deeply grooved bellows. Grooves are blended
+    rather than sharp for the same tear-initiation reason as
+    `pneumatic_cavity`'s fillet.
     """
     if count < 1:
         raise ValueError("a bellows needs at least one groove")
+    if groove_radius >= radius:
+        raise ValueError(
+            f"groove_radius {groove_radius} reaches the axis of a tube of "
+            f"radius {radius}: the grooves would sever it into rings rather "
+            "than grooving it. The mechanism wants a deep groove and the "
+            "mesher cannot resolve a thin root, so there is a real ceiling "
+            "here — see this function's docstring for the measured table."
+        )
     axis_idx = _AXES[axis]
     center = np.asarray(center, dtype=np.float64)
 
