@@ -716,6 +716,52 @@ centreline scatter grows with the deformation as fast as the bend does. So
 "higher pressure" is not the lever for the remaining blocker, and the
 roadmap said it was.
 
+**The scatter blocker is solved, and it was the design after all.** A
+finger with a **2mm top wall over an 8mm cavity** (36x12x16mm, 6mm
+strain-limiting base, 5 chambers) at `resolution=36` — chosen with
+`cavity_imbalance` *before* solving, 0.13% imbalance:
+
+| kPa | 2.5 | 5 | 10 | 20 | 40 | 80 |
+|---|---|---|---|---|---|---|
+| peak (mm) | 1.353 | 2.380 | 4.296 | 8.047 | 15.683 | 31.860 |
+| **S/N** | **34.1** | **21.8** | **14.9** | **11.2** | **10.2** | **10.9** |
+| kappa (1/mm) | −1.96e-3 | −2.66e-3 | −3.17e-3 | −3.28e-3 | −3.04e-3 | −2.56e-3 |
+| sweep | −4.14° | −5.62° | −6.70° | −6.93° | −6.41° | −5.40° |
+
+Against the old finger's S/N 3.2, every one of these clears
+`MIN_SIGNAL_TO_NOISE` — the **first trustworthy arc fits this project has
+had for curl**. That confirms the diagnosis: the binding term was centreline
+scatter, not load. Sagitta rose 2.8x while rms *fell*.
+
+**And the plateau still refuses it, which is the finding.** Peak deflection
+tracks pressure almost exactly (x23.5 over a x32 range), while the fitted
+curvature **saturates** — kappa/P falls **24-fold**, from 7.84e-04 to
+3.20e-05. A curvature that barely moves while the load changes 32-fold is
+not a response to the load.
+
+**Why, and it is physical rather than an estimator fault.** At the *lowest*
+pressure tested the peak displacement is 1.35mm against a **2mm wall** — 68%
+of the wall thickness. The wall is geometrically nonlinear everywhere in the
+usable range, so pressure goes into ballooning the chamber rather than into
+bending, and the share going to bending falls as pressure rises.
+
+**So the two requirements are in direct tension, and for this geometry the
+window is empty:** thin enough to bend measurably means thin enough to be
+nonlinear at any pressure that produces measurable bend.
+
+**The lever that remains is length, not wall thickness.** Sweep is
+`kappa x L`, so a longer finger buys sweep at the same wall strain. A longer
+finger with a wall thick enough to stay linear is the experiment that has
+not been run, and it is the one to run next.
+
+**Written into the code:** `CurlReport.plateau`. A single-load report now
+prints "plateau not checked" the way it prints "control not run", and a
+supplied spread over `MAX_PLATEAU_SPREAD` refuses with a message naming the
+load sweep rather than the S/N. **Three distinct estimator failures have now
+been caught only by sweeping the load**, the last with S/N 34 and every
+other gate green — so one load is structurally never enough, and the report
+says so instead of implying otherwise.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

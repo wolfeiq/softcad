@@ -262,6 +262,14 @@ class CurlReport:
     #: `None` when no control was run — which is the case this project spent
     #: five sessions failing to notice.
     noise_floor: float = None
+    #: `plateau_spread` measured over a load sweep. `None` for a single-load
+    #: report, which cannot check the one property that separates a curl
+    #: from an artifact: that it scales with the load. Three distinct
+    #: estimator failures in this project passed every single-load check and
+    #: were caught here, the last of them with S/N 34 and every other gate
+    #: green — so a single load is never enough, and `__str__` says so
+    #: rather than implying a sweep was run.
+    plateau: float = None
 
     @property
     def floor_ratio(self) -> float:
@@ -276,6 +284,14 @@ class CurlReport:
 
     def __str__(self) -> str:
         if not self.trustworthy:
+            if self.plateau is not None and self.plateau > MAX_PLATEAU_SPREAD:
+                return (
+                    f"curl NOT MEASURABLE (sweep would read "
+                    f"{self.sweep_degrees:+.2f}deg with a clean fit, but the "
+                    f"curvature spreads {self.plateau:.0%} across the load "
+                    f"sweep — a curl that does not scale with the load is "
+                    f"not a response to it)"
+                )
             if (self.noise_floor is not None
                     and self.floor_ratio < MIN_FLOOR_RATIO):
                 return (
@@ -296,10 +312,12 @@ class CurlReport:
             floor = "control at zero"
         else:
             floor = f"{self.floor_ratio:.0f}x the control"
+        sweep_note = ("plateau not checked" if self.plateau is None
+                      else f"plateau {self.plateau:.0%}")
         return (
             f"{self.sweep_degrees:+.2f}deg sweep  (R={self.radius:.1f}mm, "
             f"tip {self.tip_deflection:+.3f}mm, bias was {self.bias_ratio:.1f}x, "
-            f"{floor})"
+            f"{floor}, {sweep_note})"
         )
 
 
@@ -360,7 +378,8 @@ def _straightened(line: np.ndarray, axis: str, plane: str) -> np.ndarray:
 
 
 def curl_report(vertices, displacement, bias=None, axis="x", plane="xz", bins=12,
-                noise_floor=None, rest_corrected=True) -> CurlReport:
+                noise_floor=None, rest_corrected=True,
+                plateau=None) -> CurlReport:
     """Measure how far a bending actuator swept, from a solved displacement.
 
     Sweep angle rather than tip deflection, because that is the actuator's
@@ -450,11 +469,17 @@ def curl_report(vertices, displacement, bias=None, axis="x", plane="xz", bins=12
         trustworthy=bool(fit.is_arc_like),
         fit=fit,
         noise_floor=None if noise_floor is None else float(noise_floor),
+        plateau=None if plateau is None else float(plateau),
     )
     # A bias, not noise: if the curl is only twice the control's reading,
     # up to half of it is artifact. Requiring MIN_FLOOR_RATIO bounds the
     # artifact's share the same way MIN_SIGNAL_TO_NOISE bounds the scatter's.
     if report.noise_floor is not None and report.floor_ratio < MIN_FLOOR_RATIO:
+        report.trustworthy = False
+    # A curl that does not scale with the load is not a curl. This cannot be
+    # checked from one solve, so it is only enforced when a sweep was run --
+    # and `__str__` names the omission when it was not.
+    if report.plateau is not None and report.plateau > MAX_PLATEAU_SPREAD:
         report.trustworthy = False
     return report
 

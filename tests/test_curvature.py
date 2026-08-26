@@ -825,3 +825,62 @@ def test_the_rest_correction_works_on_a_part_running_along_z():
     # flips the effect.
     flipped = curl_report(vertices, -displacement, axis="z", plane="xz", bins=12)
     assert flipped.curvature == pytest.approx(-report.curvature, rel=1e-6)
+
+
+# ---------------------------------------------------------------------------
+# One load is never enough
+# ---------------------------------------------------------------------------
+
+def test_a_single_load_report_says_its_plateau_was_never_checked():
+    """Mirrors the symmetric control: what was not measured must be visible
+    in the output, not silently absent.
+
+    Three distinct estimator failures in this project passed every check
+    available at a single load and were caught only by sweeping it — the
+    last of them with **S/N 34** and every other gate green.
+    """
+    from softcad.sim.curvature import curl_report
+
+    vertices, displacement = _synthetic_arc(radius=300.0)
+    report = curl_report(vertices, displacement, axis="x", plane="xz")
+
+    assert report.plateau is None
+    assert "plateau not checked" in str(report)
+    assert report.trustworthy          # not refused — just not claimed
+
+
+def test_a_curvature_that_does_not_scale_with_the_load_is_refused():
+    """Measured on the compliant finger: a clean arc fit at every pressure
+    and a curvature that saturates anyway.
+
+        kPa       2.5     5      10     20     40     80
+        S/N      34.1   21.8   14.9   11.2   10.2   10.9
+        kappa   -1.96  -2.66  -3.17  -3.28  -3.04  -2.56   (x1e-3)
+
+    Peak deflection scales almost exactly with pressure over that range;
+    the fitted curvature does not, so it is not a response to the load.
+    """
+    from softcad.sim.curvature import MAX_PLATEAU_SPREAD, curl_report, plateau_spread
+
+    pressures = [2.5, 5.0, 10.0, 20.0, 40.0, 80.0]
+    measured = [-1.9595e-3, -2.6636e-3, -3.1732e-3, -3.2829e-3, -3.0366e-3, -2.5599e-3]
+    spread = plateau_spread(pressures, measured)
+    assert spread > MAX_PLATEAU_SPREAD
+
+    vertices, displacement = _synthetic_arc(radius=300.0)
+    report = curl_report(vertices, displacement, axis="x", plane="xz", plateau=spread)
+
+    assert not report.trustworthy
+    assert "does not scale with the load" in str(report)
+    # and the refusal names the right cause: the fit itself was clean
+    assert report.fit.is_arc_like
+    assert "S/N" not in str(report)
+
+
+def test_a_plateau_within_tolerance_is_accepted_and_reported():
+    from softcad.sim.curvature import curl_report
+
+    vertices, displacement = _synthetic_arc(radius=300.0)
+    report = curl_report(vertices, displacement, axis="x", plane="xz", plateau=0.05)
+    assert report.trustworthy
+    assert "plateau 5%" in str(report)

@@ -3268,3 +3268,63 @@ The broader `test_sim.py` solve tier was started and stopped: it advances a
 couple of tests per ten minutes and projects to hours, and the risk it would
 cover beyond the 14 above is a part-geometry change reaching a solve test
 that does not use that part.
+
+
+## Session 57 — the finger finally bends, and the plateau still says no
+
+Last session narrowed the remaining curl blocker to centreline *scatter*
+rather than load. This built the finger that tests it.
+
+**Design chosen against the seal check, before any solve.** A 2mm top wall
+over an 8mm cavity, 36x12x16mm with a 6mm strain-limiting base and 5
+chambers. `cavity_imbalance` picked `resolution=36`: wall at 1.93 cells,
+**0.13% imbalance**, against 5.27% at res=24. Sealing is not monotonic in
+resolution, so it had to be checked rather than assumed — that is last
+session's finding being used rather than just recorded.
+
+**The scatter blocker is solved.**
+
+| kPa | 2.5 | 5 | 10 | 20 | 40 | 80 |
+|---|---|---|---|---|---|---|
+| peak (mm) | 1.353 | 2.380 | 4.296 | 8.047 | 15.683 | 31.860 |
+| **S/N** | **34.1** | **21.8** | **14.9** | **11.2** | **10.2** | **10.9** |
+| kappa (1/mm) | −1.96e-3 | −2.66e-3 | −3.17e-3 | −3.28e-3 | −3.04e-3 | −2.56e-3 |
+
+Every pressure clears `MIN_SIGNAL_TO_NOISE = 8`, against the old finger's
+3.2 — the first trustworthy arc fits this project has had for curl. Sagitta
+rose 2.8x while rms *fell*, which is exactly what "the lever is scatter, not
+load" predicted.
+
+**And the plateau refuses it anyway.** Peak deflection tracks pressure
+almost exactly — x23.5 across a x32 range — while the fitted curvature
+**saturates**. kappa/P falls **24-fold**. A curvature that barely moves
+while the load changes 32-fold is not a response to the load, whatever its
+S/N.
+
+Being suspicious of the good number is what caught it: S/N 34 on the first
+try, every other gate green, and the answer still wrong.
+
+**The cause is physical, not estimator.** At the *lowest* pressure tested
+the peak displacement is 1.35mm against a **2mm wall** — 68% of the wall
+thickness. The wall is geometrically nonlinear across the whole usable
+range, so pressure goes into ballooning rather than bending, and the bending
+share shrinks as pressure rises.
+
+**So the window is empty for this geometry:** thin enough to bend measurably
+is thin enough to be nonlinear at any pressure that produces measurable
+bend. The two requirements pull opposite ways.
+
+**The remaining lever is length, not thinness.** Sweep is `kappa x L`, so a
+longer finger buys sweep at the same wall strain. A longer finger with a
+wall thick enough to stay linear is the experiment not yet run, and it is
+the next one. Recorded in ROADMAP.
+
+**Written into the code:** `CurlReport.plateau`. A single-load report prints
+"plateau not checked" the way it prints "control not run", and a supplied
+spread over `MAX_PLATEAU_SPREAD` refuses with a message naming the load
+sweep rather than the S/N — which it previously did, reporting "S/N 8032 <
+8" on a fit whose S/N was fine. Three distinct estimator failures have now
+been caught only by sweeping the load, so one load is structurally never
+enough and the report says so.
+
+3 new tests; suite 470 passed.
