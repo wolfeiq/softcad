@@ -1829,6 +1829,69 @@ designs that stalled in 1.19 and 1.21 have not been retried under
 time. Making `trust-krylov` the default needs the closed-form checks
 revalidated.
 
+
+### 1.24 The spine optimum is bracketed, and Phase 1's design question is answered — *measured*
+
+1.23 left the wide-spine designs unmeasurable. `trust-krylov` from 1.22
+solves them: **3 of 3 retried spine designs converged** where Newton-CG
+stalled, and with 1.23's depths that is 5 of 6 previously-stalled designs
+recovered — only gr=3.5 still resists both methods.
+
+Rows mix methods, which is safe for a measured reason rather than an assumed
+one: on the 136 deg design the two agree to **0.00%** (6.124 both ways), and
+that design was re-solved under `trust-krylov` here as a standing check.
+`target_elements` held at 3000 throughout, since 1.21 measured that lever
+moving one design 17.4%.
+
+| spine arc | bend | source |
+|---|---|---|
+| 180 deg | 4.734 | trust-krylov |
+| 158 deg | 4.964 | trust-krylov |
+| **136 deg** | **6.124** | trust-krylov, = Newton-CG exactly |
+| 112 deg | 5.132 | 1.19 Newton-CG |
+| 83 deg | 4.086 | trust-krylov |
+| 52 deg | 2.110 | 1.19 Newton-CG |
+
+**The maximum is interior**, which is the physical signature demanded up
+front: bending must vanish at both ends, since a spine wrapping the tube
+grooves nothing and no spine at all is a symmetric bellows that only extends.
+136 deg beats 158 deg and 112 deg beats 83 deg, both outside the 17.4% spread;
+136 against 112 is inside it, so the peak is **bracketed to 112-158 deg**
+rather than located exactly.
+
+**So the design question is answered, and the answer is no.** The `x > 3.0`
+spine chosen arbitrarily in 1.18 was already at the optimum. Both axes are now
+measured and both are at their limits:
+
+| axis | span across its measurable range | status |
+|---|---|---|
+| spine arc | 2.9x, interior optimum at 136 deg | **optimised** |
+| groove depth | 8.8x, best at a 0.5mm root | **at the geometric limit** |
+
+Best curvature is **0.204 deg/mm**. A 90 deg gripper sweep over this 30mm
+actuator needs 3.0 deg/mm — **15x short** — and the pressure response is
+sub-linear (`0.5326 * kPa ** 0.832`), so load buys less than proportionally.
+Reaching a gripper needs a longer actuator, a different mechanism or a
+different material; it is not reachable by tuning these two.
+
+**Written into the code:** `library.asymmetric_bellows`, which builds the part
+these four sessions measured by hand, parameterised by spine arc and
+defaulting to the measured optimum `BEST_SPINE_ARC = 136`. Verified against
+the hand-built geometry: 4.50mm spine wall and 0.48mm groove root, the same
+numbers 1.18 measured from the field. Its docstring carries the ceiling above,
+so the 15x gap is met at the point of use rather than in a roadmap. It refuses
+a groove that breaks into the bore and a spine arc outside `(0, 360)`, both of
+which otherwise produce a part that meshes and solves cleanly and means
+nothing. `tier2.MINIMISERS` closes the minimiser list, because scipy silently
+ignores `hessp` for a gradient-only method — L-BFGS-B was measured 40x short
+of the analytic cantilever after 600 iterations.
+
+**Not done:** groove *count* is the one design axis never swept; more grooves
+force shallower ones through the merge rule, so it trades against the stronger
+lever and is unlikely to close a 15x gap, but that is an expectation and not a
+measurement. gr=3.5 remains unsolved by any available method. Making
+`trust-krylov` the default still needs the closed-form checks revalidated.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

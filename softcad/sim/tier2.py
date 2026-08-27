@@ -714,6 +714,21 @@ def _assemble(mesh: TetMesh, bcs: List, model: str,
         volumes=volumes,
     )
 
+#: Minimisers `solve_static` accepts, and the only ones measured.
+#:
+#: All three take the Hessian-vector product this module supplies. That is the
+#: whole reason the list is closed: scipy **silently ignores `hessp`** for a
+#: gradient-only method, so passing one does not raise — it returns a
+#: confident wrong answer. Measured on the analytic cantilever, L-BFGS-B was
+#: still **40x short** of the closed-form deflection after 600 iterations,
+#: which is exactly the shape of failure this project exists to catch.
+#:
+#: `trust-ncg` is listed because it was measured, not because it is
+#: recommended: it stalls where Newton-CG stalls, and on a part Newton-CG
+#: solves correctly at 6.124 deg it returns a plausible 4.096.
+MINIMISERS = ("Newton-CG", "trust-krylov", "trust-ncg")
+
+
 def solve_static(
     mesh: TetMesh,
     bcs: List,
@@ -761,6 +776,15 @@ def solve_static(
     have been checked against closed forms. Changing it requires revalidating
     those, which has not been done.
     """
+    if method not in MINIMISERS:
+        raise ValueError(
+            f"unknown minimiser {method!r}; solve_static accepts "
+            f"{', '.join(MINIMISERS)}. These all take the Hessian-vector "
+            "product this module supplies, and scipy silently ignores `hessp` "
+            "for a gradient-only method rather than raising — measured on the "
+            "analytic cantilever, L-BFGS-B was 40x short of the closed form "
+            "after 600 iterations. See MINIMISERS."
+        )
     built = _assemble(mesh, bcs, model, coeffs, poisson_override)
     rest = built.rest
     n = len(rest)

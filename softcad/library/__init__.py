@@ -9,6 +9,8 @@ template does not fit their design.
 """
 
 from .actuators import (
+    BEST_SPINE_ARC,
+    asymmetric_bellows,
     bellows,
     compliant_hinge,
     finger_actuator,
@@ -19,6 +21,8 @@ from .actuators import (
 
 __all__ = [
     "pneumatic_channel",
+    "asymmetric_bellows",
+    "BEST_SPINE_ARC",
     "pneumatic_cavity",
     "bellows",
     "compliant_hinge",

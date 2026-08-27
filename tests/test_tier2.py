@@ -967,3 +967,29 @@ def test_trust_region_methods_get_gtol_not_xtol():
     newton_branch, trust_branch = block.split("else:")
     assert "xtol" in newton_branch and "gtol" not in newton_branch
     assert "gtol" in trust_branch and "xtol" not in trust_branch
+
+
+def test_solve_static_refuses_a_minimiser_that_would_ignore_the_hessian():
+    """A gradient-only method does not raise in scipy — it returns a wrong answer.
+
+    `solve_static` supplies `hessp`, and scipy silently ignores it for methods
+    that cannot use it. The measured consequence is in this module's own
+    history: on the analytic cantilever L-BFGS-B was 40x short of the
+    closed-form deflection after 600 iterations. That is a confident wrong
+    number, not a crash, so the list of accepted minimisers is closed.
+    """
+    from softcad.sim.tier2 import MINIMISERS, solve_static
+
+    assert MINIMISERS == ("Newton-CG", "trust-krylov", "trust-ncg")
+
+    with pytest.raises(ValueError, match="unknown minimiser"):
+        solve_static(None, [], method="L-BFGS-B")
+    with pytest.raises(ValueError, match="40x short"):
+        solve_static(None, [], method="BFGS")
+    with pytest.raises(ValueError, match="unknown minimiser"):
+        solve_static(None, [], method="newton-cg")      # scipy is case-insensitive
+
+    # the check happens before any assembly, so a typo costs nothing
+    import inspect
+    body = inspect.getsource(solve_static)
+    assert body.index("unknown minimiser") < body.index("_assemble(mesh")

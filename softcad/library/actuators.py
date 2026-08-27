@@ -28,7 +28,7 @@ from ..fields.ops import (
     subtract,
     union,
 )
-from ..fields.primitives import box, cylinder, sphere, torus
+from ..fields.primitives import box, cylinder, half_space, sphere, torus
 from ..fields.sweep import extrude, sweep_along_path
 from ..fields.transform import rotate, translate
 from ..sketch.profile import Sketch
@@ -170,6 +170,96 @@ def bellows(
 
     return smooth_subtract(tube, grooves, blend) if blend > 0 else subtract(tube, grooves)
 
+
+
+#: Spine arc that bends most, measured, in degrees.
+#:
+#: Bending must return to zero at both ends — a spine wrapping the whole tube
+#: grooves nothing, and no spine at all is a symmetric bellows that only
+#: extends — so an interior maximum is the physical signature, and this is it.
+#: Six designs at 20 kPa on conforming meshes, tip rotation from differential
+#: extension:
+#:
+#:      spine arc   180    158    136    112     83     52
+#:      bend (deg) 4.734  4.964  6.124  5.132  4.086  2.110
+#:
+#: 136 deg beats 158 deg and 112 deg beats 83 deg, both outside the measured
+#: 17.4% discretisation spread; 136 against 112 is inside it, so the peak is
+#: bracketed to roughly 112-158 deg rather than located exactly.
+BEST_SPINE_ARC = 136.0
+
+
+def asymmetric_bellows(
+    length: float,
+    radius: float,
+    count: int,
+    groove_radius: float = 4.0,
+    bore_radius: float = 3.5,
+    spine_arc: float = BEST_SPINE_ARC,
+    axis: str = "z",
+    center=(0.0, 0.0, 0.0),
+) -> Field:
+    """A bellows grooved on one side only, which bends instead of extending.
+
+    A symmetric bellows lengthens under pressure — 13x a plain tube at a 0.5mm
+    groove root. Fill the grooves over `spine_arc` degrees of the
+    circumference and that side cannot lengthen, so the tube curls toward it.
+    The spine is a segment of the original cylinder, so the outer profile is
+    unchanged and the only difference is which side keeps its hoop material.
+
+    Returns the solid part with the bore already subtracted; pressurise the
+    cavity and read tip rotation from the *differential extension* of the two
+    sides, not from lateral displacement — see `curvature.control_leak` for
+    why the obvious metric fails.
+
+    **What this actuator can do, measured, and it is less than a gripper
+    needs.** At the optimum on a 30mm tube of 8mm radius, 3 grooves, 0.5mm
+    root, 20 kPa: **6.124 deg**, which is **0.204 deg/mm** of curvature. A
+    PneuNet gripper finger sweeps 90 deg; over 30mm that is 3.0 deg/mm, so
+    this is **15x short**, and both design axes are at their limits:
+
+      * `spine_arc` has an interior optimum at `BEST_SPINE_ARC` and falls off
+        on both sides — the whole axis spans 2.9x.
+      * `groove_radius` is the stronger lever, spanning 8.8x from a 2.0mm root
+        to a 0.5mm one, but the root is `radius - groove_radius - bore_radius`
+        and the best design already sits at 0.5mm. Deeper breaks into the bore.
+
+    The response is also sub-linear in pressure — `0.5326 * kPa ** 0.832`,
+    fitted over a decade of load to 5.4% — so raising the pressure buys less
+    than proportionally. Reaching 90 deg needs a longer actuator, a different
+    mechanism, or a material change; it is not reachable by tuning these.
+
+    Raises when the groove would break into the bore, and when the grooves
+    would merge into one continuous cut (`bellows`'s own rule), because both
+    produce a part that is no longer a bellows but still meshes and solves.
+    """
+    root = radius - groove_radius - bore_radius
+    if root <= 0.0:
+        raise ValueError(
+            f"groove_radius {groove_radius} leaves a root wall of {root:.3f}mm "
+            f"against a bore of {bore_radius} in a tube of radius {radius} — "
+            "the groove breaks into the cavity, so there is no sealed chamber "
+            "to pressurise. Root wall is radius - groove_radius - bore_radius."
+        )
+    if not 0.0 < spine_arc < 360.0:
+        raise ValueError(
+            f"spine_arc {spine_arc} must be in (0, 360) degrees; at 0 there is "
+            "no spine and the part is a symmetric bellows that only extends, "
+            "at 360 nothing is grooved and it does not move at all"
+        )
+
+    grooved = bellows(length=length, radius=radius, count=count,
+                      groove_radius=groove_radius, axis=axis, center=center)
+    tube = cylinder(radius, length, center=center, axis=axis)
+    # spine_arc = 2*acos(offset/radius), so the plane sits at this offset
+    offset = float(radius * np.cos(np.radians(spine_arc) / 2.0))
+    lateral = {"z": (1.0, 0.0, 0.0), "y": (1.0, 0.0, 0.0), "x": (0.0, 1.0, 0.0)}[axis]
+    point = tuple(c + offset * n for c, n in zip(center, lateral))
+    keep = intersect(tube, half_space(point=point,
+                                      normal=tuple(-n for n in lateral)))
+    bore = cylinder(bore_radius, length - 2.0 * (radius - bore_radius),
+                    center=center, axis=axis)
+    return subtract(union(grooved, keep), bore)
 
 def compliant_hinge(
     length: float,

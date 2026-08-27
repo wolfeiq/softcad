@@ -4955,3 +4955,80 @@ that stalled in 1.19 and 1.21 have not been retried under `trust-krylov`, and
 the wide-spine optimum may now be reachable for the first time.
 
 3 new tests; suite 502 passed, 78 deselected.
+
+
+## Session 82 — the optimum is where I first guessed, and the answer to Phase 1 is no
+
+1.23 left the wide-spine designs unmeasurable and said the optimum "may now be
+reachable for the first time". It is. `trust-krylov` solved **3 of 3** retried
+spine designs that Newton-CG stalled on; with 1.23's depths that is 5 of 6
+previously-stalled designs recovered, leaving only gr=3.5.
+
+Rows mix the two minimisers, which is safe for a measured reason rather than
+an assumed one: on the 136 deg design they agree to **0.00%** — 6.124 both
+ways — and that design was re-solved under `trust-krylov` here as a standing
+check rather than trusting session 81's single comparison. `target_elements`
+held at 3000 throughout, because 1.21 measured that lever moving one design
+17.4%.
+
+**THE COMPLETE SPINE SWEEP:**
+
+| spine arc | bend | source |
+|---|---|---|
+| 180 deg | 4.734 | trust-krylov |
+| 158 deg | 4.964 | trust-krylov |
+| **136 deg** | **6.124** | trust-krylov, = Newton-CG exactly |
+| 112 deg | 5.132 | 1.19 Newton-CG |
+| 83 deg | 4.086 | trust-krylov |
+| 52 deg | 2.110 | 1.19 Newton-CG |
+
+**The maximum is interior**, which is the signature I demanded before running
+it: bending has to vanish at both ends, since a spine wrapping the whole tube
+grooves nothing and no spine at all is a symmetric bellows that only extends.
+A sweep still climbing at its edge would have meant the optimum was outside
+the range, or that I was not measuring bending. 136 deg beats 158 deg and 112
+deg beats 83 deg, both outside the 17.4% spread; 136 against 112 is inside it,
+so the peak is **bracketed to 112-158 deg** and not located exactly.
+
+**AND THE ANSWER TO PHASE 1 IS NO.** The `x > 3.0` spine chosen arbitrarily in
+1.18 was already sitting at the optimum — four sessions of sweeping to
+discover the first guess was right, which is a real result and a slightly
+deflating one. Both axes are now measured and both are spent:
+
+| axis | span across its measurable range | status |
+|---|---|---|
+| spine arc | 2.9x, interior optimum at 136 deg | optimised |
+| groove depth | 8.8x, best at a 0.5mm root | at the geometric limit |
+
+Best curvature is **0.204 deg/mm**. A 90 deg gripper sweep over this 30mm
+actuator needs 3.0 deg/mm — **15x short** — and the pressure response is
+sub-linear (`0.5326 * kPa ** 0.832`, session 78), so load buys less than
+proportionally. A gripper needs a longer actuator, a different mechanism or a
+different material. It is not reachable by tuning these two.
+
+**Written into the code**, and this is the part that outlives the sweep:
+`library.asymmetric_bellows` builds the part these four sessions assembled by
+hand, parameterised by spine arc and defaulting to the measured optimum
+`BEST_SPINE_ARC = 136`. It is verified against the hand-built geometry rather
+than merely against itself — 4.50mm spine wall and 0.48mm groove root, the
+same figures 1.18 read off the field, and `8 * cos(136/2) = 2.997` recovers
+the `x > 3.0` plane every measurement used. Its docstring carries the 15x
+ceiling, so that gap is met at the point of use instead of in a roadmap nobody
+opens. It refuses a groove that breaks into the bore and a spine arc outside
+`(0, 360)` — both produce a part that meshes and solves cleanly and means
+nothing, which is this project's whole failure mode.
+
+Also closed a hole I left last session: `solve_static` took a `method`
+argument without validating it, and scipy **silently ignores `hessp`** for a
+gradient-only method. `tier2.MINIMISERS` now closes the list, with the reason
+measured rather than asserted — L-BFGS-B was 40x short of the analytic
+cantilever after 600 iterations, per this module's own history.
+
+**Not done:** groove *count* is the one design axis never swept. More grooves
+force shallower ones through the merge rule, so it trades against the stronger
+lever and is unlikely to close a 15x gap — but that is an expectation, not a
+measurement, and it is the last untested thing that could change the answer.
+gr=3.5 is still unsolved by any available method. Making `trust-krylov` the
+default needs the closed-form checks revalidated.
+
+3 new tests; suite 505 passed, 78 deselected.

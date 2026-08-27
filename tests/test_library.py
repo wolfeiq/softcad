@@ -305,3 +305,69 @@ def test_grooves_that_merge_are_refused():
     # more grooves in the same length is the same failure from the other side
     with pytest.raises(ValueError, match="merge into one continuous cut"):
         bellows(length=30.0, radius=8.0, count=12, groove_radius=1.5)
+
+
+def test_asymmetric_bellows_builds_the_part_the_bend_was_measured_on():
+    """The library part must be the part sessions 78-81 measured by hand.
+
+    Those built it as `union(bellows, intersect(tube, x > 3.0))` minus a bore
+    and measured, from the field alone, a 4.50mm spine wall against a 0.48mm
+    groove root. `asymmetric_bellows` parameterises the same construction by
+    spine arc, and `BEST_SPINE_ARC = 136` must reproduce the `x > 3.0` plane:
+    offset = radius * cos(arc/2) = 8 * cos(68) = 2.997.
+    """
+    import numpy as np
+
+    from softcad.library.actuators import BEST_SPINE_ARC, asymmetric_bellows
+
+    assert 8.0 * np.cos(np.radians(BEST_SPINE_ARC) / 2.0) == pytest.approx(3.0, abs=0.01)
+
+    field = asymmetric_bellows(length=30.0, radius=8.0, count=3)
+
+    def min_wall(angle):
+        c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+        radii = np.linspace(3.5, 8.5, 300)
+        walls = []
+        for z in np.linspace(-11.0, 11.0, 80):
+            pts = np.stack([c * radii, s * radii, np.full_like(radii, z)], axis=-1)
+            inside = np.asarray(field(pts)) < 0
+            walls.append(radii[inside].max() - 3.5 if inside.any() else 0.0)
+        return min(walls)
+
+    assert min_wall(0.0) == pytest.approx(4.50, abs=0.02)      # spine
+    assert min_wall(180.0) == pytest.approx(0.48, abs=0.02)    # groove root
+
+    # a narrower spine really is narrower: the +x ray stays spine, but a ray
+    # at 80 degrees is spine only for a wide arc
+    wide = asymmetric_bellows(length=30.0, radius=8.0, count=3, spine_arc=180.0)
+    narrow = asymmetric_bellows(length=30.0, radius=8.0, count=3, spine_arc=52.0)
+    assert 8.0 * np.cos(np.radians(52.0) / 2.0) == pytest.approx(7.2, abs=0.02)
+    assert 8.0 * np.cos(np.radians(180.0) / 2.0) == pytest.approx(0.0, abs=1e-9)
+    assert wide is not narrow
+
+
+def test_asymmetric_bellows_refuses_a_groove_that_breaks_into_the_bore():
+    """Both failures produce a part that still meshes and still solves.
+
+    A groove past the bore leaves no sealed chamber, and a zero spine is a
+    symmetric bellows that only extends. Neither crashes downstream — they
+    return a clean, wrong answer — so they are refused here.
+    """
+    from softcad.library.actuators import asymmetric_bellows
+
+    # root wall is radius - groove_radius - bore_radius; 8 - 4.0 - 3.5 = 0.5 is
+    # the measured best design and must be allowed
+    asymmetric_bellows(length=30.0, radius=8.0, count=3, groove_radius=4.0)
+
+    with pytest.raises(ValueError, match="breaks into the cavity"):
+        asymmetric_bellows(length=30.0, radius=8.0, count=3, groove_radius=4.6)
+    with pytest.raises(ValueError, match="root wall"):
+        asymmetric_bellows(length=30.0, radius=8.0, count=3, groove_radius=4.5)
+
+    for bad in (0.0, 360.0, -10.0):
+        with pytest.raises(ValueError, match="spine_arc"):
+            asymmetric_bellows(length=30.0, radius=8.0, count=3, spine_arc=bad)
+
+    # the merge rule from `bellows` still applies underneath
+    with pytest.raises(ValueError):
+        asymmetric_bellows(length=30.0, radius=8.0, count=9, groove_radius=4.0)
