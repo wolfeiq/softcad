@@ -1029,6 +1029,109 @@ def converged_only(loads, responses, converged):
     return loads[converged], responses[converged]
 
 
+
+#: Largest count imbalance between two node sets a differential metric may use.
+#:
+#: A differential metric subtracts a mean over one node set from a mean over
+#: another. If the two sets are not matched, they sample different parts of a
+#: deforming body and differ even when the physics does not — which is where
+#: the control floor comes from, and it can be seen before spending a solve.
+#:
+#: Measured on a *symmetric* finger, so no bending cause exists: the two tip
+#: faces carry **699 and 1124** nodes, a 37.8% imbalance, with mean heights of
+#: 5.715 and 4.991mm. That mesh's floor is 14% of the tip extension.
+MAX_NODE_SET_IMBALANCE = 0.15
+
+
+@dataclass
+class NodeSetAsymmetry:
+    """How badly matched the two halves of a differential metric are."""
+
+    count_a: int
+    count_b: int
+    centre_a: float
+    centre_b: float
+
+    @property
+    def imbalance(self) -> float:
+        """`|na - nb| / max(na, nb)` — 0 when the sets are the same size."""
+        largest = max(self.count_a, self.count_b)
+        return abs(self.count_a - self.count_b) / largest if largest else 0.0
+
+    @property
+    def centre_offset(self) -> float:
+        """How far the sets' centres differ, relative to their mean distance."""
+        scale = 0.5 * (abs(self.centre_a) + abs(self.centre_b))
+        if scale == 0.0:
+            return 0.0
+        return abs(abs(self.centre_a) - abs(self.centre_b)) / scale
+
+    @property
+    def balanced(self) -> bool:
+        return (self.imbalance <= MAX_NODE_SET_IMBALANCE
+                and self.centre_offset <= MAX_NODE_SET_IMBALANCE)
+
+
+def node_set_asymmetry(coords_a, coords_b) -> NodeSetAsymmetry:
+    """Look at a differential metric's two node sets before paying for a solve.
+
+    Pass each set's coordinate along the axis the metric measures across. A
+    conforming mesh has no symmetry, so the two sets differ in size and in
+    where they sit, and both differences survive into the answer.
+
+    Measured on the symmetric finger — a part with no bending cause at all, so
+    everything it reads is artifact:
+
+        tip faces      699 nodes at |z| 5.715   against 1124 at 4.991
+        imbalance      37.8%
+        floor          14% of the mean tip extension
+
+    **The floor scales with the deformation, so quote it as a fraction.** One
+    mesh, three loads:
+
+        kPa            5        10        20
+        floor      0.0521    0.1070    0.2274      spread 136%
+        floor/ext  0.1391    0.1420    0.1488      spread 6.7%
+
+    The sign is the same at every load, so this is a systematic bias and not
+    scatter. Extension here is linear in load to 1.5%, so "scales with the
+    deformation" and "scales with the load" are **not separated** by that
+    table; they coincide at this strain. The mechanism argues for deformation
+    and the node counts above are consistent with it, but it is not shown.
+
+    What it does establish: a control measured at one load bounds the floor at
+    another, as a *fraction* of extension. A control measured on one mesh does
+    not bound another — across three meshes the fraction itself ran 0.10 to
+    0.15.
+    """
+    coords_a = np.asarray(coords_a, dtype=np.float64).ravel()
+    coords_b = np.asarray(coords_b, dtype=np.float64).ravel()
+    if coords_a.size == 0 or coords_b.size == 0:
+        raise ValueError(
+            "a differential metric needs nodes on both sides; one set is empty, "
+            "which usually means the selection thresholds do not match the part"
+        )
+    report = NodeSetAsymmetry(
+        count_a=int(coords_a.size),
+        count_b=int(coords_b.size),
+        centre_a=float(coords_a.mean()),
+        centre_b=float(coords_b.mean()),
+    )
+    if not report.balanced:
+        warnings.warn(
+            f"differential node sets are poorly matched: {report.count_a} vs "
+            f"{report.count_b} nodes ({report.imbalance:.1%} imbalance) centred "
+            f"at {report.centre_a:.3f} and {report.centre_b:.3f} "
+            f"({report.centre_offset:.1%} offset). They sample different parts "
+            "of a deforming body, so the metric reads a difference where the "
+            "physics has none. Measured on a symmetric finger with a 37.8% "
+            "imbalance: a floor of 14% of the tip extension. Run a symmetric "
+            "control and read `control_leak` before quoting anything.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    return report
+
 def control_leak(signal: float, control: float) -> float:
     """`|control| / |signal|` for a control whose true answer is zero.
 
@@ -1058,7 +1161,16 @@ def control_leak(signal: float, control: float) -> float:
 
     So a single control run is not the test — an unstable floor is the tell,
     and seeing it needs the control at every resolution the signal is quoted
-    at. The mirror test ranks the two backwards outright, and of the load
+    at.
+
+    **What the floor is, measured.** It is a systematic mesh bias, not
+    scatter: the sign holds across loads, and its size tracks the deformation.
+    One mesh of a symmetric finger at three loads gives an absolute floor
+    spanning 136% and a floor-over-extension spanning **6.7%**, so a control
+    belongs in the record as a *fraction* of the extension it accompanied. The
+    fraction is mesh-specific, though — 0.10 to 0.15 across three meshes — so
+    it bounds its own mesh and no other. `node_set_asymmetry` shows where it
+    comes from before a solve is spent. The mirror test ranks the two backwards outright, and of the load
     tests only `load_independent_fraction` separates them: 0.340 for the
     lateral metric against 0.152 for the differential one, same sweep.
 

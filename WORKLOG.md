@@ -5473,3 +5473,57 @@ flip pair rather than on any one. But "within 1.4x" read as though the floor
 were pinned down, and it is not: it is bounded, not characterised, and cannot
 be subtracted as a constant. Corrected in `finger_actuator`'s docstring, the
 ROADMAP table and the test.
+
+
+## Session 89 — the floor was in the mesh all along, and one solve would have shown it
+
+1.31 left the artifact floor bounded but not characterised, and flagged that
+nothing had tried to find what sets it.
+
+**It is visible without solving anything.** On the *symmetric* finger — a part
+with no bending cause, so every degree it reads is artifact — the two tip
+faces carry **699 and 1124 nodes**, a 37.8% imbalance, at mean heights 5.715
+and 4.991mm. Two unmatched sets sampling a deforming body differ where the
+physics does not. That is the whole mechanism, and it is a property of the
+mesh.
+
+**The floor scales with the deformation.** One mesh reused at three loads:
+
+| kPa | 5 | 10 | 20 | spread |
+|---|---|---|---|---|
+| floor | 0.0521 | 0.1070 | 0.2274 | **136%** |
+| floor / extension | 0.1391 | 0.1420 | 0.1488 | **6.7%** |
+
+Sign identical at every load, so a systematic bias rather than scatter. The
+practical consequence is that a control belongs in the record as a *fraction*
+of the extension it accompanied, never as an angle — the angle means nothing
+without the load it was taken at.
+
+**WHAT I DID NOT GET TO CLAIM.** The obvious headline is "the artifact is mesh
+asymmetry times deformation". The data does not support that over the simpler
+"the artifact is proportional to load": extension here is linear in load to
+1.5% (`load_exponent` 1.015, against the floor's 1.063), so the two
+explanations coincide and this table cannot separate them. Separating them
+needs a regime where extension is *not* linear in load — the bellows at
+p**0.832 would do it. The mechanism argument and the node counts both point at
+deformation, and neither is a measurement of it.
+
+**The fraction is mesh-specific**, which narrows the rule usefully. Across
+three meshes it ran 0.1241, 0.1485, 0.1003 — 39% spread, against 6.7% within
+one mesh. So a control bounds its own mesh at any load, and no other mesh at
+any load. "Run a control" was too loose; "run a control per mesh, quote it as
+a fraction" is what the measurements support.
+
+**Written into the code:** `curvature.node_set_asymmetry` reports the count
+imbalance and centre offset of a differential metric's two node sets and warns
+above `MAX_NODE_SET_IMBALANCE = 0.15`, carrying the measured consequence. It
+costs a mesh and not a solve, which is the point — the floor was knowable
+before any of the solves that measured it. `control_leak` now records that the
+floor is a fraction of extension and specific to its mesh.
+
+**Not done:** whether deliberately matching the node sets — equal counts at
+mirrored heights — actually lowers the floor. It is the obvious repair and is
+untried. 1.16 stands as the reminder that the obvious repair sometimes changes
+nothing at all, so it wants measuring rather than assuming.
+
+2 new tests; suite 518 passed, 78 deselected.

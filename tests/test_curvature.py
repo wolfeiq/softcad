@@ -7,6 +7,8 @@ the threshold below which it must refuse to answer, because a circle fit on
 a too-shallow arc does not fail. It returns a confident wrong radius.
 """
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -1382,3 +1384,75 @@ def test_a_design_ranking_reverses_when_an_unswept_mesh_setting_moves():
     # passing a spread that actually covers that lever refuses the ranking,
     # which is the correct answer
     assert not designs_are_distinguishable(coarse["136"], coarse["112"], lever)
+
+
+def test_the_control_floor_is_visible_in_the_mesh_before_any_solve():
+    """Why `node_set_asymmetry` exists.
+
+    A differential metric subtracts a mean over one node set from a mean over
+    another. On a conforming mesh those sets are not matched, so they sample
+    different parts of a deforming body and differ where the physics does not.
+
+    Measured on a *symmetric* finger — no bending cause exists, so everything
+    it reads is artifact — the two tip faces carry 699 and 1124 nodes at mean
+    heights 5.715 and 4.991mm. That mesh's floor is 14% of the tip extension,
+    and the imbalance is knowable before spending the solve.
+    """
+    from softcad.sim.curvature import (
+        MAX_NODE_SET_IMBALANCE,
+        node_set_asymmetry,
+    )
+
+    with pytest.warns(RuntimeWarning, match="poorly matched"):
+        measured = node_set_asymmetry(np.full(699, 5.715), np.full(1124, -4.991))
+    assert measured.imbalance == pytest.approx(0.378, abs=0.002)
+    assert measured.centre_offset == pytest.approx(0.135, abs=0.005)
+    assert not measured.balanced
+
+    # a well-matched pair is silent
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fine = node_set_asymmetry(np.full(500, 5.0), np.full(520, -5.0))
+    assert fine.imbalance < MAX_NODE_SET_IMBALANCE
+    assert fine.balanced
+
+    # an empty side is refused rather than returning a meaningless report
+    with pytest.raises(ValueError, match="both sides"):
+        node_set_asymmetry(np.array([]), np.full(10, 1.0))
+
+
+def test_the_artifact_floor_scales_with_the_deformation():
+    """Quote a control as a fraction of extension, not as an angle.
+
+    One mesh of the symmetric finger, three loads. Everything it reads is
+    artifact, since the part cannot bend:
+
+        kPa            5        10        20
+        floor      0.0521    0.1070    0.2274      spread 136%
+        floor/ext  0.1391    0.1420    0.1488      spread 6.7%
+
+    The sign is the same at every load, so this is a systematic mesh bias
+    rather than scatter. Extension is linear in load here to 1.5%, so this
+    does **not** separate "scales with the deformation" from "scales with the
+    load" — they coincide at this strain, and the distinction is not shown.
+    """
+    from softcad.sim.curvature import discretisation_spread, load_exponent
+
+    loads = [5.0, 10.0, 20.0]
+    floor = [0.0521, 0.1070, 0.2274]
+    extension = [0.3743, 0.7535, 1.5283]
+    ratios = [f / e for f, e in zip(floor, extension)]
+
+    # the absolute floor moves enormously; the fraction barely does
+    assert discretisation_spread(floor) > 1.3
+    assert discretisation_spread(ratios) < 0.07
+
+    # both scale with load at essentially the same rate, which is why the
+    # two candidate explanations are not separated here
+    assert load_exponent(loads, extension).exponent == pytest.approx(1.015, abs=0.01)
+    assert load_exponent(loads, floor).exponent == pytest.approx(1.063, abs=0.01)
+
+    # across meshes the fraction itself moves, so a control bounds its own mesh
+    # and no other: 0.1241, 0.1485 and 0.1003 on three
+    across_meshes = [0.1241, 0.1485, 0.1003]
+    assert discretisation_spread(across_meshes) > 5 * discretisation_spread(ratios)

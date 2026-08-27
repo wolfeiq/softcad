@@ -2237,6 +2237,52 @@ across the meshes measured, and no attempt was made to find what sets it. Nothin
 the floor; the bellows already shows the asymmetry needed, and `gripper()` is
 not built from one.
 
+
+### 1.32 What sets the artifact floor — *characterised, and visible before the solve*
+
+1.31 left the floor bounded but not characterised: 0.144 to 0.304 across four
+estimates, with no attempt to find what drives it.
+
+**The cause is in the mesh, and needs no solve to see.** On a *symmetric*
+finger — no bending cause exists, so everything the metric reads is artifact —
+the two tip faces carry **699 and 1124 nodes**, a 37.8% imbalance, at mean
+heights of 5.715 and 4.991mm. Two unmatched sets sampling a deforming body
+differ where the physics does not.
+
+**The floor scales with the deformation.** One mesh, three loads:
+
+| kPa | 5 | 10 | 20 | spread |
+|---|---|---|---|---|
+| floor | 0.0521 | 0.1070 | 0.2274 | **136%** |
+| floor / extension | 0.1391 | 0.1420 | 0.1488 | **6.7%** |
+
+The sign is the same at every load, so this is a systematic bias rather than
+scatter. A control therefore belongs in the record as a **fraction of the
+extension it accompanied**, not as an angle.
+
+**What this does not show, and the temptation was to claim it.** Extension is
+linear in load here to 1.5% (`load_exponent` 1.015 against the floor's 1.063),
+so "the floor scales with the deformation" and "the floor scales with the
+load" are **not separated** by that table — they coincide at this strain. The
+mechanism argues for deformation and the node counts are consistent with it;
+neither is a measurement of it.
+
+**And the fraction is mesh-specific.** Across three meshes it ran 0.1241,
+0.1485 and 0.1003 — a 39% spread against 6.7% within one mesh. So a control
+bounds its own mesh at any load, and no other mesh at any load. That is the
+practical rule and it is narrower than "run a control".
+
+**Written into the code:** `curvature.node_set_asymmetry` reports the count
+imbalance and centre offset of a differential metric's two node sets and warns
+above `MAX_NODE_SET_IMBALANCE = 0.15`, with the measured consequence in the
+message — it costs a mesh, not a solve. `control_leak` now says the floor is a
+fraction of extension and mesh-specific.
+
+**Not done:** whether matching the node sets deliberately — equal counts at
+mirrored heights — actually lowers the floor. That is the obvious repair and
+is untried; 1.16 is a standing reminder that the obvious repair sometimes does
+nothing.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*
