@@ -1063,10 +1063,15 @@ def test_a_ratio_is_no_better_than_its_worst_component():
         bulge (mean)       0.2696   0.1341     67.1%
         ratio                5.71    11.29     65.6%
 
-    The ratio tracks the bad half almost exactly. The cause was the
-    denominator's node selection — outer-surface nodes picked by
-    `radius > radius.max() - 1.0`, a max-based threshold, so a different mesh
-    puts a different population inside the shell.
+    The ratio tracks the bad half almost exactly.
+
+    The cause is **not** the node selection, which was the first guess and
+    was wrong: reselecting by the design radius rather than the realised
+    maximum moved the spread from 67.1% to 66.6%. It is that extension is
+    integrated along the tube while bulge is local wall deformation at the
+    thinnest feature, and thin features converge slowly — bulge spread is
+    23.2% at a 1.5mm groove root and 66.6% at 0.5mm, while extension is
+    4.3% and 1.6%.
     """
     from softcad.sim.curvature import discretisation_spread, ratio_is_trustworthy
 
@@ -1083,3 +1088,39 @@ def test_a_ratio_is_no_better_than_its_worst_component():
     assert ratio_is_trustworthy(extension, extension)
     # and a good numerator does not rescue it
     assert not ratio_is_trustworthy(extension, bulge, bound=0.5)
+
+
+def test_a_local_quantity_converges_slower_than_an_integrated_one():
+    """Why `ratio_is_trustworthy` checks both halves separately.
+
+    Measured on a grooved bellows at two surface resolutions, against the
+    thickness of the groove root:
+
+        root wall          1.5mm    0.5mm
+        extension spread    4.3%     1.6%
+        bulge spread       23.2%    66.6%
+
+    Extension is integrated along the whole tube and is converged on both.
+    Bulge is local wall deformation at the thinnest feature, and its spread
+    grows as that feature thins. A mesh can be fine enough for one and not
+    the other, so a single "is this mesh converged" verdict does not exist.
+    """
+    from softcad.sim.curvature import (
+        MAX_DESIGN_SPREAD,
+        discretisation_spread,
+        ratio_is_trustworthy,
+    )
+
+    thick = {"extension": [0.4495, 0.4694], "bulge": [0.1503, 0.1190]}
+    thin = {"extension": [1.5395, 1.5147], "bulge": [0.2685, 0.1344]}
+
+    for case in (thick, thin):
+        assert discretisation_spread(case["extension"]) < MAX_DESIGN_SPREAD
+        assert discretisation_spread(case["bulge"]) > MAX_DESIGN_SPREAD
+        assert not ratio_is_trustworthy(case["extension"], case["bulge"])
+
+    # and the local quantity degrades with the feature while the integrated
+    # one does not
+    assert (discretisation_spread(thin["bulge"])
+            > 2 * discretisation_spread(thick["bulge"]))
+    assert discretisation_spread(thin["extension"]) < discretisation_spread(thick["extension"])

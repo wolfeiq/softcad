@@ -4560,3 +4560,60 @@ realised maximum — is the obvious repair and is untried. Nothing is claimed
 about extension over bulge.
 
 1 new test; suite 493 passed, 78 deselected.
+
+
+## Session 77 — the obvious repair was wrong, and the real cause is the wall
+
+Last session I diagnosed a 67% mesh spread in the bulge metric as a bad node
+selection — outer-surface nodes picked by `radius > radius.max() - 1.0`, a
+max-based threshold — and left the fix as the obvious next step. It was the
+third instance of this project's recurring metric failure, so it fitted the
+pattern, and the pattern is why I stopped looking.
+
+**The repair does nothing.** Reselecting the same nodes by the *design*
+radius, a number no mesh can move, on the same gr=4.0 bellows:
+
+| selection | sr 40 | sr 56 | spread |
+|---|---|---|---|
+| `radius > radius.max() - 1.0` | 0.2696 | 0.1341 | 67.1% |
+| `radius > R - 1.0` | 0.2685 | 0.1344 | **66.6%** |
+
+Half a percent. The reason is visible once measured rather than assumed: the
+two realised maxima are 8.0570 and 8.0616, and the shells hold 931 vs 1816
+nodes on meshes of 12989 vs 17159 tets — proportionally the same population.
+The threshold was never what varied between the meshes.
+
+**What does vary is the wall.** Extension is integrated along the whole
+tube; bulge is local deformation at the thinnest feature. Holding the mesh
+resolutions fixed and varying only the groove root:
+
+| root wall | extension spread | bulge spread |
+|---|---|---|
+| 1.5 mm (gr=3.0) | 4.3% | **23.2%** |
+| 0.5 mm (gr=4.0) | 1.6% | **66.6%** |
+
+Extension is converged at both roots and slightly *better* at the thinner
+one. Bulge fails at both and nearly triples as the root thins by 3×. That is
+an under-resolution signature, not a selection artifact — the metric was
+reporting the mesh's opinion of a 0.5mm feature, faithfully.
+
+So there is no metric fix, and the "obvious repair" I left in the ROADMAP
+would have been a session spent confirming a number that had not moved. What
+would actually be needed is a mesh fine enough to converge a *local*
+quantity, which is finer than the one that converges an integrated one — the
+two halves of a ratio can need different meshes, and a single "is this mesh
+converged" verdict does not exist.
+
+**Written into the code:** the false cause is gone from
+`ratio_is_trustworthy`'s docstring, the `bellows` docstring and the ROADMAP,
+replaced by the measured table in each. `ratio_is_trustworthy` itself is
+unchanged: it was right for the wrong reason, and checking each half
+separately against `MAX_DESIGN_SPREAD` is precisely what this measurement
+says is required.
+
+**Not done:** a converged bulge at a 0.5mm root. It needs mesh refinement
+past what was budgeted here, not a better metric. Nothing is claimed about
+extension over bulge; the 13× extension result from session 76 stands
+unaffected, since extension was the converged half all along.
+
+1 new test; suite 494 passed, 78 deselected.

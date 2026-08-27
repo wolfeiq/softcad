@@ -112,11 +112,13 @@ def bellows(
     surfaces it reads 1.5395 and 1.5147, a **1.6%** spread.
 
     The *ratio* of extension to bulge is not quotable, and the earlier tables
-    below should be read with that in mind. Bulge measured over
-    outer-surface nodes moves **67%** between those same two meshes, because
-    selecting them by `radius > radius.max() - 1.0` is a max-based threshold
-    and a different mesh puts a different population in the shell. See
-    `curvature.ratio_is_trustworthy`.
+    below should be read with that in mind. Bulge moves **67%** between those
+    same two meshes while extension moves 1.6%, because bulge is local wall
+    deformation at the thinnest feature and a thin feature converges slowly.
+    It scales with the root: **23.2%** spread at a 1.5mm root against
+    **66.6%** at 0.5mm. This is not a metric artifact — reselecting by the
+    design radius instead of the realised maximum changed it by half a
+    percent. See `curvature.ratio_is_trustworthy`.
 
     **The two dashes were two different problems, and only one was the
     mesher.** At a 1.0mm root the stair-stepped grid punches through the wall

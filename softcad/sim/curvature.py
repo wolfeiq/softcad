@@ -929,13 +929,27 @@ def ratio_is_trustworthy(numerators, denominators,
 
     (spreads by `discretisation_spread`, i.e. `(max-min)/|mean|`)
 
-    The ratio tracks the bad half almost exactly. The cause was the
-    denominator's node selection — outer-surface nodes picked by
-    `radius > radius.max() - 1.0`, a **max-based threshold**, so a different
-    mesh puts a different population inside the shell. A quantity selected
-    that way is not mesh-stable however carefully it is then averaged, which
-    is a different failure from averaging versus taking a maximum and had to
-    be measured separately to see.
+    The ratio tracks the bad half almost exactly.
+
+    **The cause is not the node selection**, which was the first guess and
+    was wrong. Reselecting the denominator's nodes by the *design* radius
+    rather than the realised maximum changed the spread from 67.1% to
+    **66.6%** — nothing. The two meshes' realised maxima were 8.0570 and
+    8.0616, so the shell had barely moved.
+
+    The cause is that the numerator and denominator are **different kinds of
+    quantity**. Extension is integrated along the whole tube; bulge is local
+    wall deformation at the thinnest feature, and a thin feature converges
+    far more slowly. Measured against groove-root thickness:
+
+        root wall          1.5mm    0.5mm
+        extension spread    4.3%     1.6%
+        bulge spread       23.2%    66.6%
+
+    So there is no metric fix. An integrated quantity can be converged on a
+    mesh where a local one at a 0.5mm feature is still moving by two thirds,
+    and only measuring each separately shows it — which is what this
+    function is for.
     """
     return (discretisation_spread(numerators) <= bound
             and discretisation_spread(denominators) <= bound)

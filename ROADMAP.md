@@ -1470,11 +1470,10 @@ metric of mine rather than the physics.** Across those same two meshes:
 | bulge (mean) | 0.2696 | 0.1341 | **67.1%** |
 | ratio | 5.71 | 11.29 | **65.6%** |
 
-The ratio tracks the bad half. Bulge selected outer-surface nodes by
+The ratio tracks the bad half. ~~Bulge selected outer-surface nodes by
 `radius > radius.max() - 1.0` — a **max-based threshold**, so a different
-mesh puts a different population inside the shell. Averaging afterwards does
-not repair that; it is a distinct failure from taking a maximum, and it took
-a second mesh to see.
+mesh puts a different population inside the shell.~~ **That attribution was
+wrong and is corrected in 1.17 below.**
 
 So earlier sessions' "both bulge about twice as much as they extend" rested
 on a bulge metric that moves 67% with the mesh, and the corrected picture is
@@ -1484,9 +1483,43 @@ that **extension is the measurable half**.
 `discretisation_spread` on *both* components rather than on the ratio, and
 the measured deep-groove extension table now heads the `bellows` docstring.
 
-**Not done:** a mesh-stable bulge metric. Selecting the groove peaks by a
-geometric criterion the mesh cannot move — the analytic radius rather than
-the realised maximum — is the obvious repair and is untried.
+### 1.17 The bulge spread is the thin wall, not the node selection — *cause corrected*
+
+1.16 blamed the max-based node threshold and proposed selecting by the
+analytic radius instead. Measured on the same gr=4.0 bellows, that repair
+does nothing:
+
+| selection | sr 40 | sr 56 | spread |
+|---|---|---|---|
+| `radius > radius.max() - 1.0` | 0.2696 | 0.1341 | 67.1% |
+| `radius > R - 1.0` (design) | 0.2685 | 0.1344 | **66.6%** |
+
+The two meshes' realised maxima are 8.0570 and 8.0616 — the shell had barely
+moved, so the selection was never what varied.
+
+**The real cause is that the two halves are different kinds of quantity.**
+Extension is integrated along the whole tube; bulge is local wall
+deformation at the thinnest feature, and thin features converge slowly.
+Against groove-root thickness, at the same two resolutions:
+
+| root wall | extension spread | bulge spread |
+|---|---|---|
+| 1.5 mm (gr=3.0) | 4.3% | **23.2%** |
+| 0.5 mm (gr=4.0) | 1.6% | **66.6%** |
+
+Both extension figures pass `MAX_DESIGN_SPREAD`; both bulge figures fail it,
+and the failure roughly triples as the root thins by 3×.
+
+**Written into the code:** the false cause is removed from
+`ratio_is_trustworthy` and the `bellows` docstring and replaced with this
+table, and a test pins it. `ratio_is_trustworthy` itself is unchanged — it
+was right for the wrong reason, and checking each half separately is exactly
+what this measurement says is necessary.
+
+**Not done:** there is no metric fix, so a quotable extension/bulge ratio at
+a 0.5mm root needs a mesh fine enough to converge the *local* quantity —
+finer than the one that converges extension, and unbudgeted here. Nothing is
+claimed about extension over bulge.
 
 ## Phase 2 — make the numbers certifiable
 
