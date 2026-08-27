@@ -616,3 +616,98 @@ def test_mirror_symmetrises_and_reflect_reflects():
         span(part), abs=0.06)
     assert span(sc.mirror(sc.mirror(part, "z"), "z")) != pytest.approx(
         span(part), abs=0.06)
+
+
+def test_mirror_annihilates_the_bending_cause_that_reflect_flips():
+    """The `mirror`/`reflect` distinction, on the part it actually matters for.
+
+    `finger_actuator` bends because its base is thicker than its top wall.
+    Measured from the field, minimum wall on each face:
+
+        part            top    bot   asymmetry
+        base           2.48   2.98      +0.50
+        reflect(base)  2.98   2.48      -0.50   <- the cause is flipped
+        mirror(base)   2.48   2.48      +0.00   <- the cause is gone
+
+    A flip pair needs the middle row. Built with `mirror` it gets the bottom
+    one: a part with no bending cause at all, which meshes and solves and
+    returns a plausible near-zero curl. `flip_pair_curl` would then be
+    differencing an asymmetric part against a symmetric one rather than
+    against its mirror.
+    """
+    import softcad as sc
+    from softcad.library.actuators import finger_actuator
+
+    L, W, H, wall = 60.0, 20.0, 15.0, 2.5
+    base = finger_actuator(length=L, width=W, height=H, wall=wall,
+                           chamber_count=5, chamber_gap=2.0,
+                           strain_limiting_layer=3.0)
+
+    def min_wall(field, sign):
+        zs = np.linspace(0.0, H / 2, 240)
+        worst = []
+        for x in np.linspace(-L / 2 + 4, L / 2 - 4, 60):
+            pts = np.stack([np.full_like(zs, x), np.zeros_like(zs),
+                            sign * (H / 2 - zs)], axis=-1)
+            inside = np.asarray(field(pts)) < 0
+            worst.append(zs[inside].max() if inside.any() else 0.0)
+        return min(worst)
+
+    def asymmetry(field):
+        return min_wall(field, -1) - min_wall(field, +1)
+
+    assert asymmetry(base) == pytest.approx(+0.50, abs=0.03)
+    assert asymmetry(sc.reflect(base, "z")) == pytest.approx(-0.50, abs=0.03)
+    assert asymmetry(sc.mirror(base, "z")) == pytest.approx(0.0, abs=0.03)
+
+    # the property that makes reflect a flip pair and mirror not
+    assert asymmetry(base) * asymmetry(sc.reflect(base, "z")) < 0
+    assert abs(asymmetry(sc.mirror(base, "z"))) < 0.1 * abs(asymmetry(base))
+
+
+def test_the_finger_bend_fails_both_of_its_independent_checks():
+    """`finger_actuator`'s mechanism is real and its curl is not resolvable.
+
+    Conforming mesh, Tier 2, 20 kPa, tip rotation from differential extension:
+
+        strain_limiting_layer   2.5 (symmetric)   3.0 (default)   6.0
+        bend                          0.230 deg       0.749 deg   1.745 deg
+
+    The mechanism claim holds — doubling the layer gives 2.3x, monotone. The
+    number does not: the control leaks 30% against a 12.5% bar, and the flip
+    pair against `reflect` puts 68% in common mode against the same bar.
+
+    What makes the rejection solid rather than one metric's opinion is that
+    three unrelated estimates of the artifact agree: 0.230 and 0.227 from two
+    controls with different cavities, and 0.304 from the flip pair's half-sum.
+    """
+    from softcad.sim.curvature import MAX_COMMON_MODE, control_leak
+
+    bend = {2.5: 0.230, 3.0: 0.749, 6.0: 1.745}
+    reflected = -0.141
+
+    # the mechanism is monotone in the documented parameter
+    assert bend[2.5] < bend[3.0] < bend[6.0]
+    assert bend[6.0] / bend[3.0] == pytest.approx(2.33, abs=0.05)
+
+    # the control rejects it, on either control
+    for control in (0.230, 0.227):
+        assert control_leak(bend[3.0], control) > 0.30
+        assert control_leak(bend[3.0], control) > 1.0 / 8.0
+
+    # so does the flip pair, though the signs do oppose so a bend exists
+    assert bend[3.0] * reflected < 0
+    difference = 0.5 * (bend[3.0] - reflected)
+    common = 0.5 * (bend[3.0] + reflected)
+    assert difference == pytest.approx(0.445, abs=0.002)
+    assert common == pytest.approx(0.304, abs=0.002)
+    assert common / difference > MAX_COMMON_MODE
+
+    # the three artifact estimates agree, which is why this is not one
+    # metric's opinion
+    estimates = (0.230, 0.227, common)
+    assert max(estimates) / min(estimates) < 1.4
+
+    # and even debiased it is far below the actuator gripper() actually quotes
+    from softcad.library.actuators import BEST_MEASURED_CURVATURE
+    assert BEST_MEASURED_CURVATURE / (difference / 60.0) == pytest.approx(28, abs=1)

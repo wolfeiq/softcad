@@ -5389,3 +5389,74 @@ by the time `reflect` existed this fire's budget had gone on the bugs, so the
 finger's bend has a control and no flip-pair check.
 
 4 new tests; suite 514 passed, 78 deselected.
+
+
+## Session 88 — three ways of measuring the same artifact, and they agree
+
+1.30 left the mirror leg of the finger battery unrun: it crashed on
+`sc.mirror`, and by the time `fields.reflect` existed that fire was spent.
+Running it now does more than close a gap — it turns "one metric says no" into
+three independent measurements saying the same thing.
+
+**The flip pair is well-posed this time, and I checked that before solving
+rather than after.** Minimum wall on each face, from the field alone:
+
+| part | top | bottom | asymmetry |
+|---|---|---|---|
+| base | 2.48 | 2.98 | **+0.50** |
+| `reflect(base)` | 2.98 | 2.48 | **-0.50** |
+| `mirror(base)` | 2.48 | 2.48 | **0.00** |
+
+`reflect` flips the bending cause; `mirror` annihilates it. Last fire's leg was
+ill-posed *before* it crashed — had it run, it would have differenced an
+asymmetric part against a symmetric one and returned something plausible. The
+crash was the lucky part, and this table is now a test.
+
+**THE FLIP PAIR.** Default +0.749 deg against reflected **-0.141 deg**. Signs
+oppose, so a bend exists and does reverse with the geometry — that much is
+real. Magnitudes do not: half the difference is **0.445 deg**, half the sum is
+**0.304 deg**, a common-mode ratio of **0.68** against a 0.125 bar.
+
+**THE STALLED CONTROL CONVERGED ON RETRY**, closing 1.29's caveat. I had
+worried the symmetric control (`sll = wall = 2.5`) also enlarged the cavity and
+thinned the base, extending twice as far, so its artifact might overstate the
+floor. The cavity-matched control stalled at sr56; at sr64 it reads **-0.227
+deg** against the original's +0.230. Nearly identical — the confound did not
+matter and the 30% leak stands.
+
+**SO THREE UNRELATED METHODS ESTIMATE THE SAME ARTIFACT:**
+
+| method | artifact |
+|---|---|
+| symmetric control, cavity 10.0mm | 0.230 deg |
+| symmetric control, cavity matched 9.5mm | 0.227 deg |
+| flip-pair common mode | 0.304 deg |
+
+Within 1.4x, from a symmetric part, a differently-symmetric part, and a
+reflection. None of them shares a mechanism with the others. That is what
+makes this a measurement of the floor rather than one metric's opinion, and it
+is the strongest form of agreement this project has managed on an artifact.
+
+**The finger's curl is now bounded rather than merely refused:** debiased
+**0.445 deg**, 0.0074 deg/mm, **28x** below the asymmetric bellows. The
+geometry said so before any solve — a 0.49mm asymmetry against the bellows'
+4.50-vs-0.48 — which is the cheapest check in this project and keeps being the
+one that predicts the answer.
+
+**The mechanism claim survives separately**, and it is worth not conflating
+the two: `strain_limiting_layer` is documented as the parameter that decides
+whether the finger bends, and doubling it 3.0 -> 6.0 gives 2.3x the bend,
+monotone. Real mechanism; signal below the floor.
+
+**Written into the code:** `finger_actuator`'s docstring carries the measured
+table, both rejections with their bounds, the three agreeing artifact
+estimates, and why `gripper()` quotes the bellows instead. 1.27 withheld a
+bound there because the only number available was the untrustworthy S/N-3.2
+one — there is now a characterised one, so that item closes.
+
+**Not done:** the sr40 cavity-matched control was still solving and is not
+needed — two controls and a flip pair already agree. Nothing here asks whether
+a *redesigned* finger could clear the floor; the bellows already shows the
+asymmetry that would take, and `gripper()` is not built from one.
+
+2 new tests; suite 516 passed, 78 deselected.

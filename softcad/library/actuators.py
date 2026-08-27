@@ -386,6 +386,33 @@ def finger_actuator(
     the finger bends or merely inflates. The chambers are separated rather
     than one long void because the inter-chamber walls act as ribs, which is
     what keeps the finger bending in-plane instead of ballooning.
+
+    **That mechanism is measured and real; the curl it produces is not
+    resolvable.** Conforming mesh, Tier 2, 20 kPa, tip rotation from
+    differential extension:
+
+        strain_limiting_layer   2.5 (symmetric)   3.0 (default)   6.0
+        bend                          0.230 deg       0.749 deg   1.745 deg
+
+    Doubling the layer gives 2.3x the bend, monotone — the parameter does what
+    the paragraph above says. But the default's 0.749 deg does not survive its
+    checks, and three independent estimates of the artifact agree:
+
+        symmetric control, cavity 10.0mm      0.230 deg
+        symmetric control, cavity matched     0.227 deg
+        flip-pair common mode                 0.304 deg
+
+    The control leaks **30%** of the signal against a 12.5% bar
+    (`curvature.control_leak`), and the flip pair — the part against its
+    `fields.reflect`, +0.749 against -0.141 — puts **68%** of the answer in
+    common mode against a 12.5% bar (`curvature.MAX_COMMON_MODE`). Signs do
+    oppose, so a bend exists; half the difference puts it near **0.445 deg**,
+    or 0.0074 deg/mm, which is **28x** below the asymmetric bellows.
+
+    The cause is visible in the geometry before any solve: the default leaves a
+    2.98mm base against a 2.49mm top wall, an asymmetry of **0.49mm**, where
+    the bellows runs 4.50 against 0.48. `gripper()` quotes the bellows
+    (`BEST_MEASURED_CURVATURE`) rather than this actuator for that reason.
     """
     if wall * 2 >= height:
         raise ValueError("wall is too thick for the given height — no cavity would remain")
