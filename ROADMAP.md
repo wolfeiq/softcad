@@ -2438,6 +2438,48 @@ threading is unattributed. The size threshold is still unfound: 12925 elements
 reproduces exactly across processes, 35897 does not, and nothing between was
 tried.
 
+
+### 1.36 The flat region is real, measured, and does not predict the spread
+
+1.35 concluded that `converged` bounds the residual and not the shape because
+the gradient bar is met across a flat region. That was inferred from a
+common-mode shift and a size scaling, and written into `_converged` anyway.
+Now measured.
+
+**Perturb a converged solution and read the residual back.** Same random draw
+for both parts, so the columns are comparable:
+
+| perturbation | cantilever | bellows |
+|---|---|---|
+| 0.1% | 5.59x bar | **0.01x bar — still converged** |
+| 0.5% | 26.2x bar | 1.70x bar |
+| 1.0% | 1859x bar | 1.34x bar |
+
+The part that reproduces bit-exactly across processes leaves the bar before
+0.1%; the part that does not tolerates 0.1% at a hundredth of it — roughly
+**560x apart at the same displacement**. That control is the point: had both
+been flat, flatness would not be what separates them.
+
+**But flatness bounds the spread without setting it.** The bellows' region is
+at least 0.1% wide and its runs differ by 6.26e-06 — it stops **160x more
+precisely** than it is obliged to. So a flat region permits a spread rather
+than causing one, and 1.35's story is confirmed in mechanism while remaining
+unquantified.
+
+A cheaper instrument than the Hessian spectrum 1.35 proposed: a handful of
+gradient evaluations against a Lanczos solve on an ill-conditioned operator.
+
+**Written into the code:** `_converged` now carries the measured table and
+says the region is measured rather than inferred, plus the upper-bound
+caveat.
+
+**Not done:** the finger's own region was not probed — 20 minutes a solve —
+so the quantitative link between region width and observed spread is still
+missing, and it is the finger that shows 1.2%. Each row also draws an
+independent direction, so magnitudes are not monotone down a column (the
+bellows reads 1.70 at 0.5% and 1.34 at 1.0%); a single direction swept in
+magnitude would be the cleaner instrument and was not used.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

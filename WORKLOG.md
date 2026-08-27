@@ -5702,3 +5702,49 @@ single threading is unattributed. And the size threshold is still unfound:
 between was tried.
 
 2 new tests; suite 523 passed, 78 deselected.
+
+
+## Session 93 — the inferred flat region turned out to be there
+
+1.35 explained cross-run variation by a flat converged region, inferred it
+from a common-mode shift and a size scaling, and wrote it into `_converged`
+without showing it. This fire showed it.
+
+**The instrument is cheaper than the one I proposed.** 1.35 suggested a
+Hessian spectrum; that is a Lanczos solve on an ill-conditioned operator with
+uncertain convergence. The same claim falls out of a handful of gradient
+evaluations: if the region is flat there exist points ~1% away whose residual
+is still under the bar, so perturb the solution and read the residual back.
+
+| perturbation | cantilever | bellows |
+|---|---|---|
+| 0.1% | 5.59x bar | **0.01x bar — still converged** |
+| 0.5% | 26.2x bar | 1.70x bar |
+| 1.0% | 1859x bar | 1.34x bar |
+
+**The control is the result.** The cantilever reproduces bit-exactly across
+processes and leaves the bar before 0.1%. The bellows does not reproduce and
+sits at a hundredth of the bar at the same displacement — about 560x apart.
+Had both been flat, flatness could not be what distinguishes them, and the
+explanation would have died here.
+
+**And it does not predict the spread, which is worth stating plainly.** The
+bellows' region is at least 0.1% wide while its runs differ by 6.26e-06: it
+stops **160x more precisely than it has to**. A flat region permits a spread
+rather than causing one. So 1.35 is confirmed in mechanism and still
+unquantified — I can say why two runs *may* differ, not why they differ by
+what they do.
+
+**Written into the code:** `_converged` carries the measured table, is
+upgraded from inferred to measured, and states the upper-bound caveat so the
+next reader does not take flatness as a predictor.
+
+**Not done, and it is the gap that matters:** the finger's own region was not
+probed, at 20 minutes a solve, and the finger is the part that shows 1.2%.
+The bellows was a stand-in. Also, each row of that table draws an independent
+random direction, so magnitudes are not monotone down a column — the bellows
+reads 1.70 at 0.5% and 1.34 at 1.0%. The cross-column comparison at fixed
+perturbation is sound; a single direction swept in magnitude would have been
+the cleaner instrument and I did not use one.
+
+1 new test; suite 524 passed, 78 deselected.

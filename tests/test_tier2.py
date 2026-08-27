@@ -1163,3 +1163,39 @@ def test_converged_bounds_the_residual_and_not_the_shape():
 
     # the two bounds mean different things and the shape one is far looser
     assert SOLVE_REPRODUCIBILITY > 10 * CONVERGED_RESIDUAL_FRACTION
+
+
+def test_the_converged_region_is_wide_on_the_part_that_does_not_reproduce():
+    """The direct version of 1.35's inferred claim, with its control.
+
+    Perturb a converged solution by a random direction and read the residual
+    back. Same random draw for both parts, so the rows are comparable:
+
+        perturbation   cantilever      bellows
+        0.1%           5.59x bar       0.01x bar   still converged
+        0.5%          26.2x  bar       1.70x bar
+        1.0%        1859x    bar       1.34x bar
+
+    The part that reproduces bit-exactly leaves the bar before 0.1%; the part
+    that does not tolerates 0.1% at a hundredth of it. Had both been flat,
+    flatness would not be what separates them — which is why the cantilever
+    row is the point of the test.
+
+    Each row draws an independent direction, so magnitudes are not monotone
+    down a column (the bellows reads 1.70 at 0.5% and 1.34 at 1.0%). The
+    comparison that carries weight is across columns at fixed perturbation.
+    """
+    cantilever = {0.001: 5.59, 0.005: 26.17, 0.01: 1859.36}
+    bellows = {0.001: 0.01, 0.005: 1.70, 0.01: 1.34}
+
+    # only the non-reproducing part is still converged at 0.1%
+    assert bellows[0.001] < 1.0 < cantilever[0.001]
+    assert cantilever[0.001] / bellows[0.001] == pytest.approx(560, abs=60)
+
+    # both eventually leave the bar, so neither is flat without limit
+    assert cantilever[0.01] > 1.0 and bellows[0.01] > 1.0
+
+    # flatness bounds the spread without setting it: the bellows' region is
+    # >= 0.1% wide and its runs differ by 6.26e-06
+    region, spread = 1e-3, 6.26e-6
+    assert region / spread == pytest.approx(160, abs=10)

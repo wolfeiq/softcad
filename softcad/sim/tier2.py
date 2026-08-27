@@ -549,6 +549,27 @@ def _converged(gradient_norm: float, force_scale: float) -> bool:
     arithmetic noise available to cause it is 6.26e-06 on a comparable part,
     four orders too small.
 
+    **The flat region is measured, not inferred.** Perturb a converged
+    solution by a random direction and read the residual back, same random
+    draw for both parts:
+
+        perturbation   cantilever      bellows
+        0.1%           5.59x bar       0.01x bar   still converged
+        0.5%          26.2x  bar       1.70x bar
+        1.0%        1859x    bar       1.34x bar
+
+    The part that reproduces bit-exactly across processes leaves the bar
+    before 0.1%; the part that does not tolerates 0.1% at a hundredth of the
+    bar. Roughly 560x apart at the same displacement, which is the control
+    this explanation needed — if both had been flat, flatness would not be
+    what separates them.
+
+    **Flatness is an upper bound on run-to-run spread, not a prediction of
+    it.** The bellows' region is at least 0.1% wide and its runs differ by
+    6.26e-06 — it stops 160x more precisely than it is obliged to. So a flat
+    region permits a spread without setting it, and the finger's own region
+    was not measured.
+
     So `converged=True` means the forces balance to `CONVERGED_RESIDUAL_FRACTION`
     of the load. It does not mean the shape is determined to better than
     `SOLVE_REPRODUCIBILITY`, and on a large or slender part those are very
