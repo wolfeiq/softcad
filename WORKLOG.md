@@ -4254,3 +4254,66 @@ limit clears it is the open question, and it is now askable rather than
 blocked.
 
 2 new tests, 1 rewritten; suite 488 passed, 75 deselected.
+
+
+## Session 72 — the mesh seals, and then the solve gives up
+
+The open question was whether the bellows mechanism clears extension/bulge
+parity once a mesh can resolve a deep groove. It cannot be answered yet, and
+the reason is a correction to last session.
+
+**The measurement that had to be thrown away.** Grooves spaced 10mm apart
+(count 3) stay legal under the merge rule out to a groove radius of 4.9,
+and the bore leaves material to 4.5, so roots down to **0.5mm** are
+reachable — far past anything the grid could hold. Four conforming meshes,
+four Tier 2 solves, a full table of extension/bulge numbers, and **every row
+`converged=False`**. Nothing is claimed from them.
+
+Reading the flag is the only reason that table did not become this
+session's result. It looked entirely plausible: ratios of 0.28, 0.50, 0.44,
+0.55, monotone-ish, cavity volumes all 0.99–1.00.
+
+**It is not an iteration budget.** The solve stops at **60 iterations
+whether `max_iterations` is 400 or 2000**, at a residual force norm of
+**11.76 N** — against ~1e-07 on a grid mesh of the same part. The optimiser
+is giving up, not running out.
+
+**The cause is element quality, in the tail rather than the average:**
+
+| mesh | tets | min q | 1st pct | median | q < 0.01 |
+|---|---|---|---|---|---|
+| grid | 4808 | 0.6568 | 0.6568 | 0.6568 | **0** |
+| conforming | 48418 | **9.0e-04** | 0.0344 | 0.6059 | **141** |
+
+tetgen's *median* element is as good as the grid's. Its worst 141 are
+near-degenerate, and those are what stall the minimisation. tetgen bounds
+the radius-edge ratio, which provably does not exclude slivers — a known
+limitation of Delaunay refinement, not a setting I missed.
+
+**A claim of my own, corrected mid-session.** I wrote that a Kuhn split
+gives *identically shaped* elements, having seen min, 1st percentile and
+median all print as 0.6568. The test asserting equality failed: the true
+range is **0.6568 to 0.6582**, a 0.21% spread from cells that are not
+exactly cubic. Four printed figures hid it. Corrected in the constant's
+docstring, the mesher's comment and the test, which now asserts the measured
+spread.
+
+**So the ceiling has two halves and only one lifts.** A conforming mesh
+seals a groove root the grid vents, at 0.99–1.00 of design volume — that
+half is real and stands. The resulting mesh cannot yet be solved. Last
+session's "Tier 2 already accepts conforming meshes" was true and
+misleading; it accepts them and then stalls.
+
+**Written into the code:** `tetmesh.tet_quality`, anchored on a closed form
+first — a regular tetrahedron measures **1.0000**, a flattened one 1.8e-04 —
+`MIN_TET_QUALITY = 0.01`, and a warning from `conforming_tetmesh` giving the
+sliver count and worst quality **at mesh time**, before an expensive solve,
+and naming `Tier2Result.converged`.
+
+**Not done:** a sliver-free conforming mesh. tetgen's mesh-improvement pass
+is not exposed here, and neither is Tier 2's choice of minimiser — a
+trust-region method may cope where the current one gives up. The bellows
+mechanism cannot be measured deep until one of those lands.
+
+3 new tests; suite 489 passed, 76 deselected, and `test_tier2.py` 31 passed
+with the solve tier enabled (10m17s).

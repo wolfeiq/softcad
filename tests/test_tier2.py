@@ -604,3 +604,86 @@ def test_tier2_pressure_response_depends_only_on_p_over_e():
     reference = peak(3.0e5, 10.0)
     assert peak(6.0e5, 20.0) == pytest.approx(reference, rel=1e-9)
     assert peak(1.5e5, 5.0) == pytest.approx(reference, rel=1e-9)
+
+
+def test_tet_quality_is_one_for_a_regular_tetrahedron():
+    """A closed form, so the metric is anchored before anything is judged by
+    it: a regular tet is 1.0, a flattened one goes to zero."""
+    import numpy as np
+
+    from softcad.sim.tetmesh import tet_quality
+
+    regular = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]], dtype=float)
+    one = np.array([[0, 1, 2, 3]])
+    assert float(tet_quality(regular, one)[0]) == pytest.approx(1.0, rel=1e-9)
+
+    flattened = regular.copy()
+    flattened[:, 2] *= 1e-4
+    assert float(tet_quality(flattened, one)[0]) < 1e-3
+
+    # orientation-free: swapping two corners must not change the shape
+    swapped = np.array([[0, 2, 1, 3]])
+    assert float(tet_quality(regular, swapped)[0]) == pytest.approx(1.0, rel=1e-9)
+
+
+@pytest.mark.solve  # meshes a grooved bellows both ways
+def test_a_conforming_mesh_seals_what_the_grid_vents_but_carries_slivers():
+    """Both halves of the ceiling, measured on the same part.
+
+    A conforming mesh **seals** a groove root the background grid punches
+    through — that half lifts. But it carries a tail of near-degenerate
+    elements the grid never has, and those stall Tier 2:
+
+        mesh          tets    min q   1st pct  median  q < 0.01
+        grid          4808   0.6568   0.6568   0.6568         0
+        conforming   48418   9.0e-04  0.0344   0.6059       141
+
+    The grid's elements are *near-identical* — 0.6568 to 0.6582, a 0.21%
+    spread, because `tight_bounds` gives cells that are not exactly cubic.
+    Printed to four figures they looked identical, which is why this test
+    asserts the measured spread rather than equality. tetgen's median is
+    comparable and its tail is not, which is why an average hides this.
+    """
+    import warnings
+
+    import numpy as np
+
+    import softcad as sc
+    from softcad.library.actuators import bellows
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim.tetmesh import (
+        MIN_TET_QUALITY,
+        cavity_node_indices,
+        tet_quality,
+        tetrahedralize,
+    )
+    from softcad.sim.tier2 import conforming_tetmesh
+
+    material = mfield.uniform(Material(name="sil", E=3.0e5, nu=0.45, rho=1070.0))
+    bore = sc.cylinder(3.5, 24.0, center=(0, 0, 0), axis="z")
+    part = sc.subtract(bellows(length=30.0, radius=8.0, count=3,
+                               groove_radius=4.0, axis="z"), bore).with_material(material)
+
+    grid = tetrahedralize(part, resolution=22)
+    grid_quality = tet_quality(grid.vertices, grid.tets)
+    # a Kuhn split makes every element nearly the same shape
+    assert grid_quality.min() == pytest.approx(0.6568, abs=1e-3)
+    assert (grid_quality.max() - grid_quality.min()) / grid_quality.min() < 0.01
+    assert int((grid_quality < MIN_TET_QUALITY).sum()) == 0
+    assert len(cavity_node_indices(grid.vertices, grid.tets)) == 0   # vented
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        conforming = conforming_tetmesh(part, surface_resolution=40,
+                                        target_elements=8000)
+    # sealed: this is the half of the ceiling that lifts
+    assert len(cavity_node_indices(conforming.vertices, conforming.tets)) > 0
+
+    # and the half that does not: a sliver tail, warned about at mesh time
+    conforming_quality = tet_quality(conforming.vertices, conforming.tets)
+    assert conforming_quality.min() < MIN_TET_QUALITY
+    assert np.median(conforming_quality) > 0.4          # the median is fine
+    fired = [w for w in caught if "slivers" in str(w.message)]
+    assert len(fired) == 1
+    assert "converged" in str(fired[0].message)

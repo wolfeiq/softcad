@@ -59,7 +59,7 @@ from .boundary import (
     Gravity,
     warn_if_cavity_is_unbalanced,
 )
-from .tetmesh import TetMesh, tet_volumes
+from .tetmesh import MIN_TET_QUALITY, TetMesh, tet_quality, tet_volumes
 from .xpbd import DEFAULT_POISSON, MM_TO_M
 
 # jax defaults to float32; a static energy minimization needs the extra
@@ -268,6 +268,31 @@ def conforming_tetmesh(
         rho = np.full(len(elements), 1000.0)
         nu = np.full(len(elements), 0.45)
 
+    # Slivers, before an expensive solve rather than after a failed one.
+    #
+    # tetgen's quality bound is on the radius-edge ratio, which does not
+    # exclude slivers — a documented limitation of Delaunay refinement. The
+    # median element is fine and the tail is not, so an average hides it.
+    # Measured on a grooved bellows: 141 of 48418 elements below 0.01, worst
+    # 9.0e-04, against a background grid whose elements are near-identical
+    # at 0.6568-0.6582. Those 141 stall `solve_static`, which gives up after 60
+    # iterations at a residual of 11.76 N where a grid mesh of the same part
+    # reaches ~1e-07, and raising `max_iterations` fivefold changes nothing.
+    quality = tet_quality(nodes, elements)
+    slivers = int((quality < MIN_TET_QUALITY).sum())
+    if slivers:
+        warnings.warn(
+            f"{slivers} of {len(elements)} elements are slivers (quality "
+            f"below {MIN_TET_QUALITY}, worst {quality.min():.1e}; a regular "
+            "tetrahedron is 1.0). tetgen bounds the radius-edge ratio, which "
+            "does not exclude slivers. Tier 2 may stall on these: measured on "
+            "a comparable mesh it stopped after 60 iterations at a residual "
+            "force norm of 11.76 N, against ~1e-07 on a background grid of "
+            "the same part, and more iterations did not help. Read "
+            "`Tier2Result.converged` before using the answer.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     return TetMesh(vertices=nodes, tets=elements, youngs_modulus=E, density=rho, poisson_ratio=nu)
 
 

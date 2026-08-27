@@ -1306,10 +1306,44 @@ was attributed entirely to the mesher when they were also a degenerate
 shape. Both the docstring table and this entry now say so. `bellows` refuses
 a merging groove, with the measured collapse in the message.
 
-**Not done:** the bellows mechanism has not been re-measured on a conforming
-mesh at a legal groove depth. The extension/bulge ratio topped out at 0.64
-on the grid; whether a conforming mesh at `groove_radius` just under the
-merge limit clears parity is the open question, and it is now askable.
+**Correction to "Tier 2 already accepts conforming meshes": it accepts them
+and then stalls on them.** Re-measuring the bellows at legal deep grooves
+(count 3, spacing 10mm, roots down to 0.5mm) produced a full table of
+extension/bulge numbers — every one with **`converged=False`**. They are
+transients and nothing is claimed from them.
+
+It is not an iteration budget. The solve stops at **60 iterations whether
+`max_iterations` is 400 or 2000**, at a residual force norm of **11.76 N**
+against ~1e-07 on a grid mesh of the same part.
+
+**The cause is element quality, and the two meshers differ in the tail
+rather than the average:**
+
+| mesh | tets | min q | 1st pct | median | q < 0.01 |
+|---|---|---|---|---|---|
+| grid | 4808 | 0.6568 | 0.6568 | 0.6568 | **0** |
+| conforming | 48418 | **9.0e-04** | 0.0344 | 0.6059 | **141** |
+
+The grid's elements are near-identical (0.6568–0.6582, a 0.21% spread from
+non-cubic cells). tetgen's *median* is comparable and its tail is not —
+tetgen bounds the radius-edge ratio, which does not exclude slivers, a
+documented limitation of Delaunay refinement rather than a setting missed.
+
+**So the ceiling has two halves and only one lifts.** A conforming mesh
+seals a root the grid vents, at 0.99–1.00 of design volume. It cannot yet be
+solved.
+
+**Written into the code:** `tetmesh.tet_quality` (verified against a closed
+form — a regular tetrahedron measures 1.0), `MIN_TET_QUALITY = 0.01`, and a
+warning from `conforming_tetmesh` naming the sliver count and worst quality
+*at mesh time*, before an expensive solve, and telling the caller to read
+`Tier2Result.converged`.
+
+**Not done:** a sliver-free conforming mesh. tetgen has a `-O` optimisation
+pass and mesh-improvement options that are not exposed here, and neither is
+Tier 2's choice of minimiser — a trust-region method may cope where the
+current one gives up. Either is a real next step; the bellows mechanism
+cannot be measured deep until one of them lands.
 
 ## Phase 2 — make the numbers certifiable
 

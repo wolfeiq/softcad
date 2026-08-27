@@ -256,6 +256,52 @@ def tetrahedralize(
     return TetMesh(vertices=vertices, tets=tets, youngs_modulus=E, density=rho, poisson_ratio=nu)
 
 
+#: Normalised element quality below which a tet is a sliver.
+#:
+#: `tet_quality` scales so a regular tetrahedron is 1.0 and a degenerate one
+#: is 0. The background grid produces *near-identical* elements — a Kuhn
+#: split measures **0.6568 to 0.6582, a 0.21% spread** across the whole mesh,
+#: the spread coming from cells that are not exactly cubic — so this only
+#: ever bites on a conforming mesh.
+#:
+#: It bites there hard. Measured on a grooved bellows:
+#:
+#:      mesh                  tets    min q    1st pct   median   q < 0.01
+#:      grid                  4808   0.6568    0.6568   0.6568          0
+#:      conforming           48418   9.0e-04   0.0344   0.6059        141
+#:
+#: (the grid's min and median agree to four figures; its true spread is
+#: 0.6568-0.6582)
+#:
+#: The median is fine and the tail is not, which is why an average tells you
+#: nothing. Those 141 elements stall Tier 2: `solve_static` gives up after 60
+#: iterations at a residual force norm of **11.76 N**, against ~1e-07 on a
+#: grid mesh of the same part, and raising `max_iterations` from 400 to 2000
+#: changes nothing because it is not an iteration budget that runs out.
+#:
+#: tetgen's quality bound is on the radius-edge ratio, which does not exclude
+#: slivers — a documented limitation of Delaunay refinement rather than a
+#: setting that was missed.
+MIN_TET_QUALITY = 0.01
+
+
+def tet_quality(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
+    """Normalised shape quality per element: 1.0 regular, 0 degenerate.
+
+    `volume / rms_edge^3`, scaled so a regular tetrahedron gives 1.0. Cheap,
+    orientation-free, and it separates a sliver from a merely small element —
+    which a volume threshold does not, since a fine mesh is all small
+    elements.
+    """
+    p = np.asarray(vertices, dtype=np.float64)[tets]
+    volume = np.abs(np.einsum("ij,ij->i", p[:, 1] - p[:, 0],
+                              np.cross(p[:, 2] - p[:, 0], p[:, 3] - p[:, 0]))) / 6.0
+    edges = [np.linalg.norm(p[:, i] - p[:, j], axis=1)
+             for i in range(4) for j in range(i + 1, 4)]
+    rms = np.sqrt(np.mean(np.square(np.stack(edges, axis=1)), axis=1))
+    return 6.0 * np.sqrt(2.0) * volume / np.maximum(rms ** 3, 1e-30)
+
+
 def orient_positively(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
     """Reorder any negatively-oriented tetrahedron so its volume is positive.
 
