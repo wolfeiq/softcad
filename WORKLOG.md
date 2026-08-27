@@ -4617,3 +4617,99 @@ extension over bulge; the 13× extension result from session 76 stands
 unaffected, since extension was the converged half all along.
 
 1 new test; suite 494 passed, 78 deselected.
+
+
+## Session 78 — the bellows bends, and my first read of it was all stalled solves
+
+Phase 1's blocked item was the curl. Session 76 measured the geometry that
+works — a 0.5mm groove root extends 13x a plain tube — but symmetrically, so
+it only lengthens. Filling the grooves on one side with a spine should make
+it bend, and it does.
+
+**The geometry was verified before any solve**, from the field alone: the
+spined part carries a 4.50mm wall on +x and a 0.48mm groove root on -x, while
+the symmetric control is 0.48/0.48 on both sides and so has no bending cause
+at all. That is what makes it a control.
+
+**THE RESULT.** Bending read as differential tip extension — mean `u_z` over
+each side of the tip, differenced, over the lever arm — because extension is
+the quantity session 76 showed converges. Tier 2, conforming mesh, 20 kPa:
+
+| check | result | |
+|---|---|---|
+| magnitude | **+6.124 deg** over a 30mm tube | sr56, converged |
+| mirror | +6.124 against -5.292 | matched sr56, spread 13.6% |
+| mesh | -5.620 (sr40) against -5.292 (sr56) | spread 6.0% |
+| control | +0.036 (sr40), -0.261 (sr56) | leak 0.64% and 4.26% |
+| load | `0.5326 * p ** 0.832`, 1-20 kPa | worst residual 5.4% |
+
+**AND MY FIRST READ OF IT WAS WORTHLESS.** Run 1 reported the obvious metric,
+tip mean lateral displacement, as plainly dead: 92.5% mesh spread, a control
+reading 367% of the signal. Every one of those figures compared a row whose
+solve had **stalled** against one that converged. I printed the `converged`
+flag into the table and did not read it — the same trap session 72 caught,
+where reading the flag was the only thing that stopped a full table of
+numbers becoming that session's result.
+
+What makes it worth a guard rather than a note is what the stalled rows did
+to the acceptance tests:
+
+| solves | 20 kPa | 10 kPa | plateau_spread | load_independent |
+|---|---|---|---|---|
+| stalled | 3.081 | 1.540 | **0.032%** | **+0.000** |
+| converged | 6.124 | 3.700 | 18.870% | +0.208 |
+
+The worthless pair scores near-perfect on **both** load gates at once, and the
+real pair fails both. Proportionality is a property of how the load enters the
+equations, not of whether they were solved: a stalled minimisation stops in
+the same place at both loads and its residue scales like anything else. That
+is a smooth, plausible, confidently wrong number of exactly the kind this
+project keeps producing, and it arrived wearing the badge of the project's own
+favourite check.
+
+**THE METRIC COMPARISON, REDONE ON CONVERGED ROWS, IS A CLOSE-RUN THING:**
+
+| check | tip lateral | differential | better |
+|---|---|---|---|
+| mesh spread | 1.9% | 6.0% | lateral |
+| mirror | 6.6% | 13.6% | lateral |
+| control leak, sr40 | **30.0%** | 0.64% | differential |
+| control leak, sr56 | 2.0% | 4.26% | lateral |
+| load_independent | **+0.340** | +0.152 | differential |
+
+The lateral metric wins three rows of five and passes its control outright on
+sr56. **A single control run would have shipped it.** What condemns it is that
+its floor is not stable — the leak moves 15x between two valid resolutions
+against the differential metric's 6.7x. The mirror test ranks the two
+backwards, because a mesh-driven sideways drift reverses when the part does
+exactly as real bending would, which is the same reason `_straightened` had to
+exist for the rest-shape wiggle.
+
+**THE RESPONSE IS SUB-LINEAR, AND THAT IS PHYSICS.** `plateau_spread` fails at
+48.1% while `load_independent_fraction` passes at 0.075, and both are right.
+The low-pressure end is the only place the two explanations differ: an offset
+model (`0.2921 p + 0.4704`) predicts 0.763 deg at 1 kPa where **0.508** was
+measured, and halving 2 kPa to 1 kPa dropped the response by **1.91**, where
+that offset allows at most 1.38 and a power law predicts 1.78. So a failed
+plateau does not imply an artifact — this project has been reading it that way
+— and the actuator simply stiffens as it bends.
+
+**Written into the code:** `curvature.converged_only`, filtering a load sweep
+and warning by name for each dropped load; `control_leak` and
+`clears_control`, applying the existing `MIN_FLOOR_RATIO` to any directional
+response; and `load_exponent`, returning a `PowerLaw` that separates
+sub-linear physics from a load-independent artifact and refuses two points,
+which fit any exponent exactly.
+
+**Where the gripper question stands.** Curvature is the length-independent
+figure: **0.204 deg/mm** at 20 kPa against the grid finger's 0.0875 deg/mm at
+40 kPa, and extrapolating this actuator to 40 kPa on its own exponent gives
+0.387 deg/mm — about **4.4x** the finger. Real, and still about an order of
+magnitude short: a 90 deg sweep at that curvature needs ~230mm of actuator.
+
+**Not done:** `surface_resolution` 40 and 64 both stall on the spined part, so
+the mesh check rests on the mirrored part, which converged at both 40 and 56.
+The exponent is measured on one geometry and nothing is claimed about how it
+varies. No sweep of spine angle, groove count or depth has been run.
+
+4 new tests; suite 498 passed, 78 deselected.

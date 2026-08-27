@@ -21,6 +21,7 @@ and a pressurised finger does both.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Optional
 
@@ -859,6 +860,218 @@ def plateau_spread(loads, responses) -> float:
         return float("inf")
     return float((ratios.max() - ratios.min()) / abs(ratios.mean()))
 
+
+
+
+
+#: Largest fit residual that still counts as a power law.
+#:
+#: `load_exponent` is only meaningful if the response actually follows one.
+#: Measured on the asymmetric bellows across 2-20 kPa, a decade of load, the
+#: worst residual is **3.4%**; anything much above that is a curve the
+#: exponent does not describe, and the exponent must not be quoted for it.
+MAX_POWER_LAW_RESIDUAL = 0.10
+
+
+@dataclass
+class PowerLaw:
+    """`response = coefficient * load ** exponent`, and whether it holds."""
+
+    exponent: float
+    coefficient: float
+    worst_residual: float
+
+    @property
+    def fits(self) -> bool:
+        return self.worst_residual <= MAX_POWER_LAW_RESIDUAL
+
+    @property
+    def is_proportional(self) -> bool:
+        """Exponent 1 within the fit's own residual — a genuine linear regime."""
+        return self.fits and abs(self.exponent - 1.0) <= self.worst_residual
+
+
+def load_exponent(loads, responses) -> PowerLaw:
+    """Fit `response ~ load ** n`, to tell nonlinearity from artifact.
+
+    A failed plateau means the response is not proportional. It does **not**
+    mean the response is untrustworthy, and this project has been reading it
+    that way. There are two quite different reasons a plateau fails:
+
+      * an **artifact** — a load-independent term, which survives to zero
+        load. `load_independent_fraction` is the test, and the PneuNet's
+        rest-shape wiggle is the measured example.
+      * genuine **nonlinearity** — a response that passes through the origin
+        but is not a straight line. Nothing is wrong with it; the actuator
+        simply stiffens or softens as it deforms.
+
+    A line fitted to the second gives a positive intercept that looks exactly
+    like the first. Measured on the asymmetric bellows, differential tip
+    extension against pressure, one mesh reused at every load:
+
+        kPa         1       2       5      10      20
+        deg     0.508   0.969   2.150   3.700   6.124
+        deg/kPa 0.508   0.485   0.430   0.370   0.306
+
+        plateau_spread             48.1%   fails its 15% bound
+        load_independent_fraction  0.075   passes its 0.15 bound
+        power law            0.5326 * p ** 0.832, worst residual 5.4%
+
+    The two existing tests disagree, and both are right: the response really
+    is not proportional, and it really has no load-independent term.
+
+    What settles it is the low-pressure end, which is the only place the two
+    explanations differ. The line fit is `0.2921 * p + 0.4704`, so an offset
+    model predicts **0.763 deg** at 1 kPa; the measured value is **0.508**.
+    Equivalently, halving the load from 2 kPa to 1 kPa dropped the response
+    by a factor of **1.91**, where a power law predicts 1.78 and a 0.47 deg
+    offset could not have produced more than 1.38. The offset is not there,
+    and a power law fits the whole 20x range to 5.4%.
+
+    So the actuator is sub-linear, and that is a fact about the actuator
+    rather than a defect in the measurement. Quote the exponent with the
+    magnitude, because a sub-linear response is *more* sensitive at low load,
+    not less: scaling the 20 kPa reading down proportionally predicts 0.306
+    deg at 1 kPa against 0.508 measured, understating it by **40%**.
+
+    Requires strictly positive loads and responses, since the fit is a
+    straight line in log-log; a response that changes sign is not a power law
+    at any exponent.
+    """
+    loads = np.asarray(loads, dtype=np.float64)
+    responses = np.asarray(responses, dtype=np.float64)
+    if loads.shape != responses.shape or loads.ndim != 1:
+        raise ValueError(
+            f"loads and responses must be matching 1-D arrays, got "
+            f"{loads.shape} and {responses.shape}"
+        )
+    if len(loads) < 3:
+        raise ValueError(
+            "a power law needs at least three loads — two points fit any "
+            "exponent exactly and report a residual of zero"
+        )
+    if np.any(loads <= 0) or np.any(responses <= 0):
+        raise ValueError(
+            "load_exponent needs strictly positive loads and responses; a "
+            "response that reaches or crosses zero is not a power law"
+        )
+    exponent, log_coefficient = np.polyfit(np.log(loads), np.log(responses), 1)
+    coefficient = float(np.exp(log_coefficient))
+    predicted = coefficient * loads ** exponent
+    worst = float(np.max(np.abs(predicted / responses - 1.0)))
+    return PowerLaw(float(exponent), coefficient, worst)
+
+def converged_only(loads, responses, converged):
+    """Drop the solves that never converged, before any load-based test.
+
+    Every load check in this module — `plateau_spread`,
+    `load_independent_fraction`, `actuator_curve.linear_fraction` — takes
+    bare numbers. None of them can see that a number came from a
+    minimisation that gave up, and the consequence is not hypothetical.
+
+    Measured on the asymmetric bellows, the same part and the same two
+    pressures, once on a mesh whose solve stalled and once on a mesh whose
+    solve converged:
+
+        solves            20 kPa   10 kPa   plateau_spread   load_independent
+        stalled            3.081    1.540           0.032%             +0.000
+        converged          6.124    3.700          18.870%             +0.208
+
+    The stalled pair scores **better than perfect on both tests at once** —
+    a 0.03% plateau against a 15% bound, and an intercept indistinguishable
+    from zero — and every digit of it is worthless. The converged pair is
+    the truth and fails.
+
+    The reason is that proportionality is a property of how the load enters
+    the equations, not of whether they were solved. A stalled minimisation
+    stops in the same place at both loads, and whatever residue it stopped
+    on scales with the load exactly like a real response would. So the two
+    load tests cannot be the outer gate; convergence has to be checked
+    first, and this checks it loudly rather than leaving it to a caller who
+    has already printed the flag into a table and then not read it.
+
+    Returns the filtered `(loads, responses)`. Warns naming the dropped
+    loads, and raises if nothing survives, because an empty sweep silently
+    reaching a downstream `raise` reads as a bug in the sweep rather than as
+    a solver that never converged.
+    """
+    loads = np.asarray(loads, dtype=np.float64)
+    responses = np.asarray(responses, dtype=np.float64)
+    converged = np.asarray(converged, dtype=bool)
+    if not (loads.shape == responses.shape == converged.shape) or loads.ndim != 1:
+        raise ValueError(
+            f"loads, responses and converged must be matching 1-D arrays, got "
+            f"{loads.shape}, {responses.shape} and {converged.shape}"
+        )
+    if not converged.any():
+        raise ValueError(
+            f"no solve in this sweep converged, so there is no load response to "
+            f"test — loads {list(loads)}. A stalled sweep can still look "
+            f"perfectly proportional; see converged_only.__doc__."
+        )
+    if not converged.all():
+        dropped = [float(x) for x in loads[~converged]]
+        warnings.warn(
+            f"dropping {len(dropped)} unconverged solve(s) at {dropped} kPa "
+            f"before the load test; a stalled solve scales with the load like "
+            f"a real one and passes a plateau check that it should fail",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    return loads[converged], responses[converged]
+
+
+def control_leak(signal: float, control: float) -> float:
+    """`|control| / |signal|` for a control whose true answer is zero.
+
+    The control is the same part with the *cause* removed — a symmetric
+    version of an asymmetric actuator — so whatever it reports is the floor
+    the metric sits on. `MIN_FLOOR_RATIO` is the bound; this is its
+    reciprocal, so `control_leak <= 1 / MIN_FLOOR_RATIO` is the test, which
+    `clears_control` applies.
+
+    Run it on **every mesh**, not one. That is the whole lesson, and it cost
+    a session to learn. Two ways of reading bending off the same converged
+    solves of the same asymmetric bellows, each control paired with a signal
+    from its own mesh:
+
+        metric        mesh spread   mirror   control sr40   control sr56
+        tip lateral          1.9%     6.6%          30.0%           2.0%
+        differential         6.0%    13.6%          0.64%          4.26%
+
+    The lateral metric is the *better* of the two on mesh convergence and on
+    the mirror, and at sr56 its control leaks only 2.0%. Judged on any single
+    mesh it passes. It is nonetheless the wrong metric: its control leak
+    swings by a factor of fifteen between two valid resolutions, because a
+    conforming mesh is not mirror-symmetric and the whole tip drifts sideways
+    by a mesh-dependent amount which the control measures and the signal
+    cannot separate from bending. The differential metric is built out of
+    extension, which converges, and its leak stays inside a factor of seven.
+
+    So a single control run is not the test — an unstable floor is the tell,
+    and seeing it needs the control at every resolution the signal is quoted
+    at. The mirror test ranks the two backwards outright, and of the load
+    tests only `load_independent_fraction` separates them: 0.340 for the
+    lateral metric against 0.152 for the differential one, same sweep.
+
+    Antisymmetry is not evidence of physics, for the same reason
+    `_straightened` exists — a mesh-driven drift reverses when the part does,
+    exactly as a real response would.
+    """
+    signal = abs(float(signal))
+    if signal == 0.0:
+        return float("inf")
+    return abs(float(control)) / signal
+
+
+def clears_control(signal: float, control: float,
+                   bound: float = 1.0 / MIN_FLOOR_RATIO) -> bool:
+    """Whether a directional response stands far enough above its control.
+
+    See `control_leak`. Measured: differential tip extension leaks 0.6% and
+    passes; tip mean lateral displacement leaks 27.5% and does not.
+    """
+    return control_leak(signal, control) <= float(bound)
 
 #: Largest share of a design's answer that may be discretisation.
 #:

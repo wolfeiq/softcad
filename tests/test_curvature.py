@@ -1124,3 +1124,217 @@ def test_a_local_quantity_converges_slower_than_an_integrated_one():
     assert (discretisation_spread(thin["bulge"])
             > 2 * discretisation_spread(thick["bulge"]))
     assert discretisation_spread(thin["extension"]) < discretisation_spread(thick["extension"])
+
+
+def test_a_stalled_solve_passes_both_load_tests():
+    """Why `converged_only` exists, and why it is the outer gate.
+
+    The same asymmetric bellows at the same two pressures, once on a mesh
+    whose Tier 2 solve stalled and once on a mesh whose solve converged:
+
+        solves       20 kPa   10 kPa   plateau_spread   load_independent
+        stalled       3.081    1.540           0.032%             +0.000
+        converged     6.124    3.700          18.870%             +0.208
+
+    The stalled pair scores better than the converged pair on both of the
+    project's load-based acceptance tests at once. Proportionality is a
+    property of how the load enters the equations, not of whether they were
+    solved: a stalled minimisation stops in the same place at both loads and
+    its residue scales like a real response.
+    """
+    from softcad.sim.curvature import (
+        MAX_LOAD_INDEPENDENT,
+        MAX_PLATEAU_SPREAD,
+        converged_only,
+        load_independent_fraction,
+        plateau_spread,
+    )
+
+    loads = [20.0, 10.0]
+    stalled, converged = [3.081, 1.540], [6.124, 3.700]
+
+    # the worthless pair passes both gates, comfortably
+    assert plateau_spread(loads, stalled) < 0.001
+    assert plateau_spread(loads, stalled) < MAX_PLATEAU_SPREAD
+    assert abs(load_independent_fraction(loads, stalled)) < 0.001
+    assert abs(load_independent_fraction(loads, stalled)) < MAX_LOAD_INDEPENDENT
+
+    # the real pair fails both, which is the correct answer
+    assert plateau_spread(loads, converged) > MAX_PLATEAU_SPREAD
+    assert abs(load_independent_fraction(loads, converged)) > MAX_LOAD_INDEPENDENT
+
+    # so convergence has to be filtered first, and it warns about what it drops
+    with pytest.warns(RuntimeWarning, match="unconverged"):
+        kept_loads, kept = converged_only(
+            [20.0, 10.0, 5.0], [3.081, 3.700, 2.150], [False, True, True]
+        )
+    assert list(kept_loads) == [10.0, 5.0]
+    assert list(kept) == [3.700, 2.150]
+
+    with pytest.raises(ValueError, match="no solve in this sweep converged"):
+        converged_only(loads, stalled, [False, False])
+
+
+def test_the_control_must_be_run_on_every_mesh_not_one():
+    """Why `control_leak` exists, and why one control run is not the test.
+
+    Two ways of reading bending off the same *converged* solves of the same
+    asymmetric bellows, each control paired with a signal from its own mesh:
+
+        metric        mesh spread   mirror   control sr40   control sr56
+        tip lateral          1.9%     6.6%          30.0%           2.0%
+        differential         6.0%    13.6%          0.64%          4.26%
+
+    The lateral metric is the better of the two on mesh convergence and on
+    the mirror, and on sr56 alone its control passes. What condemns it is
+    that its floor is not stable: the leak moves 15x between two valid
+    resolutions, because a conforming mesh is not mirror-symmetric and the
+    tip drifts sideways by a mesh-dependent amount.
+    """
+    from softcad.sim.curvature import clears_control, control_leak
+
+    # each signal against the control from its own mesh
+    lateral = {"sr40": (-0.8252, -0.2473), "sr56": (0.9003, 0.0180)}
+    differential = {"sr40": (-5.620, 0.036), "sr56": (6.124, -0.2607)}
+
+    assert control_leak(*lateral["sr40"]) == pytest.approx(0.300, abs=0.002)
+    assert control_leak(*lateral["sr56"]) == pytest.approx(0.020, abs=0.002)
+    assert control_leak(*differential["sr40"]) == pytest.approx(0.0064, abs=0.0005)
+    assert control_leak(*differential["sr56"]) == pytest.approx(0.0426, abs=0.0005)
+
+    # judged on sr56 alone the dead metric passes — a single control run
+    # would have shipped it
+    assert clears_control(*lateral["sr56"])
+    # judged on sr40 it fails, and that instability is the actual tell
+    assert not clears_control(*lateral["sr40"])
+    lateral_swing = control_leak(*lateral["sr40"]) / control_leak(*lateral["sr56"])
+    differential_swing = (control_leak(*differential["sr56"])
+                          / control_leak(*differential["sr40"]))
+    assert lateral_swing == pytest.approx(15.0, abs=1.0)
+    assert differential_swing == pytest.approx(6.7, abs=0.5)
+    assert lateral_swing > 2 * differential_swing
+
+    # the good metric clears its control on both meshes
+    assert clears_control(*differential["sr40"])
+    assert clears_control(*differential["sr56"])
+
+    # a signal of exactly zero is infinitely leaky, not accidentally clean
+    assert control_leak(0.0, 0.01) == float("inf")
+    assert not clears_control(0.0, 0.01)
+
+
+def test_the_other_three_checks_do_not_reject_the_dead_metric():
+    """Mesh, mirror and plateau all fail to separate the two metrics.
+
+    Converged rows only. The lateral metric is *better* on mesh convergence
+    (1.9% against 6.0%) and on the mirror (6.6% against 13.6%), and both
+    metrics fail the plateau. Only `load_independent_fraction` sides with the
+    control: 0.340 against 0.152.
+    """
+    from softcad.sim.curvature import (
+        MAX_DESIGN_SPREAD,
+        MAX_LOAD_INDEPENDENT,
+        MAX_PLATEAU_SPREAD,
+        discretisation_spread,
+        load_independent_fraction,
+        plateau_spread,
+    )
+
+    # mesh convergence, on the mirrored part which converged at both
+    lateral_mesh = discretisation_spread([-0.8252, -0.8408])
+    differential_mesh = discretisation_spread([-5.620, -5.292])
+    assert lateral_mesh == pytest.approx(0.019, abs=0.002)
+    assert differential_mesh == pytest.approx(0.060, abs=0.002)
+    assert lateral_mesh < differential_mesh          # backwards
+    assert max(lateral_mesh, differential_mesh) < MAX_DESIGN_SPREAD
+
+    # mirror, on matched sr56 meshes
+    def spread(a, b):
+        return abs(a - b) / max(abs(a), abs(b))
+
+    assert spread(0.9003, 0.8408) == pytest.approx(0.066, abs=0.002)
+    assert spread(6.124, 5.292) == pytest.approx(0.136, abs=0.002)
+    assert spread(0.9003, 0.8408) < spread(6.124, 5.292)   # backwards again
+
+    # the plateau rejects both, so it cannot choose between them
+    loads = [5.0, 10.0, 20.0]
+    assert plateau_spread(loads, [0.4293, 0.6647, 0.9003]) > MAX_PLATEAU_SPREAD
+    assert plateau_spread(loads, [2.150, 3.700, 6.124]) > MAX_PLATEAU_SPREAD
+
+    # only this one sides with the control
+    lateral_offset = load_independent_fraction(loads, [0.4293, 0.6647, 0.9003])
+    differential_offset = load_independent_fraction(loads, [2.150, 3.700, 6.124])
+    assert lateral_offset == pytest.approx(0.340, abs=0.005)
+    assert differential_offset == pytest.approx(0.152, abs=0.005)
+    assert lateral_offset > MAX_LOAD_INDEPENDENT
+
+
+def test_a_failed_plateau_can_be_physics_rather_than_an_artifact():
+    """Why `load_exponent` exists.
+
+    Differential tip extension of the asymmetric bellows, one mesh reused at
+    every load so the mesh is not a variable:
+
+        kPa         1       2       5      10      20
+        deg     0.508   0.969   2.150   3.700   6.124
+
+    `plateau_spread` fails it at 48.1% and `load_independent_fraction` passes
+    it at 0.075, and both are right: the response is genuinely not
+    proportional, and it genuinely has no load-independent term.
+
+    The low-pressure end settles which. An offset model fits
+    `0.2921 * p + 0.4704` and so predicts 0.763 deg at 1 kPa, where 0.508 was
+    measured; halving 2 kPa to 1 kPa dropped the response by 1.91, against
+    1.78 for a power law and at most 1.38 for that offset.
+    """
+    from softcad.sim.curvature import (
+        MAX_LOAD_INDEPENDENT,
+        MAX_PLATEAU_SPREAD,
+        load_exponent,
+        load_independent_fraction,
+        plateau_spread,
+    )
+
+    loads = [1.0, 2.0, 5.0, 10.0, 20.0]
+    degrees = [0.508, 0.969, 2.150, 3.700, 6.124]
+
+    # the two existing tests disagree, and neither names the cause
+    assert plateau_spread(loads, degrees) > MAX_PLATEAU_SPREAD
+    assert abs(load_independent_fraction(loads, degrees)) < MAX_LOAD_INDEPENDENT
+
+    fit = load_exponent(loads, degrees)
+    assert fit.exponent == pytest.approx(0.832, abs=0.005)
+    assert fit.coefficient == pytest.approx(0.5326, abs=0.001)
+    assert fit.worst_residual == pytest.approx(0.054, abs=0.002)
+    assert fit.fits
+    assert not fit.is_proportional          # sub-linear: it stiffens as it bends
+
+    # the offset explanation is refused by the lowest load, which is the only
+    # place the two explanations differ
+    slope, intercept = np.polyfit(loads, degrees, 1)
+    assert intercept == pytest.approx(0.470, abs=0.005)
+    assert slope + intercept == pytest.approx(0.763, abs=0.005)   # predicted
+    assert degrees[0] == 0.508                                    # measured, far below
+    halving = degrees[1] / degrees[0]
+    assert halving == pytest.approx(1.91, abs=0.01)
+    assert 2.0 ** fit.exponent == pytest.approx(1.78, abs=0.01)
+    assert (2 * slope + intercept) / (slope + intercept) == pytest.approx(1.38, abs=0.01)
+
+    # a sub-linear response is MORE sensitive at low load, so scaling the top
+    # reading down proportionally understates it — this is what the exponent
+    # is for
+    naive = degrees[-1] / loads[-1] * loads[0]
+    assert naive == pytest.approx(0.306, abs=0.001)
+    assert 1.0 - naive / degrees[0] == pytest.approx(0.40, abs=0.01)
+
+    # an exactly proportional response is recognised as one
+    exact = load_exponent(loads, [2.0 * x for x in loads])
+    assert exact.exponent == pytest.approx(1.0, abs=1e-9)
+    assert exact.is_proportional
+
+    # two points fit any exponent exactly, so they are refused
+    with pytest.raises(ValueError, match="at least three loads"):
+        load_exponent([10.0, 20.0], [1.0, 2.0])
+    # and a response reaching zero is not a power law at any exponent
+    with pytest.raises(ValueError, match="strictly positive"):
+        load_exponent(loads, [0.0, 0.969, 2.150, 3.700, 6.124])
