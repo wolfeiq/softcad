@@ -1062,3 +1062,48 @@ def test_the_two_minimisers_find_the_same_cantilever_not_merely_a_passing_one():
     assert (fine - coarse) > 100 * abs(
         measured["sr40"]["Newton-CG"] - measured["sr40"]["trust-krylov"]
     ) / analytic
+
+
+def test_an_in_process_repeat_understates_reproducibility_by_three_orders():
+    """The measurement that corrected itself.
+
+    Solving one mesh twice in one process suggests solves are essentially
+    exact:
+
+        part                  tets   relative delta
+        cantilever           12925         0.00e+00   bit-identical
+        asymmetric bellows   35897         1.50e-05
+
+    Re-running the same script fresh says otherwise. The finger, 106352 tets,
+    identical configuration:
+
+        quantity      run A     run B    delta
+        ext_top      0.9002    0.9108    1.17%
+        ext_bot      0.7665    0.7765    1.29%
+        bend deg     0.7490    0.7522    0.43%
+
+    Both faces move together, so it is a common-mode shift in where the
+    minimisation stopped — which is why the in-process repeat misses it
+    entirely: JAX has compiled already and the second solve retraces the
+    first. A third run read 0.7662, giving a 2.2% span on the derived bend.
+    """
+    from softcad.sim.tier2 import SOLVE_REPRODUCIBILITY
+
+    in_process = {"cantilever": 0.0, "bellows": 1.50e-5}
+    across_runs = {"ext_top": (0.9002, 0.9108), "ext_bot": (0.7665, 0.7765)}
+
+    # the in-process figure is three orders smaller and would have been quoted
+    for pair in across_runs.values():
+        delta = abs(pair[0] - pair[1]) / max(pair)
+        assert delta > 300 * in_process["bellows"]
+
+    # both faces shift the same way: a common-mode change of state, not scatter
+    assert (across_runs["ext_top"][1] - across_runs["ext_top"][0]) > 0
+    assert (across_runs["ext_bot"][1] - across_runs["ext_bot"][0]) > 0
+
+    # the constant reflects the cross-run reality, not the in-process illusion
+    assert SOLVE_REPRODUCIBILITY > 100 * in_process["bellows"]
+    bends = (0.7490, 0.7522, 0.7662)
+    span = (max(bends) - min(bends)) / max(bends)
+    assert span == pytest.approx(0.022, abs=0.002)
+    assert span > SOLVE_REPRODUCIBILITY

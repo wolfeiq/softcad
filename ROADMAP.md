@@ -2337,6 +2337,63 @@ It does not touch this comparison — the three metrics share one displacement
 field each — but it bounds cross-session agreement at a few percent, and this
 project has been quoting four figures.
 
+
+### 1.34 Solves are reproducible to ~1.3%, not 1.5e-05 — and the obvious test says the wrong one
+
+1.33 recorded a 2.2% cross-session discrepancy on the same finger and the same
+106352-tet mesh as unexplained. It still is, but it is now bounded, and the
+measurement corrected itself on the way.
+
+**Two hypotheses died by inspection, before any solve.** `finger_actuator`
+builds from `box` and `pneumatic_cavity`, neither of which routes through
+`_remapped`, so 1.30's numpy coercion cannot have touched it; and both sessions
+ran under `trust-krylov`, so 1.28's default flip is not it either.
+
+**The obvious test gives the wrong answer.** Solving one mesh twice inside one
+process says solves are essentially exact:
+
+| part | tets | relative delta |
+|---|---|---|
+| cantilever | 12925 | 0.00e+00 bit-identical |
+| asymmetric bellows | 35897 | 1.50e-05 |
+
+The mesher is exactly reproducible throughout — rebuilding from the same field
+gives identical vertices and tets — and the cantilever reproduces exactly
+across a fresh process too.
+
+**Re-running the same script fresh says something three orders larger.** The
+finger, identical configuration:
+
+| quantity | run A | run B | delta |
+|---|---|---|---|
+| ext_top | 0.9002 | 0.9108 | **1.17%** |
+| ext_bot | 0.7665 | 0.7765 | **1.29%** |
+| bend deg | 0.7490 | 0.7522 | 0.43% |
+
+Both faces move the same way, so it is a **common-mode shift in where the
+minimisation stopped**, not scatter — and that is exactly why the in-process
+repeat misses it: JAX has already compiled and the second solve retraces the
+first. A third run of the same configuration read 0.7662, giving a **2.2%
+span** on the derived bend.
+
+**Written into the code:** `tier2.SOLVE_REPRODUCIBILITY = 0.013`, the
+cross-run figure, with the in-process numbers recorded beside it as the
+measurement not to trust. I had already committed the constant at `1.5e-05`
+inside this fire before the re-run landed; that value would have licensed
+exactly the false confidence it was meant to bound.
+
+**The consequence is uncomfortable and belongs on the record.** Several
+conclusions here rest on differences of a few percent on parts of this size —
+1.24's spine ranking bracketed the optimum with an 18.9% gap and is safe, but
+anything nearer than ~3% between two runs is not a difference. The gradient
+metric's floor/signal comparison in 1.33 is unaffected: it reads three metrics
+off one displacement field each.
+
+**Not done:** why a fresh run stops somewhere else. The candidates are XLA
+reduction order and thread scheduling, and neither was tested. Nor was the
+size threshold found — 12925 tets is exactly reproducible across processes,
+106352 is not, and nothing between was tried.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

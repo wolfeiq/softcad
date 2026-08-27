@@ -476,6 +476,39 @@ def _deviatoric_energy(model: str, coeffs: dict, mu, stiffness_scale, I1_bar, I2
 #: of the applied load", which is a statement about the physics rather than
 #: about the optimiser's opinion of itself, and leaves four orders of margin
 #: over the converged cluster.
+
+#: How far the *same* solve may differ between runs, relative.
+#:
+#: **Repeating a solve inside one process badly understates this**, and that
+#: was measured rather than assumed. Same mesh, same process, solved twice:
+#:
+#:      part                  tets   relative delta
+#:      cantilever           12925         0.00e+00   bit-identical
+#:      asymmetric bellows   35897         1.50e-05
+#:
+#: Re-running the same script fresh gives something three orders larger. The
+#: finger, 106352 tets, same configuration:
+#:
+#:      quantity      run A     run B    delta
+#:      ext_top      0.9002    0.9108    1.17%
+#:      ext_bot      0.7665    0.7765    1.29%
+#:      bend deg     0.7490    0.7522    0.43%
+#:
+#: Both faces move the same way, so it is a common-mode shift in where the
+#: minimisation stopped, not noise — which is exactly why an in-process repeat
+#: misses it: JAX has already compiled and the second solve retraces the first.
+#: A third run of the same configuration read 0.7662, so the observed span on
+#: that derived bend is **2.2%**.
+#:
+#: The mesher is exactly reproducible throughout — identical vertices and tets
+#: — and the small case reproduces exactly across processes, so this grows
+#: with problem size.
+#:
+#: **Do not compare results across runs below this.** Several conclusions in
+#: this project rest on differences of a few percent; on a part this size they
+#: need repeating before they mean anything.
+SOLVE_REPRODUCIBILITY = 0.013
+
 CONVERGED_RESIDUAL_FRACTION = 1e-3
 
 
