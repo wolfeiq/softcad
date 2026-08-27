@@ -5315,3 +5315,77 @@ untouched by this.
 
 1 test rewritten; suite 512 passed on the default selection, 86 passed across
 the solve tier.
+
+
+## Session 87 — the finger still cannot be measured, and the mirror I reached for was not a mirror
+
+1.27 gave `gripper()` a curl bound borrowed from the asymmetric bellows,
+because `finger_actuator`'s own number is the S/N-3.2 figure this project
+refuses to quote, and named the honest fix: re-measure the finger on a
+conforming mesh now that `trust-krylov` exists. This fire did that.
+
+**The geometry answered it before any solve.** The default finger's asymmetry
+is a 2.98mm base against a 2.49mm top wall — **0.49mm** — where the bellows
+runs 4.50 against 0.48. Measured from the field alone, and it predicts a weak
+signal.
+
+Conforming mesh sr56, 20 kPa, differential tip extension:
+
+| case | strain_limiting_layer | bend | vol/design |
+|---|---|---|---|
+| symmetric control | 2.5 (= wall) | 0.230 deg | 1.03 |
+| default | 3.0 | **0.749 deg** | 0.98 |
+| thick base | 6.0 | **1.745 deg** | 0.67 |
+
+**Not measurable.** The symmetric control — cavity centred, verified from the
+field at 2.49mm on both faces, so no bending cause exists — reads **30.7%** of
+the default's signal against a 12.5% bar. Even the thick-base variant leaks
+13.2% and fails, if only just.
+
+Worth separating from that: **the docstring's mechanism claim is supported**.
+`strain_limiting_layer` is documented as "the parameter that decides whether
+the finger bends or merely inflates", and doubling it 3.0 -> 6.0 gives 2.3x
+the bend, monotone. The mechanism is real; the signal sits below the floor.
+
+So 1.27's decision stands and now for a measured reason: `gripper()` keeps
+quoting the bellows, because the actuator it is built from still cannot be
+quoted at all.
+
+**A caveat I could not close.** Setting `sll = wall` also enlarges the cavity
+(10.0 against 9.5) and thins the base, and that control extends twice as far
+(1.87 against 0.90). A more compliant part, so its artifact may overstate the
+floor. I ran a cavity-matched control (`wall = sll = 2.75`, cavity 9.5) and it
+**stalled**, so the cleaner number does not exist and the 30.7% carries that
+caveat.
+
+**THEN THE MIRROR LEG CRASHED, AND WAS WORTH MORE THAN THE MEASUREMENT.**
+
+`conforming_tetmesh` could not mesh a warped field at all: `mirror` and `bend`
+raised `AttributeError: 'numpy.ndarray' object has no attribute 'at'`. The
+remaps index with `p.at[...]`, JAX-only, and the conforming mesher samples on
+a numpy grid where `tetrahedralize` does not. What makes it worth a choke-point
+fix rather than two patches is *why* the others survived: `rotate` and `scale`
+compute `p - center` against a `jnp` constant first and are handed a JAX array
+by accident. Which warp escapes is luck, so the coercion went into
+`ops._warped` and `transform._remapped`. All seven warps now mesh.
+
+**And `mirror` is not a mirror.** It symmetrises — keeps the positive half and
+copies it across. A box spanning `z in [2, 8]` comes back spanning `[-8, 8]`,
+not `[-8, -2]`. It had no docstring. `flip_pair_curl` requires "the solve of
+the exact reflection" of its base part; built with `mirror` it would be handed
+a *symmetric* part compared against an asymmetric one, which meshes, solves,
+and returns a plausible near-zero curl with nothing anywhere to catch it. My
+own finger battery was reaching for exactly that, so the mirror leg was
+ill-posed before it crashed — the crash was the lucky part.
+
+**Written into the code:** `fields.reflect`, the true flip, which simply did
+not exist; `mirror` documented with the box example and the `flip_pair_curl`
+trap named; `flip_pair_curl` cross-referenced to say which to use. The
+invariance separating them — reflecting twice is the identity, mirroring twice
+is not — is pinned by test rather than asserted.
+
+**Not done:** the finger's mirror leg was never run. The crash killed it, and
+by the time `reflect` existed this fire's budget had gone on the bugs, so the
+finger's bend has a control and no flip-pair check.
+
+4 new tests; suite 514 passed, 78 deselected.

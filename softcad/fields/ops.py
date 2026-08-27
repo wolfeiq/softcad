@@ -107,12 +107,46 @@ def _warped(field: Field, remap: Callable[[jnp.ndarray], jnp.ndarray]) -> Field:
     """Build a field whose domain is remapped, carrying material through
     the same remap so material stays locked to the geometry it describes."""
     material = warp(field.material, remap) if field.material is not None else None
-    return Field(lambda p: field(remap(p)), material=material)
+    # Coerce here rather than in each remap. Several remaps index with
+    # `p.at[...]`, which is JAX-only, and callers legitimately pass numpy —
+    # `conforming_tetmesh` samples on a numpy grid where `tetrahedralize` does
+    # not. `mirror` and `bend` crashed there while `rotate` and `scale`
+    # survived, purely because those two happen to compute `p - center`
+    # against a `jnp` constant first and so are handed a JAX array by
+    # accident. Fixing the choke point removes the whole class.
+    return Field(lambda p: field(remap(jnp.asarray(p))), material=material)
 
 
 def mirror(field: Field, axis: str = "x") -> Field:
+    """**Symmetrise** about the axis plane: keep the positive half and copy it
+    to the negative one.
+
+    This is not a reflection, despite the name, and the difference is not
+    cosmetic. A box occupying `z in [2, 8]` comes back occupying `[-8, 8]` —
+    both halves — where a reflection would give `[-8, -2]`. Use `reflect` for
+    that.
+
+    The distinction matters most to `curvature.flip_pair_curl`, which requires
+    "the solve of the **exact reflection**" of its base part. Building that
+    with `mirror` produces a *symmetric* part instead, which meshes, solves and
+    returns a perfectly plausible curl of near zero — the flip pair silently
+    becomes a part compared against a different part, not against its mirror.
+    """
     idx = _AXES[axis]
     return _warped(field, lambda p: p.at[..., idx].set(jnp.abs(p[..., idx])))
+
+
+def reflect(field: Field, axis: str = "x") -> Field:
+    """True reflection through the axis plane — the flip `mirror` is not.
+
+    A box occupying `z in [2, 8]` comes back occupying `[-8, -2]`. Reflecting
+    twice is the identity, which `mirror` cannot satisfy because it discards
+    one half.
+
+    This is what `curvature.flip_pair_curl` means by a mirrored part.
+    """
+    idx = _AXES[axis]
+    return _warped(field, lambda p: p.at[..., idx].set(-p[..., idx]))
 
 
 def linear_pattern(field: Field, direction, spacing: float, count: int) -> Field:

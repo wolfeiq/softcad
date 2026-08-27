@@ -702,6 +702,14 @@ def flip_pair_curl(base: "CurlReport", mirrored: "CurlReport") -> FlipPairCurl:
     an exact reflection only if the part is symmetric about the other axis;
     check that rather than assuming it.
 
+    **Build it with `fields.reflect`, not `fields.mirror`.** Despite the name,
+    `mirror` symmetrises — it keeps the positive half and copies it over, so a
+    part spanning `z in [2, 8]` comes back spanning `[-8, 8]` rather than
+    `[-8, -2]`. Handed to this function that is not a flip pair at all but a
+    *symmetric* part compared against an asymmetric one, and it meshes, solves
+    and returns a plausible near-zero curl. `reflect` is the true flip and
+    exists for this.
+
     Why this exists at all: the exactly-unbiased route is an
     order-independent projection, and on a PneuNet-sized mesh that costs
     **~3.5 hours a variant** because Jacobi under-relaxes by `1/max_valence`.

@@ -2101,6 +2101,76 @@ seconds, so the trade is a slow right answer against a fast wrong one.
 parts, not characterised. Nothing here revisits the parts that stall under
 *every* method — gr=3.5 and the 2-groove design.
 
+
+### 1.29 `finger_actuator` re-measured: still not measurable, and two real bugs found on the way
+
+1.27 gave `gripper()` a curl bound borrowed from the asymmetric bellows,
+because `finger_actuator`'s own number is the S/N-3.2 figure this project
+refuses to quote, and named the honest fix: re-measure the finger on a
+conforming mesh once `trust-krylov` existed. Done.
+
+**The geometry explains the answer before any solve.** The default finger's
+asymmetry is a 2.98mm base against a 2.49mm top wall — **0.49mm**, against the
+bellows' 4.50 vs 0.48. Measured from the field alone.
+
+Conforming mesh sr56, 20 kPa, differential tip extension:
+
+| case | strain_limiting_layer | bend | vol/design |
+|---|---|---|---|
+| symmetric control | 2.5 (= wall) | 0.230 deg | 1.03 |
+| default | 3.0 | **0.749 deg** | 0.98 |
+| thick base | 6.0 | **1.745 deg** | 0.67 |
+
+**Not measurable.** The symmetric control — a finger with the cavity centred,
+verified from the field at 2.49mm on both faces, so it has no bending cause —
+reads **30.7%** of the default's signal against a 12.5% bar. Even the
+thick-base variant leaks **13.2%** and still fails, if only just.
+
+**The docstring's mechanism claim is supported**, which is worth separating
+from the above: `strain_limiting_layer` is documented as "the parameter that
+decides whether the finger bends or merely inflates", and doubling it 3.0 ->
+6.0 gives 2.3x the bend, monotone. The mechanism is real; the signal is below
+the floor.
+
+So **1.27's decision stands, now for a measured reason**: `gripper()` should
+keep quoting the bellows' 0.204 deg/mm, because the finger it is built from
+still cannot be quoted at all. Best measured finger curvature is 0.0291 deg/mm
+at sll=6.0, 7x below the bellows.
+
+**A caveat on the control.** Setting `sll = wall` also enlarges the cavity
+(10.0mm against 9.5) and thins the base, and that control extends twice as far
+(1.87 against 0.90) — a more compliant part, so its artifact reading may
+overstate the floor. A cavity-matched control (`wall = sll = 2.75`, cavity
+9.5mm) was run and **stalled**, so the cleaner number does not exist.
+
+### 1.30 Two bugs found by the mirror leg of that battery — *fixed*
+
+**`conforming_tetmesh` could not mesh a warped field.** `mirror` and `bend`
+raised `AttributeError: 'numpy.ndarray' object has no attribute 'at'`: the
+remaps index with `p.at[...]`, which is JAX-only, and the conforming mesher
+samples on a numpy grid where `tetrahedralize` does not. `rotate` and `scale`
+survived **by accident** — they compute `p - center` against a `jnp` constant
+first and are handed a JAX array for free. Fixed at the two choke points
+(`ops._warped`, `transform._remapped`) rather than the two call sites that
+happened to fail, since which warp escapes is luck.
+
+**`mirror` is a symmetrise, not a reflection, and had no docstring.** A box
+spanning `z in [2, 8]` comes back spanning `[-8, 8]` — both halves — where a
+reflection gives `[-8, -2]`. `flip_pair_curl` requires "the solve of the exact
+reflection"; built with `mirror` it would receive a *symmetric* part compared
+against an asymmetric one, which meshes, solves and returns a plausible
+near-zero curl with nothing to catch it.
+
+**Written into the code:** `fields.reflect`, the true flip, which did not
+exist; `mirror` documented with the box example and the `flip_pair_curl` trap;
+`flip_pair_curl` cross-referenced to say which to use. Reflecting twice is the
+identity and mirroring twice is not, which is the invariance that separates
+them and is pinned by test. All seven warps now mesh.
+
+**Not done:** the mirror leg of the finger battery was never run — the crash
+killed it, and by the time `reflect` existed the fire had spent its budget on
+the bugs. The finger's bend has no flip-pair check, only a control.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

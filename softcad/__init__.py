@@ -19,6 +19,7 @@ from .fields.ops import (
     offset,
     shell,
     mirror,
+    reflect,
     linear_pattern,
     circular_pattern,
 )
@@ -35,7 +36,8 @@ __all__ = [
     "box", "sphere", "cylinder", "cone", "torus", "half_space",
     "union", "intersect", "subtract",
     "smooth_union", "smooth_intersect", "smooth_subtract",
-    "offset", "shell", "mirror", "linear_pattern", "circular_pattern",
+    "offset", "shell", "mirror",
+    "reflect", "linear_pattern", "circular_pattern",
     "translate", "rotate", "scale", "bend", "twist", "taper",
     "extrude", "revolve", "loft", "sweep_along_path",
     "Sketch", "Document",

@@ -544,3 +544,75 @@ def test_the_gripper_warning_reaches_the_api_path_too():
     # compiling it is where the geometry appears, and where the warning lands
     with pytest.warns(RuntimeWarning, match="will not grip"):
         document.compile()
+
+
+def test_every_warp_survives_the_conforming_mesher():
+    """`mirror` and `bend` crashed there; `rotate` and `scale` survived by luck.
+
+    The remaps index with `p.at[...]`, which is JAX-only, and
+    `conforming_tetmesh` samples on a numpy grid where `tetrahedralize` does
+    not. `rotate` escaped because it computes `p - center` against a `jnp`
+    constant first and is handed a JAX array by accident, not by design — so
+    the fix is at the choke point (`ops._warped`, `transform._remapped`)
+    rather than at the two call sites that happened to fail.
+    """
+    import softcad as sc
+    from softcad.sim.tier2 import conforming_tetmesh
+
+    box = sc.box((10.0, 10.0, 20.0))
+    warps = {
+        "plain": box,
+        "mirror": sc.mirror(box, "z"),
+        "reflect": sc.reflect(box, "z"),
+        "rotate": sc.rotate(box, "y", 30.0),
+        "twist": sc.twist(box, 20.0),
+        "bend": sc.bend(box, 0.01),
+        "taper": sc.taper(box, "z", 0.5),
+        "scale": sc.scale(box, 1.2),
+    }
+    for name, field in warps.items():
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            mesh = conforming_tetmesh(field, surface_resolution=20,
+                                      target_elements=200)
+        assert mesh.n_tets > 0, name
+
+    # and the direct numpy call still works, which is how the bug hid: only
+    # the conforming path passes numpy through to the remap
+    for name, field in warps.items():
+        assert np.asarray(field(np.zeros((4, 3)))).shape == (4,), name
+
+
+def test_mirror_symmetrises_and_reflect_reflects():
+    """`mirror` is not a reflection, and `flip_pair_curl` needs one.
+
+    A box occupying `z in [2, 8]`:
+
+        mirror   -> [-8, 8]   both halves, the positive one copied over
+        reflect  -> [-8, -2]  the flip the name implies
+
+    `flip_pair_curl` documents its second argument as "the solve of the exact
+    reflection". Built with `mirror` it would get a *symmetric* part, which
+    meshes, solves and returns a plausible near-zero curl — a wrong answer
+    with nothing to catch it.
+    """
+    import softcad as sc
+
+    part = sc.box((10.0, 10.0, 6.0), center=(0.0, 0.0, 5.0))
+    zs = np.linspace(-12.0, 12.0, 481)
+    pts = np.stack([np.zeros_like(zs), np.zeros_like(zs), zs], axis=-1)
+
+    def span(field):
+        inside = zs[np.asarray(field(pts)) < 0]
+        return float(inside.min()), float(inside.max())
+
+    assert span(part) == pytest.approx((2.05, 7.95), abs=0.06)
+    assert span(sc.mirror(part, "z")) == pytest.approx((-7.95, 7.95), abs=0.06)
+    assert span(sc.reflect(part, "z")) == pytest.approx((-7.95, -2.05), abs=0.06)
+
+    # reflecting twice is the identity; mirroring twice cannot be, because
+    # mirror discards a half
+    assert span(sc.reflect(sc.reflect(part, "z"), "z")) == pytest.approx(
+        span(part), abs=0.06)
+    assert span(sc.mirror(sc.mirror(part, "z"), "z")) != pytest.approx(
+        span(part), abs=0.06)

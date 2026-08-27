@@ -26,9 +26,12 @@ def _remapped(
     distance_scale: Optional[Callable[[jnp.ndarray], jnp.ndarray]] = None,
 ) -> Field:
     material = warp(field.material, remap) if field.material is not None else None
+    # See `ops._warped`: remaps index with `p.at[...]`, which is JAX-only, and
+    # `conforming_tetmesh` samples on a numpy grid. Coerce once here.
     if distance_scale is None:
-        return Field(lambda p: field(remap(p)), material=material)
-    return Field(lambda p: field(remap(p)) * distance_scale(p), material=material)
+        return Field(lambda p: field(remap(jnp.asarray(p))), material=material)
+    return Field(lambda p: field(remap(jnp.asarray(p))) * distance_scale(jnp.asarray(p)),
+                 material=material)
 
 
 def translate(field: Field, offset) -> Field:
