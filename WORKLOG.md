@@ -5460,3 +5460,16 @@ a *redesigned* finger could clear the floor; the bellows already shows the
 asymmetry that would take, and `gripper()` is not built from one.
 
 2 new tests; suite 516 passed, 78 deselected.
+
+**Addendum, same session.** The sr40 cavity-matched control landed after the
+above was committed, and it does not simply confirm it. It reads **-0.144
+deg**, a 19.2% leak, against 0.227 at sr64 — so the artifact floor is itself
+mesh-dependent, spanning **0.144 to 0.304 across the four estimates, a 2.1x
+range**, not the 1.4x I recorded from three.
+
+The rejection is unchanged and in fact broader — 19.2%, 30.4% and 30.7% all
+exceed the 12.5% bar, so it now rests on three controls at three meshes plus a
+flip pair rather than on any one. But "within 1.4x" read as though the floor
+were pinned down, and it is not: it is bounded, not characterised, and cannot
+be subtracted as a constant. Corrected in `finger_actuator`'s docstring, the
+ROADMAP table and the test.

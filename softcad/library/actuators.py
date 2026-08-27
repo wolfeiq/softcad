@@ -398,9 +398,15 @@ def finger_actuator(
     the paragraph above says. But the default's 0.749 deg does not survive its
     checks, and three independent estimates of the artifact agree:
 
-        symmetric control, cavity 10.0mm      0.230 deg
-        symmetric control, cavity matched     0.227 deg
-        flip-pair common mode                 0.304 deg
+        symmetric control, cavity 10.0mm, sr56    0.230 deg   leak 30.7%
+        symmetric control, cavity matched, sr64   0.227 deg   leak 30.4%
+        symmetric control, cavity matched, sr40   0.144 deg   leak 19.2%
+        flip-pair common mode                     0.304 deg
+
+    The floor is itself mesh-dependent — 0.144 to 0.304 across those four, a
+    2.1x range — so it is not a constant to subtract. What survives is the
+    verdict: every estimate exceeds the 12.5% bar, so the rejection does not
+    rest on any one of them.
 
     The control leaks **30%** of the signal against a 12.5% bar
     (`curvature.control_leak`), and the flip pair — the part against its

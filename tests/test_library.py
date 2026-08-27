@@ -690,9 +690,8 @@ def test_the_finger_bend_fails_both_of_its_independent_checks():
     assert bend[2.5] < bend[3.0] < bend[6.0]
     assert bend[6.0] / bend[3.0] == pytest.approx(2.33, abs=0.05)
 
-    # the control rejects it, on either control
-    for control in (0.230, 0.227):
-        assert control_leak(bend[3.0], control) > 0.30
+    # the control rejects it on every control measured, at three meshes
+    for control in (0.230, 0.227, 0.144):
         assert control_leak(bend[3.0], control) > 1.0 / 8.0
 
     # so does the flip pair, though the signs do oppose so a bend exists
@@ -703,10 +702,12 @@ def test_the_finger_bend_fails_both_of_its_independent_checks():
     assert common == pytest.approx(0.304, abs=0.002)
     assert common / difference > MAX_COMMON_MODE
 
-    # the three artifact estimates agree, which is why this is not one
-    # metric's opinion
-    estimates = (0.230, 0.227, common)
-    assert max(estimates) / min(estimates) < 1.4
+    # four unrelated estimates of the artifact. They do NOT pin it down — the
+    # floor is mesh-dependent over a 2.1x range — but every one of them
+    # rejects the signal, so the verdict does not rest on any single estimate.
+    estimates = (0.230, 0.227, 0.144, common)
+    assert max(estimates) / min(estimates) == pytest.approx(2.1, abs=0.1)
+    assert all(control_leak(bend[3.0], e) > 1.0 / 8.0 for e in estimates)
 
     # and even debiased it is far below the actuator gripper() actually quotes
     from softcad.library.actuators import BEST_MEASURED_CURVATURE

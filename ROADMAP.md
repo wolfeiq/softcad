@@ -2203,15 +2203,18 @@ original control's +0.230. Nearly identical, so the more-compliant control was
 
 **Three unrelated estimates of the artifact:**
 
-| method | artifact |
-|---|---|
-| symmetric control, cavity 10.0mm | 0.230 deg |
-| symmetric control, cavity matched | 0.227 deg |
-| flip-pair common mode | 0.304 deg |
+| method | artifact | leak |
+|---|---|---|
+| symmetric control, cavity 10.0mm, sr56 | 0.230 deg | 30.7% |
+| symmetric control, cavity matched, sr64 | 0.227 deg | 30.4% |
+| symmetric control, cavity matched, sr40 | 0.144 deg | 19.2% |
+| flip-pair common mode | 0.304 deg | — |
 
-Within 1.4x of each other, from a symmetric part, a differently-symmetric
-part, and a reflection. That is what makes the rejection a measurement rather
-than one metric's opinion.
+From a symmetric part, a differently-symmetric part at two resolutions, and a
+reflection. **They do not pin the floor down** — it spans 0.144 to 0.304, a
+2.1x range, so it is mesh-dependent and not a constant to subtract. What they
+agree on is the verdict: every one exceeds the 12.5% bar. That is what makes
+the rejection a measurement rather than one metric's opinion.
 
 **So the finger's curl is bounded rather than merely refused.** Debiased it is
 **0.445 deg**, 0.0074 deg/mm — **28x** below the asymmetric bellows, and the
@@ -2229,9 +2232,8 @@ estimates, and why `gripper()` quotes the bellows instead. 1.27 withheld a
 bound there because the only number available was the untrustworthy S/N-3.2
 one; there is now a characterised one, so that item is closed.
 
-**Not done:** the sr40 cavity-matched control was still solving when this was
-written and is not needed for the conclusion — two controls and a flip pair
-already agree. Nothing here revisits whether a *redesigned* finger could clear
+**Not done:** the floor is not characterised, only bounded — it moves 2.1x
+across the meshes measured, and no attempt was made to find what sets it. Nothing here revisits whether a *redesigned* finger could clear
 the floor; the bellows already shows the asymmetry needed, and `gripper()` is
 not built from one.
 
