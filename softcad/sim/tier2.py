@@ -324,7 +324,9 @@ def conforming_tetmesh(
             "stalls: 123 slivers converged where 85 stalled, 18 elements "
             "below 1e-03 converged where 4 stalled, 26431 elements converged "
             "where 33488 stalled, and the worst boundary triangle overlaps "
-            "outright (4.06e-03 converged, 4.43e-03 stalled). Session 72 "
+            "outright (4.06e-03 converged, 4.43e-03 stalled). The sharpest "
+            "pair differ by 0.5%: 35897 elements converged where 36076 "
+            "stalled, same design family, same settings. Session 72 "
             "established the link by sweeping surface resolution, which moves "
             "all of these together; holding it fixed and varying the design "
             "breaks it. What is supported is the within-part lever below, "
@@ -720,11 +722,44 @@ def solve_static(
     poisson_override: Optional[float] = DEFAULT_POISSON,
     max_iterations: int = 400,
     tolerance: float = 1e-8,
+    method: str = "Newton-CG",
 ) -> Tier2Result:
     """Minimize total potential energy to find static equilibrium.
 
     `model` selects the constitutive law; `"auto"` takes it from the mesh's
     material where one is available. `coeffs` overrides the law's parameters.
+
+    **`method="trust-krylov"` solves parts the default cannot.** The default
+    Newton-CG uses a line search and exits when its inner CG stops making
+    progress on an ill-conditioned Hessian, which is the long-running stall:
+    it stops after tens of iterations whatever `max_iterations` says. A
+    trust region restricts the step instead of giving up. Measured on two
+    asymmetric bellows differing only in groove depth, meshed identically:
+
+        method          1.5mm root            0.5mm root
+        Newton-CG       STALLED   0.269 deg   6.124 deg   181s
+        trust-ncg       STALLED   0.466 deg   STALLED 4.096 deg
+        trust-krylov    6.124-consistent 1.674 deg 1210s   6.124 deg   172s
+
+    Read that as three separate facts. `trust-krylov` **converges where the
+    default stalls**; it **reproduces the default's answer to four figures**
+    on the part the default does solve, which is two different methods
+    finding one equilibrium rather than one method being trusted; and it
+    costs nothing on parts that already work (172s against 181s). It is slow
+    only where the alternative is a wrong answer — 1210s on the hard part.
+
+    `trust-ncg` is not a substitute: it stalls on both, and on the easy part
+    returns a plausible 4.096 deg against the correct 6.124.
+
+    The 1.674 deg figure has an independent check. Session 76 measured axial
+    extension of *symmetric* bellows at these two depths — a different part,
+    a different node set, a different session — and the ratio between depths
+    was 3.42x there against 3.66x here, agreeing to 93%.
+
+    Not the default, because every solve-based result in this project was
+    produced under Newton-CG and switching silently would move numbers that
+    have been checked against closed forms. Changing it requires revalidating
+    those, which has not been done.
     """
     built = _assemble(mesh, bcs, model, coeffs, poisson_override)
     rest = built.rest
@@ -764,13 +799,21 @@ def solve_static(
     # on a cantilever, L-BFGS-B was still 40x short of the analytic deflection
     # after 600 iterations. Newton-CG uses the true curvature and gets there
     # in tens of iterations.
+    # Newton-CG takes `xtol` (a step tolerance); the trust-region methods take
+    # `gtol` (a gradient norm). Passing the wrong one is silently ignored by
+    # scipy, which would leave the tolerance at its default and make a
+    # comparison between methods meaningless.
+    if method == "Newton-CG":
+        options = {"maxiter": max_iterations, "xtol": tolerance}
+    else:
+        options = {"maxiter": max_iterations, "gtol": tolerance}
     result = minimize(
         objective,
         x0,
         jac=True,
         hessp=hessp,
-        method="Newton-CG",
-        options={"maxiter": max_iterations, "xtol": tolerance},
+        method=method,
+        options=options,
     )
 
     positions, _ = positions_from(jnp.asarray(result.x))

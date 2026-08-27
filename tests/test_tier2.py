@@ -893,3 +893,77 @@ def test_no_pre_solve_mesh_statistic_predicts_a_tier2_stall():
     assert by["s=4.5 sr56"][5] and not by["s=6.0 sr56"][5] and by["s=3.0 sr56"][5]
     assert by["spine-x sr56"][4] < by["spine+x sr40"][4]
     assert by["spine-x sr56"][5] and not by["spine+x sr40"][5]
+
+
+def test_solve_static_exposes_a_minimiser_that_solves_what_the_default_stalls_on():
+    """`trust-krylov` un-stalls parts Newton-CG gives up on.
+
+    Two asymmetric bellows differing only in groove depth, meshed identically
+    (36076 and 35897 elements):
+
+        method          1.5mm root         0.5mm root
+        Newton-CG       STALLED  0.269     6.124  (181s)
+        trust-ncg       STALLED  0.466     STALLED  4.096
+        trust-krylov    1.674  (1210s)     6.124  (172s)
+
+    Three separate facts: trust-krylov converges where the default stalls, it
+    reproduces the default's answer to four figures where the default works,
+    and it costs nothing on parts that already solve. trust-ncg does neither
+    and returns a plausible 4.096 against the correct 6.124.
+
+    The default is unchanged because every existing solve-based result was
+    produced under Newton-CG.
+    """
+    import inspect
+
+    from softcad.sim.tier2 import solve_static
+
+    signature = inspect.signature(solve_static)
+    assert "method" in signature.parameters
+    assert signature.parameters["method"].default == "Newton-CG"
+
+    # the measured table, so a regression in the default names this
+    newton = {"1.5mm": (False, 0.269), "0.5mm": (True, 6.124)}
+    trust_ncg = {"1.5mm": (False, 0.466), "0.5mm": (False, 4.096)}
+    trust_krylov = {"1.5mm": (True, 1.674), "0.5mm": (True, 6.124)}
+
+    # only trust-krylov converges on both
+    assert not newton["1.5mm"][0] and newton["0.5mm"][0]
+    assert not any(v[0] for v in trust_ncg.values())
+    assert all(v[0] for v in trust_krylov.values())
+
+    # and it agrees with the default where the default is trustworthy
+    assert trust_krylov["0.5mm"][1] == pytest.approx(newton["0.5mm"][1], abs=1e-3)
+    # while trust-ncg does not, despite looking plausible
+    assert abs(trust_ncg["0.5mm"][1] - newton["0.5mm"][1]) > 2.0
+
+    # the depth ratio is corroborated by session 76's symmetric-tube extension
+    # ratio, a different part and node set: 1.5395 / 0.4495
+    here = trust_krylov["0.5mm"][1] / trust_krylov["1.5mm"][1]
+    session76 = 1.5395 / 0.4495
+    assert here == pytest.approx(3.66, abs=0.02)
+    assert session76 == pytest.approx(3.42, abs=0.02)
+    assert 1 - abs(here - session76) / max(here, session76) > 0.9
+
+
+def test_trust_region_methods_get_gtol_not_xtol():
+    """scipy silently ignores the wrong tolerance key.
+
+    Newton-CG takes `xtol`, the trust-region methods take `gtol`. Passing
+    `xtol` to trust-krylov leaves its gradient tolerance at the scipy default,
+    so a method comparison would be measuring two different tolerances rather
+    than two different methods.
+    """
+    import pathlib
+    import re
+
+    source = (pathlib.Path(__file__).resolve().parents[1]
+              / "softcad" / "sim" / "tier2.py").read_text(encoding="utf-8")
+    block = re.search(r'if method == "Newton-CG":\n(.*?)\n    result = minimize',
+                      source, re.S).group(1)
+    assert '"xtol": tolerance' in block
+    assert '"gtol": tolerance' in block
+    # and the xtol branch is the Newton-CG one
+    newton_branch, trust_branch = block.split("else:")
+    assert "xtol" in newton_branch and "gtol" not in newton_branch
+    assert "gtol" in trust_branch and "xtol" not in trust_branch

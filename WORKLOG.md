@@ -4856,3 +4856,102 @@ left to try. Separating spine stiffness from tip-set composition needs fixed
 angular sectors that are spine in every design, and was not run.
 
 1 new test; suite 500 passed, 78 deselected.
+
+
+## Session 81 — the stall was the minimiser after all, and session 73 said it wasn't
+
+The groove-depth sweep was the pick: 1.18 listed spine angle, groove count and
+depth as unswept, 1.19 did spine angle and found under 3x, and session 76's
+symmetric extension numbers (0.4495 at gr=3.0 against 1.5395 at gr=4.0)
+suggested depth was much stronger. Root wall is `4.5 - gr`, verified from the
+field alone: 1.99/1.49/0.99/0.48mm measured against 2.00/1.50/1.00/0.50
+predicted, spine wall constant at 4.50, merge rule satisfied throughout.
+
+**The sweep was a null result: 3 of 4 designs stalled.** Only the
+already-known gr=4.0 survived. What the stalled rows read is worth recording —
+gr=2.5 gave 0.007 deg and gr=3.5 gave 0.025 deg, which ungated is "shallow
+grooves barely bend", a perfectly plausible physical conclusion drawn from
+dead solves.
+
+That put the stall rate at **8 of 14 design solves across 1.19-1.23 (57%)**,
+10 of 21 including 1.18's resolution sweeps. The design space was majority
+unmeasurable, so the stall became the item.
+
+**SESSION 73 SAID NOT TO BOTHER, AND WAS WRONG.** It concluded from
+surface-sliver evidence that the fault "belongs in the surface mesh, not the
+volume mesher and not the solver", and that "chasing the minimiser would have
+been wasted work". Session 72 had suggested a trust region and nobody tried
+it. Newton-CG uses a line search and exits when its inner CG stops making
+progress on an ill-conditioned Hessian — which is exactly session 72's own
+symptom, stopping after tens of iterations whatever `max_iterations` says.
+
+Two bellows differing only in groove depth, meshed identically at 36076 and
+35897 elements:
+
+| method | 1.5mm root | 0.5mm root |
+|---|---|---|
+| Newton-CG | **stalled**, 0.269 deg | 6.124 deg, 181s |
+| trust-ncg | **stalled**, 0.466 deg | **stalled**, 4.096 deg |
+| trust-krylov | **1.674 deg**, 1210s | **6.124 deg**, 172s |
+
+Three separate facts. `trust-krylov` converges where the default stalls. It
+**reproduces the default's answer to four figures** where the default works —
+two methods finding one equilibrium, which is the second-solver check this
+project keeps asking for and rarely gets. And it costs nothing on parts that
+already solve, 172s against 181s; it is slow only where the alternative is a
+wrong answer.
+
+**The control row is what made this readable.** `trust-ncg` stalls on both,
+and on the *easy* part returns a plausible 4.096 deg against the correct
+6.124. Testing only the stalling case would have shown "no help" and missed
+that it silently breaks a working one. I nearly wrote this session up as "the
+minimiser is not the lever" while trust-krylov was still running — it took 20
+minutes on a case Newton-CG disposes of in 10 seconds, and only waiting it out
+prevented the wrong conclusion.
+
+**Independent corroboration of the new number.** Session 76 measured axial
+extension of *symmetric* bellows at these two depths — different part,
+different node set, different session — and the depth ratio was 3.42x there
+against 3.66x here, agreeing to **93%**.
+
+**THE DEPTH SWEEP, REDONE:**
+
+| gr | root wall | bend | |
+|---|---|---|---|
+| 2.5 | 2.00mm | 0.695 deg | trust-krylov, 284s |
+| 3.0 | 1.50mm | 1.674 deg | trust-krylov, 1210s |
+| 3.5 | 1.00mm | *stalls under both* | |
+| 4.0 | 0.50mm | 6.124 deg | either |
+
+Both gaps clear session 80's measured 17.4% lever spread outright, 58.5% and
+72.7%, so this ordering is real where 1.19's spine ranking was not. Depth
+spans **8.8x** across its measurable range against spine angle's 2.9x, and is
+monotone.
+
+**And it is nearly exhausted.** gr past about 4.25 breaks into the bore, and
+the best design already sits at a 0.5mm root. Best curvature is 0.204 deg/mm;
+90 deg over this 30mm actuator needs 3.0 deg/mm. Still **15x** short, with the
+strongest lever at its geometric limit.
+
+`trust-krylov` is a partial fix: 3 of 4 depths against Newton-CG's 1 of 4, but
+gr=3.5 stalls under both while sitting between two depths that solve. So
+difficulty is not monotone in the design parameter and 1.20 stands — nothing
+predicts which parts will solve.
+
+**Written into the code:** `solve_static` takes `method`, translating
+`tolerance` to `xtol` for Newton-CG and `gtol` for the trust-region methods,
+because scipy silently ignores the wrong key and a method comparison would
+then be a tolerance comparison. The measured table is in the docstring. The
+sliver warning gains the sharpest counter-example yet — 35897 elements
+converged where 36076 stalled, 0.5% apart, same design family.
+
+**The default is unchanged**, and deliberately. Every solve-based result here
+was produced under Newton-CG, several checked against closed forms; switching
+silently would move all of them. Making `trust-krylov` the default is the
+obvious next step and needs those revalidated first.
+
+**Not done:** gr=3.5 is unsolved by any available method. The spine designs
+that stalled in 1.19 and 1.21 have not been retried under `trust-krylov`, and
+the wide-spine optimum may now be reachable for the first time.
+
+3 new tests; suite 502 passed, 78 deselected.
