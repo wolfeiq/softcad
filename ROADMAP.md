@@ -1447,9 +1447,46 @@ from `cavity_node_indices` when the cavity it found encloses a negligible
 share of the part, telling the caller to check `cavity_volume` against the
 designed volume rather than checking that the selection is non-empty.
 
-**Not done:** the bellows mechanism at a deep groove. It is now measurable —
-`surface_resolution` 40 or 56 at `target_elements` 3000 converges, seals to
-0.99 of design and agrees across meshes — and has not been measured.
+**The bellows mechanism is real and large, measured at last.** Conforming
+mesh, `target_elements=3000`, Tier 2, 20 kPa, `count=3` so grooves stay
+legal to 4.9. Mean axial extension of the free end:
+
+| part | plain tube | gr=3.0 | gr=4.0 |
+|---|---|---|---|
+| root wall | 4.5mm | 1.5mm | **0.5mm** |
+| extension (mean) | 0.1153 | 0.4495 | **1.5395** |
+
+**A deeply grooved bellows extends 13x a plain tube of the same wall**, and
+it is mesh-convergent: two different surfaces give 1.5395 and 1.5147, a
+**1.6%** spread. Extension is also near-proportional in load — 1.5395 at
+20 kPa against 0.7020 at 10 kPa, a factor of 2.19.
+
+**The extension-over-bulge ratio is still not quotable, and the reason is a
+metric of mine rather than the physics.** Across those same two meshes:
+
+| quantity | sr 40 | sr 56 | spread |
+|---|---|---|---|
+| extension (mean) | 1.5395 | 1.5147 | **1.6%** |
+| bulge (mean) | 0.2696 | 0.1341 | **67.1%** |
+| ratio | 5.71 | 11.29 | **65.6%** |
+
+The ratio tracks the bad half. Bulge selected outer-surface nodes by
+`radius > radius.max() - 1.0` — a **max-based threshold**, so a different
+mesh puts a different population inside the shell. Averaging afterwards does
+not repair that; it is a distinct failure from taking a maximum, and it took
+a second mesh to see.
+
+So earlier sessions' "both bulge about twice as much as they extend" rested
+on a bulge metric that moves 67% with the mesh, and the corrected picture is
+that **extension is the measurable half**.
+
+**Written into the code:** `curvature.ratio_is_trustworthy`, which checks
+`discretisation_spread` on *both* components rather than on the ratio, and
+the measured deep-groove extension table now heads the `bellows` docstring.
+
+**Not done:** a mesh-stable bulge metric. Selecting the groove peaks by a
+geometric criterion the mesh cannot move — the analytic radius rather than
+the realised maximum — is the obvious repair and is untried.
 
 ## Phase 2 — make the numbers certifiable
 

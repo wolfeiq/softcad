@@ -99,6 +99,25 @@ def bellows(
     all. **Both shapes bulge more than they extend**, which is the opposite
     of what "extends far more readily than it bulges" promised.
 
+    **Measured again at a deep groove on a conforming mesh, the mechanism is
+    real and large.** At `count=3` (10mm spacing, so grooves up to 4.9 stay
+    legal) and 20 kPa, mean axial extension of the free end:
+
+        part              plain tube   gr=3.0   gr=4.0
+        root wall             4.5mm     1.5mm    0.5mm
+        extension (mean)     0.1153    0.4495   1.5395
+
+    **A deeply grooved bellows extends 13x more than a plain tube of the
+    same wall**, and that number is mesh-convergent: solved on two different
+    surfaces it reads 1.5395 and 1.5147, a **1.6%** spread.
+
+    The *ratio* of extension to bulge is not quotable, and the earlier tables
+    below should be read with that in mind. Bulge measured over
+    outer-surface nodes moves **67%** between those same two meshes, because
+    selecting them by `radius > radius.max() - 1.0` is a max-based threshold
+    and a different mesh puts a different population in the shell. See
+    `curvature.ratio_is_trustworthy`.
+
     **The two dashes were two different problems, and only one was the
     mesher.** At a 1.0mm root the stair-stepped grid punches through the wall
     and the cavity vents; a *conforming* mesh of the same part seals it to

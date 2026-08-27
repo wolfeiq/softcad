@@ -1051,3 +1051,35 @@ def test_two_designs_inside_the_discretisation_noise_are_not_ranked():
     assert designs_are_distinguishable(-1.40, -0.46, spread)
 
     assert not designs_are_distinguishable(0.0, 0.0, spread)
+
+
+def test_a_ratio_is_no_better_than_its_worst_component():
+    """Checking only the ratio hides which half is bad.
+
+    Measured on a bellows solved at two surface resolutions:
+
+        quantity            sr 40    sr 56    spread
+        extension (mean)   1.5395   1.5147      1.6%
+        bulge (mean)       0.2696   0.1341     67.1%
+        ratio                5.71    11.29     65.6%
+
+    The ratio tracks the bad half almost exactly. The cause was the
+    denominator's node selection — outer-surface nodes picked by
+    `radius > radius.max() - 1.0`, a max-based threshold, so a different mesh
+    puts a different population inside the shell.
+    """
+    from softcad.sim.curvature import discretisation_spread, ratio_is_trustworthy
+
+    extension = [1.5395, 1.5147]
+    bulge = [0.2696, 0.1341]
+    ratio = [5.71, 11.29]
+
+    assert discretisation_spread(extension) == pytest.approx(0.016, abs=0.005)
+    assert discretisation_spread(bulge) == pytest.approx(0.671, abs=0.01)
+    # the ratio inherits the denominator's instability
+    assert discretisation_spread(ratio) == pytest.approx(0.656, abs=0.01)
+
+    assert not ratio_is_trustworthy(extension, bulge)
+    assert ratio_is_trustworthy(extension, extension)
+    # and a good numerator does not rescue it
+    assert not ratio_is_trustworthy(extension, bulge, bound=0.5)

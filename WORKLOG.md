@@ -4499,3 +4499,64 @@ Nothing is claimed about extension over bulge.
 
 3 new tests; suite **492 passed, 78 deselected**, and `test_tier2.py` plus
 `test_cavity_volume.py` **47 passed** with the solve tier enabled (10m39s).
+
+
+## Session 76 — the bellows works, and my denominator did not
+
+Four sessions of mesher and solver work were to make one measurement
+possible. It is now possible, and it says the mechanism is real.
+
+**Conforming mesh, `target_elements=3000`, Tier 2, 20 kPa, `count=3` so
+grooves stay legal to 4.9. Mean axial extension of the free end:**
+
+| part | plain tube | gr=3.0 | gr=4.0 |
+|---|---|---|---|
+| root wall | 4.5mm | 1.5mm | **0.5mm** |
+| extension (mean) | 0.1153 | 0.4495 | **1.5395** |
+
+**A deeply grooved bellows extends 13x a plain tube of the same wall.** The
+number survives its checks: two different surface meshes give 1.5395 and
+1.5147, a **1.6%** spread, and halving the pressure gives 0.7020, a factor
+of 2.19 for 2x load. `gr=2.0` was dropped because it did not converge.
+
+**And the ratio the whole exercise was aimed at is still not quotable**,
+because of a metric I wrote rather than the physics:
+
+| quantity | sr 40 | sr 56 | spread |
+|---|---|---|---|
+| extension (mean) | 1.5395 | 1.5147 | **1.6%** |
+| bulge (mean) | 0.2696 | 0.1341 | **67.1%** |
+| ratio | 5.71 | 11.29 | **65.6%** |
+
+The ratio tracks the bad half almost exactly. Bulge picked outer-surface
+nodes with `radius > radius.max() - 1.0` — a **max-based threshold**. A
+different mesh has a different realised maximum and puts a different
+population in the shell, so the mean over it is not comparable between
+meshes.
+
+That is a *third* distinct version of this project's recurring metric
+failure, and worth separating from the other two. Taking a maximum reads one
+node (sessions 62–64). Averaging over a fixed region is sound. Averaging
+over a region **whose boundary is defined by a maximum** looks like the
+second and behaves like the first — and only a second mesh reveals it.
+
+I fixed the numerator this session, having learned that lesson, and shipped
+the same mistake in the denominator.
+
+So earlier sessions' "both shapes bulge about twice as much as they extend"
+rested on a bulge that moves 67% with the mesh. The corrected picture is
+that **extension is the measurable half**, and on extension the bellows
+claim holds by an order of magnitude.
+
+**Written into the code:** `curvature.ratio_is_trustworthy` checks
+`discretisation_spread` on *both* components rather than on the ratio, since
+a ratio is no better than its worst half and checking the ratio alone hides
+which half that is. The measured deep-groove extension table now heads the
+`bellows` docstring, with the ratio caveat beside it.
+
+**Not done:** a mesh-stable bulge metric. Selecting the groove peaks by a
+criterion the mesh cannot move — the analytic radius rather than the
+realised maximum — is the obvious repair and is untried. Nothing is claimed
+about extension over bulge.
+
+1 new test; suite 493 passed, 78 deselected.
