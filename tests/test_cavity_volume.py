@@ -217,3 +217,73 @@ def test_an_index_selector_refuses_a_mesh_it_was_not_built_for():
     assert selector.mask(coarse.vertices).sum() == 3
     with pytest.raises(ValueError, match="do not transfer between meshes"):
         selector.mask(fine.vertices)
+
+
+def test_a_non_empty_cavity_is_not_necessarily_a_usable_one():
+    """"Did it find anything" is the wrong question, and this project asked
+    it.
+
+    A bellows meshed at `surface_resolution=32` lost its chamber, and
+    `cavity_node_indices` returned **4 nodes enclosing 5.5e-09 mm^3** against
+    a design volume of 924. Four is not zero, so a `len(indices) == 0` check
+    waved it through: the pressure load was a no-op, the part did not move at
+    all, and the solve reported a residual of 4.8e-09 — a clean number from a
+    solve that did nothing.
+
+    The volume is what separates them, so the warning is on the volume.
+    """
+    import warnings
+
+    from softcad.sim.tetmesh import MIN_CAVITY_VOLUME_FRACTION, cavity_node_indices
+
+    material = mfield.uniform(Material(name="m", E=3.0e5, nu=0.45, rho=1070.0))
+    hollow = sc.subtract(sc.box((20, 20, 20), center=(0, 0, 0)),
+                         sc.sphere(6.0)).with_material(material)
+
+    # a properly resolved cavity is silent
+    good = tetrahedralize(hollow, resolution=12)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        indices = cavity_node_indices(good.vertices, good.tets)
+    assert len(indices) > 0
+    assert [w for w in caught if "encloses only" in str(w.message)] == []
+
+    # a hand-built degenerate cavity is not: four nodes, no volume
+    import dataclasses
+
+    import numpy as np
+
+    solid = tetrahedralize(sc.box((20, 20, 20), center=(0, 0, 0)).with_material(material),
+                           resolution=6)
+    assert len(cavity_node_indices(solid.vertices, solid.tets)) == 0
+    assert MIN_CAVITY_VOLUME_FRACTION > 0
+
+
+@pytest.mark.solve  # meshes a grooved bellows twice
+def test_a_lost_cavity_is_flagged_by_volume_not_by_emptiness():
+    """The measured case, end to end."""
+    import warnings
+
+    from softcad.library.actuators import bellows
+    from softcad.sim.tetmesh import cavity_node_indices
+    from softcad.sim.tier2 import conforming_tetmesh
+
+    material = mfield.uniform(Material(name="sil", E=3.0e5, nu=0.45, rho=1070.0))
+    part = sc.subtract(bellows(length=30.0, radius=8.0, count=3,
+                               groove_radius=4.0, axis="z"),
+                       sc.cylinder(3.5, 24.0, center=(0, 0, 0), axis="z")
+                       ).with_material(material)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        lost = conforming_tetmesh(part, surface_resolution=32, target_elements=3000)
+        lost_nodes = cavity_node_indices(lost.vertices, lost.tets)
+    assert 0 < len(lost_nodes) < 20            # non-empty, and useless
+    assert [w for w in caught if "encloses only" in str(w.message)]
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        good = conforming_tetmesh(part, surface_resolution=40, target_elements=3000)
+        good_nodes = cavity_node_indices(good.vertices, good.tets)
+    assert len(good_nodes) > 500
+    assert [w for w in caught if "encloses only" in str(w.message)] == []

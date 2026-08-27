@@ -4439,3 +4439,63 @@ in the time available. Recorded rather than guessed.
 
 1 new test; suite **491 passed, 77 deselected**, and `test_tier2.py`
 **34 passed** with the solve tier enabled (10m07s).
+
+
+## Session 75 — the question had no experiment, and a solve that did nothing
+
+The open question was whether decimating harder fixed the Tier 2 stall
+because the surface got cleaner or because the mesh got smaller.
+
+**It has no experiment.** Holding `target_elements` at 3000 and varying
+`surface_resolution`:
+
+| sr | tets | surf < 0.05 | tet < 0.01 | converged | residual | tip ext |
+|---|---|---|---|---|---|---|
+| 40 | 12989 | 25 | 53 | True | 5.32e-07 | 1.5395 |
+| 56 | 17159 | 26 | 54 | True | 7.18e-07 | 1.5147 |
+| 72 | 25292 | 30 | 89 | **False** | **1.81e+01** | 0.0505 |
+
+Surface slivers, tet slivers and element count rise together and split the
+stall at the same place. `target_elements` reaches tetgen only through
+decimation and cannot overrule its refinement, so surface fineness drives
+all three and no knob moves one without the others. The honest answer is
+that the causes are not separable with what the tool exposes — not that one
+of them won.
+
+**What the sweep does establish is convergence.** `sr` 40 and 56 are
+different surfaces and different meshes; their tip extensions agree to
+**1.6%** (1.5395 against 1.5147). That is mesh convergence on an averaged
+quantity, and it is the thing that had been missing from every conforming
+result so far.
+
+**And it turned up a solve that did nothing.** At `surface_resolution=32`
+the run reported `converged=False` with a residual of **4.8e-09** — far
+*better* than the converged rows — and a tip extension of **−0.0000**.
+
+The mesh had lost the chamber. `cavity_node_indices` returned **4 nodes
+enclosing 5.5e-09 mm^3** against a design volume of 924, and my script's
+`len(indices) == 0` vent check waved it through because four is not zero. So
+the pressure load was a no-op, the part never moved, and the optimiser
+truthfully reported that the rest state was already equilibrium.
+
+That is a new shape of the project's usual failure: not a plausible wrong
+number, but a *clean* number from a solve with nothing in it. The tiny
+residual is what makes it dangerous — it looks better than the good rows.
+
+Worth noting what did catch it: the cavity-volume check added in session 69,
+which I had not applied in this session's script. The guard existed and I
+did not use it, so it is now inside `cavity_node_indices` where it cannot be
+skipped.
+
+**Written into the code:** `MIN_CAVITY_VOLUME_FRACTION = 1e-4` and a warning
+from `cavity_node_indices` when the cavity encloses a negligible share of
+the part, telling the caller to check `cavity_volume` against the designed
+volume rather than checking that the selection is non-empty.
+
+**Not done:** the bellows mechanism at a deep groove. It is now measurable —
+`surface_resolution` 40 or 56 at `target_elements` 3000 converges, seals to
+0.99 of design, and agrees across two meshes — and it has not been measured.
+Nothing is claimed about extension over bulge.
+
+3 new tests; suite **492 passed, 78 deselected**, and `test_tier2.py` plus
+`test_cavity_volume.py` **47 passed** with the solve tier enabled (10m39s).

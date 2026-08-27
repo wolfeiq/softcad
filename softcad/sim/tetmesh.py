@@ -18,6 +18,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
+import warnings
+
 import numpy as np
 
 from ..mesh.marching_cubes import _auto_bounds
@@ -540,6 +542,15 @@ def cavity_surface_faces(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
     return faces[roots != outer]
 
 
+#: Smallest share of the part's volume a cavity may enclose before the mesh
+#: has probably swallowed it.
+#:
+#: Measured: a bellows at `surface_resolution=32` produced a cavity of **4
+#: nodes enclosing 0.0 mm^3** where the design is 924. A non-empty selection
+#: is not a usable one.
+MIN_CAVITY_VOLUME_FRACTION = 1e-4
+
+
 def cavity_node_indices(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
     """Indices of the nodes lying on internal cavity walls.
 
@@ -560,7 +571,32 @@ def cavity_node_indices(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
     faces = cavity_surface_faces(vertices, tets)
     if len(faces) == 0:
         return np.empty(0, dtype=np.int64)
-    return np.unique(faces)
+    nodes = np.unique(faces)
+
+    # A non-empty cavity is not necessarily a usable one, and "did it find
+    # anything" is the wrong question.
+    #
+    # Measured on a bellows meshed at `surface_resolution=32`: the mesh had
+    # lost the chamber, and this returned **4 nodes enclosing 0.0 mm^3**
+    # against a design volume of 924. Four is not zero, so an emptiness check
+    # waved it through; the pressure load was then a no-op, the part did not
+    # move at all, and the solve reported a residual of 4.8e-09 — a clean
+    # number from a solve that did nothing.
+    enclosed = abs(enclosed_volume(vertices, faces))
+    body = float(np.abs(tet_volumes(vertices, tets)).sum())
+    if body > 0 and enclosed < MIN_CAVITY_VOLUME_FRACTION * body:
+        warnings.warn(
+            f"the cavity found has {len(nodes)} nodes but encloses only "
+            f"{enclosed:.4g} mm^3, {enclosed / body:.2%} of the part's "
+            f"{body:.4g} mm^3. The mesh has very likely closed it up. "
+            "Pressure applied here does almost nothing, and the solve will "
+            "converge cleanly to no deformation — check `cavity_volume` "
+            "against the volume you designed rather than checking that the "
+            "selection is non-empty.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    return nodes
 
 
 def enclosed_volume(vertices: np.ndarray, faces: np.ndarray) -> float:

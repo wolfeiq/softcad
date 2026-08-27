@@ -1415,10 +1415,41 @@ and the global peak is not.**
 the lever with these numbers, replacing advice about `surface_resolution`
 that had never been tested.
 
-**Not established:** whether the fix is the cleaner surface or simply the
-smaller mesh — decimating harder changes both, and the run that would
-separate them (varying `surface_resolution` at a fixed large budget) did not
-finish in the time available. Recorded rather than guessed.
+**The three candidate causes cannot be separated, and that is the answer.**
+Holding `target_elements` at 3000 and varying `surface_resolution`:
+
+| sr | tets | surf < 0.05 | tet < 0.01 | converged | residual | tip ext |
+|---|---|---|---|---|---|---|
+| 40 | 12989 | 25 | 53 | True | 5.32e-07 | 1.5395 |
+| 56 | 17159 | 26 | 54 | True | 7.18e-07 | 1.5147 |
+| 72 | 25292 | 30 | 89 | **False** | **1.81e+01** | 0.0505 |
+
+Surface sliver count, tet sliver count and element count all rise together
+and all split the stall at the same place, because surface fineness drives
+every one of them — `target_elements` reaches tetgen only through
+decimation and cannot overrule its refinement. There is no knob that moves
+one without the others, so the question as posed has no experiment.
+
+**What the sweep does establish is convergence.** `sr` 40 and 56 are
+different surfaces and different meshes, and their tip extensions agree to
+**1.6%** (1.5395 against 1.5147) — mesh convergence on an averaged quantity,
+which is the thing that was missing.
+
+**And it turned up a silent no-op.** At `surface_resolution=32` the mesh lost
+the chamber, and `cavity_node_indices` returned **4 nodes enclosing 5.5e-09
+mm^3** against a design volume of 924. Four is not zero, so the
+`len(indices) == 0` check waved it through: the pressure load did nothing,
+the part did not move, and the solve reported a residual of **4.8e-09** — a
+clean number from a solve that did nothing at all.
+
+**Written into the code:** `MIN_CAVITY_VOLUME_FRACTION = 1e-4` and a warning
+from `cavity_node_indices` when the cavity it found encloses a negligible
+share of the part, telling the caller to check `cavity_volume` against the
+designed volume rather than checking that the selection is non-empty.
+
+**Not done:** the bellows mechanism at a deep groove. It is now measurable —
+`surface_resolution` 40 or 56 at `target_elements` 3000 converges, seals to
+0.99 of design and agrees across meshes — and has not been measured.
 
 ## Phase 2 — make the numbers certifiable
 
