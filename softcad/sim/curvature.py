@@ -1132,6 +1132,71 @@ def node_set_asymmetry(coords_a, coords_b) -> NodeSetAsymmetry:
         )
     return report
 
+
+def rotation_from_gradient(coords, displacement) -> float:
+    """Tip rotation as `d(displacement)/d(coord)`, in degrees, over every node.
+
+    A rotation is a gradient, so fit it as one. `coords` are the node positions
+    across the bending axis and `displacement` their motion along it; the
+    slope of a straight line through them is the rotation, using each node at
+    its true position with no sets, no binning and no balance to get wrong.
+
+    The alternative — mean over one face minus mean over the other, divided by
+    their separation — is exact only when the two sets are matched, and on a
+    conforming mesh they are not. Verified in closed form on synthetic fields
+    with a deliberately imbalanced 699/1124 split, against a known rotation of
+    1.14592 deg:
+
+        field                        two-set   matched   gradient
+        pure rotation b*z            1.14592   1.14592   1.14592
+        + uniform stretch            1.14592   1.14592   1.14592
+        + symmetric bulge c*z^2      1.16003   0.95170   1.10076
+
+    All three are exact on a pure rotation *and* under a uniform stretch — a
+    constant cancels however lopsided the sets are. What does not cancel is an
+    **even** term, and a pressurised symmetric part is mostly an even term.
+    That is where the control floor comes from.
+
+    Note the synthetic identifies the mechanism and does **not** rank the
+    metrics: on that distribution the gradient is the worse of the two (3.9%
+    against 1.2%), because how an even term perturbs each depends on where the
+    nodes actually sit. Only a real mesh settles which is better, and it does
+    so below.
+
+    **Measured on the finger, one solve read three ways** (so the comparison
+    is immune to any solve-to-solve variation):
+
+        metric        floor    signal    control_leak
+        two-set     -0.2274    0.7662           29.7%
+        matched      0.1229    0.9579           12.8%
+        gradient    -0.0433    0.8125            5.3%
+
+    The floor falls 5.3x while the signal moves 6% — the failure mode to watch
+    for is a "repair" that shrinks both and buys nothing, and this is not one.
+
+    **Not yet validated as a replacement.** That is one mesh pair, and the
+    floor is mesh-specific (1.32: the fraction ran 0.10 to 0.15 across three
+    meshes). Session 84 established that a single control run would have
+    shipped the wrong metric once already. Two mesh pairs at minimum before
+    this displaces the two-set metric anywhere it matters.
+    """
+    coords = np.asarray(coords, dtype=np.float64).ravel()
+    displacement = np.asarray(displacement, dtype=np.float64).ravel()
+    if coords.shape != displacement.shape:
+        raise ValueError(
+            f"coords and displacement must match, got {coords.shape} and "
+            f"{displacement.shape}"
+        )
+    if coords.size < 2:
+        raise ValueError("a gradient needs at least two nodes")
+    if np.ptp(coords) == 0.0:
+        raise ValueError(
+            "every node is at the same coordinate, so there is no gradient to "
+            "fit — check that the selection spans the bending axis"
+        )
+    slope = float(np.polyfit(coords, displacement, 1)[0])
+    return float(np.degrees(slope))
+
 def control_leak(signal: float, control: float) -> float:
     """`|control| / |signal|` for a control whose true answer is zero.
 

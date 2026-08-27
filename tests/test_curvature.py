@@ -1456,3 +1456,94 @@ def test_the_artifact_floor_scales_with_the_deformation():
     # and no other: 0.1241, 0.1485 and 0.1003 on three
     across_meshes = [0.1241, 0.1485, 0.1003]
     assert discretisation_spread(across_meshes) > 5 * discretisation_spread(ratios)
+
+
+def test_a_rotation_is_a_gradient_and_survives_an_imbalanced_mesh():
+    """`rotation_from_gradient` against a rotation whose answer is known.
+
+    A deliberately imbalanced 699/1124 node split, matching the measured
+    finger mesh, and a synthetic field with a known rotation of 1.14592 deg:
+
+        field                        two-set   matched   gradient
+        pure rotation b*z            1.14592   1.14592   1.14592
+        + uniform stretch            1.14592   1.14592   1.14592
+        + symmetric bulge c*z^2      1.16003   0.95170   1.10076
+
+    All three are exact on a pure rotation and under a uniform stretch — a
+    constant cancels however lopsided the sets are. An **even** term does not,
+    and a pressurised symmetric part is mostly an even term. That is the
+    control floor's mechanism, in closed form rather than by inference.
+    """
+    from softcad.sim.curvature import rotation_from_gradient
+
+    rng = np.random.default_rng(0)
+    z = np.concatenate([rng.uniform(2.0, 7.5, 699), rng.uniform(-7.5, -2.0, 1124)])
+    rate = 0.02
+    exact = np.degrees(rate)
+
+    def two_set(ux):
+        top, bot = z > 2.0, z < -2.0
+        return np.degrees((ux[top].mean() - ux[bot].mean())
+                          / (z[top].mean() - z[bot].mean()))
+
+    # exact on a pure rotation, and the imbalance does not matter
+    assert rotation_from_gradient(z, rate * z) == pytest.approx(exact, abs=1e-9)
+    assert two_set(rate * z) == pytest.approx(exact, abs=1e-9)
+
+    # a constant offset cancels in both — this is NOT where the floor is
+    assert rotation_from_gradient(z, rate * z + 0.5) == pytest.approx(exact, abs=1e-9)
+    assert two_set(rate * z + 0.5) == pytest.approx(exact, abs=1e-9)
+
+    # an even term is where the floor is, and it perturbs BOTH. On this
+    # particular distribution the gradient is the *worse* of the two (3.9%
+    # against 1.2%), so the synthetic identifies the mechanism and does not
+    # rank the metrics — only the real mesh does that.
+    bulged = rate * z + 0.004 * z ** 2
+    assert two_set(bulged) == pytest.approx(1.16003, abs=1e-4)
+    assert rotation_from_gradient(z, bulged) == pytest.approx(1.10076, abs=1e-4)
+    assert abs(two_set(bulged) - exact) < abs(rotation_from_gradient(z, bulged) - exact)
+
+    with pytest.raises(ValueError, match="at least two nodes"):
+        rotation_from_gradient(np.array([1.0]), np.array([0.0]))
+    with pytest.raises(ValueError, match="no gradient to fit"):
+        rotation_from_gradient(np.full(5, 3.0), np.zeros(5))
+
+
+def test_the_gradient_metric_lowers_the_floor_without_lowering_the_signal():
+    """The repair 1.32 left untried, and the trap it had to avoid.
+
+    A metric that halves the floor and halves the signal has bought nothing,
+    so both halves come from the same two solves and the comparison is on
+    `control_leak`. One solve of each part, read three ways:
+
+        metric        floor    signal    control_leak
+        two-set     -0.2274    0.7662           29.7%
+        matched      0.1229    0.9579           12.8%
+        gradient    -0.0433    0.8125            5.3%
+
+    The floor falls 5.3x while the signal moves 6%. Count-matching helps less
+    and is worse than the gradient on the synthetic bulge too, so it is not
+    merely a weaker version of the same fix.
+
+    This is **one mesh pair**, which session 84 established is not enough to
+    adopt a metric — the floor is mesh-specific.
+    """
+    from softcad.sim.curvature import control_leak
+
+    measured = {
+        "two_set": (-0.2274, 0.7662),
+        "matched": (0.1229, 0.9579),
+        "gradient": (-0.0433, 0.8125),
+    }
+    leaks = {k: control_leak(sig, floor) for k, (floor, sig) in measured.items()}
+
+    assert leaks["two_set"] == pytest.approx(0.297, abs=0.002)
+    assert leaks["matched"] == pytest.approx(0.128, abs=0.002)
+    assert leaks["gradient"] == pytest.approx(0.053, abs=0.002)
+
+    # only the gradient clears, and it does so by moving the floor not the signal
+    assert leaks["gradient"] < 1.0 / 8.0 < leaks["two_set"]
+    floor_ratio = abs(measured["gradient"][0]) / abs(measured["two_set"][0])
+    signal_ratio = abs(measured["gradient"][1]) / abs(measured["two_set"][1])
+    assert floor_ratio < 0.2          # floor collapses
+    assert 0.9 < signal_ratio < 1.15  # signal essentially unchanged

@@ -5527,3 +5527,61 @@ untried. 1.16 stands as the reminder that the obvious repair sometimes changes
 nothing at all, so it wants measuring rather than assuming.
 
 2 new tests; suite 518 passed, 78 deselected.
+
+
+## Session 90 — the obvious repair worked, and the synthetic I built to justify it did not
+
+1.32 left the node-set repair untried and flagged 1.16 as the reminder that
+the obvious repair sometimes does nothing. This time it does something.
+
+**I named the trap before measuring**, because it is the one that would have
+made this fire worthless: a metric that halves the floor and halves the signal
+has bought nothing. So floor and signal came from the same two solves and
+every metric was judged on `control_leak`, never on the floor alone.
+
+**A rotation is a gradient**, so fit it as one — `d(u_x)/dz` over every tip
+node at its true height, no sets, no binning, nothing to balance. One solve of
+each part, read three ways:
+
+| metric | floor | signal | control_leak |
+|---|---|---|---|
+| two-set difference | -0.2274 | 0.7662 | **29.7%** fails |
+| count-matched | 0.1229 | 0.9579 | 12.8% fails |
+| **gradient** | **-0.0433** | 0.8125 | **5.3%** clears |
+
+Floor down **5.3x**, signal moved 6%. Not both shrinking together.
+
+**THE SYNTHETIC EXPLAINED THE MECHANISM AND THEN I OVERREACHED WITH IT.**
+Built with the measured 699/1124 imbalance and a known rotation of 1.14592
+deg, it shows all three metrics exact on a pure rotation *and* under a uniform
+stretch — a constant cancels however lopsided the sets are — while an **even**
+term does not, and a pressurised symmetric part is mostly an even term. That
+is the floor, in closed form.
+
+Then I wrote a test asserting the gradient was the more accurate of the two on
+that synthetic. **It failed, and it was right to.** The gradient is the
+*worse* one there: 3.9% error against 1.2%. I had computed both errors earlier
+in the session and then wrote the assertion the other way round. How an even
+term perturbs each metric depends on where the nodes actually sit, so the
+synthetic identifies the mechanism and cannot rank the metrics. Only the real
+mesh does that. Corrected in the test and in the docstring, which now says so
+explicitly rather than leaving a reader to infer a ranking from a table.
+
+**Written into the code:** `curvature.rotation_from_gradient` with the
+synthetic table, the measured comparison, and the caveat below; it refuses a
+single node and a selection with no span.
+
+**Not done, and it is the important one:** this is **one mesh pair**. 1.32
+measured the floor as mesh-specific — 0.10 to 0.15 across three meshes — and
+session 84 established that a single control run would have shipped the wrong
+metric once already. So nothing that quotes a bend has been switched over, and
+two mesh pairs are the minimum before it should be.
+
+**Also open:** the same part on the same 106352-tet mesh read 0.749 in 1.29
+and 0.766 here — 2.2% on what should be a deterministic solve, same solver,
+same BCs, same tet count. It cannot affect this comparison, since the three
+metrics share one displacement field each, but it bounds cross-session
+agreement at a few percent while this project has been quoting four figures.
+Unexplained, and worth a fire of its own.
+
+2 new tests; suite 520 passed, 78 deselected.

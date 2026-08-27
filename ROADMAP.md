@@ -2283,6 +2283,60 @@ mirrored heights — actually lowers the floor. That is the obvious repair and
 is untried; 1.16 is a standing reminder that the obvious repair sometimes does
 nothing.
 
+
+### 1.33 The obvious repair works this time — floor down 5.3x, signal unmoved
+
+1.32 left the repair untried, with 1.16 as the reminder that the obvious
+repair sometimes does nothing. Here it does something, and the check that
+matters is not the floor.
+
+**The trap, named before measuring:** a metric that halves the floor and
+halves the signal has bought nothing. So both halves come from the same two
+solves and every metric is judged on `control_leak`.
+
+**A rotation is a gradient**, so fit it as one: `d(u_x)/dz` over every tip node
+at its true height, with no sets, no binning and no balance to get wrong.
+Against the two-set difference and a count-matched variant, one solve of each
+part read three ways:
+
+| metric | floor | signal | control_leak |
+|---|---|---|---|
+| two-set difference | -0.2274 | 0.7662 | **29.7%** fails |
+| count-matched | 0.1229 | 0.9579 | 12.8% fails |
+| **gradient** | **-0.0433** | 0.8125 | **5.3%** clears |
+
+The floor falls **5.3x** while the signal moves 6%. That is a real gain rather
+than both halves shrinking together.
+
+**The mechanism, in closed form.** On synthetic fields with the measured
+699/1124 imbalance and a known rotation of 1.14592 deg: all three metrics are
+exact on a pure rotation *and* under a uniform stretch — a constant cancels
+however lopsided the sets are. An **even** term does not, and a pressurised
+symmetric part is mostly an even term. That is the floor.
+
+**The synthetic does not rank the metrics, and a test asserting it did was
+wrong.** On that distribution the gradient is the *worse* of the two — 3.9%
+error against 1.2% — because how an even term perturbs each depends on where
+the nodes sit. The mechanism is closed-form; the ranking is empirical and
+comes only from the real mesh.
+
+**Written into the code:** `curvature.rotation_from_gradient`, carrying the
+synthetic table, the measured comparison, and the caveat below. It refuses a
+single node and a selection with no span.
+
+**Not done, and it is the important one:** this is **one mesh pair**. 1.32
+measured the floor as mesh-specific (0.10 to 0.15 across three meshes) and
+session 84 established that a single control run would have shipped the wrong
+metric once already. Two mesh pairs at minimum before this displaces the
+two-set metric anywhere it matters, so nothing that quotes a bend has been
+switched over.
+
+**Also open:** the same part on the same 106352-tet mesh read **0.749** in 1.29
+and **0.766** here, a 2.2% discrepancy on what should be a deterministic solve.
+It does not touch this comparison — the three metrics share one displacement
+field each — but it bounds cross-session agreement at a few percent, and this
+project has been quoting four figures.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*
