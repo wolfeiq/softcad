@@ -1372,10 +1372,53 @@ form — an equilateral triangle measures 1.0), `opt_iterations` and
 ineffectiveness recorded, and the sliver warning now names the surface as
 the origin with its own triangle count when that is where the fault is.
 
-**Not done:** a surface mesher that does not emit slivers. Marching cubes
-plus decimation is what produces them; remeshing the surface, or decimating
-with a quality bound rather than a triangle budget, is the real repair. The
-bellows mechanism still cannot be measured deep until it lands.
+**Decimation was the wrong suspect, and the stall is fixed anyway.**
+Quadric decimation minimises geometric error with no quality bound, so it
+looked like the source of the sliver triangles. It is the opposite —
+**marching cubes** emits them, and decimation removes them monotonically:
+
+| stage | faces | min | 1st pct | median | < 0.05 |
+|---|---|---|---|---|---|
+| marching cubes (raw) | 20168 | 1.5e-02 | 0.0361 | 0.8145 | **282** |
+| decimated to 4800 | 4800 | 1.7e-02 | 0.0682 | 0.7674 | 17 |
+| decimated to 3000 | 3000 | 2.1e-02 | 0.0702 | 0.7848 | 7 |
+| decimated to 1200 | 1200 | 5.2e-02 | 0.0768 | 0.7398 | **0** |
+
+Every stage stays watertight. So the lever is **`target_elements`**, and it
+takes Tier 2 from stalled to converged:
+
+| target_elements | tets | surf < 0.05 | vol/design | converged | residual |
+|---|---|---|---|---|---|
+| 8000 | 48418 | 117 | 1.00 | **False** | 1.18e+01 |
+| 3000 | 12989 | 25 | 0.99 | **True** | 5.32e-07 |
+| 1500 | 7127 | 7 | 0.99 | **True** | 6.18e-07 |
+| 800 | 3840 | — | — | cavity vented |
+
+There is a floor: at 800 the cavity vents. And note the bulk sliver count
+barely moves (141 → 53 → 50) while the *surface* count tracks convergence
+(117 → 25 → 7), which is consistent with the boundary being where they are
+pinned.
+
+**Converging is not the same as agreeing, and the two converged meshes only
+half agree:**
+
+| | 7127 tets | 12989 tets | spread |
+|---|---|---|---|
+| tip extension (a mean over the end face) | 1.6130 | 1.5395 | **4.6%** |
+| `max_displacement` (one node) | 4.4378 | 1.8079 | **59.3%** |
+
+The same lesson as sessions 62–64, now confirmed on Tier 2 conforming
+meshes rather than Tier 1 grids: **an averaged quantity is mesh-convergent
+and the global peak is not.**
+
+**Written into the code:** the sliver warning now names `target_elements` as
+the lever with these numbers, replacing advice about `surface_resolution`
+that had never been tested.
+
+**Not established:** whether the fix is the cleaner surface or simply the
+smaller mesh — decimating harder changes both, and the run that would
+separate them (varying `surface_resolution` at a fixed large budget) did not
+finish in the time available. Recorded rather than guessed.
 
 ## Phase 2 — make the numbers certifiable
 

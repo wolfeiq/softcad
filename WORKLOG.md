@@ -4375,3 +4375,67 @@ lands, and nothing is claimed about it.
 3 new tests; suite **490 passed, 77 deselected**, and `test_tier2.py`
 **33 passed** with the solve tier enabled (10m12s) — run because exposing
 tetgen's optimiser changes what the mesher emits.
+
+
+## Session 74 — the suspect was innocent, and the stall is fixed
+
+The named repair was a surface mesher that does not emit slivers, with
+quadric decimation as the obvious culprit: it minimises geometric error with
+no quality bound, so of course it would make slivers.
+
+**It is the opposite.** Measured on the grooved bellows, triangle quality at
+each stage:
+
+| stage | faces | min | 1st pct | median | < 0.05 |
+|---|---|---|---|---|---|
+| marching cubes (raw) | 20168 | 1.5e-02 | 0.0361 | 0.8145 | **282** |
+| decimated to 4800 | 4800 | 1.7e-02 | 0.0682 | 0.7674 | 17 |
+| decimated to 3000 | 3000 | 2.1e-02 | 0.0702 | 0.7848 | 7 |
+| decimated to 1200 | 1200 | 5.2e-02 | 0.0768 | 0.7398 | **0** |
+
+**Marching cubes** emits them — the classic artefact where the isosurface
+grazes a grid vertex — and decimation removes them monotonically, staying
+watertight throughout. Had I "fixed" decimation I would have made it worse.
+
+**So the lever is `target_elements`, and it fixes the stall:**
+
+| target_elements | tets | surf < 0.05 | vol/design | converged | residual |
+|---|---|---|---|---|---|
+| 8000 | 48418 | 117 | 1.00 | **False** | 1.18e+01 |
+| 3000 | 12989 | 25 | 0.99 | **True** | 5.32e-07 |
+| 1500 | 7127 | 7 | 0.99 | **True** | 6.18e-07 |
+| 800 | 3840 | — | — | cavity vented |
+
+From a residual of 12 N to 5e-07, the same order Tier 2 reaches on grid
+meshes, with the cavity still sealed at 0.99 of design. There is a floor at
+800 where the cavity vents, so the usable window here is roughly 1500–3000.
+
+The bulk sliver count barely moves across that (141 → 53 → 50) while the
+*surface* count tracks convergence (117 → 25 → 7) — consistent with the
+boundary being where they are pinned, which is what last session measured.
+
+**Then converging turned out not to be agreeing.** Two converged meshes, one
+part, one pressure:
+
+| | 7127 tets | 12989 tets | spread |
+|---|---|---|---|
+| tip extension (mean over the end face) | 1.6130 | 1.5395 | **4.6%** |
+| `max_displacement` (one node) | 4.4378 | 1.8079 | **59.3%** |
+
+The averaged quantity is mesh-convergent and the global peak is not. That is
+the lesson of sessions 62–64 arriving again on a different tier and a
+different mesher, which is the strongest form it has taken: it is not a
+Tier 1 quirk, it is what a maximum over nodes does.
+
+**Written into the code:** the sliver warning now names `target_elements` as
+the lever with these numbers. It previously advised changing
+`surface_resolution` — advice I wrote last session and had never tested, and
+which the decimation measurement shows was pointing at the wrong knob.
+
+**Not established:** whether the fix is the cleaner surface or simply the
+smaller mesh. Decimating harder changes both, and the run that separates
+them — varying `surface_resolution` at a fixed large budget — did not finish
+in the time available. Recorded rather than guessed.
+
+1 new test; suite **491 passed, 77 deselected**, and `test_tier2.py`
+**34 passed** with the solve tier enabled (10m07s).

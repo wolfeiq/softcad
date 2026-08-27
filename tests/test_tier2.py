@@ -773,3 +773,58 @@ def test_the_sliver_tets_are_pinned_by_a_sliver_surface():
     fired = [w for w in caught if "slivers" in str(w.message)]
     assert len(fired) == 1
     assert "surface it was given is the origin" in str(fired[0].message)
+
+
+def test_decimation_removes_surface_slivers_rather_than_making_them():
+    """The hypothesis was backwards, and the measurement corrected it.
+
+    Quadric decimation minimises geometric error with no quality bound, so
+    it looked like the obvious source of the sliver triangles that pin
+    tetgen. It is the opposite: **marching cubes** emits them where the
+    isosurface grazes a grid vertex, and decimation removes them
+    monotonically. Measured on a grooved bellows:
+
+        stage                    faces     min    1st pct  median  < 0.05
+        marching cubes (raw)     20168  1.5e-02   0.0361   0.8145     282
+        decimated to 4800         4800  1.7e-02   0.0682   0.7674      17
+        decimated to 3000         3000  2.1e-02   0.0702   0.7848       7
+        decimated to 1200         1200  5.2e-02   0.0768   0.7398       0
+
+    Every stage stays watertight. This is why the sliver warning now tells a
+    caller to lower `target_elements` rather than to change
+    `surface_resolution`, which was untested advice.
+    """
+    import numpy as np
+
+    import softcad as sc
+    from softcad.library.actuators import bellows
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.mesh import repair
+    from softcad.mesh.marching_cubes import marching_cubes
+    from softcad.sim.tetmesh import triangle_quality
+
+    material = mfield.uniform(Material(name="sil", E=3.0e5, nu=0.45, rho=1070.0))
+    part = sc.subtract(bellows(length=30.0, radius=8.0, count=3,
+                               groove_radius=4.0, axis="z"),
+                       sc.cylinder(3.5, 24.0, center=(0, 0, 0), axis="z")
+                       ).with_material(material)
+
+    surface = repair.clean(marching_cubes(part, resolution=(40,) * 3))
+
+    def bad(mesh):
+        q = triangle_quality(np.asarray(mesh.vertices), np.asarray(mesh.faces))
+        return int((q < 0.05).sum())
+
+    raw = bad(surface)
+    assert raw > 100                       # marching cubes makes them
+
+    counts = [raw]
+    for faces in (4800, 3000, 1200):
+        decimated = repair.clean(surface.simplify_quadric_decimation(face_count=faces))
+        assert decimated.is_watertight
+        counts.append(bad(decimated))
+
+    # monotonically fewer, and none at all by the coarsest
+    assert counts == sorted(counts, reverse=True)
+    assert counts[-1] == 0
