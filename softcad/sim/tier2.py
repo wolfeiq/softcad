@@ -507,6 +507,28 @@ def _deviatoric_energy(model: str, coeffs: dict, mu, stiffness_scale, I1_bar, I2
 #: **Do not compare results across runs below this.** Several conclusions in
 #: this project rest on differences of a few percent; on a part this size they
 #: need repeating before they mean anything.
+#:
+#: **Where it comes from, decomposed.** Threading is the dominant arithmetic
+#: contributor but not the whole story, and pinning it does not fix this.
+#: Fresh subprocesses, twice each:
+#:
+#:      part          threads   relative between runs
+#:      cantilever    default   0.00e+00   identical
+#:      cantilever    single    0.00e+00   identical (a different value)
+#:      bellows       default   6.26e-06
+#:      bellows       single    2.41e-07   26x smaller, still not zero
+#:
+#: The cantilever is exactly reproducible either way, and the two modes give
+#: *different* answers (3.3e-08 apart), so thread count changes the arithmetic
+#: without making a short solve unstable.
+#:
+#: **And arithmetic noise does not explain the 1.3% above.** 6.26e-06 at 35897
+#: elements against 1.17e-02 at 106352 is a factor of 1900 for a 3x size
+#: increase, which is not how rounding propagates. Both finger runs reported
+#: `converged=True` while differing 1.2% in displacement, and both faces moved
+#: the *same* way — so the gradient bar is being met across a flat region
+#: rather than at a point. See `_converged`: a residual bound is not a
+#: displacement bound.
 SOLVE_REPRODUCIBILITY = 0.013
 
 CONVERGED_RESIDUAL_FRACTION = 1e-3
@@ -517,6 +539,20 @@ def _converged(gradient_norm: float, force_scale: float) -> bool:
 
     Shared by Tier 2 and P2 for the same reason `_stiffness_scale` is: the
     last time this logic was duplicated the two copies diverged silently.
+
+    **This bounds the residual, not the displacement.** On a problem with a
+    flat direction the bar is met across a region rather than at a point, and
+    two runs land in different places inside it. Measured on the finger: two
+    solves of the same 106352-element mesh both reported converged, and their
+    tip extensions differed by **1.2%** — in common mode, both faces moving
+    the same way, which is a different stopping point and not scatter. The
+    arithmetic noise available to cause it is 6.26e-06 on a comparable part,
+    four orders too small.
+
+    So `converged=True` means the forces balance to `CONVERGED_RESIDUAL_FRACTION`
+    of the load. It does not mean the shape is determined to better than
+    `SOLVE_REPRODUCIBILITY`, and on a large or slender part those are very
+    different statements.
     """
     if not np.isfinite(gradient_norm):
         return False

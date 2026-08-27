@@ -2394,6 +2394,50 @@ reduction order and thread scheduling, and neither was tested. Nor was the
 size threshold found — 12925 tets is exactly reproducible across processes,
 106352 is not, and nothing between was tried.
 
+
+### 1.35 Threading is most of the arithmetic cause — and none of the 1.2%
+
+1.34 named XLA reduction order and thread scheduling as untested candidates
+for cross-run variation. Tested, with a falsifiable prediction: pin XLA to one
+thread and fresh runs should become identical.
+
+**Refuted, and usefully.** Fresh subprocesses, twice each:
+
+| part | threads | relative between runs |
+|---|---|---|
+| cantilever | default | 0.00e+00 identical |
+| cantilever | single | 0.00e+00 identical, at a *different* value |
+| bellows | default | 6.26e-06 |
+| bellows | single | **2.41e-07** — 26x smaller, not zero |
+
+Pinning threads cuts the variation 26x and leaves a residual, so threading is
+the dominant arithmetic contributor and not the only one. The cantilever is
+exactly reproducible either way while the two modes disagree by 3.3e-08 —
+thread count changes the arithmetic without destabilising a short solve.
+
+**And none of that explains the 1.2%.** 6.26e-06 at 35897 elements against
+1.17e-02 at 106352 is a factor of **1900 for a 3x size increase**, which is
+not how rounding propagates. Both finger runs reported `converged=True` while
+their tip extensions differed 1.2%, and both faces moved the *same* way — a
+different stopping point, not scatter.
+
+**So the real limit is what `converged` means.** The gradient bar is being
+satisfied across a flat region rather than at a point: forces balance to
+`CONVERGED_RESIDUAL_FRACTION` of the load while the shape is free to sit
+anywhere in a band ~1% wide. A residual bound is not a displacement bound, and
+on a large or slender part they are very different statements.
+
+**Written into the code:** the threading decomposition sits with
+`SOLVE_REPRODUCIBILITY`, and `_converged` now says plainly that it bounds the
+residual and not the shape, with the finger measurement as the evidence.
+
+**Not done:** the flat direction is inferred from the common-mode shift and
+the size scaling, not shown directly — a Hessian spectrum at the solution
+would show it, and was not computed. The residual 2.41e-07 under single
+threading is unattributed. The size threshold is still unfound: 12925 elements
+reproduces exactly across processes, 35897 does not, and nothing between was
+tried.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

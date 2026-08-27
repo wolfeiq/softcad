@@ -5648,3 +5648,57 @@ threshold is unfound too — 12925 tets is exactly reproducible across
 processes, 106352 is not, and nothing in between was tried.
 
 1 test rewritten; suite 521 passed, 78 deselected.
+
+
+## Session 92 — the prediction failed, and the failure was the useful part
+
+1.34 left XLA reduction order and thread scheduling as untested candidates for
+cross-run variation. I tested them with a prediction stated up front: pin XLA
+to a single thread and fresh runs should become identical.
+
+**They do not.** Fresh subprocesses, twice each:
+
+| part | threads | relative between runs |
+|---|---|---|
+| cantilever | default | 0.00e+00 identical |
+| cantilever | single | 0.00e+00 identical, at a *different* value |
+| bellows | default | 6.26e-06 |
+| bellows | single | **2.41e-07** — 26x smaller, not zero |
+
+So threading is the dominant arithmetic contributor and not the whole cause. A
+detail worth keeping: the cantilever is exactly reproducible in both modes,
+and the two modes disagree with each other by 3.3e-08. Thread count changes
+the arithmetic without making a short solve unstable — which is why the
+cantilever has been reproducing exactly all along and told me nothing.
+
+**AND NONE OF IT EXPLAINS THE 1.2%.** That is the part that matters. 6.26e-06
+at 35897 elements against 1.17e-02 at 106352 is a factor of **1900 for a 3x
+size increase**. Rounding does not propagate like that. I had been assuming,
+loosely, that the finger's variation was the bellows' variation grown with
+size; it is four orders too large for that and the assumption was never
+checked.
+
+Both finger runs reported `converged=True` while their tip extensions differed
+1.2%, and both faces moved the **same** way. A common-mode shift is a
+different stopping point, not scatter.
+
+**So the limit is not reproducibility at all — it is what `converged` means.**
+The gradient bar is satisfied across a flat region rather than at a point:
+forces balance to 1e-3 of the applied load while the shape is free to sit
+anywhere in a band about 1% wide. A residual bound is not a displacement
+bound. That has been true for every solve this project has run and I have been
+reading `converged=True` as though it bounded the answer.
+
+**Written into the code:** the threading decomposition sits beside
+`SOLVE_REPRODUCIBILITY`, and `_converged` now states plainly that it bounds
+the residual and not the shape, with the finger measurement as evidence rather
+than as an assertion.
+
+**Not done:** the flat direction is inferred — from the common-mode shift and
+from the size scaling — and not shown. A Hessian spectrum at the solution
+would show it directly and was not computed. The 2.41e-07 residual under
+single threading is unattributed. And the size threshold is still unfound:
+12925 elements reproduces exactly across processes, 35897 does not, nothing
+between was tried.
+
+2 new tests; suite 523 passed, 78 deselected.

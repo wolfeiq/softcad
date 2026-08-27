@@ -1107,3 +1107,59 @@ def test_an_in_process_repeat_understates_reproducibility_by_three_orders():
     span = (max(bends) - min(bends)) / max(bends)
     assert span == pytest.approx(0.022, abs=0.002)
     assert span > SOLVE_REPRODUCIBILITY
+
+
+def test_threading_is_the_dominant_arithmetic_cause_but_not_the_whole_one():
+    """Pinning XLA to one thread cuts the variation 26x and does not remove it.
+
+    Fresh subprocesses, twice each, checksum over the displacement field:
+
+        part          threads   relative between runs
+        cantilever    default   0.00e+00   identical
+        cantilever    single    0.00e+00   identical, at a different value
+        bellows       default   6.26e-06
+        bellows       single    2.41e-07
+
+    The cantilever is exactly reproducible either way, and the two modes
+    disagree with each other by 3.3e-08 — thread count changes the arithmetic
+    without destabilising a short solve. The prediction that pinning threads
+    would make runs identical is refuted: it gets 26x closer and stops there.
+    """
+    cantilever = {"default": 5474.866087077708, "single": 5474.865904073822}
+    bellows = {"default": (8233.932586953031, 8233.984110822625),
+               "single": (8233.988714501938, 8233.990700108476)}
+
+    # thread count changes the answer even where each mode is reproducible
+    assert cantilever["default"] != cantilever["single"]
+    mode_gap = abs(cantilever["default"] - cantilever["single"]) / cantilever["default"]
+    assert mode_gap == pytest.approx(3.3e-8, rel=0.2)
+
+    spreads = {k: abs(a - b) / max(a, b) for k, (a, b) in bellows.items()}
+    assert spreads["default"] == pytest.approx(6.26e-6, rel=0.05)
+    assert spreads["single"] == pytest.approx(2.41e-7, rel=0.05)
+    # dominant, but not the whole cause: pinning does not reach zero
+    assert spreads["single"] > 0.0
+    assert spreads["default"] / spreads["single"] == pytest.approx(26, abs=2)
+
+
+def test_converged_bounds_the_residual_and_not_the_shape():
+    """The finger's 1.2% is a flat direction, not rounding.
+
+    Arithmetic noise available on a comparable part is 6.26e-06 at 35897
+    elements. The finger moved 1.17e-02 at 106352 — a factor of 1900 for a 3x
+    size increase, which is not how rounding propagates. Both runs reported
+    `converged=True`, and both tip faces moved the same way, so the gradient
+    bar is met across a region rather than at a point.
+    """
+    from softcad.sim.tier2 import CONVERGED_RESIDUAL_FRACTION, SOLVE_REPRODUCIBILITY
+
+    arithmetic, observed = 6.26e-6, 1.17e-2
+    assert observed / arithmetic > 1000
+
+    # a common-mode shift: both faces moved the same direction, so it is a
+    # different stopping point rather than independent scatter
+    run_a, run_b = (0.9002, 0.7665), (0.9108, 0.7765)
+    assert (run_b[0] - run_a[0]) > 0 and (run_b[1] - run_a[1]) > 0
+
+    # the two bounds mean different things and the shape one is far looser
+    assert SOLVE_REPRODUCIBILITY > 10 * CONVERGED_RESIDUAL_FRACTION
