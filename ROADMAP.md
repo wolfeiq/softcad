@@ -1947,6 +1947,56 @@ linearity of bend in count is an open question with a registered prediction
 waiting for it. A background run of count=4/5 was still going when this was
 written; its log is `scratchpad/count.log`.
 
+
+### 1.26 The closed forms revalidate under `trust-krylov`, and nothing moved — *measured*
+
+1.22 recorded that making `trust-krylov` the default "requires revalidating
+the closed-form checks first". This is that revalidation.
+
+**Running the suite is not the revalidation.** `test_tier2.py` including the
+`slow` and `solve` tiers passes under both methods — 39 tests each — but the
+cantilever test asserts only `0.55 < tier2/analytic < 1.2`, wide enough for
+two minimisers to differ by 2x and both pass. Green tells you almost nothing
+here. So the numbers were read directly, same meshes, both methods, against
+`FL**3/3EI + FL/kGA`:
+
+| refinement | Newton-CG | trust-krylov | relative | speedup |
+|---|---|---|---|---|
+| sr32/te500 | 2.336898 | 2.336898 | **1.3e-08** | 2.1x |
+| sr40/te1500 | 2.445057 | 2.445057 | **1.2e-09** | 2.4x |
+
+The same equilibrium to eight figures. Analytic is 3.372681mm, so both sit at
+0.693 and 0.725 of closed form — linear tets shear-lock and approach from
+below, and the minimiser does not change that. Refinement moves the answer
+~100x more than the two methods differ from each other.
+
+**And it is faster, which contradicts what 1.25 implied.** The whole
+`test_tier2.py` slow+solve suite runs in **468s under trust-krylov against
+619s under Newton-CG**, 24% quicker, and the cantilever solves 2.1-2.4x
+faster. 1.25 recorded trust-krylov's runtime as "unbounded in practice" from
+one part that ran past 3000s; that is true of *hard* parts and false in
+general. On parts that solve cleanly it is simply faster.
+
+So the case is: identical numbers, faster everywhere measured, and it solves
+parts Newton-CG cannot (5 designs recovered across 1.23-1.24).
+
+**Still not the default**, for one remaining reason: the other six test
+modules that call `solve_static` — `test_sim`, `test_fit`,
+`test_material_scaling`, `test_modulus_gradient`, `test_ogden_energy`,
+`test_convergence_flag` — have not been run under it. A method that agrees on
+a cantilever need not agree on a nearly-incompressible pressurised cavity, and
+Lame thick-wall lives in `test_sim`. Switching now would be an inference
+rather than a result.
+
+**Written into the code:** `solve_static`'s docstring carries the revalidation
+table and states precisely what still gates the default, replacing the earlier
+"which has not been done".
+
+**Not done:** the remaining six modules. A background comparison was running
+when this was written — `scratchpad/rest.log`, with `rest_base.log` and
+`rest_kry.log` beside it — and the next fire should read it before starting a
+duplicate. It is the last gate on the default.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

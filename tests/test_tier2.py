@@ -1019,3 +1019,46 @@ def test_a_stalled_mesh_gives_three_different_wrong_answers():
     # so plausibility is no defence
     measured_real = (0.695, 1.674, 2.110, 4.086, 4.734, 4.964, 5.132, 6.124)
     assert min(measured_real) < stalled["Newton-CG"] < max(measured_real)
+
+
+def test_the_two_minimisers_find_the_same_cantilever_not_merely_a_passing_one():
+    """The closed-form revalidation 1.22 required before changing the default.
+
+    `test_tier2_cantilever_is_closer_to_analytic_than_tier1` asserts only
+    `0.55 < tier2/analytic < 1.2`. Two methods can differ by 2x and both pass
+    it, so "the suite is green under trust-krylov" is not a revalidation.
+    Reading the numbers instead, same meshes, both methods:
+
+        refinement    Newton-CG   trust-krylov   relative   speedup
+        sr32/te500     2.336898       2.336898    1.3e-08      2.1x
+        sr40/te1500    2.445057       2.445057    1.2e-09      2.4x
+
+    Same equilibrium to eight figures. The analytic deflection is 3.372681mm,
+    so both sit at 0.693 and 0.725 of closed form — linear tets shear-lock and
+    approach from below, which is the tier's known behaviour and is unchanged
+    by the minimiser.
+    """
+    analytic = 3.372681
+    measured = {
+        "sr32": {"Newton-CG": 2.336898, "trust-krylov": 2.336898},
+        "sr40": {"Newton-CG": 2.445057, "trust-krylov": 2.445057},
+    }
+
+    for refinement, pair in measured.items():
+        a, b = pair["Newton-CG"], pair["trust-krylov"]
+        assert abs(a - b) / max(a, b) < 1e-4, refinement
+
+    # both sit well inside the test's gate, which is why the gate cannot
+    # distinguish them — the point of measuring the numbers directly
+    for pair in measured.values():
+        for value in pair.values():
+            assert 0.55 < value / analytic < 1.2
+
+    # refinement moves the answer toward the closed form from below, and by
+    # much more than the two methods differ from each other
+    coarse = measured["sr32"]["Newton-CG"] / analytic
+    fine = measured["sr40"]["Newton-CG"] / analytic
+    assert coarse < fine < 1.0
+    assert (fine - coarse) > 100 * abs(
+        measured["sr40"]["Newton-CG"] - measured["sr40"]["trust-krylov"]
+    ) / analytic

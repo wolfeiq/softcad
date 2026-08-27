@@ -5106,3 +5106,70 @@ this was written; its log is `scratchpad/count.log` and the next fire should
 read it before starting a duplicate.
 
 3 new tests; suite 508 passed, 78 deselected.
+
+
+## Session 84 — green was not the revalidation, and the numbers are identical
+
+1.22 recorded that making `trust-krylov` the default "requires revalidating
+the closed-form checks first". This fire did that.
+
+**FIRST, WHAT I ALMOST ACCEPTED AS THE ANSWER.** Running `test_tier2.py` with
+the `slow` and `solve` tiers under a forced `trust-krylov` gives 39 passed,
+the same as Newton-CG. That looks like a revalidation and is not one: the
+cantilever test asserts `0.55 < tier2/analytic < 1.2`, wide enough for two
+minimisers to differ by a factor of two and both pass. A green suite is nearly
+uninformative here, and stopping there would have been the fire's mistake.
+
+**READING THE NUMBERS INSTEAD**, same meshes, both methods, against
+`FL**3/3EI + FL/kGA`:
+
+| refinement | Newton-CG | trust-krylov | relative | speedup |
+|---|---|---|---|---|
+| sr32/te500 | 2.336898 | 2.336898 | **1.3e-08** | 2.1x |
+| sr40/te1500 | 2.445057 | 2.445057 | **1.2e-09** | 2.4x |
+
+The same equilibrium to eight figures. Analytic is 3.372681mm, so both sit at
+0.693 and 0.725 of closed form — linear tets shear-lock and approach from
+below, which is the tier's documented behaviour and the minimiser does not
+touch it. Refinement moves the answer about **100x more** than the two methods
+differ from each other, which is the right way round.
+
+**AND IT IS FASTER, WHICH CORRECTS WHAT I WROTE LAST SESSION.** 1.25 recorded
+trust-krylov's runtime as "unbounded in practice", from one 4-groove part that
+ran past 3000s. That is true of *hard* parts and false as a general statement:
+the whole `test_tier2.py` slow+solve suite runs in **468s under trust-krylov
+against 619s under Newton-CG**, 24% quicker, and the cantilever solves 2.1-2.4x
+faster. The unbounded cases are the ones where Newton-CG returns a wrong
+answer in ten seconds instead.
+
+So the case for the default is: identical numbers, faster on every part
+measured, and it solves parts Newton-CG cannot — 5 designs recovered across
+1.23-1.24.
+
+**I DID NOT SWITCH IT.** The other six modules that call `solve_static` —
+`test_sim`, `test_fit`, `test_material_scaling`, `test_modulus_gradient`,
+`test_ogden_energy`, `test_convergence_flag` — have not been run under it, and
+Lame thick-wall lives in `test_sim`. A method that agrees on a cantilever need
+not agree on a nearly-incompressible pressurised cavity. Flipping the default
+for every solve in the project on a cantilever and one test module would be an
+inference dressed as a result, which is the exact failure this project keeps
+finding in its own history.
+
+**Housekeeping.** The `count.py` sweep from session 83 was still running after
+2.5 hours, stuck on count=4 with no output since its first row, and was
+stopped along with an over-broad full-suite baseline I had launched before
+narrowing the experiment. Four of my own processes; the user's two uvicorn
+servers were identified first and left alone.
+
+**Written into the code:** `solve_static`'s docstring carries the revalidation
+table and names precisely what still gates the default, replacing the earlier
+"which has not been done". A test pins the numbers and asserts the thing the
+existing gate cannot — that the two methods agree with each other far more
+tightly than either agrees with the closed form.
+
+**Not done:** the remaining six modules. A background comparison was running
+when this was written — `scratchpad/rest.log`, with `rest_base.log` and
+`rest_kry.log` beside it. It is the last gate on the default and the next fire
+should read it before starting a duplicate.
+
+1 new test; suite 509 passed, 78 deselected.

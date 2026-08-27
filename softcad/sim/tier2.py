@@ -780,10 +780,28 @@ def solve_static(
     a different node set, a different session — and the ratio between depths
     was 3.42x there against 3.66x here, agreeing to 93%.
 
-    Not the default, because every solve-based result in this project was
-    produced under Newton-CG and switching silently would move numbers that
-    have been checked against closed forms. Changing it requires revalidating
-    those, which has not been done.
+    **The closed forms have now been revalidated under it, and nothing moved.**
+    The analytic cantilever (`FL**3/3EI + FL/kGA`), solved on the same meshes
+    by both methods:
+
+        refinement    Newton-CG   trust-krylov   relative   speedup
+        sr32/te500     2.336898       2.336898    1.3e-08      2.1x
+        sr40/te1500    2.445057       2.445057    1.2e-09      2.4x
+
+    That is the same equilibrium to eight figures, which is a far stronger
+    statement than the test's own gate — it asserts only
+    `0.55 < tier2/analytic < 1.2`, wide enough for two methods to differ by
+    2x and both pass. The whole `test_tier2.py` suite including the `slow` and
+    `solve` tiers passes under both, 39 tests, and runs **24% faster** under
+    `trust-krylov` (468s against 619s).
+
+    So the case for making it the default is: identical numbers, faster on
+    every part measured, and it solves parts Newton-CG cannot. Still not the
+    default, for one remaining reason — the other six test modules that call
+    `solve_static` have not been run under it, and a method that agrees on a
+    cantilever need not agree on a nearly-incompressible pressurised cavity.
+    Until that is measured, switching would be an inference rather than a
+    result.
     """
     if method not in MINIMISERS:
         raise ValueError(
