@@ -5243,3 +5243,75 @@ Also still open: session 84's `rest.sh` comparison, the last gate on making
 and `rest_kry.log`.
 
 3 new tests; suite 512 passed, 78 deselected.
+
+
+## Session 86 — my gate was measuring the wrong thing, and the failure it found was mine too
+
+1.26 left one gate on making `trust-krylov` the default: the other modules
+that call `solve_static`. The comparison I launched for it was still running
+after three hours, ~84% through its baseline alone with the forced half still
+to come.
+
+**IT WAS MEASURING THE WRONG THING.** `test_sim.py` makes **zero**
+`solve_static` calls — 59 tests, entirely Tier 1 — and it dominated the
+runtime. Scoped to the five modules that actually call it, the gate runs in
+**3.5 minutes**. I had queued a seven-hour job that would have spent almost
+all of itself on tests the minimiser cannot reach, and only checked because
+waiting it out was implausible.
+
+That also corrects what I wrote in 1.26. It withheld the switch partly on the
+grounds that "Lame thick-wall lives in `test_sim`". It does — and that test
+uses `XPBDSolver`. It was never a gate on a Tier 2 minimiser, and I had
+asserted it was without opening the file.
+
+**THE GATE FOUND ONE FAILURE, AND MY FIRST READING OF IT WAS ALSO WRONG.**
+`test_a_real_solve_reports_convergence_by_its_residual` failed on
+`assert stopped.gradient_norm > APPLIED` for a solve truncated at 2
+iterations. `assert not stopped.converged` passed, so the flag was fine. My
+first thought was "trust-krylov converges faster, so two iterations already
+get close" — plausible, and the opposite of the truth:
+
+| method | maxiter | residual | tip x | of full |
+|---|---|---|---|---|
+| Newton-CG | 2 | 3.04e-01 | 2.034 | **48.3%** |
+| trust-krylov | 2 | 9.38e-03 | 0.340 | **8.1%** |
+
+`trust-krylov` is *six times further* from the answer and reports a residual
+*thirty times smaller*. It takes conservative early steps. Had I accepted the
+faster-convergence story I would have "fixed" the test on a reading that the
+numbers refute — the assertion is a Newton-CG-shaped proxy for "truncated",
+and it inverts under a trust region.
+
+The general lesson is worth more than the fix: **a small mid-solve gradient
+norm does not mean proximity to the solution**, under either method, and
+neither is monotone in it. Newton-CG's residual runs 1.0e-2, 3.0e-1, 3.3e-2,
+1.6e-2 over iterations 1-8 while the displacement climbs steadily.
+
+The flag itself is unaffected, and that was checked rather than assumed: the
+bar is `1e-3` of the applied load, mid-solve residuals sit ~190x above it and
+converged ones ~1e-8 below — a four-order gap with no overlap, so there is no
+route to a false positive. The test now asserts the two things it meant, that
+the residual is far above the convergence bar and the displacement is nowhere
+near the answer, and passes under both methods.
+
+**THE DEFAULT IS SWITCHED.** Full-solve numbers are identical (cantilever
+1.3e-08 and 1.2e-09 relative, this beam 6.6e-08 with both at 4.214139), every
+module that calls `solve_static` passes, it is 24% faster on the tier2 suite
+and 2.1-2.4x on the cantilever, and it solves five designs Newton-CG stalls
+on. Validated after the switch: 512 passed on the default selection, and 86
+passed across tier2 plus all five gate modules with `slow` and `solve`
+enabled, in 668s against Newton-CG's equivalent 823s.
+
+**What the switch costs**, in `solve_static`'s docstring rather than here:
+truncated solves are less far along, and runtime on genuinely hard parts is
+unbounded — one part ran past 3000s. Those are parts Newton-CG returns a wrong
+answer for in ten seconds, so the trade is a slow right answer against a fast
+wrong one, and this project's whole history says take the former.
+
+**Not done:** the four-order separation between converged and unconverged
+residuals is measured on two parts, not characterised. The parts that stall
+under *every* method — gr=3.5, and the 2-groove design from 1.25 — are
+untouched by this.
+
+1 test rewritten; suite 512 passed on the default selection, 86 passed across
+the solve tier.

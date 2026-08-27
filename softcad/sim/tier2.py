@@ -737,7 +737,7 @@ def solve_static(
     poisson_override: Optional[float] = DEFAULT_POISSON,
     max_iterations: int = 400,
     tolerance: float = 1e-8,
-    method: str = "Newton-CG",
+    method: str = "trust-krylov",
 ) -> Tier2Result:
     """Minimize total potential energy to find static equilibrium.
 
@@ -795,13 +795,28 @@ def solve_static(
     `solve` tiers passes under both, 39 tests, and runs **24% faster** under
     `trust-krylov` (468s against 619s).
 
-    So the case for making it the default is: identical numbers, faster on
-    every part measured, and it solves parts Newton-CG cannot. Still not the
-    default, for one remaining reason — the other six test modules that call
-    `solve_static` have not been run under it, and a method that agrees on a
-    cantilever need not agree on a nearly-incompressible pressurised cavity.
-    Until that is measured, switching would be an inference rather than a
-    result.
+    **It is now the default.** The remaining gate was the other modules that
+    call `solve_static`; all of them pass under it, and the one failure found
+    on the way was a test asserting a Newton-CG-shaped proxy rather than a
+    defect — see `test_a_real_solve_reports_convergence_by_its_residual`.
+    `test_sim.py` turned out to make no `solve_static` calls at all: its Lame
+    thick-wall check is Tier 1, so it was never a gate on this.
+
+    **What the switch costs.** `trust-krylov` takes conservative early steps,
+    so a *truncated* solve is further along under Newton-CG. Measured on a
+    cantilever beam at 2 iterations: Newton-CG reaches 48.3% of the full
+    displacement, `trust-krylov` 8.1% — and reports a *smaller* residual while
+    doing so, 9.4e-03 against 3.0e-01. A small gradient norm mid-solve does
+    not mean proximity to the answer under either method. It does not affect
+    a completed solve, and `converged` is unaffected: the bar is 1e-3 of the
+    applied load, mid-solve residuals sit ~190x above it, and converged ones
+    ~1e-8 below.
+
+    The other cost is runtime on parts that are hard rather than merely large
+    — see the unbounded-runtime note above. Those are parts Newton-CG returns
+    a wrong answer for in ten seconds, so the trade is a slow right answer
+    against a fast wrong one, and this project's whole history says take the
+    former.
     """
     if method not in MINIMISERS:
         raise ValueError(

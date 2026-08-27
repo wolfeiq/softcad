@@ -2046,6 +2046,61 @@ number this project has already refused — the honest fix is to re-measure that
 actuator on a conforming mesh under `trust-krylov`, which is a solve-heavy
 item and was not run.
 
+
+### 1.28 `trust-krylov` is the default, and my own gate was scoped wrong — *done*
+
+1.26 left one gate on the default: the six other modules that call
+`solve_static`. The comparison launched for it was still running after three
+hours, ~84% through its baseline alone, with the forced half still to come.
+
+**It was measuring the wrong thing.** `test_sim.py` makes **zero**
+`solve_static` calls — 59 tests, entirely Tier 1 — and dominated the runtime.
+Correctly scoped to the five modules that do call it, the gate runs in **3.5
+minutes**. The seven-hour job would have spent almost all of it on tests the
+minimiser cannot reach.
+
+That also corrects 1.26's reasoning. It withheld the switch partly because
+"Lame thick-wall lives in `test_sim`". It does — and that test uses
+`XPBDSolver`, so it was never a gate on a Tier 2 minimiser at all.
+
+**The gate found one real failure**, and it was worth the fright:
+`test_a_real_solve_reports_convergence_by_its_residual`, on
+`assert stopped.gradient_norm > APPLIED` for a solve truncated at 2
+iterations. `assert not stopped.converged` passed, so the flag was right.
+Measured on that beam:
+
+| method | maxiter | residual | tip x | of full |
+|---|---|---|---|---|
+| Newton-CG | 2 | 3.04e-01 | 2.034 | **48.3%** |
+| trust-krylov | 2 | 9.38e-03 | 0.340 | **8.1%** |
+
+`trust-krylov` is *further* from the answer and reports a **smaller** residual,
+because it takes conservative early steps. The assertion was a Newton-CG-shaped
+proxy for "truncated", not a statement about being unconverged, and it inverts
+under a trust region. **A small mid-solve gradient norm does not mean
+proximity to the solution** — under either method, and neither is monotone in
+it.
+
+The flag is unaffected: the bar is `1e-3` of the applied load, mid-solve
+residuals sit ~190x above it and converged ones ~1e-8 below, a four-order gap
+with no overlap. The test now asserts the two things it meant — residual far
+above the convergence bar, and displacement nowhere near the answer — and
+passes under both methods.
+
+**So the default is switched.** Full-solve numbers are identical (cantilever
+1.3e-08 and 1.2e-09 relative, this beam 6.6e-08), every module that calls
+`solve_static` passes, it is 24% faster on the tier2 suite and 2.1-2.4x on the
+cantilever, and it solves five designs Newton-CG stalls on.
+
+**What it costs**, recorded in `solve_static`'s docstring: truncated solves are
+less far along, and runtime on genuinely hard parts is unbounded — one part
+ran past 3000s. Those are parts Newton-CG returns a wrong answer for in ten
+seconds, so the trade is a slow right answer against a fast wrong one.
+
+**Not done:** the `converged` flag's four-order separation is measured on two
+parts, not characterised. Nothing here revisits the parts that stall under
+*every* method — gr=3.5 and the 2-groove design.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

@@ -120,4 +120,21 @@ def test_a_real_solve_reports_convergence_by_its_residual():
     stopped = solve_static(mesh, bcs, model="neo_hookean", coeffs={"C10": 2.5e4},
                            max_iterations=2)
     assert not stopped.converged
-    assert stopped.gradient_norm > APPLIED        # unbalanced by more than the load
+
+    # What "truncated" means has to be stated in a solver-independent way. The
+    # obvious proxy -- that the residual still exceeds the applied load -- is a
+    # property of Newton-CG's line search, not of being unconverged. Measured
+    # on this beam at 2 iterations:
+    #
+    #     method         residual   tip x   of full
+    #     Newton-CG      3.04e-01   2.034     48.3%
+    #     trust-krylov   9.38e-03   0.340      8.1%
+    #
+    # trust-krylov takes conservative early steps: it is much *further* from
+    # the answer and reports a much smaller residual, so the proxy inverts.
+    # Assert the two things actually meant instead -- the residual is far above
+    # the convergence bar, and the displacement is nowhere near the answer.
+    assert stopped.gradient_norm > 100 * CONVERGED_RESIDUAL_FRACTION * APPLIED
+    travelled = (np.abs(stopped.displacement[:, 0]).max()
+                 / np.abs(full.displacement[:, 0]).max())
+    assert travelled < 0.6

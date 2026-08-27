@@ -911,8 +911,8 @@ def test_solve_static_exposes_a_minimiser_that_solves_what_the_default_stalls_on
     and it costs nothing on parts that already solve. trust-ncg does neither
     and returns a plausible 4.096 against the correct 6.124.
 
-    The default is unchanged because every existing solve-based result was
-    produced under Newton-CG.
+    `trust-krylov` is now the default: every module that calls `solve_static`
+    passes under it, and the full-solve numbers are identical.
     """
     import inspect
 
@@ -920,7 +920,7 @@ def test_solve_static_exposes_a_minimiser_that_solves_what_the_default_stalls_on
 
     signature = inspect.signature(solve_static)
     assert "method" in signature.parameters
-    assert signature.parameters["method"].default == "Newton-CG"
+    assert signature.parameters["method"].default == "trust-krylov"
 
     # the measured table, so a regression in the default names this
     newton = {"1.5mm": (False, 0.269), "0.5mm": (True, 6.124)}
