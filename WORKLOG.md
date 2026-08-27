@@ -5173,3 +5173,73 @@ when this was written — `scratchpad/rest.log`, with `rest_base.log` and
 should read it before starting a duplicate.
 
 1 new test; suite 509 passed, 78 deselected.
+
+
+## Session 85 — the answer existed and the caller never saw it
+
+The `rest.sh` comparison from session 84 was still running (baseline past 68%
+after an hour, with the forced run still to come), so per the orient step it
+was left alone rather than duplicated, and this fire took something that does
+not compete for CPU.
+
+Phase 1 exists to answer whether these fingers close. 1.24 answered it — no,
+by an order of magnitude — and the answer lived **entirely in ROADMAP.md**.
+`gripper()` went on building a part that meshes, molds and exports perfectly
+well and cannot grip, with nothing at the call site to say so. That is exactly
+the failure this project names: a limit that lives only in a document gets
+used past anyway.
+
+**THE BOUND IS DELIBERATELY THE GENEROUS ONE.** `BEST_MEASURED_CURVATURE =
+0.204 deg/mm` comes from the asymmetric bellows at its optimum — 6.124 deg
+over 30mm, converged, mirror-antisymmetric to 13.6%, control leak 0.6% — and
+**not** from `finger_actuator`, which is what `gripper` actually builds from
+and which measured 0.0875 deg/mm, itself flagged unmeasurable at S/N 3.2.
+Using the strong number means any shortfall it implies is a floor rather than
+an estimate:
+
+| finger length | optimistic sweep | short of ~90 deg by |
+|---|---|---|
+| 30mm | 6.1 deg | 14.7x |
+| **60mm (the default)** | **12.2 deg** | **7.3x** |
+| 120mm | 24.5 deg | 3.7x |
+
+441mm of finger would sweep 90 deg at 20 kPa.
+
+**CROSS-CHECKED AGAINST A FIGURE FROM ANOTHER SESSION**, which is the only
+real verification available for arithmetic on recorded measurements. 1.24
+quoted "~230mm at 40 kPa". Session 78's pressure law `0.5326 * kPa ** 0.832`
+gives 0.386 deg/mm at 40 kPa and therefore 233mm, against 441mm at 20 kPa
+here. Same physics, two pressures, and the sub-linearity is precisely why they
+are not a factor of two apart — a linear response would have put them at 220
+and 441. A test pins the agreement so the two cannot drift apart.
+
+**THE WARNING HAD TO SURVIVE TO THE API PATH, AND NEARLY DID NOT.** The first
+version fired only for library callers. Building all three seed documents
+emitted nothing at all, because `GripperNode` constructs its field lazily —
+so the users least able to know better, the ones clicking a seed in the UI,
+would have seen no warning anywhere. It does fire at `Document.compile()`,
+which is where the field is actually built and still before any solve, mesh or
+export. That is now pinned by its own test, including the negative half:
+constructing the document stays silent.
+
+**Written into the code:** `gripper()` warns with the shortfall quantified,
+names which actuator the bound came from, and says both design axes behind it
+are spent. It warns rather than refuses — the geometry is worth building, it
+molds and exports; it is a shape, not a working gripper.
+
+`closing_gripper`'s docstring was checked and needed nothing: it already says
+these fingers are load-driven deliberately because Tier 1 cannot resolve the
+chamber walls. The README's pneumatics note likewise.
+
+**Not done:** `finger_actuator` carries no equivalent bound, and deliberately.
+Its own measured curvature is the weak, S/N-3.2 number this project has
+already refused to quote, so stating it would be shipping a figure I have
+elsewhere called untrustworthy. The honest fix is to re-measure that actuator
+on a conforming mesh under `trust-krylov` — solve-heavy, and it would have
+competed with the running comparison.
+
+Also still open: session 84's `rest.sh` comparison, the last gate on making
+`trust-krylov` the default. Logs are `scratchpad/rest.log`, `rest_base.log`
+and `rest_kry.log`.
+
+3 new tests; suite 512 passed, 78 deselected.

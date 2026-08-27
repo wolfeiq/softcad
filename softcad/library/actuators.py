@@ -438,6 +438,28 @@ def finger_actuator(
     return subtract(body, voids)
 
 
+#: Best tip curvature this project has actually measured, deg/mm at 20 kPa.
+#:
+#: From the asymmetric bellows at its optimum — 6.124 deg over a 30mm tube,
+#: converged, mirror-antisymmetric to 13.6%, and clearing its symmetric
+#: control by 0.6%. It is deliberately the *best* number available and not the
+#: one `finger_actuator` produces: that measured 0.0875 deg/mm and was itself
+#: flagged unmeasurable at S/N 3.2. Using the strong number makes any shortfall
+#: it implies a floor rather than an estimate.
+#:
+#: Curvature is sub-linear in pressure (`0.5326 * kPa ** 0.832` over a decade,
+#: 5.4% residual), so raising the load buys less than proportionally: 40 kPa
+#: gives 0.386 deg/mm, not 0.408.
+BEST_MEASURED_CURVATURE = 0.204
+
+#: Tip sweep a finger needs to close on an object, degrees.
+#:
+#: A finger curling from straight until its tip reaches the grasp axis turns
+#: through roughly a quarter turn. Real PneuNet grippers are quoted at 90 deg
+#: or more, which is where this figure comes from.
+CLOSING_SWEEP = 90.0
+
+
 def gripper(
     finger_count: int = 3,
     palm_radius: float = 25.0,
@@ -454,9 +476,43 @@ def gripper(
     joint is a fillet, not a sharp step. That is not cosmetic — a sharp
     re-entrant corner between a rigid palm and a compliant finger is exactly
     where the part tears first, and it is also where a mold would trap.
+
+    **It does not close, and that is measured rather than suspected.** At the
+    best tip curvature this project has reached — `BEST_MEASURED_CURVATURE`,
+    0.204 deg/mm, from the asymmetric bellows at its optimum and not from the
+    `finger_actuator` these fingers are built from — the default 60mm finger
+    sweeps about 12 deg against the ~90 needed. Warns with the shortfall.
+
+    Both design axes behind that number are spent: spine arc has an interior
+    optimum and groove depth is capped by the bore. Closing needs a longer
+    finger, a different mechanism or a softer material, and 441mm of this one
+    at 20 kPa. The geometry is still worth building — it molds and exports —
+    but it is a shape, not a working gripper.
     """
     if finger_count < 1:
         raise ValueError("a gripper needs at least one finger")
+
+    # Phase 1 of this project existed to answer whether these fingers close.
+    # They do not, by an order of magnitude, and that belongs here rather than
+    # in a roadmap — the geometry builds and meshes and exports perfectly well.
+    optimistic = finger_length * BEST_MEASURED_CURVATURE
+    if optimistic < CLOSING_SWEEP:
+        warnings.warn(
+            f"a {finger_length:.0f}mm finger sweeps about {optimistic:.1f} deg "
+            f"at the best tip curvature measured in this project "
+            f"({BEST_MEASURED_CURVATURE} deg/mm at 20 kPa), against the "
+            f"~{CLOSING_SWEEP:.0f} deg needed to close on an object — "
+            f"{CLOSING_SWEEP / optimistic:.1f}x short. That bound is generous: "
+            "it comes from the asymmetric bellows at its measured optimum, not "
+            "from `finger_actuator`, which measured 0.0875 deg/mm. Both design "
+            "axes are at their limits (spine arc has an interior optimum, "
+            "groove depth is capped by the bore), and curvature is sub-linear "
+            f"in pressure, so {CLOSING_SWEEP / BEST_MEASURED_CURVATURE:.0f}mm "
+            "of finger would be needed at 20 kPa. The geometry is still valid "
+            "to build, mold and export; it will not grip.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     palm = cylinder(palm_radius, palm_thickness, center=(0.0, 0.0, 0.0), axis="z")
 

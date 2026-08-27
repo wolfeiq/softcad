@@ -1997,6 +1997,55 @@ when this was written — `scratchpad/rest.log`, with `rest_base.log` and
 `rest_kry.log` beside it — and the next fire should read it before starting a
 duplicate. It is the last gate on the default.
 
+
+### 1.27 Phase 1's answer now reaches the caller — *written into the code*
+
+Phase 1 exists to answer whether these fingers close. 1.24 answered it — no,
+by an order of magnitude — and the answer lived entirely in this file.
+`gripper()` went on building a part that meshes, molds and exports perfectly
+well and cannot grip, with nothing at the call site to say so. That is the
+failure mode this project names explicitly: a limit that lives only in a
+document gets used past anyway.
+
+**The bound is deliberately the generous one.** `BEST_MEASURED_CURVATURE =
+0.204 deg/mm` is the asymmetric bellows at its optimum — 6.124 deg over 30mm,
+converged, mirror-antisymmetric to 13.6%, control leak 0.6% — and *not* the
+`finger_actuator` these fingers are actually built from, which measured 0.0875
+deg/mm and was itself flagged unmeasurable at S/N 3.2. A shortfall implied by
+the strong number is a floor rather than an estimate:
+
+| finger length | optimistic sweep | short of ~90 deg by |
+|---|---|---|
+| 30mm | 6.1 deg | 14.7x |
+| **60mm (the default)** | **12.2 deg** | **7.3x** |
+| 120mm | 24.5 deg | 3.7x |
+
+441mm of finger would sweep 90 deg at 20 kPa.
+
+**Cross-checked against a figure from a different session.** 1.24 quoted
+"~230mm at 40 kPa". Session 78's pressure law `0.5326 * kPa ** 0.832` gives
+0.386 deg/mm at 40 kPa and so 233mm, against 441mm at 20 kPa here — the same
+physics at two pressures, and the sub-linearity is why they are not a factor
+of two apart. A test pins that agreement, so the two numbers cannot drift.
+
+**Written into the code:** `gripper()` warns with the shortfall quantified,
+naming which actuator the bound came from and that both design axes behind it
+are spent. It warns rather than refuses, because the geometry is still worth
+building — it molds and exports; it is a shape, not a working gripper. The
+warning survives to `Document.compile()`, so the API and UI paths get it too:
+`GripperNode` builds lazily, so a library-only guard would have missed exactly
+the users least able to know better.
+
+`closing_gripper`'s docstring was checked and needed nothing — it already says
+these fingers are load-driven deliberately because Tier 1 cannot resolve the
+chamber walls.
+
+**Not done:** `finger_actuator` carries no equivalent bound. Its own measured
+curvature is the weaker, untrustworthy one, so stating it would mean quoting a
+number this project has already refused — the honest fix is to re-measure that
+actuator on a conforming mesh under `trust-krylov`, which is a solve-heavy
+item and was not run.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

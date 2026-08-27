@@ -452,3 +452,95 @@ def test_asymmetric_bellows_warns_when_the_count_has_spent_the_depth():
     # a shallow groove reached without the merge rule blames the bore instead
     with pytest.warns(RuntimeWarning, match="the bore"):
         asymmetric_bellows(length=30.0, radius=8.0, count=2, groove_radius=3.0)
+
+
+def test_gripper_says_it_cannot_close_and_the_number_is_self_consistent():
+    """Phase 1's answer, delivered where a user meets it.
+
+    Four sessions measured this actuator family's ceiling. `gripper` builds a
+    part that meshes, molds and exports perfectly well and cannot grip, so the
+    shortfall belongs at the call site rather than in a roadmap.
+
+    The bound is deliberately generous: `BEST_MEASURED_CURVATURE` is the
+    asymmetric bellows at its optimum (6.124 deg over 30mm, converged, mirror-
+    antisymmetric to 13.6%, control leak 0.6%), not the `finger_actuator`
+    these fingers are actually built from, which measured 0.0875 deg/mm and
+    was itself flagged unmeasurable at S/N 3.2. A shortfall implied by the
+    strong number is a floor, not an estimate.
+    """
+    from softcad.library.actuators import (
+        BEST_MEASURED_CURVATURE,
+        CLOSING_SWEEP,
+        gripper,
+    )
+
+    # the constant is the measured result, not a fresh guess
+    assert BEST_MEASURED_CURVATURE == pytest.approx(6.124 / 30.0, abs=5e-4)
+    # and it is well above the actuator gripper actually builds from
+    assert BEST_MEASURED_CURVATURE > 2 * (4.2 / 48.0)
+
+    # the default gripper is warned about, with the shortfall quantified
+    with pytest.warns(RuntimeWarning, match=r"12\.2 deg"):
+        gripper()
+    with pytest.warns(RuntimeWarning, match="will not grip"):
+        gripper()
+
+    # a finger long enough to reach the closing sweep is not warned about
+    reaching = CLOSING_SWEEP / BEST_MEASURED_CURVATURE
+    assert reaching == pytest.approx(441.0, abs=1.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        gripper(finger_length=reaching * 1.05)
+
+    # and the boundary is the stated one, not an accident
+    with pytest.warns(RuntimeWarning):
+        gripper(finger_length=reaching * 0.95)
+
+
+def test_the_curvature_constant_agrees_with_the_measured_pressure_law():
+    """Cross-check: 0.204 deg/mm at 20 kPa and the sub-linear law must agree.
+
+    Session 78 fitted tip rotation against pressure as `0.5326 * kPa ** 0.832`
+    over a decade of load with a 5.4% worst residual. At 20 kPa that law gives
+    the 6.124 deg the curvature constant is derived from, and at 40 kPa it
+    gives 0.386 deg/mm — which is where 1.24's "~230mm at 40 kPa" comes from,
+    against 441mm at 20 kPa here. Two figures quoted in different sessions at
+    different pressures have to be the same physics.
+    """
+    from softcad.library.actuators import BEST_MEASURED_CURVATURE, CLOSING_SWEEP
+
+    def law(kpa):
+        return 0.5326 * kpa ** 0.832
+
+    assert law(20.0) == pytest.approx(6.124, rel=0.06)      # within the fit residual
+    assert law(20.0) / 30.0 == pytest.approx(BEST_MEASURED_CURVATURE, rel=0.06)
+
+    at_40 = law(40.0) / 30.0
+    assert at_40 == pytest.approx(0.386, abs=0.01)
+    assert CLOSING_SWEEP / at_40 == pytest.approx(233.0, abs=5.0)   # 1.24's figure
+
+    # sub-linear: doubling the pressure does not double the curvature
+    assert at_40 < 2 * BEST_MEASURED_CURVATURE
+
+
+def test_the_gripper_warning_reaches_the_api_path_too():
+    """A library-only guard would miss the users most likely to be misled.
+
+    `GripperNode` builds its field lazily, so constructing the seed document
+    emits nothing — the warning has to survive as far as `Document.compile()`,
+    which is where the field is actually built and still before any solve,
+    mesh or export.
+    """
+    from softcad.api.seeds import SEEDS
+
+    document = SEEDS["pneumatic_gripper"]()
+
+    # constructing the document is silent: nothing has been built yet
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        SEEDS["pneumatic_gripper"]()
+    assert not [w for w in caught if "will not grip" in str(w.message)]
+
+    # compiling it is where the geometry appears, and where the warning lands
+    with pytest.warns(RuntimeWarning, match="will not grip"):
+        document.compile()
