@@ -14,6 +14,7 @@ layer.
 
 from __future__ import annotations
 
+import warnings
 from typing import Optional, Sequence, Tuple
 
 import jax.numpy as jnp
@@ -188,6 +189,56 @@ def bellows(
 #: bracketed to roughly 112-158 deg rather than located exactly.
 BEST_SPINE_ARC = 136.0
 
+#: Root wall above which most of the available bend has been given up, in mm.
+#:
+#: Measured tip rotation against the wall the groove leaves, 30mm tube at
+#: 20 kPa: **6.124 deg at 0.50mm, 1.674 at 1.50mm, 0.695 at 2.00mm** — an 8.8x
+#: span, the widest of any axis in this actuator. 1.0mm sits just below the
+#: 1.674 point, so a part warned about here has given up at least ~4x.
+SHALLOW_ROOT = 1.0
+
+
+
+def deepest_legal_groove(length: float, radius: float, count: int,
+                         bore_radius: float = 3.5, margin: float = 0.1) -> float:
+    """The deepest groove a given count leaves room for.
+
+    Two independent limits bind, and which one binds depends on the count:
+
+      * the **merge rule**, `2 * groove_radius < length / count` — grooves
+        wider than their spacing run into one continuous cut, and the part is
+        a plain thin tube rather than a bellows
+      * the **bore**, `groove_radius < radius - bore_radius` — past that the
+        groove opens into the cavity and there is nothing to pressurise
+
+    `count` and `groove_radius` therefore trade against each other, and the
+    trade is expensive because depth is the far stronger lever. Measured on a
+    30mm tube at 20 kPa, tip rotation against the root wall the groove leaves:
+
+        root wall   0.50mm   0.90mm   1.50mm   2.00mm
+        bend         6.124      —      1.674    0.695
+
+    So the counts that matter are the ones that still permit a 0.5mm root. On
+    a 30mm tube of radius 8 with a 3.5mm bore that is `count <= 3`; at count 4
+    the merge rule caps the groove at 3.75 and the root cannot go below
+    0.75mm, and at count 5 below 1.5mm.
+
+    `margin` keeps the result strictly inside both limits, since both guards
+    reject the boundary itself.
+    """
+    if count < 1:
+        raise ValueError("a bellows needs at least one groove")
+    by_merge = length / count / 2.0
+    by_bore = radius - bore_radius
+    deepest = min(by_merge, by_bore) - margin
+    if deepest <= 0.0:
+        raise ValueError(
+            f"count {count} on a tube of length {length} leaves no legal "
+            f"groove: the merge rule caps groove_radius at {by_merge:.3f} and "
+            f"the bore at {by_bore:.3f}, and a margin of {margin} exhausts "
+            "what is left. Reduce count, lengthen the tube, or narrow the bore."
+        )
+    return float(deepest)
 
 def asymmetric_bellows(
     length: float,
@@ -246,6 +297,28 @@ def asymmetric_bellows(
             f"spine_arc {spine_arc} must be in (0, 360) degrees; at 0 there is "
             "no spine and the part is a symmetric bellows that only extends, "
             "at 360 nothing is grooved and it does not move at all"
+        )
+
+    # Depth is the strong lever and the merge rule is what usually takes it
+    # away, so say which limit is binding and what it costs. Warn rather than
+    # refuse: a shallow-grooved actuator is a legitimate part, it just bends
+    # far less than the caller probably expects.
+    if root > SHALLOW_ROOT:
+        deepest = length / count / 2.0
+        binding = ("the merge rule, which caps groove_radius at "
+                   f"{deepest:.2f} at count={count}"
+                   if deepest < radius - bore_radius else
+                   "the bore")
+        warnings.warn(
+            f"groove_radius {groove_radius} leaves a {root:.2f}mm root wall. "
+            f"Measured tip rotation against root wall on a 30mm tube at "
+            f"20 kPa: 6.124 deg at 0.50mm, 1.674 at 1.50mm, 0.695 at 2.00mm "
+            f"— depth is the strongest lever in this actuator and this is "
+            f"most of it. The binding limit here is {binding}; "
+            f"`deepest_legal_groove` returns what this count allows, and a "
+            f"lower count allows more.",
+            RuntimeWarning,
+            stacklevel=2,
         )
 
     grooved = bellows(length=length, radius=radius, count=count,

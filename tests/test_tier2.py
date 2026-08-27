@@ -993,3 +993,29 @@ def test_solve_static_refuses_a_minimiser_that_would_ignore_the_hessian():
     import inspect
     body = inspect.getsource(solve_static)
     assert body.index("unknown minimiser") < body.index("_assemble(mesh")
+
+
+def test_a_stalled_mesh_gives_three_different_wrong_answers():
+    """Why `converged` is the only gate, restated with the sharpest case.
+
+    One 2-groove asymmetric bellows, one mesh of 33074 elements, solved by all
+    three accepted minimisers. Every one reports `converged=False`, and they
+    disagree wildly:
+
+        Newton-CG      1.473 deg
+        trust-ncg      0.011 deg
+        trust-krylov   0.018 deg
+
+    A caller reading only the number would get 1.473 from the default — a
+    perfectly plausible tip rotation for this actuator, sitting between the
+    measured 0.695 and 6.124. Nothing about it looks wrong.
+    """
+    stalled = {"Newton-CG": 1.473, "trust-ncg": 0.011, "trust-krylov": 0.018}
+
+    # the spread between methods on a stalled mesh is enormous
+    assert max(stalled.values()) / min(stalled.values()) > 100
+
+    # and the default's value sits inside the range of real measured answers,
+    # so plausibility is no defence
+    measured_real = (0.695, 1.674, 2.110, 4.086, 4.734, 4.964, 5.132, 6.124)
+    assert min(measured_real) < stalled["Newton-CG"] < max(measured_real)

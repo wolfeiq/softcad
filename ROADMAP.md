@@ -1892,6 +1892,61 @@ lever and is unlikely to close a 15x gap, but that is an expectation and not a
 measurement. gr=3.5 remains unsolved by any available method. Making
 `trust-krylov` the default still needs the closed-form checks revalidated.
 
+
+### 1.25 Groove count: the coupling is now encoded, the sweep is not finished
+
+1.24 named groove count the last unswept axis and "the last untested thing
+that could change the answer", recording the expectation — more grooves force
+shallower ones, so count trades against the stronger lever — explicitly as an
+expectation rather than a measurement. This fire tried to measure it and
+**mostly could not**.
+
+**What the geometry says, and this part is settled.** Two independent limits
+cap the groove and which one binds flips with count: the merge rule
+`2*gr < length/count`, and the bore `gr < radius - bore_radius`. On the
+measured tube:
+
+| count | 1-3 | 4 | 5 | 6 | 8 |
+|---|---|---|---|---|---|
+| root wall | 0.10mm | 0.85 | 1.60 | 2.10 | 2.72 |
+
+The bore binds to count 3 and the merge rule takes over at 4. Since depth
+spans 8.8x and is the strongest axis, any count above 3 spends most of it.
+
+**What the solver would not give.** The sweep needed three rows and returned
+none:
+
+* **count=2 at gr=4.0**, the controlled arm — same depth as count=3, only the
+  count differing, and the only row that could test whether bend is linear in
+  count — **stalls under all three minimisers**. Newton-CG, trust-ncg and
+  trust-krylov returned 1.473, 0.011 and 0.018 deg for the same 33074-element
+  mesh. A registered prediction (2/3 of 6.124 = 4.08 deg if each groove
+  contributes a fixed increment) is therefore **untested**.
+* **count=4** ran past **3000s** under trust-krylov without converging and was
+  abandoned; count=5 was never reached.
+* **count=6** was deliberately not run: its 2.10mm root is shallower than the
+  depth sweep's worst measured point (2.00mm, 0.695 deg), so it was argued out
+  rather than measured. Recorded as an omission, not passed over.
+
+So Phase 1's answer is unchanged but for a weaker reason than 1.24 implied: no
+count *tested* beats count=3, and counts 2, 4 and 5 remain unmeasured. The
+geometric argument that high counts spend the strong lever stands on the table
+above; the direct measurement does not exist.
+
+**Written into the code:** `deepest_legal_groove` returns what a given count
+allows and names which limit binds; `asymmetric_bellows` warns above
+`SHALLOW_ROOT = 1.0mm` with the measured penalty (6.124 deg at 0.50mm against
+0.695 at 2.00mm) and names the merge rule or the bore as the cause, warning
+rather than refusing because a shallow-grooved actuator is a legitimate part
+that simply bends far less than a caller is likely to expect. `solve_static`'s
+docstring records that `trust-krylov`'s runtime is unbounded in practice —
+172s to beyond 3000s — and that it does not solve everything.
+
+**Not done:** the count sweep. counts 2, 4 and 5 are unmeasured, and the
+linearity of bend in count is an open question with a registered prediction
+waiting for it. A background run of count=4/5 was still going when this was
+written; its log is `scratchpad/count.log`.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

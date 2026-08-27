@@ -766,6 +766,15 @@ def solve_static(
     `trust-ncg` is not a substitute: it stalls on both, and on the easy part
     returns a plausible 4.096 deg against the correct 6.124.
 
+    **`trust-krylov`'s runtime is unbounded in practice, and it does not solve
+    everything.** Measured across the asymmetric-bellows family: 172s, 284s,
+    731s, 1175s, 1210s on parts it solves, and one 4-groove part ran past
+    **3000s** without converging and was abandoned. Separately, a 2-groove
+    part stalls under all three methods — Newton-CG, trust-ncg and
+    trust-krylov returned 1.473, 0.011 and 0.018 deg for the same mesh, three
+    different wrong answers. So budget for a solve that neither finishes nor
+    fails quickly, and never read a number without `converged`.
+
     The 1.674 deg figure has an independent check. Session 76 measured axial
     extension of *symmetric* bellows at these two depths — a different part,
     a different node set, a different session — and the ratio between depths

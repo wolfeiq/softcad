@@ -2,6 +2,8 @@
 
 import jax.numpy as jnp
 import numpy as np
+import warnings
+
 import pytest
 
 import softcad as sc
@@ -371,3 +373,82 @@ def test_asymmetric_bellows_refuses_a_groove_that_breaks_into_the_bore():
     # the merge rule from `bellows` still applies underneath
     with pytest.raises(ValueError):
         asymmetric_bellows(length=30.0, radius=8.0, count=9, groove_radius=4.0)
+
+
+def test_deepest_legal_groove_switches_which_limit_binds():
+    """Count and groove depth trade against each other, and which limit binds flips.
+
+    Two independent rules cap the groove: the merge rule
+    `2*gr < length/count`, and the bore `gr < radius - bore_radius`. On a 30mm
+    tube of radius 8 with a 3.5mm bore the bore binds up to count 3 and the
+    merge rule takes over at count 4:
+
+        count        1-3      4      5      6      8
+        root wall   0.10   0.85   1.60   2.10   2.72
+
+    That matters because depth is the strongest lever in this actuator (8.8x
+    across its measurable range), so a high count spends it.
+    """
+    from softcad.library.actuators import deepest_legal_groove
+
+    roots = {c: 8.0 - deepest_legal_groove(30.0, 8.0, c) - 3.5 for c in (1, 2, 3, 4, 5, 6, 8)}
+    assert roots[1] == pytest.approx(0.10, abs=0.01)
+    assert roots[3] == pytest.approx(0.10, abs=0.01)
+    assert roots[4] == pytest.approx(0.85, abs=0.01)
+    assert roots[5] == pytest.approx(1.60, abs=0.01)
+    assert roots[8] == pytest.approx(2.72, abs=0.01)
+
+    # the bore binds while counts are low, so 1..3 are identical
+    assert roots[1] == roots[2] == roots[3]
+    # and the merge rule binds after, so the root grows monotonically
+    assert roots[3] < roots[4] < roots[5] < roots[6] < roots[8]
+
+    # whatever it returns must actually build
+    from softcad.library.actuators import asymmetric_bellows
+    for count in (2, 3, 4, 5):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            asymmetric_bellows(length=30.0, radius=8.0, count=count,
+                               groove_radius=deepest_legal_groove(30.0, 8.0, count))
+
+    # a count with no room left is refused rather than returning a negative
+    with pytest.raises(ValueError, match="no legal groove"):
+        deepest_legal_groove(30.0, 8.0, 200)
+    with pytest.raises(ValueError, match="at least one groove"):
+        deepest_legal_groove(30.0, 8.0, 0)
+
+
+def test_asymmetric_bellows_warns_when_the_count_has_spent_the_depth():
+    """A shallow root is legal and bends far less; say so, with the number.
+
+    Warn rather than refuse — a shallow-grooved actuator is a real part. But
+    depth is the strongest lever (6.124 deg at a 0.50mm root against 0.695 at
+    2.00mm), so a caller who reached a 1.6mm root by raising `count` has given
+    up most of the bend without asking for that.
+    """
+    from softcad.library.actuators import (
+        SHALLOW_ROOT,
+        asymmetric_bellows,
+        deepest_legal_groove,
+    )
+
+    assert SHALLOW_ROOT == 1.0
+
+    # the measured-best design is silent
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        asymmetric_bellows(length=30.0, radius=8.0, count=3, groove_radius=4.0)
+
+    # a count that forces a shallow groove warns, and names the merge rule
+    with pytest.warns(RuntimeWarning, match="merge rule"):
+        asymmetric_bellows(length=30.0, radius=8.0, count=5,
+                           groove_radius=deepest_legal_groove(30.0, 8.0, 5))
+
+    # the warning quotes the measured penalty rather than asserting one
+    with pytest.warns(RuntimeWarning, match=r"6\.124 deg at 0\.50mm"):
+        asymmetric_bellows(length=30.0, radius=8.0, count=6,
+                           groove_radius=deepest_legal_groove(30.0, 8.0, 6))
+
+    # a shallow groove reached without the merge rule blames the bore instead
+    with pytest.warns(RuntimeWarning, match="the bore"):
+        asymmetric_bellows(length=30.0, radius=8.0, count=2, groove_radius=3.0)
