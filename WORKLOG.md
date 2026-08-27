@@ -4713,3 +4713,77 @@ The exponent is measured on one geometry and nothing is claimed about how it
 varies. No sweep of spine angle, groove count or depth has been run.
 
 4 new tests; suite 498 passed, 78 deselected.
+
+
+## Session 79 — the best spine is the widest one that will mesh, and that is not a design answer
+
+1.18 left the asymmetric bellows unswept. The spine is `intersect(tube, x > s)`,
+so `s` maps to a spine arc of `2*acos(s/R)`, checked from the field alone
+before any solve: 158/136/112/83/52 deg predicted against 150/130/110/80/50
+measured at 5 deg angular sampling.
+
+**Five designs at 20 kPa, sr56, two of them stalled and excluded:**
+
+| spine arc | ext +x (spine) | ext -x (grooved) | contrast | bend | control leak |
+|---|---|---|---|---|---|
+| 158 deg | — | — | — | *stalled* | — |
+| 136 deg | 0.2929 | 1.2651 | **4.3x** | **6.124 deg** | 4.26% |
+| 112 deg | 0.3421 | 1.2511 | 3.7x | 5.132 deg | 5.08% |
+| 83 deg | — | — | — | *stalled* | — |
+| 52 deg | 1.0261 | 1.4057 | 1.37x | 2.110 deg | 12.35% |
+
+All three converged designs are pairwise distinguishable against the 15%
+design spread, so the ordering is real. The bend rises monotonically with
+spine arc across the whole measurable range, and the mechanism shows in the
+raw extensions rather than only in the derived angle: as the spine narrows it
+stops being stiff, its own extension going 0.29 -> 1.03, the contrast
+collapsing from 4.3x to 1.37x, and the control leak climbing to 12.35% against
+its 12.5% bound as the part approaches the symmetric bellows it came from.
+
+**The optimum was not found, and the script said so rather than letting me
+report it.** Bending has to return to zero at both ends of the range — a spine
+wrapping the whole tube grooves nothing — so a maximum exists above 136 deg.
+The 158 deg design is exactly the one that stalled. The best measured design
+is simply the widest that will solve, which is a mesher limit wearing a design
+answer's clothes.
+
+**FOUR STALL PREDICTORS, ALL REFUTED.** Holding `surface_resolution` fixed and
+varying the design separates statistics that had only ever been moved
+together. Eleven meshes with `converged` known — the five above and six from
+1.18 — and every candidate has a direct counter-example:
+
+| predictor | counter-example |
+|---|---|
+| total slivers (`q < 0.01`) | 123 converged, 85 stalled |
+| deep slivers (`q < 1e-03`) | 18 converged, 4 stalled |
+| element count | 26431 conv, 33488 stall, 35897 conv |
+| worst boundary triangle | 4.06e-03 conv, 4.43e-03 stalled |
+
+The fourth is the one worth recording properly. Worst boundary triangle
+separated the five sweep designs **perfectly** at a 5e-03 threshold — the two
+stalls were the two worst, with a clear gap. With five points and two stalls
+the chance of a spurious perfect split is 1 in 10, which is not small, so it
+was tested against the six held-out meshes from 1.18 instead of believed. It
+scored **4/6** — exactly what predicting "converged" for everything scores,
+because two converged meshes sit at 4.06e-03 and 4.75e-03, below a stalled one
+at 4.78e-03. Fitted noise, caught by the only thing that catches it.
+
+Session 72 established the sliver/stall link by sweeping `surface_resolution`,
+which moves sliver count, element count and surface fineness together. That
+experiment does support the **within-part lever** — one part remeshed at
+`target_elements` 8000 stalled where 3000 and 1500 converged — and does not
+support reading any of these counts as a verdict on a given mesh.
+
+**Written into the code:** `conforming_tetmesh`'s sliver warning now states
+that the count is not a prediction and must not be used as a go/no-go gate,
+carries the four counter-examples, and separates the supported within-part
+lever from the unsupported cross-design inference. The warning already said to
+read `Tier2Result.converged`; what it implied about *why* was wider than the
+evidence.
+
+**Not done:** nothing predicts the stall, so every design sweep still pays a
+full solve per candidate to find out that a candidate cannot be measured — two
+of five here, at ~150s each for the ones that work. The two stalled spine
+widths are unmeasured, and one of them is where the optimum is expected.
+
+1 new test; suite 499 passed, 78 deselected.

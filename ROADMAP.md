@@ -1613,6 +1613,75 @@ converged at both 40 and 56. The sub-linear exponent is measured on one
 geometry only and nothing is claimed about how it varies. No design sweep of
 spine angle, groove count or depth has been run.
 
+
+### 1.19 Spine width: the bend rises to the edge of what will mesh — *partly measured*
+
+1.18 measured one asymmetric bellows and left the design unswept. The spine is
+`intersect(tube, x > s)`, an arc of the original cylinder; `s` maps to a spine
+arc of `2*acos(s/R)`, verified from the field alone against the analytic
+prediction (158/136/112/83/52 deg predicted, 150/130/110/80/50 measured at 5
+deg sampling).
+
+Five designs at 20 kPa, sr56. **Two of the five stalled and are excluded.**
+
+| spine arc | ext +x (spine) | ext -x (grooved) | contrast | bend | control leak |
+|---|---|---|---|---|---|
+| 158 deg | — | — | — | *stalled* | — |
+| 136 deg | 0.2929 | 1.2651 | **4.3x** | **6.124 deg** | 4.26% |
+| 112 deg | 0.3421 | 1.2511 | 3.7x | 5.132 deg | 5.08% |
+| 83 deg | — | — | — | *stalled* | — |
+| 52 deg | 1.0261 | 1.4057 | 1.37x | 2.110 deg | 12.35% |
+
+All three converged designs are pairwise distinguishable against the 15%
+design spread. **The bend rises monotonically with spine arc across the whole
+measurable range**, and the mechanism is visible in the raw extensions rather
+than only the derived angle: as the spine narrows it stops being stiff, its
+own extension going 0.29 -> 1.03, the contrast collapsing 4.3x -> 1.37x, and
+the control leak climbing to 12.35% against its 12.5% bound as the part
+approaches the symmetric bellows.
+
+**The optimum was not found.** Bending must return to zero at both ends — a
+spine wrapping the whole tube grooves nothing — so a maximum exists above 136
+deg, and the 158 deg design is exactly the one that stalled. The best
+measured design is the widest that will solve, which is a mesher limit
+reported as a design answer if it is not said plainly.
+
+### 1.20 No pre-solve mesh statistic predicts a Tier 2 stall — *four candidates refuted*
+
+Sweeping spine width holds `surface_resolution` fixed and varies the design,
+which for the first time separates statistics that had only ever been moved
+together. Eleven meshes with `converged` known — the five above and six from
+1.18 — and every candidate has a direct counter-example:
+
+| predictor | counter-example |
+|---|---|
+| total slivers (`q < 0.01`) | 123 converged, 85 stalled |
+| deep slivers (`q < 1e-03`) | 18 converged, 4 stalled |
+| element count | 26431 conv, 33488 stall, 35897 conv |
+| worst boundary triangle | 4.06e-03 conv, 4.43e-03 stalled |
+
+The worst-triangle statistic separated the five sweep designs perfectly at a
+5e-03 threshold, which is why it was tested against the six held-out meshes
+from 1.18 rather than believed: it scored **4/6**, exactly what predicting
+"converged" for everything scores. With five points and two stalls a spurious
+perfect split has probability 1/10, and this was one.
+
+Session 72 established the sliver/stall link by sweeping `surface_resolution`,
+which moves sliver count, element count and surface fineness together. That
+experiment supports the **within-part lever** — one part remeshed at
+`target_elements` 8000 stalled where 3000 and 1500 converged — and does not
+support using any of these counts to predict whether a given mesh will solve.
+
+**Written into the code:** `conforming_tetmesh`'s sliver warning now says the
+count is not a prediction and must not be used as a go/no-go gate, carries the
+four counter-examples, and separates the supported within-part lever from the
+unsupported cross-design inference.
+
+**Not done:** nothing predicts the stall, so a design sweep still costs a full
+solve per candidate to discover that a candidate cannot be measured. The two
+stalled spine widths remain unmeasured, and one of them is where the optimum
+is expected.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

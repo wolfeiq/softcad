@@ -318,7 +318,17 @@ def conforming_tetmesh(
             "comparable mesh it stopped after 60 iterations at a residual "
             "force norm of 11.76 N, against ~1e-07 on a background grid of "
             "the same part, and more iterations did not help. Read "
-            f"`Tier2Result.converged` before using the answer.{origin}",
+            "`Tier2Result.converged` before using the answer — this count is "
+            "NOT a prediction and must not be used as a go/no-go gate. "
+            "Across 11 measured meshes no pre-solve statistic separates the "
+            "stalls: 123 slivers converged where 85 stalled, 18 elements "
+            "below 1e-03 converged where 4 stalled, 26431 elements converged "
+            "where 33488 stalled, and the worst boundary triangle overlaps "
+            "outright (4.06e-03 converged, 4.43e-03 stalled). Session 72 "
+            "established the link by sweeping surface resolution, which moves "
+            "all of these together; holding it fixed and varying the design "
+            "breaks it. What is supported is the within-part lever below, "
+            f"where one part was remeshed at several `target_elements`.{origin}",
             RuntimeWarning,
             stacklevel=2,
         )

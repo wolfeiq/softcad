@@ -828,3 +828,68 @@ def test_decimation_removes_surface_slivers_rather_than_making_them():
     # monotonically fewer, and none at all by the coarsest
     assert counts == sorted(counts, reverse=True)
     assert counts[-1] == 0
+
+
+def test_no_pre_solve_mesh_statistic_predicts_a_tier2_stall():
+    """The sliver warning is not a go/no-go gate, and this is why.
+
+    Eleven conforming meshes of the asymmetric bellows, five sweeping spine
+    width at a fixed `surface_resolution=56` and six from session 78 varying
+    resolution, each with `Tier2Result.converged` known. Every pre-solve
+    statistic has a direct counter-example:
+
+        predictor                counter-example
+        total slivers            123 converged, 85 stalled
+        slivers below 1e-03      18 converged, 4 stalled
+        element count            26431 conv, 33488 stall, 35897 conv
+        worst boundary triangle  4.06e-03 conv, 4.43e-03 stall
+
+    Session 72 established the sliver/stall link by sweeping surface
+    resolution, which moves sliver count, element count and surface fineness
+    together. Holding resolution fixed and varying the design separates them,
+    and the correlation does not survive.
+
+    What remains supported is the within-part lever: the same part remeshed
+    at `target_elements` 8000 stalled where 3000 and 1500 converged.
+    """
+    # (label, total slivers, slivers < 1e-3, tets, worst boundary triangle, converged)
+    measured = [
+        ("s=1.5 sr56", 248, 35, 41982, 4.78e-03, False),
+        ("s=3.0 sr56", 28, 0, 35897, 8.52e-03, True),
+        ("s=4.5 sr56", 111, 18, 26431, 5.37e-03, True),
+        ("s=6.0 sr56", 85, 4, 33488, 4.63e-03, False),
+        ("s=7.2 sr56", 123, 3, 21266, 9.94e-03, True),
+        ("spine+x sr40", None, None, 46077, 4.43e-03, False),
+        ("spine+x sr64", None, None, None, 3.90e-03, False),
+        ("spine-x sr40", None, None, 32239, 4.75e-03, True),
+        ("spine-x sr56", None, None, 29919, 4.06e-03, True),
+        ("no-spine sr40", None, None, 12989, 1.69e-02, True),
+        ("no-spine sr56", None, None, None, 5.31e-03, True),
+    ]
+
+    def separates(index):
+        """True only if every converged row beats every stalled row."""
+        good = [r[index] for r in measured if r[5] and r[index] is not None]
+        bad = [r[index] for r in measured if not r[5] and r[index] is not None]
+        return min(good) > max(bad)
+
+    # higher-is-worse statistics: a predictor would need every stalled mesh
+    # above every converged one
+    for index in (1, 2, 3):          # slivers, deep slivers, element count
+        good = [r[index] for r in measured if r[5] and r[index] is not None]
+        bad = [r[index] for r in measured if not r[5] and r[index] is not None]
+        assert max(good) > min(bad), f"statistic {index} unexpectedly separates"
+
+    # worst boundary triangle is higher-is-better, and still overlaps
+    assert not separates(4)
+
+    # the specific counter-examples, so a regression names the row
+    by = {r[0]: r for r in measured}
+    assert by["s=7.2 sr56"][1] > by["s=6.0 sr56"][1]
+    assert by["s=7.2 sr56"][5] and not by["s=6.0 sr56"][5]
+    assert by["s=4.5 sr56"][2] > by["s=6.0 sr56"][2]
+    assert by["s=4.5 sr56"][5] and not by["s=6.0 sr56"][5]
+    assert by["s=4.5 sr56"][3] < by["s=6.0 sr56"][3] < by["s=3.0 sr56"][3]
+    assert by["s=4.5 sr56"][5] and not by["s=6.0 sr56"][5] and by["s=3.0 sr56"][5]
+    assert by["spine-x sr56"][4] < by["spine+x sr40"][4]
+    assert by["spine-x sr56"][5] and not by["spine+x sr40"][5]
