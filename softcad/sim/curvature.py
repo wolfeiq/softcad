@@ -1089,6 +1089,21 @@ def clears_control(signal: float, control: float,
 #:
 #: What survived was the gap to the baseline (-0.46 deg), which every
 #: improved design beat by 140-300%: far outside any spread measured.
+#:
+#: **This 15% was calibrated across mesh *resolutions* only, and resolution is
+#: not the only discretisation choice.** Measured afterwards on the asymmetric
+#: bellows, holding resolution fixed and moving `target_elements` alone:
+#:
+#:      design        te=3000   te=1500   spread
+#:      136 deg arc     6.124     5.142    17.4%
+#:      112 deg arc     5.132     5.438     5.8%
+#:
+#: One design moves 17.4% on that lever by itself — more than this whole
+#: bound. The consequence is not hypothetical: at te=3000 the 136 deg design
+#: led the 112 deg one by 16.2% and `designs_are_distinguishable` said yes;
+#: at te=1500 the order **reverses** and the gap is 5.4%. A spread passed to
+#: that function has to bound every discretisation choice the comparison
+#: spans, not just the one that was swept.
 MAX_DESIGN_SPREAD = 0.15
 
 
@@ -1118,6 +1133,20 @@ def designs_are_distinguishable(a, b, spread) -> bool:
     invents information. Measured: deep base and thin wall differ by 4% at
     the finer resolution against a 21% spread — not distinguishable, despite
     looking 36% apart at the coarser one.
+
+    **`spread` must bound every discretisation choice the comparison spans.**
+    Passing `MAX_DESIGN_SPREAD` is only correct if resolution is the only one
+    that varies, because that is all it was calibrated on. A worked failure,
+    on two spine widths of the asymmetric bellows:
+
+        target_elements   136 deg   112 deg   gap    this function
+        3000                6.124     5.132   16.2%  distinguishable
+        1500                5.142     5.438    5.4%  not distinguishable
+
+    The order reverses. The first row was reported as a real design ranking
+    and it was an artifact of a mesh setting that had not been swept — the
+    same 16% gap that looked significant is what `target_elements` alone does
+    to a single design.
     """
     scale = max(abs(float(a)), abs(float(b)))
     if scale == 0.0:

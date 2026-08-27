@@ -1632,13 +1632,18 @@ Five designs at 20 kPa, sr56. **Two of the five stalled and are excluded.**
 | 83 deg | — | — | — | *stalled* | — |
 | 52 deg | 1.0261 | 1.4057 | 1.37x | 2.110 deg | 12.35% |
 
-All three converged designs are pairwise distinguishable against the 15%
+~~All three converged designs are pairwise distinguishable against the 15%
 design spread. **The bend rises monotonically with spine arc across the whole
-measurable range**, and the mechanism is visible in the raw extensions rather
-than only the derived angle: as the spine narrows it stops being stiff, its
-own extension going 0.29 -> 1.03, the contrast collapsing 4.3x -> 1.37x, and
-the control leak climbing to 12.35% against its 12.5% bound as the part
-approaches the symmetric bellows.
+measurable range**~~ — **the 136 vs 112 deg half of that is falsified in 1.21
+below; the order reverses when `target_elements` changes.** The 112 vs 52 deg
+gap (58.9%) stands. The control leak climbs to 12.35% against its 12.5% bound
+as the part approaches the symmetric bellows, which does hold.
+
+The extension contrast collapsing 4.3x -> 1.37x is real but must not be read
+purely as the spine losing stiffness: the `+x` tip set is the geometric region
+`x > 2`, so at a 52 deg spine arc most of that set is grooved material rather
+than spine. The rise from 0.29 to 1.03 mixes a less-supported spine with a
+changed set composition, and the two were not separated.
 
 **The optimum was not found.** Bending must return to zero at both ends — a
 spine wrapping the whole tube grooves nothing — so a maximum exists above 136
@@ -1681,6 +1686,56 @@ unsupported cross-design inference.
 solve per candidate to discover that a candidate cannot be measured. The two
 stalled spine widths remain unmeasured, and one of them is where the optimum
 is expected.
+
+
+### 1.21 `target_elements` is not a free knob, and it reversed a design ranking — *measured*
+
+1.19 left the wide-spine optimum unmeasurable because those designs stall. The
+one un-stall lever with controlled evidence is `target_elements` (session 76:
+one part remeshed, 8000 stalled where 3000 and 1500 converged), so the sweep
+was repeated at te=1500 with the two already-measured designs kept in as an
+overlap check.
+
+**The lever does not un-stall anything here.** All three wide designs stall at
+te=1500 as well — 202 deg at 31133 tets, 180 deg at 27236, 158 deg at 24379 —
+and te=800 vents the cavity, so the lever is exhausted. Lowering
+`target_elements` targets the *decimated surface*; tetgen then refines from
+it, so the element count barely moved.
+
+**And the lever is not free.** On the overlap designs:
+
+| design | te=3000 | te=1500 | spread |
+|---|---|---|---|
+| 136 deg arc | 6.124 | 5.142 | **17.4%** |
+| 112 deg arc | 5.132 | 5.438 | 5.8% |
+
+One design moves 17.4% on `target_elements` alone — more than the entire 15%
+`MAX_DESIGN_SPREAD`, which was calibrated across mesh *resolutions* and never
+across this lever.
+
+**So 1.19's ranking is falsified.** At te=3000 the 136 deg design led the 112
+deg one by 16.2% and `designs_are_distinguishable` said yes. At te=1500 the
+order **reverses** and the gap is 5.4%:
+
+| target_elements | 136 deg | 112 deg | verdict |
+|---|---|---|---|
+| 3000 | 6.124 | 5.132 | distinguishable — *reported as a design result* |
+| 1500 | 5.142 | 5.438 | not distinguishable, and reversed |
+
+The 16% gap that looked like a design effect is the same size as what a mesh
+setting does to a single design. The 112 vs 52 deg gap (58.9%) is unaffected
+and still stands, as does the monotone fall toward the symmetric control.
+
+**Written into the code:** `MAX_DESIGN_SPREAD` now records that it was
+calibrated on resolution alone and carries the `target_elements` measurement;
+`designs_are_distinguishable` carries the worked reversal and states that the
+`spread` argument must bound every discretisation choice the comparison spans,
+not just the one that was swept.
+
+**Not done:** the wide-spine optimum is still unmeasurable — no lever
+un-stalls those designs. The extension-contrast mechanism in 1.19 mixes spine
+stiffness with tip-node-set composition and the two have not been separated;
+fixed angular sectors that are spine in every design would do it.
 
 ## Phase 2 — make the numbers certifiable
 

@@ -1338,3 +1338,47 @@ def test_a_failed_plateau_can_be_physics_rather_than_an_artifact():
     # and a response reaching zero is not a power law at any exponent
     with pytest.raises(ValueError, match="strictly positive"):
         load_exponent(loads, [0.0, 0.969, 2.150, 3.700, 6.124])
+
+
+def test_a_design_ranking_reverses_when_an_unswept_mesh_setting_moves():
+    """Why `spread` must bound every discretisation choice, not just one.
+
+    Two spine widths of the asymmetric bellows, same solver, same resolution,
+    same load, differing only in `target_elements`:
+
+        target_elements   136 deg   112 deg    gap
+        3000                6.124     5.132   16.2%
+        1500                5.142     5.438    5.4%
+
+    At te=3000 the 136 deg design leads and the gap clears the 15% bound. At
+    te=1500 the order reverses. `MAX_DESIGN_SPREAD` was calibrated across
+    resolutions only, and `target_elements` alone moves one design 17.4% —
+    more than the whole bound.
+    """
+    from softcad.sim.curvature import (
+        MAX_DESIGN_SPREAD,
+        designs_are_distinguishable,
+        discretisation_spread,
+    )
+
+    coarse = {"136": 6.124, "112": 5.132}     # te=3000
+    fine = {"136": 5.142, "112": 5.438}       # te=1500
+
+    # the ranking flips
+    assert coarse["136"] > coarse["112"]
+    assert fine["136"] < fine["112"]
+
+    # and at te=3000 this function would have blessed the ordering
+    assert designs_are_distinguishable(coarse["136"], coarse["112"],
+                                       MAX_DESIGN_SPREAD)
+    assert not designs_are_distinguishable(fine["136"], fine["112"],
+                                           MAX_DESIGN_SPREAD)
+
+    # the unswept lever alone exceeds the bound the comparison was made against
+    lever = discretisation_spread([coarse["136"], fine["136"]])
+    assert lever == pytest.approx(0.174, abs=0.003)
+    assert lever > MAX_DESIGN_SPREAD
+
+    # passing a spread that actually covers that lever refuses the ranking,
+    # which is the correct answer
+    assert not designs_are_distinguishable(coarse["136"], coarse["112"], lever)

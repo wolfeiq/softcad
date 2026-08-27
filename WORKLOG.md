@@ -4787,3 +4787,72 @@ of five here, at ~150s each for the ones that work. The two stalled spine
 widths are unmeasured, and one of them is where the optimum is expected.
 
 1 new test; suite 499 passed, 78 deselected.
+
+
+## Session 80 — the un-stall lever fails, and it reversed last session's ranking on the way
+
+1.19 left the wide-spine optimum unmeasurable: the designs where the maximum
+is expected all stall. The one un-stall lever with controlled evidence behind
+it is `target_elements` — session 76 remeshed a single part and found 8000
+stalled where 3000 and 1500 converged — so the sweep was repeated at te=1500
+with the two already-measured designs kept in as an overlap check, because a
+mesh setting that changes cannot be assumed to leave the answer alone.
+
+**THE LEVER DOES NOT UN-STALL ANYTHING HERE.** All three wide designs stall at
+te=1500 as well: 202 deg at 31133 tets, 180 deg at 27236, 158 deg at 24379.
+Session 76 found te=800 vents the cavity, so the lever is exhausted between
+those two settings. The reason it barely helped is visible in the counts —
+`target_elements` targets the *decimated surface*, and tetgen refines from
+that surface afterwards, so the element count moved far less than the setting
+did.
+
+**AND THE LEVER IS NOT FREE, WHICH IS THE PART THAT MATTERS.** The overlap
+check was the point of including the two known designs:
+
+| design | te=3000 | te=1500 | spread |
+|---|---|---|---|
+| 136 deg arc | 6.124 | 5.142 | **17.4%** |
+| 112 deg arc | 5.132 | 5.438 | 5.8% |
+
+One design moves 17.4% on `target_elements` alone. `MAX_DESIGN_SPREAD` is 15%,
+and it was calibrated across mesh *resolutions* — this lever was never in it.
+
+**SO LAST SESSION'S RANKING IS FALSIFIED, BY MY OWN OVERLAP CHECK:**
+
+| target_elements | 136 deg | 112 deg | verdict |
+|---|---|---|---|
+| 3000 | 6.124 | 5.132 | distinguishable — *and I reported it* |
+| 1500 | 5.142 | 5.438 | not distinguishable, and reversed |
+
+Session 79 said the bend rises monotonically with spine arc and that all three
+converged designs were pairwise distinguishable. The 136-versus-112 half of
+that does not survive: the order reverses when a setting I had not swept
+changes, and the 16.2% gap I called a design effect is the same size as what
+`target_elements` does to a single design by itself. The 112-versus-52 gap
+(58.9%) is untouched and stands, as does the fall toward the symmetric control
+as the spine vanishes.
+
+This is the third time the project has been caught by a spread that bounded
+the wrong thing. `MAX_DESIGN_SPREAD` exists because ranking four PneuNets on
+one resolution invented an order; the same constant then got used across a
+lever it was never measured on.
+
+**A second thing I overstated last session.** I wrote that the extension
+contrast collapsing 4.3x -> 1.37x showed the spine "stops being stiff". The
+`+x` tip set is the geometric region `x > 2`, so at a 52 deg spine arc most of
+that set is grooved material rather than spine. The 0.29 -> 1.03 rise mixes a
+less-supported spine with a changed set composition and I did not separate
+them. The bend number itself is unaffected — the node sets are geometric and
+identical across designs — but the mechanism gloss was looser than the data.
+
+**Written into the code:** `MAX_DESIGN_SPREAD` now records that it was
+calibrated on resolution alone and carries the `target_elements` table;
+`designs_are_distinguishable` carries the worked reversal and says the
+`spread` argument must bound every discretisation choice the comparison spans,
+not merely the one that was swept.
+
+**Not done:** the wide-spine optimum remains unmeasurable, and no lever is
+left to try. Separating spine stiffness from tip-set composition needs fixed
+angular sectors that are spine in every design, and was not run.
+
+1 new test; suite 500 passed, 78 deselected.
