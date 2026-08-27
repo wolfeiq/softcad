@@ -4317,3 +4317,61 @@ mechanism cannot be measured deep until one of those lands.
 
 3 new tests; suite 489 passed, 76 deselected, and `test_tier2.py` 31 passed
 with the solve tier enabled (10m17s).
+
+
+## Session 73 — the slivers are the surface's, and tetgen cannot touch them
+
+Last session left two candidate repairs for the stall: tetgen's
+mesh-improvement pass, or a different minimiser in Tier 2. Both were aimed
+at the wrong layer, and measuring first is what showed that.
+
+**tetgen's optimiser is exposed and barely helps.** `opt_iterations` and
+`optmaxdihedral` are now parameters of `conforming_tetmesh`. Swept from
+(3, 177) to (50, 150) on the grooved bellows:
+
+| opt_iterations / optmaxdihedral | 3/177 | 10/177 | 10/165 | 30/160 | 50/150 |
+|---|---|---|---|---|---|
+| elements below 0.01 | 141 | 141 | 116 | 116 | 116 |
+| **worst quality** | **9.01e-04** | **9.01e-04** | **9.01e-04** | **9.01e-04** | **9.01e-04** |
+
+The worst element is **identical to three significant figures in every
+configuration**, which is the tell: it is not being attacked at all.
+
+**Because it cannot be.** The 141 worst elements average **3.33 of 4** nodes
+on the boundary against 2.14 for the mesh as a whole, and 56 have all four.
+A surface vertex defines the geometry; tetgen conforms to it rather than
+moving it.
+
+**And the surface it conforms to is itself slivered:**
+
+| boundary | triangles | min | 1st pct | median | < 0.05 |
+|---|---|---|---|---|---|
+| marching cubes + tetgen | 18466 | **7.0e-03** | 0.0717 | 0.8152 | **117** |
+| background grid | 3404 | **0.8150** | 0.8146 | 0.8660 | **0** |
+
+117 bad triangles in, 141 bad tets out. The grid's boundary is stair steps,
+so every triangle is half a square and none is degenerate — **the property
+that makes it useless for thin walls is the same one that makes its elements
+uniformly well shaped.** That symmetry is worth noticing: the two meshers
+fail at opposite ends of the same trade.
+
+**So the fault is in the surface mesh**, not the volume mesher and not the
+solver. Both repairs proposed last session would have been wasted work, and
+the minimiser one would have taken a while to disprove.
+
+**Written into the code:** `tetmesh.triangle_quality`, anchored on a closed
+form first — an equilateral triangle measures **1.0** exactly, a sliver
+7e-04 — `opt_iterations` and `optmaxdihedral` exposed with their measured
+ineffectiveness recorded in the warning, and the sliver warning now names
+the surface as the origin, with its own triangle count, when that is where
+the fault lies.
+
+**Not done:** a surface mesher that does not emit slivers. Marching cubes
+plus decimation is what produces them; remeshing the surface, or decimating
+against a quality bound rather than a triangle budget, is the real repair.
+The bellows mechanism still cannot be measured at a deep groove until it
+lands, and nothing is claimed about it.
+
+3 new tests; suite **490 passed, 77 deselected**, and `test_tier2.py`
+**33 passed** with the solve tier enabled (10m12s) — run because exposing
+tetgen's optimiser changes what the mesher emits.

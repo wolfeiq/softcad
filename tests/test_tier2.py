@@ -687,3 +687,89 @@ def test_a_conforming_mesh_seals_what_the_grid_vents_but_carries_slivers():
     fired = [w for w in caught if "slivers" in str(w.message)]
     assert len(fired) == 1
     assert "converged" in str(fired[0].message)
+
+
+def test_triangle_quality_is_one_for_an_equilateral_triangle():
+    """Anchored on a closed form before anything is judged by it."""
+    import numpy as np
+
+    from softcad.sim.tetmesh import triangle_quality
+
+    equilateral = np.array([[0, 0, 0], [1, 0, 0], [0.5, np.sqrt(3) / 2, 0]])
+    one = np.array([[0, 1, 2]])
+    assert float(triangle_quality(equilateral, one)[0]) == pytest.approx(1.0, rel=1e-12)
+
+    sliver = np.array([[0, 0, 0], [1, 0, 0], [0.5, 1e-5, 0]])
+    assert float(triangle_quality(sliver, one)[0]) < 1e-3
+
+
+@pytest.mark.solve  # meshes a grooved bellows both ways
+def test_the_sliver_tets_are_pinned_by_a_sliver_surface():
+    """Where the fix has to go, established rather than guessed.
+
+    Tier 2 stalls on conforming meshes because of near-degenerate elements.
+    Three measurements locate them:
+
+    * they sit on the boundary — the 141 worst elements average **3.33 of 4**
+      nodes on the surface against 2.14 for the mesh as a whole, and 56 have
+      all four;
+    * tetgen cannot move them — sweeping `opt_iterations` from 3 to 50 and
+      `optmaxdihedral` from 177 to 150 took the count only from 141 to 116
+      and left the **worst element unchanged at 9.01e-04** in every case;
+    * the surface it must conform to is itself slivered — 117 of 18466
+      boundary triangles below 0.05, worst 7.0e-03, against a background
+      grid whose stair-stepped boundary has **none** and a minimum of 0.815.
+
+    So the fault is in the surface mesh, not the volume mesher and not the
+    solver. That is why the warning names it.
+    """
+    import warnings
+
+    import numpy as np
+
+    import softcad as sc
+    from softcad.library.actuators import bellows
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim.tetmesh import (
+        MIN_TET_QUALITY,
+        surface_faces,
+        tet_quality,
+        tetrahedralize,
+        triangle_quality,
+    )
+    from softcad.sim.tier2 import conforming_tetmesh
+
+    material = mfield.uniform(Material(name="sil", E=3.0e5, nu=0.45, rho=1070.0))
+    bore = sc.cylinder(3.5, 24.0, center=(0, 0, 0), axis="z")
+    part = sc.subtract(bellows(length=30.0, radius=8.0, count=3,
+                               groove_radius=4.0, axis="z"), bore).with_material(material)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        mesh = conforming_tetmesh(part, surface_resolution=40, target_elements=8000)
+
+    quality = tet_quality(mesh.vertices, mesh.tets)
+    poor = np.flatnonzero(quality < MIN_TET_QUALITY)
+    assert len(poor) > 0
+
+    boundary_node = np.zeros(mesh.n_verts, dtype=bool)
+    boundary = surface_faces(mesh.tets)
+    boundary_node[np.unique(boundary)] = True
+
+    # the slivers are boundary-bound, far more than the mesh average
+    on_boundary = boundary_node[mesh.tets[poor]].sum(axis=1).mean()
+    overall = boundary_node[mesh.tets].sum(axis=1).mean()
+    assert on_boundary > overall + 0.75
+
+    # and the surface itself carries slivers the grid's boundary never does
+    conforming_faces = triangle_quality(mesh.vertices, boundary)
+    grid = tetrahedralize(part, resolution=22)
+    grid_faces = triangle_quality(grid.vertices, surface_faces(grid.tets))
+    assert conforming_faces.min() < 0.05
+    assert grid_faces.min() > 0.5
+    assert int((grid_faces < 0.05).sum()) == 0
+
+    fired = [w for w in caught if "slivers" in str(w.message)]
+    assert len(fired) == 1
+    assert "surface it was given is the origin" in str(fired[0].message)

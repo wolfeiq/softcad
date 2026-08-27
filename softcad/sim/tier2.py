@@ -59,7 +59,14 @@ from .boundary import (
     Gravity,
     warn_if_cavity_is_unbalanced,
 )
-from .tetmesh import MIN_TET_QUALITY, TetMesh, tet_quality, tet_volumes
+from .tetmesh import (
+    MIN_TET_QUALITY,
+    TetMesh,
+    surface_faces,
+    tet_quality,
+    tet_volumes,
+    triangle_quality,
+)
 from .xpbd import DEFAULT_POISSON, MM_TO_M
 
 # jax defaults to float32; a static energy minimization needs the extra
@@ -135,6 +142,8 @@ def conforming_tetmesh(
     target_elements: int = 6000,
     quality: bool = True,
     quality_ratio: float = DEFAULT_QUALITY_RATIO,
+    opt_iterations: int = 3,
+    optmaxdihedral: float = 177.0,
 ) -> TetMesh:
     """Mesh `field`'s surface, then fill it with a conforming tet mesh.
 
@@ -191,6 +200,7 @@ def conforming_tetmesh(
         engine.tetrahedralize(
             order=1, quality=True, mindihedral=10,
             minratio=quality_ratio, maxvolume=max_volume,
+            opt_iterations=opt_iterations, optmaxdihedral=optmaxdihedral,
         )
     else:
         engine.tetrahedralize(order=1, quality=False, maxvolume=max_volume)
@@ -281,15 +291,30 @@ def conforming_tetmesh(
     quality = tet_quality(nodes, elements)
     slivers = int((quality < MIN_TET_QUALITY).sum())
     if slivers:
+        # Name the layer at fault, because the volume and the surface have
+        # different fixes and tetgen cannot apply the surface one: it must
+        # conform to the triangles it is handed and will not move them.
+        boundary = surface_faces(elements)
+        surface_q = triangle_quality(nodes, boundary)
+        bad_faces = int((surface_q < 0.05).sum())
+        origin = (
+            f" The surface it was given is the origin: {bad_faces} of "
+            f"{len(boundary)} boundary triangles are below 0.05 (worst "
+            f"{surface_q.min():.1e}; equilateral is 1.0), and tetgen cannot "
+            "move a surface vertex. Raising `opt_iterations` only took the "
+            "sliver count from 141 to 116 on a measured case and left the "
+            "worst element untouched at 9.0e-04. Fix the surface — coarser "
+            "`surface_resolution`, or a different one, since the failure is "
+            "not monotonic in it."
+        ) if bad_faces else ""
         warnings.warn(
             f"{slivers} of {len(elements)} elements are slivers (quality "
             f"below {MIN_TET_QUALITY}, worst {quality.min():.1e}; a regular "
-            "tetrahedron is 1.0). tetgen bounds the radius-edge ratio, which "
-            "does not exclude slivers. Tier 2 may stall on these: measured on "
-            "a comparable mesh it stopped after 60 iterations at a residual "
+            "tetrahedron is 1.0). Tier 2 may stall on these: measured on a "
+            "comparable mesh it stopped after 60 iterations at a residual "
             "force norm of 11.76 N, against ~1e-07 on a background grid of "
             "the same part, and more iterations did not help. Read "
-            "`Tier2Result.converged` before using the answer.",
+            f"`Tier2Result.converged` before using the answer.{origin}",
             RuntimeWarning,
             stacklevel=2,
         )

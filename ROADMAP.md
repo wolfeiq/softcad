@@ -1339,11 +1339,43 @@ warning from `conforming_tetmesh` naming the sliver count and worst quality
 *at mesh time*, before an expensive solve, and telling the caller to read
 `Tier2Result.converged`.
 
-**Not done:** a sliver-free conforming mesh. tetgen has a `-O` optimisation
-pass and mesh-improvement options that are not exposed here, and neither is
-Tier 2's choice of minimiser — a trust-region method may cope where the
-current one gives up. Either is a real next step; the bellows mechanism
-cannot be measured deep until one of them lands.
+**The slivers come from the surface, and tetgen cannot fix them.** Three
+measurements locate the fault rather than guessing at it:
+
+* **They sit on the boundary.** The 141 worst elements average **3.33 of 4**
+  nodes on the surface against 2.14 for the mesh as a whole; 56 have all
+  four.
+* **tetgen's optimiser cannot move them.** Exposing `opt_iterations` and
+  `optmaxdihedral` and sweeping them from (3, 177) to (50, 150) took the
+  sliver count only from **141 to 116** and left the **worst element
+  unchanged at 9.01e-04 in every configuration**. A surface vertex defines
+  the geometry, so it does not get moved.
+* **The surface itself is slivered:**
+
+| boundary | triangles | min | 1st pct | median | < 0.05 |
+|---|---|---|---|---|---|
+| marching cubes + tetgen | 18466 | **7.0e-03** | 0.0717 | 0.8152 | **117** |
+| background grid | 3404 | **0.8150** | 0.8146 | 0.8660 | **0** |
+
+The grid's boundary is stair steps, so every triangle is half a square and
+none is degenerate — the property that makes it useless for thin walls is
+the same one that makes its elements uniformly well shaped.
+
+**So the fix belongs in the surface mesh**, not the volume mesher and not
+the solver, and the two earlier candidates (tetgen's optimiser, a
+trust-region minimiser) were both aimed at the wrong layer. Chasing the
+minimiser would have been wasted work.
+
+**Written into the code:** `tetmesh.triangle_quality` (anchored on a closed
+form — an equilateral triangle measures 1.0), `opt_iterations` and
+`optmaxdihedral` exposed on `conforming_tetmesh` with their measured
+ineffectiveness recorded, and the sliver warning now names the surface as
+the origin with its own triangle count when that is where the fault is.
+
+**Not done:** a surface mesher that does not emit slivers. Marching cubes
+plus decimation is what produces them; remeshing the surface, or decimating
+with a quality bound rather than a triangle budget, is the real repair. The
+bellows mechanism still cannot be measured deep until it lands.
 
 ## Phase 2 — make the numbers certifiable
 
