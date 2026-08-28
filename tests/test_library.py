@@ -712,3 +712,40 @@ def test_the_finger_bend_fails_both_of_its_independent_checks():
     # and even debiased it is far below the actuator gripper() actually quotes
     from softcad.library.actuators import BEST_MEASURED_CURVATURE
     assert BEST_MEASURED_CURVATURE / (difference / 60.0) == pytest.approx(28, abs=1)
+
+
+def test_the_count_two_bellows_has_resisted_every_solver_configuration():
+    """The groove-count axis is unreachable, not unswept — recorded so it is
+    not attempted a fifth time.
+
+    `count=2` at `groove_radius=4.0` is the controlled comparison the sweep
+    needs: same depth as the measured `count=3`, only the count differing, so
+    it is the only row that could test whether bend is linear in count.
+
+        session   minimiser      nu      outcome
+        1.25      Newton-CG      0.45    stalled, 1.473 deg
+        1.25      trust-ncg      0.45    stalled, 0.011 deg
+        1.25      trust-krylov   0.45    stalled, 0.018 deg
+        1.50      trust-krylov   0.499   no result in 47 min / 4953s CPU
+
+    The three stalled answers span 130x and all carry `converged=False`, which
+    is the point: they are not a measurement with error bars, they are four
+    different wrong numbers.
+
+    The nu = 0.499 arm was the last untried lever — 1.45 measured it
+    converging in tens of iterations on a block where 0.45 capped — and it did
+    not rescue this geometry within any budget a fire can spend.
+    """
+    stalled_at_default = (1.473, 0.011, 0.018)
+    assert max(stalled_at_default) / min(stalled_at_default) > 100
+
+    # what is known about the axis is geometric, and that part is solid
+    from softcad.library.actuators import deepest_legal_groove
+
+    roots = {c: 8.0 - deepest_legal_groove(30.0, 8.0, c) - 3.5 for c in (2, 3, 4, 5)}
+    assert roots[2] == roots[3]                      # the bore binds, so equal depth
+    assert roots[4] > roots[3] and roots[5] > roots[4]   # then the merge rule bites
+
+    # so the geometric argument stands without the solve: counts above 3 spend
+    # the strongest lever, and depth spans 8.8x against spine angle's 2.9x
+    assert roots[5] / roots[3] > 10

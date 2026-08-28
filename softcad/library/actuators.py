@@ -280,6 +280,27 @@ def asymmetric_bellows(
     than proportionally. Reaching 90 deg needs a longer actuator, a different
     mechanism, or a material change; it is not reachable by tuning these.
 
+    **Which counts have actually been solved.** `count=3` is the measured
+    design throughout this project. `count=2` at the same groove depth is the
+    controlled comparison the sweep needs — same depth, only the count differs
+    — and it has **resisted every solver configuration tried**:
+
+        session   minimiser      nu      outcome
+        1.25      Newton-CG      0.45    stalled, 1.473 deg
+        1.25      trust-ncg      0.45    stalled, 0.011 deg
+        1.25      trust-krylov   0.45    stalled, 0.018 deg
+        1.50      trust-krylov   0.499   no result in 47 min / 4953s CPU
+
+    The three stalled answers span 130x and all carry `converged=False`.
+    `count=4` ran past 3000s under trust-krylov and was abandoned. So the
+    count axis is **unreachable with the tools here**, not merely unswept, and
+    a fire that tries it again should expect to spend an hour for nothing.
+
+    What is known about it is geometric rather than solved: `count>=4` forces
+    a shallower groove through `deepest_legal_groove`, and depth is the
+    strongest lever, so high counts spend it. That argument is in
+    `deepest_legal_groove` with its table.
+
     Raises when the groove would break into the bore, and when the grooves
     would merge into one continuous cut (`bellows`'s own rule), because both
     produce a part that is no longer a bellows but still meshes and solves.

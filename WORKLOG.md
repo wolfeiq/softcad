@@ -6379,3 +6379,55 @@ nu = 0.45 erraticism of 1.45 through 1.47, seen a fourth time and now
 unremarkable.
 
 1 new test; suite 536 passed, 78 deselected.
+
+
+## Session 105 — an hour spent confirming the groove-count axis is out of reach
+
+1.25 left groove count as the last unswept design axis, after three minimisers
+failed on its controlled row. All three ran at `nu = 0.45`. 1.45 later found
+`nu = 0.499` converging in 21/54/108 iterations on a block where 0.45 capped,
+so that lever had never been pointed at this sweep and was the last one
+available. Pointing it there was the right call and it did not work.
+
+**The controlled row ran 47 minutes and 4953 seconds of CPU without producing
+a result**, at a 1500-iteration cap, and I stopped it. The record now reads:
+
+| session | minimiser | nu | outcome |
+|---|---|---|---|
+| 1.25 | Newton-CG | 0.45 | stalled, 1.473 deg |
+| 1.25 | trust-ncg | 0.45 | stalled, 0.011 deg |
+| 1.25 | trust-krylov | 0.45 | stalled, 0.018 deg |
+| here | trust-krylov | **0.499** | **no result in 47 min** |
+
+The three stalled answers span 130x and every one carries `converged=False`.
+They are four different wrong numbers, not a measurement with error bars.
+
+**So I am closing the axis as unreachable rather than leaving it open as
+untried**, and that distinction is most of the value in this fire. An item
+recorded as "not yet measured" invites a fifth attempt; this one has now taken
+parts of two sessions and produced nothing. Recording *why* it is hopeless is
+worth more than recording that it is undone.
+
+I set the comparison up to stay legitimate even so: every count would have
+been solved at the same `nu`, so the ranking would hold despite 1.46's
+measured 2.4-2.7x accuracy cost at 0.499, and nothing from the run could be
+quoted against 1.24's 6.124 deg. That framing was right and got no data to
+apply it to.
+
+**What is known about the axis is geometric and never needed the sweep.**
+`deepest_legal_groove` shows the bore binding to count 3 and the merge rule
+taking over at 4, so any count above 3 forces a shallower groove — and depth
+spans 8.8x where spine angle spans 2.9x. High counts spend the strongest
+lever. That argument stood in 1.25 and stands now.
+
+**Written into the code:** `asymmetric_bellows` records which counts have been
+solved and carries the four-configuration failure table, so a caller reaching
+for `count=2` learns it immediately rather than over an hour.
+
+**Not done:** 1.25's registered linearity prediction — whether bend is linear
+in groove count — is untested and now looks untestable with these tools.
+Phase 1's answer is unaffected: it rests on the depth and spine sweeps, both
+measured, and 1.49 showed the gripper conclusion surviving a 30% correction in
+either direction.
+
+1 new test; suite 537 passed, 78 deselected.

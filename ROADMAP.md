@@ -3042,6 +3042,53 @@ the bellows needs tens of thousands. Not attempted.
 Both Lame solves also ran to the 1500 cap while converging to small residuals,
 which is the nu = 0.45 erraticism of 1.45 through 1.47 once more.
 
+
+### 1.50 The groove-count axis is unreachable, not unswept — closed as such
+
+1.25 left groove count as the last unswept design axis after three minimisers
+failed on it. Every one of those attempts was at `nu = 0.45`, and 1.45 later
+measured `nu = 0.499` converging in 21/54/108 iterations on a block where 0.45
+capped. That lever had never been pointed at this sweep, and it was the last
+one available.
+
+**It does not rescue it.** The controlled row — `count=2` at `gr=4.0`, same
+depth as the measured `count=3` so only the count differs — ran **47 minutes
+and 4953 seconds of CPU without producing a result** at a 1500-iteration cap,
+and was stopped. The full record:
+
+| session | minimiser | nu | outcome |
+|---|---|---|---|
+| 1.25 | Newton-CG | 0.45 | stalled, 1.473 deg |
+| 1.25 | trust-ncg | 0.45 | stalled, 0.011 deg |
+| 1.25 | trust-krylov | 0.45 | stalled, 0.018 deg |
+| 1.50 | trust-krylov | **0.499** | **no result in 47 min** |
+
+The three stalled answers span **130x** and all carry `converged=False` —
+four different wrong numbers rather than a measurement with error bars.
+`count=4` had already run past 3000s under trust-krylov and been abandoned.
+
+**So the axis is closed as unreachable rather than left open as untried.**
+That distinction is the value here: an item recorded as "not yet measured"
+invites a fifth attempt, and this one has now consumed parts of two sessions
+for nothing.
+
+**What is known about the axis is geometric and stands without a solve.**
+`deepest_legal_groove` shows the bore binding to count 3 and the merge rule
+taking over at 4, so counts above 3 force a shallower groove — and depth spans
+8.8x against spine angle's 2.9x. High counts spend the strongest lever. That
+argument never needed the sweep.
+
+**Written into the code:** `asymmetric_bellows` records which counts have
+actually been solved and the four-configuration failure table, so a caller
+reaching for `count=2` learns it has never been solved rather than discovering
+it over an hour.
+
+**Not done:** the linearity prediction 1.25 registered — whether bend is
+linear in groove count — remains untested and now looks untestable with these
+tools. Phase 1's answer is unaffected: it rests on the depth and spine sweeps,
+both measured, and 1.49 showed the gripper conclusion surviving even a 30%
+correction either way.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*
