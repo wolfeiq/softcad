@@ -42,12 +42,18 @@ class TierEnvelope:
     name: str
     #: Measured fraction of the closed-form answer, `(low, high)`.
     #:
-    #: This is a *deflection* fraction. Tier 2's section **rotation** was
-    #: measured separately against `F L^2 / 2EI` on the same cantilever and
-    #: reaches 0.707 and 0.736 where the deflection reaches 0.693 and 0.725 —
-    #: the same shortfall within ~1 point, so a bend angle inherits this
-    #: number rather than carrying one of its own. See
-    #: `curvature.rotation_from_gradient`.
+    #: This is a *deflection* fraction under **bending**, and it is
+    #: mode-dependent. Tier 2's section rotation was measured against
+    #: `F L^2 / 2EI` on the same cantilever and reaches 0.707 and 0.736 where
+    #: the deflection reaches 0.693 and 0.725 — the same shortfall within ~1
+    #: point, so a bend angle inherits this number. But against the Lame
+    #: thick-wall sphere, pressurised rather than bent, the tier reaches
+    #: **0.955**. Linear tets cannot bend and fake it by shearing; membrane and
+    #: volumetric action gives that failure nothing to bite on.
+    #:
+    #: So there is no single correction factor. A part deforming by both — a
+    #: pressurised bellows bending because one side extends more — sits
+    #: somewhere between, and this project has not resolved where.
     fraction_of_closed_form: Tuple[float, float]
     #: What that fraction was measured against.
     basis: str
@@ -81,8 +87,14 @@ TIER_ENVELOPES: Dict[str, TierEnvelope] = {
     ),
     "tier2": TierEnvelope(
         name="Tier 2 (hyperelastic, linear tets)",
+        # Bending only. Measured against the Lame thick-wall sphere — a
+        # pressurised part, so membrane and volumetric rather than bending —
+        # the same tier reaches **0.955** at 3720 elements. Linear tets cannot
+        # bend and fake it by shearing; under pressure that failure has no
+        # purchase. So this fraction is mode-dependent and quoting it for a
+        # pressurised part understates the tier by about 30%.
         fraction_of_closed_form=(0.71, 0.75),
-        basis="the analytic cantilever",
+        basis="the analytic cantilever (bending; 0.955 against Lame under pressure)",
         caveats=(
             "volumetric locking at nu -> 0.5; the fitted-material closed loop "
             "shuts to 18-28% here against 2.6% with quadratic elements",

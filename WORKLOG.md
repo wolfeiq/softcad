@@ -6322,3 +6322,60 @@ deg/mm, and the gripper shortfall would narrow from 15x to about 11x. That is
 an extrapolation from one load case to another and I have applied it nowhere.
 
 1 new test; suite 535 passed, 78 deselected.
+
+
+## Session 104 — the shortfall is bending-specific, and the gripper answer survives either way
+
+1.48 anchored the bend metric and then refused the tempting step: it would not
+carry the cantilever's 0.71-0.74 shortfall to a pressurised bellows, on the
+grounds that the deformation mode differs. That was caution rather than
+knowledge. This fire measured it.
+
+The reasoning that made it testable: locking is a *bending* failure. A linear
+tet has a constant deformation gradient, cannot bend, and fakes it by
+shearing. Under pressure a thick shell deforms by membrane and volumetric
+action, and that failure has nothing to bite on. The Lame thick-wall sphere is
+a closed form under pressure — and it is the one `test_sim.py` already
+validates Tier 1 against, so the target needed no inventing.
+
+| load case | closed form | fraction |
+|---|---|---|
+| cantilever, tip load | `F L^3 / 3EI` | 0.725 |
+| cantilever tip rotation | `F L^2 / 2EI` | 0.736 |
+| **thick-wall sphere, pressurised** | **Lame** | **0.955** |
+
+**95.5% under pressure against 72% in bending.** The shortfall is
+bending-specific and 1.48's refusal was correct.
+
+**The opposite extrapolation would be no better, and that is the part worth
+being careful about.** A bellows bends *because* it is pressurised — one side
+extends more than the other — so it is neither pure case, and I could just as
+easily have swung to 0.955 and declared the correction small. What the two
+closed forms actually give is a bracket:
+
+| assumed fraction | implied true bend | deg/mm | gripper gap |
+|---|---|---|---|
+| 0.725 (bending) | 8.45 deg | 0.282 | **10.7x** |
+| 0.955 (pressure) | 6.41 deg | 0.214 | **14.0x** |
+
+**The gripper conclusion survives the whole bracket** — an order of magnitude
+short at either end. That is a better outcome than pinning the factor down,
+because it shows the Phase 1 answer never depended on it. Four sessions of
+correction to the finger, the metric and the envelope have not moved it.
+
+**Written into the code:** `TIER_ENVELOPES["tier2"]` names bending in its
+basis and carries the pressurised 0.955 so the 0.71-0.75 cannot be read as the
+whole story, and `fraction_of_closed_form` records the mode dependence and
+that a part deforming by both sits between, unresolved.
+
+**Not done:** where a pressurised-and-bending part actually falls. P2 elements
+would settle it directly — they do not shear-lock, so a P2/P1 ratio on the
+bellows measures its own locking — but `solve_accurate` records a *cantilever*
+at 400 elements costing over half an hour of CPU, and the bellows needs tens of
+thousands of elements. I did not attempt it and would not inside a fire.
+
+Both Lame solves ran to the 1500 cap while converging to small residuals: the
+nu = 0.45 erraticism of 1.45 through 1.47, seen a fourth time and now
+unremarkable.
+
+1 new test; suite 536 passed, 78 deselected.

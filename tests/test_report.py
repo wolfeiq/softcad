@@ -255,3 +255,45 @@ def test_uncertainty_is_rendered_when_it_exists():
 
     bare = _quantity(value=13.25, trustworthy=True)
     assert "±" not in bare.rendered_value()
+
+
+def test_the_tier2_fraction_is_mode_dependent_and_says_so():
+    """Bending locks; pressure does not. One number would mislead.
+
+    Measured against two closed forms with the same tier and solver:
+
+        load case                        closed form        fraction
+        cantilever, tip load             F L^3 / 3EI          0.725
+        cantilever tip rotation          F L^2 / 2EI          0.736
+        thick-wall sphere, pressurised   Lame                 0.955
+
+    Linear tets have a constant deformation gradient, cannot bend, and fake it
+    by shearing — which is why the bending cases sit near 0.72. Under pressure
+    the deformation is membrane and volumetric and that failure has no
+    purchase, so the same tier reaches 0.955.
+
+    The consequence for the actuator work: no single factor corrects a
+    pressurised bellows that bends. Applying the cantilever's 0.725 would put
+    its true rotation at 8.45 deg; applying Lame's 0.955 puts it at 6.41. The
+    gripper shortfall spans 10.7x to 14.0x across that bracket — so that
+    conclusion survives the ambiguity, and is worth stating as surviving it
+    rather than as resting on either end.
+    """
+    from softcad.report import TIER_ENVELOPES
+
+    envelope = TIER_ENVELOPES["tier2"]
+    low, high = envelope.fraction_of_closed_form
+    assert (low, high) == (0.71, 0.75)
+
+    # the basis names the mode and carries the pressurised figure, so a reader
+    # cannot take the bending number for the whole story
+    assert "bending" in envelope.basis
+    assert "0.955" in envelope.basis
+    assert "Lame" in envelope.basis
+
+    # the bracket, and the conclusion that survives it
+    measured_bend, length, needed = 6.124, 30.0, 3.0
+    gaps = sorted(needed / (measured_bend / f / length) for f in (0.725, 0.955))
+    assert gaps[0] == pytest.approx(10.7, abs=0.2)
+    assert gaps[1] == pytest.approx(14.0, abs=0.2)
+    assert gaps[0] > 10.0        # an order of magnitude short at either end
