@@ -2536,6 +2536,50 @@ is gone rather than annotated, since it was scored wrong throughout.
 That is now the operative question — it is what converts a wide region into an
 actual spread — and nothing here measures it.
 
+
+### 1.38 The iteration cap is what separates reproducible solves — *answered*
+
+1.37 left the operative question: region width permits a spread and the
+stopping margin spends it, so what sets the margin?
+
+**The cap does, and the correlation is exact.**
+
+| part | tets | iterations | residual | run-to-run spread |
+|---|---|---|---|---|
+| cantilever | 12925 | **20 of 400** | 6.6e-10 | **0, bit-exact** |
+| bellows | 35897 | **400, capped** | 2.8e-07 | 6.3e-06 |
+| finger | 106352 | **400, capped** | 8.5e-03 | **1.2%** |
+
+A solve that stops on its tolerance lands at the minimum every time. One that
+stops on the cap lands wherever its trajectory had reached, and the trajectory
+carries whatever arithmetic noise that run happened to have — so the capped
+solves are exactly the ones that vary. That closes the chain from 1.34
+onwards: threading supplies noise (1.35), the region is wide enough to hide a
+1% displacement (1.37), and the cap is what lets the noise be spent.
+
+**The registered prediction was half wrong.** I predicted the finger hit the
+cap and the bellows did not. Both hit it. What differs is how far each gets on
+the same budget: 2.8e-07 against 8.5e-03, a factor of **30000**.
+
+**`converged` stays True throughout**, because it is a separate and looser
+check on the physical residual. The finger is reported converged while sitting
+four orders from the solver's own `gtol`.
+
+**Why this went unnoticed:** the cap binds with size, and every closed-form
+case this project validates against is small. The cantilever converges in 20
+iterations, so the small cases were never going to show it.
+
+**Written into the code:** `solve_static` warns when it stops on the cap
+rather than the tolerance, naming that `converged` may still be True, that a
+capped solve is run-dependent, and carrying the measured table. It is silent
+on the cantilever and fires on a starved solve, so it discriminates rather
+than nagging.
+
+**Not done:** whether raising the cap actually removes the variation. A
+finger at `max_iterations=1600` was still solving when this was written —
+`scratchpad/iters.log` — and it is the test that would turn this from a
+diagnosis into a fix.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

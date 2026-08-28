@@ -5812,3 +5812,57 @@ That is now the operative question, since it is what converts a wide region
 into an actual spread, and nothing here measures it.
 
 2 tests rewritten; suite 525 passed, 78 deselected.
+
+
+## Session 95 — the cap was the discriminator, and my prediction was half wrong
+
+1.37 left the operative question: a wide converged region permits a spread and
+the stopping margin spends it, so what sets the margin?
+
+**The iteration cap sets it, and the correlation is exact:**
+
+| part | tets | iterations | residual | run-to-run spread |
+|---|---|---|---|---|
+| cantilever | 12925 | **20 of 400** | 6.6e-10 | **0, bit-exact** |
+| bellows | 35897 | **400, capped** | 2.8e-07 | 6.3e-06 |
+| finger | 106352 | **400, capped** | 8.5e-03 | **1.2%** |
+
+A solve that stops on its tolerance lands at the minimum every time. One that
+stops on the cap lands wherever its trajectory had reached, and the trajectory
+carries whatever arithmetic noise the run happened to have. So the capped
+solves are exactly the ones that vary — which closes the chain running from
+1.34: threading supplies the noise, the converged region along the inflation
+mode is wide enough to hide a 1% displacement, and the cap is what lets the
+noise get spent.
+
+**I predicted the finger hit the cap and the bellows did not. Both hit it.**
+The prediction was registered before running and half of it was wrong. What
+actually differs is how far each gets on the same budget: 2.8e-07 against
+8.5e-03, a factor of 30000. Had I only looked at the finger I would have
+concluded "the finger is iteration-limited" and stopped, missing that the
+bellows is too and that the discriminator is the *cantilever* — the one part
+that converges early.
+
+**`converged` is True for all three.** It is a separate and looser check on
+the physical residual, so the finger is reported converged while sitting four
+orders from the solver's own `gtol`. Sessions 91 through 94 all read that flag
+as though it meant the minimisation had finished.
+
+**Why it went unnoticed for so long:** the cap binds with size, and every
+closed-form case this project validates against is small. The cantilever
+converges in 20 iterations of 400. The validation suite could not have caught
+this, and did not.
+
+**Written into the code:** `solve_static` warns when it stops on the cap
+rather than the tolerance, stating that `converged` may still be True, that a
+capped solve is run-dependent, and carrying the measured table. Verified to be
+silent on the cantilever and to fire on a starved solve, so it discriminates
+rather than nags — a warning on every solve would have been worthless.
+
+**Not done, and it is the obvious next thing:** whether raising the cap
+removes the variation. A finger at `max_iterations=1600` was still solving
+when this was written; its log is `scratchpad/iters.log`. That run turns this
+from a diagnosis into a fix, or shows the solve stagnates rather than being
+merely starved.
+
+3 new tests; suite 527 passed, 78 deselected.

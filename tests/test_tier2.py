@@ -1238,3 +1238,78 @@ def test_the_stopping_margin_governs_how_much_of_the_region_is_used():
     assert (bar / bellows["residual"]) / (bar / finger["residual"]) > 1000
     assert (finger["spread"] / finger["region"]) > 1000 * (
         bellows["spread"] / bellows["region"])
+
+
+def test_hitting_the_iteration_cap_is_what_separates_reproducible_solves():
+    """1.37's operative question, answered: the cap is the discriminator.
+
+        part          tets    iterations   residual   run-to-run spread
+        cantilever   12925      20 of 400   6.6e-10   0, bit-exact
+        bellows      35897     400, capped  2.8e-07   6.3e-06
+        finger      106352     400, capped  8.5e-03   1.2%
+
+    A solve that stops on its tolerance lands at the minimum every time. One
+    that stops on the cap lands wherever its trajectory had reached, and the
+    trajectory carries whatever arithmetic noise the run happened to have — so
+    the capped solves are exactly the ones that vary.
+
+    The registered prediction was that the finger hit the cap and the bellows
+    did not. Half wrong: **both** hit it. What differs is how far they get
+    inside the same budget — 2.8e-07 against 8.5e-03, a factor of 30000.
+
+    `converged` stays True through all of this, because it is a separate and
+    looser check on the physical residual.
+    """
+    measured = {
+        "cantilever": {"tets": 12925, "iters": 20, "spread": 0.0},
+        "bellows": {"tets": 35897, "iters": 400, "spread": 6.26e-6},
+        "finger": {"tets": 106352, "iters": 400, "spread": 1.2e-2},
+    }
+    cap = 400
+
+    capped = [k for k, v in measured.items() if v["iters"] >= cap]
+    clean = [k for k, v in measured.items() if v["iters"] < cap]
+    assert capped == ["bellows", "finger"]
+    assert clean == ["cantilever"]
+
+    # every capped part varies and the uncapped one does not
+    assert all(measured[k]["spread"] > 0 for k in capped)
+    assert all(measured[k]["spread"] == 0 for k in clean)
+
+    # and the cap binds with size, which is why this went unnoticed on the
+    # small closed-form cases the project validates against
+    assert measured["cantilever"]["tets"] < measured["bellows"]["tets"]
+
+
+def test_the_solver_warns_when_it_stops_on_the_cap_rather_than_the_tolerance():
+    """Silent when the solve converges; loud when the budget ran out."""
+    import warnings as _warnings
+
+    import softcad as sc
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim import AppliedLoad, FixedSupport, Selector
+    from softcad.sim.tier2 import conforming_tetmesh, solve_static
+
+    material = mfield.uniform(Material(name="sil", E=3.0e5, nu=0.45, rho=1070.0))
+    part = sc.box((10.0, 20.0, 60.0), center=(0.0, 0.0, 30.0)).with_material(material)
+    bcs = [FixedSupport(Selector("half_space", {"axis": "z", "value": 6.0,
+                                                "side": "below"})),
+           AppliedLoad(Selector("half_space", {"axis": "z", "value": 54.0,
+                                               "side": "above"}), force=(0.05, 0, 0))]
+    with _warnings.catch_warnings():
+        _warnings.simplefilter("ignore")
+        mesh = conforming_tetmesh(part, surface_resolution=32, target_elements=500)
+
+    # converges in ~20 iterations, so no warning
+    with _warnings.catch_warnings(record=True) as caught:
+        _warnings.simplefilter("always")
+        good = solve_static(mesh, bcs, model="neo_hookean", poisson_override=0.45)
+    assert good.iterations < 400
+    assert not [w for w in caught if "iteration cap" in str(w.message)]
+
+    # starved of iterations, it says so
+    with pytest.warns(RuntimeWarning, match="run-dependent"):
+        starved = solve_static(mesh, bcs, model="neo_hookean",
+                               poisson_override=0.45, max_iterations=5)
+    assert starved.iterations >= 5

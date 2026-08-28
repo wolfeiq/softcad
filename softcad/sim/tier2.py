@@ -982,6 +982,32 @@ def solve_static(
         options=options,
     )
 
+    # A solve that stops because it converged lands at the minimum every time.
+    # One that stops because it ran out of iterations lands wherever the
+    # trajectory had reached, and the trajectory carries whatever arithmetic
+    # noise the run happened to have — so this flag is what separates the parts
+    # that reproduce from the parts that do not. Measured:
+    #
+    #     part          tets    iterations   residual   run-to-run spread
+    #     cantilever   12925      20 of 400   6.6e-10   0, bit-exact
+    #     bellows      35897     400, capped  2.8e-07   6.3e-06
+    #     finger      106352     400, capped  8.5e-03   1.2%
+    if result.nit >= max_iterations:
+        warnings.warn(
+            f"the minimisation stopped on its iteration cap ({max_iterations}), "
+            f"not on its tolerance: the residual is {float(np.linalg.norm(result.jac)):.2e} "
+            f"in scaled units against a `tolerance` of {tolerance:.0e}. "
+            "`Tier2Result.converged` may still be True — that is a separate, "
+            "looser check on the physical residual — but a capped solve stops "
+            "wherever its trajectory had reached and so is **run-dependent**. "
+            "Measured: parts that hit the cap moved 6.3e-06 and 1.2% between "
+            "runs, while a part that converged in 20 iterations was bit-exact. "
+            "Raise `max_iterations`, or treat differences below "
+            "`SOLVE_REPRODUCIBILITY` as noise.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+
     positions, _ = positions_from(jnp.asarray(result.x))
     positions_mm = np.asarray(positions) / MM_TO_M
     displacement = positions_mm - mesh.vertices
