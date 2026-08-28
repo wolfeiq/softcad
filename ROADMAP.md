@@ -2949,6 +2949,49 @@ here and both clear their control, which says they agree, not that they are
 correct. Nothing anchors a bend angle to a closed form the way the cantilever
 anchors a deflection.
 
+
+### 1.48 The bend metric is anchored to a closed form — 1.47 closed
+
+1.47 named the gap: every bend number this project has quoted rests on a
+metric checked against a symmetric control and against another metric, which
+establishes agreement rather than correctness. Nothing anchored a bend angle
+the way the cantilever anchors a deflection.
+
+**The anchor was in the cantilever all along.** A tip-loaded cantilever
+rotates its end section by `theta = F L^2 / 2EI`, and the metric in use —
+differential axial displacement across the section over the lever arm — *is*
+that rotation. Same beam and constants as `_analytic()`, and the two closed
+forms are consistent by `theta/delta = 3/(2L)`, checked to 15.0 per m before
+solving anything.
+
+| mesh | deflection / closed form | rotation / closed form |
+|---|---|---|
+| 6521 elements | 0.6929 | **0.7070** |
+| 21688 elements | 0.7250 | **0.7356** |
+
+**The rotation falls short by the same factor the deflection does** — within
+1.4 and 1.1 percentage points — and both refine toward the closed form
+together. So the shortfall is the tier's shear locking in linear tets, not a
+defect in the metric. It reads the section rotation faithfully and inherits
+the tier's accuracy rather than adding to it.
+
+The two metrics also agree to four decimals here (2.0492 against 2.0492, and
+2.1319 against 2.1322) on nearly balanced node sets, which is 1.47's finding
+again on a third part.
+
+**Written into the code:** `rotation_from_gradient` carries the anchor;
+`report.TierEnvelope.fraction_of_closed_form` records that it is a
+*deflection* fraction and that rotation was measured separately at 0.707 and
+0.736, so a bend angle inherits the envelope rather than needing its own.
+
+**Not done, and it matters for the gripper numbers.** The 0.71-0.74 factor is
+measured on a cantilever under a tip load. Whether a pressurised bellows
+under-predicts by the same factor is *not* established — the deformation mode
+is different. If it did, the measured 6.124 deg would correspond to roughly
+8.3-8.7 deg of true rotation and `BEST_MEASURED_CURVATURE` would rise from
+0.204 to about 0.28 deg/mm, narrowing the gripper shortfall from 15x to about
+11x. That is an extrapolation and is deliberately not applied anywhere.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

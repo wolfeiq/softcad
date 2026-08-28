@@ -6270,3 +6270,55 @@ rather than correctness. No closed form anchors a bend angle the way the
 cantilever anchors a deflection, and nothing in this project supplies one.
 
 2 new tests; suite 534 passed, 78 deselected.
+
+
+## Session 103 — the bend metric finally has a closed form behind it
+
+1.47 named the gap and it was the right one to name: every bend number here
+rests on a metric checked against a symmetric control and against another
+metric. Both establish agreement. Neither establishes correctness, and this
+project's whole discipline is closed-form anchoring.
+
+**The anchor was sitting in the cantilever the entire time.** A tip-loaded
+cantilever rotates its end section by `theta = F L^2 / 2EI`, and the metric in
+use — differential axial displacement across the section, over the lever arm —
+*is* that rotation, `d(u_x)/dz`. Same beam, same constants as the deflection
+check that has been in the suite since Tier 2 existed.
+
+I checked the two closed forms against each other first: `theta/delta` must be
+`3/(2L)`, and it came out 15.0 per m exactly. That costs nothing and would
+have caught a wrong formula before it became a wrong conclusion.
+
+| mesh | deflection / closed form | rotation / closed form |
+|---|---|---|
+| 6521 elements | 0.6929 | **0.7070** |
+| 21688 elements | 0.7250 | **0.7356** |
+
+**The rotation falls short by the same factor the deflection does**, within
+1.4 and 1.1 percentage points, and both refine toward the closed form
+together. That is the result: the shortfall belongs to the tier's shear
+locking in linear tets, not to the metric. The metric reads the section
+rotation faithfully and inherits the tier's accuracy instead of adding to it.
+
+The comparison had to be framed that way to mean anything. A raw 0.71 would
+have looked like a failing metric; against the tier's own 0.69 it is a
+faithful one measuring a tier that under-predicts.
+
+The two metrics also agree to four decimals — 2.0492 against 2.0492, 2.1319
+against 2.1322 — on nearly balanced node sets, which is 1.47's finding turning
+up again on a third part.
+
+**Written into the code:** `rotation_from_gradient` carries the anchor, and
+`report.TierEnvelope.fraction_of_closed_form` now says it is a *deflection*
+fraction with rotation measured separately at 0.707 and 0.736 — so a bend
+angle inherits the envelope rather than needing one of its own.
+
+**Not done, and it bears on numbers already quoted.** The 0.71-0.74 factor is
+measured on a cantilever under a tip load. Whether a pressurised bellows
+under-predicts by the same factor is not established; the deformation mode
+differs. If it did, the measured 6.124 deg would be about 8.3-8.7 deg of true
+rotation, `BEST_MEASURED_CURVATURE` would rise from 0.204 to roughly 0.28
+deg/mm, and the gripper shortfall would narrow from 15x to about 11x. That is
+an extrapolation from one load case to another and I have applied it nowhere.
+
+1 new test; suite 535 passed, 78 deselected.

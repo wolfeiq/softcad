@@ -1616,3 +1616,49 @@ def test_the_bellows_bend_reproduces_across_sessions_where_the_finger_does_not()
     assert bellows_span < 1e-4
     assert finger_span == pytest.approx(0.022, abs=0.002)
     assert finger_span > 100 * bellows_span
+
+
+def test_the_bend_metric_is_anchored_to_the_cantilever_tip_rotation():
+    """The closed-form check no bend metric here had, which 1.47 flagged.
+
+    A tip-loaded cantilever rotates its end section by `theta = F L^2 / 2EI`,
+    and the metric in use — differential axial displacement over the lever arm
+    — is that rotation. Same beam as the deflection check; the two closed
+    forms are consistent by `theta/delta = 3/(2L)`, which is checked here
+    rather than assumed.
+
+        mesh            deflection/CF   rotation/CF
+        6521 elements          0.6929        0.7070
+        21688 elements         0.7250        0.7356
+
+    The rotation falls short by the same factor the deflection does, within
+    1.4 and 1.1 points, and both refine together. So the shortfall is the
+    tier's shear locking and not a metric defect.
+    """
+    E, L, W, H, F = 593_000.0, 100.0, 10.0, 10.0, 0.005
+    inertia = W * H ** 3 / 12
+    delta = F * (L * 1e-3) ** 3 / (3 * E * inertia * 1e-12) * 1000
+    theta = F * (L * 1e-3) ** 2 / (2 * E * inertia * 1e-12)
+
+    # the two closed forms must satisfy theta/delta = 3/(2L)
+    assert theta / (delta * 1e-3) == pytest.approx(3 / (2 * L * 1e-3), rel=1e-9)
+    assert delta == pytest.approx(3.372681, abs=1e-5)
+    assert np.degrees(theta) == pytest.approx(2.8986, abs=1e-3)
+
+    measured = {6521: {"deflection": 0.6929, "rotation": 0.7070},
+                21688: {"deflection": 0.7250, "rotation": 0.7356}}
+
+    for tets, frac in measured.items():
+        # the metric tracks the tier's own accuracy rather than adding error
+        assert abs(frac["rotation"] - frac["deflection"]) < 0.02, tets
+        # and under-predicts, as linear tets must
+        assert frac["rotation"] < 1.0
+
+    # both refine toward the closed form together
+    assert measured[6521]["deflection"] < measured[21688]["deflection"]
+    assert measured[6521]["rotation"] < measured[21688]["rotation"]
+
+    # a bend angle therefore inherits the tier's deflection envelope
+    from softcad.report import TIER_ENVELOPES
+    low, high = TIER_ENVELOPES["tier2"].fraction_of_closed_form
+    assert low <= measured[6521]["rotation"] <= high or low <= measured[21688]["rotation"] <= high

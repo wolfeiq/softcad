@@ -41,6 +41,13 @@ class TierEnvelope:
     """What a solver tier is known to be worth, as data rather than prose."""
     name: str
     #: Measured fraction of the closed-form answer, `(low, high)`.
+    #:
+    #: This is a *deflection* fraction. Tier 2's section **rotation** was
+    #: measured separately against `F L^2 / 2EI` on the same cantilever and
+    #: reaches 0.707 and 0.736 where the deflection reaches 0.693 and 0.725 —
+    #: the same shortfall within ~1 point, so a bend angle inherits this
+    #: number rather than carrying one of its own. See
+    #: `curvature.rotation_from_gradient`.
     fraction_of_closed_form: Tuple[float, float]
     #: What that fraction was measured against.
     basis: str

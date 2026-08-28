@@ -1174,6 +1174,25 @@ def rotation_from_gradient(coords, displacement) -> float:
     The floor falls 5.3x while the signal moves 6% — the failure mode to watch
     for is a "repair" that shrinks both and buys nothing, and this is not one.
 
+    **Anchored against a closed form, which no bend metric here had been.**
+    A tip-loaded cantilever rotates its end section by `theta = F L^2 / 2EI`,
+    and that is exactly what this measures. Same beam as the deflection check,
+    the two consistent by `theta/delta = 3/(2L)`:
+
+        mesh            deflection/closed-form   rotation/closed-form
+        6521 elements                   0.6929                 0.7070
+        21688 elements                  0.7250                 0.7356
+
+    The rotation falls short by the *same* factor the deflection does — within
+    1.4 and 1.1 percentage points — and both refine toward the closed form
+    together. So the shortfall is the tier's shear locking in linear tets, not
+    a defect in the metric: it reads the section rotation faithfully and
+    inherits the tier's accuracy rather than adding to its error.
+
+    That is what makes a bend number quotable at all. Before this the metric
+    had been checked against a symmetric control and against another metric,
+    which established agreement rather than correctness.
+
     **The second mesh pair says the advantage does not generalise.** That
     table is the finger, and its solves stop 10900x from tolerance — 43% from
     where four times the budget puts them. Repeated on the asymmetric bellows
