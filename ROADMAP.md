@@ -3810,6 +3810,69 @@ rests on the 11.4% spread across n=4-16 and a fourth point could only refine
 it. Also unmeasured: whether the accurate preset's 32 substeps buys anything
 over 16 on a pressurised part, which this suggests it may not.
 
+
+### 2.7 `accurate`'s cost is its substeps, not its iterations — 2.6's inference refuted
+
+2.6 closed by inferring that "the `accurate` preset's 32 substeps may buy
+nothing over 16 on a pressurised part, which needs its own measurement rather
+than an inference from three cells". It got the right instinct — measure it —
+and the wrong direction. **The substeps are the only thing that buys anything.**
+
+The 2x2 on the Lame thick-wall shell (8052 tets, analytic outer growth 0.86142
+mm), with the two presets as opposite corners so each knob is isolated:
+
+| substeps | iterations | preset | /Lame | err | sec |
+|---|---|---|---|---|---|
+| 16 | 12 | `preview` | 1.4507 | **45.1%** | 139 |
+| 16 | 25 | | 1.1432 | 14.3% | 289 |
+| **32** | **12** | | **1.0998** | **10.0%** | **276** |
+| 32 | 25 | `accurate` | 1.1062 | 10.6% | 574 |
+
+**Raising substeps helps at both iteration counts; raising iterations helps
+only at 16.** At 32 substeps, 12 -> 25 iterations moves the answer 0.6 points
+*the wrong way* — inside what a run terminated by a relative rest tolerance
+resolves — for **2.1x the wall clock**. So `(32, 12)` is the whole of
+`accurate` in half the time on a pressurised part.
+
+The equal-cost comparison is the sharp one: **`(32, 12)` at 276s beats
+`(16, 25)` at 289s**, 10.0% against 14.3%. Given a fixed budget, spend it on
+substeps.
+
+**This inverts 2.6's own reading**, which had iterations largely substituting
+for substeps under pressure. That reading was taken at 16 substeps and fewer,
+where it holds; it does not survive to 32. Both my registered prediction (that
+the iteration axis would dominate) and 2.6's inference were wrong, in opposite
+directions, from the same three cells.
+
+**The 25-iteration row reproduced to four figures across sessions** — 2.6's
+n=16 cell and this run's `(16, 25)` are both 1.1432, from separate runs — so
+the grid is reproducible and not merely self-consistent.
+
+**`QUALITY_LEVELS`' accuracy annotations are uniaxial-tension figures and
+understate pressurised error by about 2x**: `preview` is documented "~20% too
+compliant" and is **45.1%** out here; `accurate` is documented "~5%" and is
+10.6%. The *direction* transfers — too compliant in both benchmarks — the
+magnitude does not. A caller sizing a pneumatic part from the preset names is
+reading the wrong benchmark, and every Tier 1 pneumatic result in this project
+is a pressurised part.
+
+**Written into the code:** `PRESSURISED_PRESET_ERROR` carries the measured
+per-preset error with the full 2x2 and the knob isolation; `QUALITY_LEVELS`
+now says its own figures are uniaxial and points at it.
+
+Also fixed: the `MIN_USEFUL_SUBSTEPS` block added in 2.4 had been inserted
+between `QUALITY_LEVELS`' `#:` docstring and its assignment, orphaning the
+preset documentation from the presets since then. Moved below.
+
+**Not done:** neither preset pair looks efficient under pressure. 2.6's
+`(8, 100)` reached **1.029x**, better than anything in this grid, at the same
+nominal projection count as `accurate` (800) and *below* `MIN_USEFUL_SUBSTEPS`.
+Those are different runs and not a controlled comparison, so it is a lead
+rather than a result — but if it holds, the efficient direction under pressure
+is fewer substeps and far more iterations than either preset offers, and the
+bending-derived floor is actively pointing the wrong way. 2.6's `n=32` at 100
+iterations, still unmeasured, is the cell that would settle it.
+
 ## Phase 3 — make it a design loop
 
 **3.1 Parameter sweeps** — *done*

@@ -2104,3 +2104,66 @@ def test_resting_at_the_floor_is_not_evidence_of_a_settled_answer():
 
     worst, best = 5.0267, 1.0288
     assert worst / best > 4                  # same step count, four times apart
+
+
+#: The preset 2x2 on the Lame thick-wall shell (8052 tets, analytic outer
+#: growth 0.86142 mm), rest reached on every row: (substeps, iterations) ->
+#: (ratio to closed form, wall-clock seconds).
+PRESSURISED_PRESET_GRID = {
+    (16, 12): (1.4507, 139),   # "preview"
+    (16, 25): (1.1432, 289),
+    (32, 12): (1.0998, 276),
+    (32, 25): (1.1062, 574),   # "accurate"
+}
+
+
+def test_preset_accuracy_figures_are_uniaxial_and_understate_pressure():
+    """`QUALITY_LEVELS` annotates ~20% and ~5%; under pressure it is ~2x that.
+
+    Those annotations are measured on the uniaxial-tension benchmark in this
+    file. On the Lame shell `preview` is 45% out and `accurate` 11% — the
+    direction transfers (too compliant either way) but the magnitude does not,
+    so a caller sizing a pneumatic part from the preset names is reading the
+    wrong benchmark.
+    """
+    from softcad.sim.xpbd import PRESSURISED_PRESET_ERROR, QUALITY_LEVELS
+
+    uniaxial = {"preview": 0.20, "accurate": 0.05}   # the annotated figures
+    for name, (subs, iters) in QUALITY_LEVELS.items():
+        ratio, _ = PRESSURISED_PRESET_GRID[(subs, iters)]
+        measured = abs(ratio - 1.0)
+        assert measured == pytest.approx(PRESSURISED_PRESET_ERROR[name], abs=0.001)
+        # about twice the annotated error, and never better than it
+        assert 1.9 < measured / uniaxial[name] < 2.5, name
+        assert ratio > 1.0, name        # too compliant in both benchmarks
+
+
+def test_accurates_cost_is_its_substeps_not_its_iterations_under_pressure():
+    """Raising substeps helps at both iteration counts; the reverse does not.
+
+    The presets move both knobs together, so the 2x2 is what separates them.
+    At 32 substeps, 12 -> 25 iterations does not improve the answer — it moves
+    0.6 points the wrong way, inside what a run terminated by a relative rest
+    tolerance resolves — while costing 2.1x the wall clock. So `(32, 12)` is
+    the whole of `accurate` for half the time on a pressurised part.
+
+    This is the opposite of what the beam grid on `MIN_USEFUL_SUBSTEPS` and
+    the pressurised grid in 2.6 suggested, where iterations largely
+    substituted for substeps. Both were read at 16 substeps or fewer.
+    """
+    err = {k: abs(v[0] - 1.0) for k, v in PRESSURISED_PRESET_GRID.items()}
+    sec = {k: v[1] for k, v in PRESSURISED_PRESET_GRID.items()}
+
+    # substeps earn their cost at both iteration counts
+    for iters in (12, 25):
+        assert err[(32, iters)] < err[(16, iters)], iters
+
+    # iterations earn theirs only at 16 substeps, and not at 32
+    assert err[(16, 25)] < 0.4 * err[(16, 12)]
+    assert err[(32, 25)] > err[(32, 12)]
+    assert abs(err[(32, 25)] - err[(32, 12)]) < 0.01   # i.e. no real difference
+
+    # the cheap corner matches `accurate` at less than half its wall clock
+    assert sec[(32, 12)] < 0.5 * sec[(32, 25)]
+    # and it beats the equal-cost row that spends the budget on iterations
+    assert err[(32, 12)] < err[(16, 25)] and sec[(32, 12)] < sec[(16, 25)]

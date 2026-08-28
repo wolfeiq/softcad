@@ -441,12 +441,55 @@ class _RestDetector:
 #: on the uniaxial-tension benchmark in `tests/test_sim.py` (measured strain
 #: vs. the analytic sigma/E, coarse mesh, elastomer moduli).
 #:
+#: **Those two figures are uniaxial-tension figures and do not transfer.**
+#: On a pressurised part both presets are about twice as far out as the
+#: annotations below suggest — see `PRESSURISED_PRESET_ERROR`. The direction
+#: carries (too compliant either way); the magnitude does not.
+#:
 #: The levels are far apart because XPBD's convergence is steep here, not
 #: because the numbers were picked for variety: dropping below "preview"
 #: does not degrade gracefully, it collapses (a 12/8 setting already reads
 #: ~2x too compliant, and 8/4 nearly 10x). Anything cheaper than "preview"
 #: would return a plausible-looking number that is simply wrong, so it is
 #: not offered.
+
+
+QUALITY_LEVELS = {
+    "preview": (16, 12),   # ~20% too compliant; seconds on a coarse mesh
+    "accurate": (32, 25),  # ~5% of analytic; slower, for a considered check
+}
+DEFAULT_QUALITY = "preview"
+
+#: How far each preset lands from the closed form **on a pressurised part**,
+#: as a fraction: measured on the Lame thick-wall shell (8052 tets, outer
+#: growth against the analytic 0.86142 mm), rest reached on every row.
+#:
+#: Roughly double the uniaxial-tension error annotated on `QUALITY_LEVELS`
+#: — 45% against "~20%", 11% against "~5%". A caller sizing a pneumatic part
+#: from the preset names is reading the wrong benchmark, and `preview` in
+#: particular is not a 20%-class answer there.
+#:
+#: The 2x2 isolating each knob, since the presets move both at once:
+#:
+#:      substeps  iters    preset    /Lame     err     sec
+#:            16     12   preview   1.4507   45.1%     139
+#:            16     25             1.1432   14.3%     289
+#:            32     12             1.0998   10.0%     276
+#:            32     25  accurate   1.1062   10.6%     574
+#:
+#: **`accurate`'s cost is in its substeps; its extra iterations buy nothing
+#: here.** Raising substeps helps at both iteration counts (45.1%->10.0% and
+#: 14.3%->10.6%), but at 32 substeps raising iterations 12->25 does not: 10.0%
+#: to 10.6%, a difference the wrong way and well inside what a run terminated
+#: by a relative rest tolerance resolves. It costs 2.1x the wall clock for it.
+#:
+#: So on a pressurised part `(32, 12)` is the whole of `accurate` for half the
+#: time. That is one shell at one resolution, which is why it is recorded here
+#: rather than made a preset — but it is the opposite of what the beam grid on
+#: `MIN_USEFUL_SUBSTEPS` suggested, where iterations largely substituted for
+#: substeps.
+PRESSURISED_PRESET_ERROR = {"preview": 0.451, "accurate": 0.106}
+
 #: Fewest substeps worth solving at. Below this the answer is wrong by more
 #: than half and no iteration count tested rescues it.
 #:
@@ -505,12 +548,6 @@ class _RestDetector:
 #: reaches 0.72 of closed form in bending and 0.955 under pressure. Bending is
 #: the hard mode for both tiers, for unrelated reasons.
 MIN_USEFUL_SUBSTEPS = 16
-
-QUALITY_LEVELS = {
-    "preview": (16, 12),   # ~20% too compliant; seconds on a coarse mesh
-    "accurate": (32, 25),  # ~5% of analytic; slower, for a considered check
-}
-DEFAULT_QUALITY = "preview"
 
 
 def _polar_rotation(F: np.ndarray) -> np.ndarray:
