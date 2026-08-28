@@ -1165,37 +1165,76 @@ def test_converged_bounds_the_residual_and_not_the_shape():
     assert SOLVE_REPRODUCIBILITY > 10 * CONVERGED_RESIDUAL_FRACTION
 
 
-def test_the_converged_region_is_wide_on_the_part_that_does_not_reproduce():
-    """The direct version of 1.35's inferred claim, with its control.
+def test_the_converged_region_is_anisotropic_and_the_linear_case_is_exact():
+    """Corrects session 93, which scored this against a bar 2700x too loose.
 
-    Perturb a converged solution by a random direction and read the residual
-    back. Same random draw for both parts, so the rows are comparable:
+    That probe compared the *scaled* gradient against
+    `CONVERGED_RESIDUAL_FRACTION * force_scale / energy_scale`, i.e.
+    `1e-3 / u_scale`. The solver converts back to force first — its residual
+    is `|scaled_grad| * force_scale` — so the bar on the scaled gradient is
+    the fraction itself, `1e-3`. Re-scored, both parts leave the bar at 0.1%
+    where session 93 reported the bellows as still converged; the relative gap
+    survived, the absolute claim did not. The library was never wrong.
 
-        perturbation   cantilever      bellows
-        0.1%           5.59x bar       0.01x bar   still converged
-        0.5%          26.2x  bar       1.70x bar
-        1.0%        1859x    bar       1.34x bar
+    Bisecting for the width with the correct bar:
 
-    The part that reproduces bit-exactly leaves the bar before 0.1%; the part
-    that does not tolerates 0.1% at a hundredth of it. Had both been flat,
-    flatness would not be what separates them — which is why the cantilever
-    row is the point of the test.
+        part          random direction   along the solution   ratio
+        cantilever                   —             0.0060%
+        bellows                0.0075%             1.2363%     165x
+        finger                 0.0061%             1.9295%     316x
 
-    Each row draws an independent direction, so magnitudes are not monotone
-    down a column (the bellows reads 1.70 at 0.5% and 1.34 at 1.0%). The
-    comparison that carries weight is across columns at fixed perturbation.
+    A linear response crosses the bar at exactly
+    `CONVERGED_RESIDUAL_FRACTION`: scaling equilibrium by `1+eps` leaves a
+    residual of `eps` times the load. Measured deviations from that 0.1% are
+    the tangent-to-secant ratio along the mode — the cantilever stiffens, the
+    pressurised parts soften.
     """
-    cantilever = {0.001: 5.59, 0.005: 26.17, 0.01: 1859.36}
-    bellows = {0.001: 0.01, 0.005: 1.70, 0.01: 1.34}
+    from softcad.sim.tier2 import CONVERGED_RESIDUAL_FRACTION
 
-    # only the non-reproducing part is still converged at 0.1%
-    assert bellows[0.001] < 1.0 < cantilever[0.001]
-    assert cantilever[0.001] / bellows[0.001] == pytest.approx(560, abs=60)
+    along = {"cantilever": 6.0e-5, "bellows": 1.2363e-2, "finger": 1.9295e-2}
+    random_dir = {"bellows": 7.5e-5, "finger": 6.1e-5}
 
-    # both eventually leave the bar, so neither is flat without limit
-    assert cantilever[0.01] > 1.0 and bellows[0.01] > 1.0
+    # a generic direction is uninformative: every part is ~0.006% and they
+    # differ by less than 25%
+    assert max(random_dir.values()) / min(random_dir.values()) < 1.25
 
-    # flatness bounds the spread without setting it: the bellows' region is
-    # >= 0.1% wide and its runs differ by 6.26e-06
-    region, spread = 1e-3, 6.26e-6
-    assert region / spread == pytest.approx(160, abs=10)
+    # the along-solution mode is where the parts separate, by 300x
+    assert along["finger"] / along["cantilever"] == pytest.approx(320, abs=30)
+    for part in ("bellows", "finger"):
+        assert along[part] / random_dir[part] > 100
+
+    # the linear prediction is exact and both directions of deviation appear
+    assert CONVERGED_RESIDUAL_FRACTION == 1e-3
+    assert along["cantilever"] / CONVERGED_RESIDUAL_FRACTION < 0.1   # stiffens
+    assert along["bellows"] / CONVERGED_RESIDUAL_FRACTION > 10       # softens
+    assert along["finger"] / CONVERGED_RESIDUAL_FRACTION > 10
+
+    # the observed spread sits inside the region measured for that same part
+    assert 0.012 < along["finger"]
+    assert 6.26e-6 < along["bellows"]
+
+
+def test_the_stopping_margin_governs_how_much_of_the_region_is_used():
+    """The quantitative half session 93 could not supply.
+
+    A wide region permits a spread; stopping near the bar is what spends it.
+
+        part      residual at solution   bar     margin    spread / region
+        bellows              1.408e-08   1e-3    71000x            0.05%
+        finger               1.090e-04   1e-3        9x              62%
+
+    Two points are not a law, and this is recorded as the pattern it is.
+    """
+    from softcad.sim.tier2 import CONVERGED_RESIDUAL_FRACTION as bar
+
+    bellows = {"residual": 1.408e-8, "region": 1.2363e-2, "spread": 6.26e-6}
+    finger = {"residual": 1.090e-4, "region": 1.9295e-2, "spread": 1.2e-2}
+
+    for case in (bellows, finger):
+        assert case["residual"] <= bar          # both genuinely converged
+        assert case["spread"] < case["region"]  # and both stayed inside
+
+    # the finger stops orders closer to the bar and uses orders more of its room
+    assert (bar / bellows["residual"]) / (bar / finger["residual"]) > 1000
+    assert (finger["spread"] / finger["region"]) > 1000 * (
+        bellows["spread"] / bellows["region"])

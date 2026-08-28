@@ -2480,6 +2480,62 @@ independent direction, so magnitudes are not monotone down a column (the
 bellows reads 1.70 at 0.5% and 1.34 at 1.0%); a single direction swept in
 magnitude would be the cleaner instrument and was not used.
 
+
+### 1.37 Session 93 scored against a bar 2700x too loose — corrected, and the real shape is anisotropy
+
+1.36 named its own gap: it probed the bellows, not the finger, and used an
+independent random direction per row. Fixing both found something worse first.
+
+**The bar was wrong, in my probe and not in the library.** Session 93 compared
+the *scaled* gradient against `CONVERGED_RESIDUAL_FRACTION * force_scale /
+energy_scale`, which is `1e-3 / u_scale` — about **2700x too loose**. The
+solver converts back to force before testing (`|scaled_grad| * force_scale`),
+so the bar on the scaled gradient is the fraction itself, `1e-3`. Re-scored,
+session 93's own numbers say both parts leave the bar at 0.1%, where it
+reported the bellows as still converged. The relative gap it found (~650x)
+survives; the absolute claim does not.
+
+Caught because a bisection reported the region as "wider than 100%" — doubling
+the entire displacement field and still passing. That is physically impossible
+and was the tell. A cross-check now runs first: the reconstructed residual
+must reproduce `Tier2Result.gradient_norm`, and it matches to 4 figures.
+
+**The region is strongly anisotropic**, which is the actual result:
+
+| part | random direction | along the solution | ratio |
+|---|---|---|---|
+| cantilever | — | 0.0060% | |
+| bellows | 0.0075% | **1.2363%** | 165x |
+| finger | 0.0061% | **1.9295%** | 316x |
+
+In a generic direction every part sits near 0.006% and the parts are
+indistinguishable. Along the *solution* direction — the whole field scaled,
+the part ending up slightly more deformed — it is hundreds of times wider. And
+that is the direction the observed discrepancy took: between two finger runs
+**both** faces extended more.
+
+**A linear response fixes the width exactly**, which anchors the rest. Scaling
+equilibrium by `1+eps` leaves a residual of `eps` times the load, so the bar is
+crossed at `eps = CONVERGED_RESIDUAL_FRACTION` = 0.1%, independent of the
+part. Measured: cantilever **0.06x** (stiffens geometrically in bending),
+bellows 12.4x, finger 19.3x (soften as the wall inflates). The prediction is
+not confirmed as a number — it is the reference the deviations are read
+against, and they span 320x.
+
+**And the missing quantitative half.** The finger halts with a residual only
+**9x** inside the bar and its runs differ 1.2% within a 1.93% region — 62% of
+it. The bellows halts **71000x** inside and uses 0.05% of its 1.24%. So width
+permits a spread and the stopping margin spends it. Two points, recorded as a
+pattern rather than a law.
+
+**Written into the code:** `_converged` carries the corrected table, the
+anisotropy, the linear anchor and the margin observation; session 93's table
+is gone rather than annotated, since it was scored wrong throughout.
+
+**Not done:** why the finger halts so much closer to the bar than the bellows.
+That is now the operative question — it is what converts a wide region into an
+actual spread — and nothing here measures it.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

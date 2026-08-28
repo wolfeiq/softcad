@@ -549,26 +549,36 @@ def _converged(gradient_norm: float, force_scale: float) -> bool:
     arithmetic noise available to cause it is 6.26e-06 on a comparable part,
     four orders too small.
 
-    **The flat region is measured, not inferred.** Perturb a converged
-    solution by a random direction and read the residual back, same random
-    draw for both parts:
+    **The flat region is measured, and it is strongly anisotropic.** Perturb
+    a converged solution and bisect for the largest perturbation still under
+    the bar. Two directions, since a generic one is not the relevant one:
 
-        perturbation   cantilever      bellows
-        0.1%           5.59x bar       0.01x bar   still converged
-        0.5%          26.2x  bar       1.70x bar
-        1.0%        1859x    bar       1.34x bar
+        part          random direction   along the solution   ratio
+        cantilever                   —             0.0060%
+        bellows                0.0075%             1.2363%     165x
+        finger                 0.0061%             1.9295%     316x
 
-    The part that reproduces bit-exactly across processes leaves the bar
-    before 0.1%; the part that does not tolerates 0.1% at a hundredth of the
-    bar. Roughly 560x apart at the same displacement, which is the control
-    this explanation needed — if both had been flat, flatness would not be
-    what separates them.
+    "Along the solution" means scaling the whole displacement field — the part
+    ending up slightly more deformed. That is the direction the observed
+    discrepancy actually took: between two finger runs *both* faces extended
+    more. In a generic direction the region is ~0.006% for every part and
+    explains nothing; along that one mode it is hundreds of times wider.
 
-    **Flatness is an upper bound on run-to-run spread, not a prediction of
-    it.** The bellows' region is at least 0.1% wide and its runs differ by
-    6.26e-06 — it stops 160x more precisely than it is obliged to. So a flat
-    region permits a spread without setting it, and the finger's own region
-    was not measured.
+    **A linear response fixes the width exactly.** At equilibrium the internal
+    force balances the applied one, so scaling by `1+eps` leaves a residual of
+    `eps` times the load, and the bar is crossed at
+    `eps = CONVERGED_RESIDUAL_FRACTION` — **0.1%**, independent of the part.
+    Measured against that: the cantilever is 0.06x (it stiffens geometrically
+    in bending), the bellows 12.4x and the finger 19.3x (they soften as the
+    wall inflates). So the width is set by the tangent-to-secant ratio along
+    the inflation mode, and spans **320x** between these parts.
+
+    **Width bounds the wander; the stopping margin governs how much is used.**
+    The finger halts with a residual only **9x** inside the bar and its runs
+    differ by 1.2% within a 1.93% region — 62% of it. The bellows halts
+    **71000x** inside and uses 0.05% of its 1.24%. Two points are not a law,
+    but they are the missing half: a wide region permits a spread, and
+    stopping near the bar is what spends it.
 
     So `converged=True` means the forces balance to `CONVERGED_RESIDUAL_FRACTION`
     of the load. It does not mean the shape is determined to better than
