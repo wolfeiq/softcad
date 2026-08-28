@@ -1370,3 +1370,44 @@ def test_a_capped_solve_in_this_suite_was_47_percent_from_its_own_answer():
     capped_gap = abs(hard_yeoh - measured[120][0]) / measured[120][0]
     true_gap = abs(hard_yeoh - converged_answer) / converged_answer
     assert true_gap / capped_gap == pytest.approx(3.0, abs=0.3)
+
+
+def test_agreement_between_runs_is_not_distance_from_the_answer():
+    """The correction that four times the iteration budget forced.
+
+    Sessions 91-96 treated the finger's 1.2% run-to-run spread as its
+    uncertainty. Raising `max_iterations` from 400 to 1600 moves its shape by
+    **42.9%** — and 1600 is still capped. So the spread was two stops at
+    slightly different points on a trajectory still moving fast, not a wander
+    around a solution.
+
+    What bounds distance from the answer is how far the solve stopped from
+    `tolerance`, which separates the two parts cleanly:
+
+        part      scaled residual at cap 400   multiple of gtol   verdict
+        bellows                   1.408e-08               1.4x    essentially done
+        finger                    1.090e-04             10900x    nowhere near
+
+    That bounds the damage. Phase 1's design conclusions rest on the bellows
+    and stand; the finger measurements in 1.29-1.36 rest on cap-400 solves and
+    describe an unconverged configuration.
+    """
+    from softcad.sim.tier2 import SOLVE_REPRODUCIBILITY
+
+    gtol = 1e-8
+    at_cap_400 = {"bellows": 1.408e-8, "finger": 1.090e-4}
+
+    assert at_cap_400["bellows"] / gtol == pytest.approx(1.4, abs=0.1)
+    assert at_cap_400["finger"] / gtol == pytest.approx(10900, rel=0.05)
+
+    # raising the budget fourfold moved the finger far more than its
+    # run-to-run spread, which is the whole point
+    shape_moved, run_to_run = 0.4287, 1.2e-2
+    assert shape_moved / run_to_run > 30
+    assert shape_moved > 30 * SOLVE_REPRODUCIBILITY
+
+    # and the residual only fell 20x while still hitting the cap, so 1600 is
+    # not converged either — this is a lower bound on the error, not a
+    # measurement of it
+    residual_400, residual_1600 = 8.465e-3, 4.197e-4
+    assert residual_400 / residual_1600 == pytest.approx(20.2, abs=0.5)

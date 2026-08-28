@@ -508,6 +508,18 @@ def _deviatoric_energy(model: str, coeffs: dict, mu, stiffness_scale, I1_bar, I2
 #: this project rest on differences of a few percent; on a part this size they
 #: need repeating before they mean anything.
 #:
+#: **And this is not the distance from the answer.** Two runs agreeing to 1.3%
+#: says nothing about whether either is right. The finger at
+#: `max_iterations=400` sits **42.9%** from where 1600 iterations put it, and
+#: 1600 is still capped — so its run-to-run spread was two stops at slightly
+#: different points on a trajectory that was still moving fast, not a wander
+#: around a solution. Distance from the answer is bounded by how far the solve
+#: stopped from `tolerance`, not by how well two runs agree:
+#:
+#:      part      scaled residual at cap 400   multiple of gtol
+#:      bellows                     1.408e-08              1.4x
+#:      finger                      1.090e-04            10900x
+#:
 #: **Where it comes from, decomposed.** Threading is the dominant arithmetic
 #: contributor but not the whole story, and pinning it does not fix this.
 #: Fresh subprocesses, twice each:
@@ -572,6 +584,12 @@ def _converged(gradient_norm: float, force_scale: float) -> bool:
     in bending), the bellows 12.4x and the finger 19.3x (they soften as the
     wall inflates). So the width is set by the tangent-to-secant ratio along
     the inflation mode, and spans **320x** between these parts.
+
+    **Measured at a point that was not the solution, for the finger.** Its
+    numbers above come from a `max_iterations=400` solve, and raising the cap
+    to 1600 moves that shape by **42.9%** — so the finger's region describes
+    somewhere the solver was passing through. The bellows row stands: it
+    stopped 1.4x from its tolerance where the finger stopped 10900x from it.
 
     **Width bounds the wander; the stopping margin governs how much is used.**
     The finger halts with a residual only **9x** inside the bar and its runs
@@ -1002,8 +1020,11 @@ def solve_static(
             "wherever its trajectory had reached and so is **run-dependent**. "
             "Measured: parts that hit the cap moved 6.3e-06 and 1.2% between "
             "runs, while a part that converged in 20 iterations was bit-exact. "
-            "Raise `max_iterations`, or treat differences below "
-            "`SOLVE_REPRODUCIBILITY` as noise.",
+            "**Agreement between runs is not accuracy** — the same capped part "
+            "sits 42.9% from where four times the budget puts it, which is "
+            "still capped. Judge by how far the residual is from `tolerance`: "
+            "1.4x on a part that was essentially done, 10900x on the one that "
+            "was not. Raise `max_iterations`.",
             RuntimeWarning,
             stacklevel=2,
         )

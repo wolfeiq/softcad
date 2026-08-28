@@ -566,7 +566,18 @@ def test_resting_block_pushes_back_with_its_own_weight():
         quality="preview",
     )
     solver.field = block
-    solver.solve_to_rest(max_steps=120)
+    settled = solver.solve_to_rest(max_steps=120)
+
+    # Newton's third law holds *at rest*. A block still settling carries a net
+    # force, so the identity below is not one and the test would be measuring a
+    # transient. It reaches rest at 24 of 120 steps today, so this guard costs
+    # nothing — but the result was previously discarded, and a stiffer
+    # material, a finer mesh or a different quality setting could stop it
+    # converging while the 8% tolerance still passed.
+    assert settled.converged, (
+        f"the block never came to rest ({settled.iterations} of 120 steps), so "
+        "contact force is a transient and cannot equal the weight"
+    )
 
     volume_m3 = float(np.abs(tet_volumes(mesh.vertices * MM_TO_M, mesh.tets)).sum())
     weight = rho * volume_m3 * 9.81
@@ -1825,3 +1836,58 @@ def test_a_solver_does_not_edit_the_mesh_it_was_given():
         fixer = XPBDSolver(inverted, [])
     assert np.array_equal(before, inverted.tets)          # caller untouched
     assert int((tet_volumes(fixer.mesh.vertices, fixer.mesh.tets) < 0).sum()) == 0
+
+
+def test_tier1_convergence_is_a_stronger_claim_than_tier2s():
+    """Why the Tier 1 audit came back cleaner than the Tier 2 one.
+
+    The two tiers both report `converged`, and the flag does not mean the same
+    thing:
+
+      * Tier 1 sets it when the **rest detector fires** — peak deflection
+        stable within a relative tolerance across a window of steps. False
+        means the step budget ran out, plainly.
+      * Tier 2 sets it from a **post-hoc residual check**, `gradient_norm <=
+        CONVERGED_RESIDUAL_FRACTION * force_scale`, which is independent of
+        why the minimisation stopped. A Tier 2 solve can exhaust its iteration
+        cap four orders from its own `gtol` and still report True — session 95
+        measured exactly that on the finger.
+
+    So Tier 2's flag answers "is the residual small" and Tier 1's answers "did
+    it stop moving". Sessions 91-96 read the Tier 2 flag as the second claim
+    when it only supports the first.
+
+    Audited across `test_sim.py`: of six Tier 1 solves in the default
+    selection three hit their budget, and all three are deliberate — a
+    backend comparison held at 10 steps so the kernels are compared
+    step-for-step, and a metadata assertion. Both closed-form validations,
+    beam theory and Lame thick-wall, already assert `converged`.
+    """
+    import inspect
+
+    from softcad.sim.tier2 import _converged as tier2_converged
+    from softcad.sim.xpbd import XPBDSolver
+
+    # Tier 2's verdict is a pure function of a residual and a load scale —
+    # it cannot know how the solve ended
+    assert set(inspect.signature(tier2_converged).parameters) == {
+        "gradient_norm", "force_scale"}
+    assert tier2_converged(1e-9, 1.0) and not tier2_converged(1.0, 1.0)
+
+    # Tier 1's comes from the rest detector, so it reports how the run ended
+    source = inspect.getsource(XPBDSolver.solve_to_rest)
+    assert "_RestDetector" in source
+    assert "converged = True" in source and "break" in source
+
+    # the measured consequence, with session 95's numbers. The finger stopped
+    # on its iteration cap at a physical residual of 8.465e-03; `_converged`
+    # returns True for that against the load scale it had, while the solve sat
+    # four orders from the solver's own gtol of 1e-8.
+    finger_residual, finger_force_scale = 8.465e-3, 8.5
+    assert tier2_converged(finger_residual, finger_force_scale)
+    finger_scaled_residual, gtol = 1.090e-4, 1e-8
+    assert finger_scaled_residual / gtol > 1e4
+
+    # the same residual against a smaller load is not converged, so the flag
+    # is doing real work — it is the *stopping reason* it cannot see
+    assert not tier2_converged(finger_residual, 1.0)

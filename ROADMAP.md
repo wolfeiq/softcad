@@ -2628,6 +2628,95 @@ answers honestly. Left alone rather than made four times slower for nothing.
 Session 1.38's raised-cap finger run was still going when this was written
 (`scratchpad/iters.log`).
 
+
+### 1.41 Four times the budget moves the finger 43% — agreement was never accuracy
+
+1.38's raised-cap run finally returned, and it corrects the framing of six
+fires rather than answering their question.
+
+| | cap 400 | cap 1600 |
+|---|---|---|
+| iterations | 400, capped | **1600, still capped** |
+| residual | 8.465e-03 | 4.197e-04 (20.2x lower) |
+| peak displacement | 1.98607 | 2.28522 |
+| shape moved | — | **42.87% of peak** |
+
+**Sessions 91-96 treated the finger's 1.2% run-to-run spread as its
+uncertainty. It is 43% from its own answer at four times the budget — and 1600
+is still capped, so that is a lower bound.** The spread was two stops at
+slightly different points on a trajectory still moving fast, not a wander
+around a solution.
+
+**Agreement between runs is not accuracy.** What bounds distance from the
+answer is how far the solve stopped from `tolerance`, and that separates the
+two parts cleanly:
+
+| part | scaled residual at cap 400 | multiple of gtol | verdict |
+|---|---|---|---|
+| bellows | 1.408e-08 | **1.4x** | essentially done |
+| finger | 1.090e-04 | **10900x** | nowhere near |
+
+**That bounds the damage, and the bound matters.** Phase 1's design
+conclusions — the bellows sweeps of 1.16 through 1.24, the 13x extension, the
+spine optimum, `BEST_MEASURED_CURVATURE` — rest on the bellows, which stopped
+1.4x from its tolerance and which session 96 corroborated by measuring a
+comparable block converging at 419 iterations. Those stand. The finger
+measurements of 1.29 through 1.36 rest on cap-400 solves and describe an
+unconverged configuration.
+
+**What that does to the finger's own conclusions.** 1.29 called its bend
+unmeasurable on a 30% control leak, and 1.36 measured its converged-region
+width. Both were computed at a point 43% from where more iterations lead, so
+neither is a statement about the finger. The metric *comparisons* in 1.33
+survive — they read three metrics off one displacement field each, so they
+compare metrics rather than physics.
+
+**Written into the code:** `SOLVE_REPRODUCIBILITY` now says plainly that
+run-to-run agreement is not distance from the answer and carries the
+gtol-multiple table; `_converged` marks its finger row as measured at a
+non-solution; the cap warning says the same and points at the residual rather
+than at reproducibility.
+
+**Not done:** what the finger actually converges to. 1600 iterations is not
+enough and cost 8819 seconds; finding the answer needs either far more budget
+or a better-conditioned formulation, and neither was attempted.
+
+### 1.42 Tier 1 audited for capped solves too, and its flag is the stronger one
+
+1.39 audited Tier 2 for solves that stop on their budget. Tier 1 has the same
+structure and had never been checked.
+
+**It came back clean, for a structural reason.** Both tiers report `converged`
+and the word does not mean the same thing:
+
+| tier | what `converged` means |
+|---|---|
+| Tier 1 | the **rest detector fired** — peak deflection stable within a relative tolerance across a window. False means the budget ran out, plainly. |
+| Tier 2 | a **post-hoc residual check**, independent of why the solve stopped. True is compatible with exhausting the cap 10900x from `gtol`. |
+
+Tier 2's flag answers "is the residual small"; Tier 1's answers "did it stop
+moving". Sessions 91-96 read the Tier 2 flag as the second claim when it only
+supported the first — which is the root of 1.41 above.
+
+**Measured:** six Tier 1 solves in `test_sim.py`'s default selection, three on
+their budget, all three deliberate — a backend comparison held at 10 steps so
+the kernels are compared step-for-step, and a metadata assertion. Both
+closed-form validations, beam theory and Lame thick-wall, already assert
+`converged`.
+
+**One latent gap, fixed.** `test_resting_block_pushes_back_with_its_own_weight`
+— the Newton's-third-law check, one of this project's four named verification
+methods — **discarded its solve result** and never checked rest. The law holds
+at rest; a settling block carries a net force. It reaches rest at **24 of 120
+steps**, so the gap is latent and the guard costs nothing today. It is worth
+having because a stiffer material or a finer mesh could stop it converging
+while the 8% tolerance still passed.
+
+**Not done:** the slow tier of `test_sim.py` was audited statically — by
+reading which tests make quantitative claims without checking convergence —
+rather than by instrumented run. Only the third-law test ran under the
+recorder.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

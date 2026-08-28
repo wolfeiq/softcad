@@ -5923,3 +5923,86 @@ removes the 1.2% variation, and this session's block result — starvation, not
 stagnation — makes it more likely that it does.
 
 1 test hardened, 1 new test; suite 528 passed, 78 deselected.
+
+
+## Session 97 — four times the budget moves the finger 43%, and agreement was never accuracy
+
+Two things this fire. The audit I set out to do, and the background run that
+returned mid-session and mattered more.
+
+**THE RAISED-CAP RUN.** 1.38 asked whether more iterations remove the finger's
+1.2% run-to-run variation. It returned:
+
+| | cap 400 | cap 1600 |
+|---|---|---|
+| iterations | 400, capped | **1600, still capped** |
+| residual | 8.465e-03 | 4.197e-04 (20.2x lower) |
+| shape moved | — | **42.87% of peak displacement** |
+
+I had been treating that 1.2% spread as the finger's uncertainty and building
+on it for six sessions. The solve is **43%** from where four times the budget
+puts it, and that is a lower bound because 1600 is still capped. The 1.2% was
+two runs stopping at slightly different points on a trajectory still moving
+fast — not a wander around a solution.
+
+**Agreement between runs is not accuracy.** That is the sentence I needed in
+session 91 and did not have. What bounds distance from the answer is how far
+the solve stopped from `tolerance`:
+
+| part | scaled residual at cap 400 | multiple of gtol |
+|---|---|---|
+| bellows | 1.408e-08 | **1.4x** |
+| finger | 1.090e-04 | **10900x** |
+
+**The bound is the redeeming part.** Phase 1's design conclusions rest on the
+bellows — the 13x extension, the spine optimum, `BEST_MEASURED_CURVATURE` —
+and the bellows stopped 1.4x from its tolerance, with session 96 independently
+measuring a comparable block converging at 419 iterations. Those stand. What
+falls is the finger work of 1.29 through 1.36: its bend, its control leak, its
+converged-region width, all computed at a point 43% from where more iterations
+lead. 1.33's metric comparison survives, because it reads three metrics off
+one displacement field each and so compares metrics rather than physics.
+
+Six fires of increasingly careful measurement, on a solve that had not
+finished. Every individual step was sound — the threading decomposition, the
+region bisection, the closed-form anchor — and every one of them characterised
+a point the solver was passing through. The cheap check that would have caught
+it on day one is the one session 95 eventually made by accident: compare
+`iterations` against `max_iterations`.
+
+**THE AUDIT I SET OUT TO DO.** Tier 1 had never been checked for capped
+solves. It came back clean, for a structural reason worth keeping: Tier 1's
+`converged` means the rest detector fired — peak deflection stable across a
+window — so False means the budget ran out, plainly. Tier 2's is a post-hoc
+residual check that cannot see why the solve stopped. Tier 2's flag answers
+"is the residual small"; Tier 1's answers "did it stop moving", and reading
+the first as the second is the root of everything above.
+
+Six Tier 1 solves in the default selection, three on their budget, all three
+deliberate — a backend comparison held at 10 steps so the kernels are compared
+step-for-step, and a metadata assertion. Both closed-form validations already
+assert `converged`.
+
+One latent gap, in a place worth caring about: the Newton's-third-law test
+**discarded its solve result** and never checked rest. The law holds at rest;
+a settling block carries a net force. It reaches rest at 24 of 120 steps, so
+the gap is latent and the guard costs nothing today — nothing was wrong, and a
+stiffer material could have made it wrong silently at a tolerance that would
+not notice.
+
+I also caught myself shipping a tautology in the new tier-flag test —
+`assert tier2_converged(...) is False or True` passes unconditionally.
+Replaced with session 95's measured numbers plus the complementary case that
+the same residual against a smaller load is not converged.
+
+**Written into the code:** `SOLVE_REPRODUCIBILITY` says run-to-run agreement
+is not distance from the answer and carries the gtol table; `_converged` marks
+its finger row as a non-solution; the cap warning points at the residual. The
+third-law test asserts rest, and a new test pins the tier-flag distinction
+against both implementations.
+
+**Not done:** what the finger converges to. 1600 iterations took 8819 seconds
+and did not get there. The slow tier of `test_sim.py` was audited statically
+rather than by instrumented run.
+
+2 tests hardened, 3 new tests; suite 530 passed, 78 deselected.
