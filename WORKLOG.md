@@ -6214,3 +6214,59 @@ curiosity now rather than a blocker, because the default no longer rests on
 it.
 
 1 test replaced; suite 532 passed, 78 deselected.
+
+
+## Session 102 — the gradient metric's advantage was the unconverged finger
+
+1.33 measured `rotation_from_gradient` cutting the control floor 5.3x while
+leaving the signal at 1.06x, and refused to adopt it on one mesh pair — 1.28
+having already shown a single control run shipping the wrong metric. It stayed
+open for nine sessions.
+
+1.41 changed what closing it should look like. That measurement was on the
+finger, and the finger's solves stop 10900x from tolerance and sit 43% from
+where four times the iteration budget puts them. So the second pair belonged
+on a part whose solves finish: the bellows, which stops 1.4x from tolerance.
+
+| metric | floor | signal | control_leak |
+|---|---|---|---|
+| two-set | 0.2607 | -6.1243 | **4.3%** |
+| gradient | 0.2473 | -5.9527 | **4.2%** |
+
+Floor x0.95, signal x0.97, leak 4.3% against 4.2%. Nothing to choose between
+them — and the two-set metric already clears its control here, so there was
+nothing for the gradient metric to repair. The 5.3x floor reduction belonged
+to an unconverged configuration.
+
+The metric is not wrong. It is the more principled construction: a rotation is
+a gradient, and fitting one uses every node at its true position instead of
+differencing two means over sets a conforming mesh does not match. But
+"principled" is not a measured advantage, and on the one part whose solves
+finish there is none. It stays available and displaces nothing.
+
+**Two corroborations fell out of the same run, and both are worth more than
+the headline.**
+
+The bellows bend reads **6.1243** here against **6.124** in sessions 79, 82
+and 84 — four figures across four sessions, on a part re-meshed and re-solved
+each time. The finger read 0.749, 0.7522, 0.7662 across three sessions and
+moved 43% when given four times the budget. That is 1.41's division confirmed
+from the other side: it bounded the damage by residual distance from
+tolerance, predicted which part would reproduce, and the prediction holds.
+
+And the bellows converged in **46 iterations** where earlier runs of the same
+part at the same settings capped at 400. The nu = 0.45 erraticism of 1.45 and
+1.46, once more, on a part I had been treating as the well-behaved one. It is
+well-behaved in its *answer* and not in its iteration count, and those are
+different things.
+
+**Written into the code:** `rotation_from_gradient` carries the second mesh
+pair, states the advantage does not generalise, and no longer asks to displace
+anything.
+
+**Not done:** whether either metric is right in absolute terms. They agree
+with each other and both clear their control, which establishes agreement
+rather than correctness. No closed form anchors a bend angle the way the
+cantilever anchors a deflection, and nothing in this project supplies one.
+
+2 new tests; suite 534 passed, 78 deselected.

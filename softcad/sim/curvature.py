@@ -1174,11 +1174,25 @@ def rotation_from_gradient(coords, displacement) -> float:
     The floor falls 5.3x while the signal moves 6% — the failure mode to watch
     for is a "repair" that shrinks both and buys nothing, and this is not one.
 
-    **Not yet validated as a replacement.** That is one mesh pair, and the
-    floor is mesh-specific (1.32: the fraction ran 0.10 to 0.15 across three
-    meshes). Session 84 established that a single control run would have
-    shipped the wrong metric once already. Two mesh pairs at minimum before
-    this displaces the two-set metric anywhere it matters.
+    **The second mesh pair says the advantage does not generalise.** That
+    table is the finger, and its solves stop 10900x from tolerance — 43% from
+    where four times the budget puts them. Repeated on the asymmetric bellows
+    against its symmetric control, both converged in tens of iterations:
+
+        metric        floor    signal    control_leak
+        two-set      0.2607   -6.1243           4.3%
+        gradient     0.2473   -5.9527           4.2%
+
+    Floor x0.95, signal x0.97, leak 4.3% against 4.2%. Nothing to choose
+    between them — and the two-set metric already clears its control here, so
+    there was nothing to repair. The 5.3x floor reduction was a property of an
+    unconverged configuration, not of the metric.
+
+    So this stays available and does not displace anything. It is the more
+    principled construction — a rotation is a gradient, and this uses every
+    node at its true position rather than differencing two means whose sets a
+    conforming mesh does not match — but "more principled" is not a measured
+    advantage, and on the one part whose solves finish there is none.
     """
     coords = np.asarray(coords, dtype=np.float64).ravel()
     displacement = np.asarray(displacement, dtype=np.float64).ravel()

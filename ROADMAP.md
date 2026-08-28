@@ -2902,6 +2902,53 @@ unexplained — 1.45 offered a soft-volumetric-modes story and this fire did
 not test it either. It is now a curiosity rather than a blocker, since the
 default is settled on other grounds.
 
+
+### 1.47 The gradient metric's advantage was the unconverged finger — 1.33 closed
+
+1.33 measured `rotation_from_gradient` cutting the control floor **5.3x**
+while leaving the signal at 1.06x, and said plainly that one mesh pair is not
+enough to adopt a metric. It has stayed open since, and 1.41 changed what
+closing it should look like: that measurement was on the finger, whose solves
+stop 10900x from tolerance and sit 43% from where four times the budget puts
+them.
+
+**Repeated on the bellows, which converges 1.4x from tolerance:**
+
+| metric | floor | signal | control_leak |
+|---|---|---|---|
+| two-set | 0.2607 | -6.1243 | **4.3%** |
+| gradient | 0.2473 | -5.9527 | **4.2%** |
+
+Floor **x0.95**, signal **x0.97**, leak 4.3% against 4.2%. Nothing to choose
+between them. And the two-set metric already clears its control here, so there
+was nothing to repair — the 5.3x reduction was a property of an unconverged
+configuration rather than of the metric.
+
+**So the metric stays available and displaces nothing.** It is the more
+principled construction, and "more principled" is not a measured advantage: on
+the one part whose solves finish there is none.
+
+**Two corroborations fell out.**
+
+The bellows bend reads **6.1243** here against **6.124** in sessions 79, 82
+and 84 — four figures across four sessions. The finger read 0.749, 0.7522 and
+0.7662 across three, a 2.2% span, and moved 43% on four times the budget. That
+is 1.41's division confirmed from the other side: bounding by residual
+distance from tolerance predicted which part would reproduce, and it did.
+
+And the bellows converged in **46 iterations** here where earlier runs capped
+at 400 — same part, same settings. The nu = 0.45 run-to-run erraticism of 1.45
+and 1.46, seen once more.
+
+**Written into the code:** `rotation_from_gradient` carries the second mesh
+pair, states that the advantage does not generalise, and no longer asks to
+displace the two-set metric.
+
+**Not done:** whether either metric is right in absolute terms. Both agree
+here and both clear their control, which says they agree, not that they are
+correct. Nothing anchors a bend angle to a closed form the way the cantilever
+anchors a deflection.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

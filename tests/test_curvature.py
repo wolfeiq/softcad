@@ -1547,3 +1547,72 @@ def test_the_gradient_metric_lowers_the_floor_without_lowering_the_signal():
     signal_ratio = abs(measured["gradient"][1]) / abs(measured["two_set"][1])
     assert floor_ratio < 0.2          # floor collapses
     assert 0.9 < signal_ratio < 1.15  # signal essentially unchanged
+
+
+def test_the_gradient_metrics_advantage_does_not_survive_a_converged_part():
+    """Closes 1.33, which asked for a second mesh pair before adopting it.
+
+    1.33 measured the gradient metric cutting the control floor 5.3x on the
+    finger. 1.41 then established the finger's solves stop 10900x from
+    tolerance and sit 43% from where four times the budget puts them.
+
+    Repeated on the asymmetric bellows against its symmetric control, both
+    converged in tens of iterations:
+
+        metric        floor    signal    control_leak
+        two-set      0.2607   -6.1243           4.3%
+        gradient     0.2473   -5.9527           4.2%
+
+    Floor x0.95, signal x0.97. Nothing to choose between them, and the two-set
+    metric already clears its control — there was nothing to repair. The
+    dramatic result belonged to an unconverged configuration.
+    """
+    from softcad.sim.curvature import control_leak
+
+    finger = {"two_set": (-0.2274, 0.7662), "gradient": (-0.0433, 0.8125)}
+    bellows = {"two_set": (0.2607, -6.1243), "gradient": (0.2473, -5.9527)}
+
+    # on the finger the metrics differ enormously
+    finger_leaks = {k: control_leak(sig, fl) for k, (fl, sig) in finger.items()}
+    assert finger_leaks["two_set"] / finger_leaks["gradient"] > 5
+
+    # on the converged part they are indistinguishable
+    bellows_leaks = {k: control_leak(sig, fl) for k, (fl, sig) in bellows.items()}
+    assert bellows_leaks["two_set"] == pytest.approx(0.043, abs=0.002)
+    assert bellows_leaks["gradient"] == pytest.approx(0.042, abs=0.002)
+    assert bellows_leaks["two_set"] / bellows_leaks["gradient"] < 1.1
+
+    # and the two-set metric already clears, so nothing needed repairing
+    assert bellows_leaks["two_set"] < 1.0 / 8.0
+
+    # the floor barely moves where on the finger it collapsed
+    finger_floor = abs(finger["gradient"][0]) / abs(finger["two_set"][0])
+    bellows_floor = abs(bellows["gradient"][0]) / abs(bellows["two_set"][0])
+    assert finger_floor < 0.2
+    assert bellows_floor > 0.9
+
+
+def test_the_bellows_bend_reproduces_across_sessions_where_the_finger_does_not():
+    """Independent corroboration of 1.41's division.
+
+    1.41 bounded the damage from unconverged solves by residual distance from
+    tolerance: the bellows stopped 1.4x from it, the finger 10900x. If that
+    division is right the bellows should reproduce across sessions and the
+    finger should not.
+
+    The bellows bend, measured in sessions 79, 82, 84 and again here:
+    **6.124, 6.124, 6.124, 6.1243** — four figures, four sessions. The finger
+    read 0.749, 0.7522 and 0.7662 across three, a 2.2% span, and moved 43%
+    when given four times the iteration budget.
+    """
+    bellows_across_sessions = (6.124, 6.124, 6.124, 6.1243)
+    finger_across_sessions = (0.749, 0.7522, 0.7662)
+
+    bellows_span = (max(bellows_across_sessions) - min(bellows_across_sessions)) / max(
+        bellows_across_sessions)
+    finger_span = (max(finger_across_sessions) - min(finger_across_sessions)) / max(
+        finger_across_sessions)
+
+    assert bellows_span < 1e-4
+    assert finger_span == pytest.approx(0.022, abs=0.002)
+    assert finger_span > 100 * bellows_span
