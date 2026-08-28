@@ -3716,6 +3716,49 @@ converged arms being in a different regime, and a smaller load would separate
 that. Both presets raise substeps and iterations together, which is why they
 behave; nothing here re-derives whether their particular pairs are optimal.
 
+
+### 2.5 The substep error is relative, not a large-deflection artifact — 2.4's caveat closed
+
+2.4 measured the substep/iteration coupling and flagged its own weakness: the
+worst arm sat at 28% of the beam length, well into large deflection, while the
+converged corner was small-deflection. So the spread magnitudes might have
+been inflated by a regime difference rather than by convergence.
+
+**The same grid at a tenth the load says the worry does not bite:**
+
+| quantity | load 0.02 | load 0.002 |
+|---|---|---|
+| spread at 25 iterations | 90.9% | **91.3%** |
+| spread at 100 iterations | 72.0% | **71.7%** |
+| iterations x4 at n=4 | -71.2% | -72.7% |
+| iterations x4 at n=8 | -59.2% | -59.2% |
+| iterations x4 at n=16 | -24.7% | -24.3% |
+| iterations x4 at n=32 | -11.6% | -11.0% |
+
+Every relative figure survives a 10x load change to within about a point.
+
+**And the response is linear through the badly converged arms**, which is the
+direct test: the eight cells track the load ratio at **9.47x to 9.98x**
+against 10x. If geometric nonlinearity were inflating the coarse arms, their
+ratios would depart from the fine ones. Only one cell does — n=4 at 25
+iterations, the 16.6mm arm, at 9.47x — and the other seven sit within 1.4% of
+each other.
+
+**So the convergence error is a fixed *relative* error and a gentle load is no
+escape from it.** That is the practically useful half: a caller might
+reasonably assume light loading sidesteps a coarse substep count, and it does
+not.
+
+**Written into the code:** `MIN_USEFUL_SUBSTEPS` carries the two-load
+comparison, and the solver's warning says the error is relative so a gentle
+load is no escape.
+
+**Not done:** both grids are one beam, one material, one mesh. Load is the
+only axis varied here, and whether the coupling has the same shape on a
+different geometry — a pressurised part rather than a tip-loaded beam — is
+untested. 2.3's fixed-point derivation says `sub_dt` cancels regardless, so
+there is reason to expect it, which is not a measurement.
+
 ## Phase 3 — make it a design loop
 
 **3.1 Parameter sweeps** — *done*

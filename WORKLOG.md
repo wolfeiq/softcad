@@ -6486,3 +6486,58 @@ re-derives whether the presets' particular (substeps, iterations) pairs are
 optimal; only that raising them together, which both do, is why they behave.
 
 2 new tests; suite 539 passed, 78 deselected.
+
+
+## Session 107 — testing my own caveat, which turned out not to bite
+
+2.4 closed the question of which convergence causes XPBD's substep dependence
+— both, coupled, because a larger `sub_dt` makes the constraints stiffer and
+the inner solve harder. It also recorded a weakness in its own evidence: the
+worst arm sat at 16.6mm on a 60mm beam, 28% of length and well into large
+deflection, while the converged corner was small-deflection. The spread
+magnitudes might have been a regime difference rather than convergence.
+
+That is a caveat worth testing rather than carrying, and it is cheap: run the
+identical grid at a tenth the load.
+
+| quantity | load 0.02 | load 0.002 |
+|---|---|---|
+| spread at 25 iterations | 90.9% | **91.3%** |
+| spread at 100 iterations | 72.0% | **71.7%** |
+| iterations x4 at n=4 | -71.2% | -72.7% |
+| iterations x4 at n=8 | -59.2% | -59.2% |
+| iterations x4 at n=16 | -24.7% | -24.3% |
+| iterations x4 at n=32 | -11.6% | -11.0% |
+
+Every relative figure survives to within about a point. **The caveat was real
+to raise and does not bite.**
+
+The direct test is better than the agreement, though. If geometric
+nonlinearity were inflating the coarse arms, their heavy/light ratios would
+depart from the fine ones. Across all eight cells the ratio spans **9.47x to
+9.98x** against a load ratio of 10 — the response is linear even through the
+arm that deflects 28% of the beam. Exactly one cell shows any nonlinearity at
+all, the 16.6mm one at 9.47x, and the other seven sit within 1.4% of each
+other.
+
+I got the shape of that distribution wrong on the first pass and a test caught
+it: I asserted the non-outlier cells were all above 9.9, and one sits at
+9.864. It is the *most* converged corner, n=32 at 100 iterations, where the
+light-load deflection is smallest and a relative rest tolerance leaves
+proportionally more room. Corrected in both the test and the constant's
+documentation rather than loosened.
+
+**The practically useful half** is that the error is a fixed *relative* error.
+A caller might reasonably assume a gentle load sidesteps a coarse substep
+count — it does not, and the solver's warning now says so.
+
+**Written into the code:** `MIN_USEFUL_SUBSTEPS` carries the two-load
+comparison and the linearity check; the warning states the error is relative.
+
+**Not done:** both grids are one beam, one material, one mesh, with load as
+the only axis varied. Whether the coupling has this shape on a pressurised
+part rather than a tip-loaded beam is untested. 2.3's fixed-point derivation
+has `sub_dt` cancelling regardless of the load path, so there is reason to
+expect it — which is an argument and not a measurement.
+
+1 new test; suite 540 passed, 78 deselected.

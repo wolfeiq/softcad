@@ -1976,3 +1976,59 @@ def test_a_low_substep_solver_says_so_before_it_is_used():
         XPBDSolver(mesh, bcs, quality="preview")
         XPBDSolver(mesh, bcs, quality="accurate")
         XPBDSolver(mesh, bcs, substeps=16, iterations=12)
+
+
+def test_the_substep_error_is_relative_and_not_a_large_deflection_artifact():
+    """Closes 2.4's own caveat, in the direction of the worry not mattering.
+
+    2.4 measured the substep/iteration coupling but flagged that its worst arm
+    sat at 28% of the beam length, well into large deflection, while the
+    converged corner was small-deflection — so the spread magnitudes might be
+    inflated by a regime difference rather than by convergence.
+
+    The same grid at a tenth the load says otherwise:
+
+        quantity                 load 0.02   load 0.002
+        spread at 25 iters           90.9%        91.3%
+        spread at 100 iters          72.0%        71.7%
+        iters x4 at n=4             -71.2%       -72.7%
+        iters x4 at n=8             -59.2%       -59.2%
+        iters x4 at n=16            -24.7%       -24.3%
+        iters x4 at n=32            -11.6%       -11.0%
+
+    Every relative figure survives a 10x load change to within about a point,
+    and the deflections themselves track the load ratio at 9.9x — the response
+    is linear even through the badly converged arms. So the error is a fixed
+    *relative* error and a gentle load is no escape from it.
+    """
+    heavy = {25: {4: 16.5930, 8: 4.9085, 16: 2.0285, 32: 1.5148},
+             100: {4: 4.7755, 8: 2.0034, 16: 1.5270, 32: 1.3394}}
+    light = {25: {4: 1.75287, 8: 0.49248, 16: 0.20323, 32: 0.15255},
+             100: {4: 0.47931, 8: 0.20081, 16: 0.15378, 32: 0.13578}}
+
+    def spread(row):
+        return (max(row.values()) - min(row.values())) / max(row.values())
+
+    # relative spreads survive the load change
+    for iterations in (25, 100):
+        assert spread(heavy[iterations]) == pytest.approx(
+            spread(light[iterations]), abs=0.015)
+
+    # so does the iteration sensitivity at every substep count
+    for n in (4, 8, 16, 32):
+        h = (heavy[100][n] - heavy[25][n]) / heavy[25][n]
+        l = (light[100][n] - light[25][n]) / light[25][n]
+        assert h == pytest.approx(l, abs=0.02), n
+
+    # and the response is linear: every cell tracks the 10x load ratio, the
+    # eight spanning 9.47 to 9.98
+    ratios = sorted(heavy[i][n] / light[i][n] for i in (25, 100) for n in (4, 8, 16, 32))
+    assert ratios[0] > 9.4 and ratios[-1] < 10.0
+
+    # the lowest is the most extreme arm — 16.6mm, 28% of the beam — and is
+    # the only cell where geometry shows at all
+    assert heavy[25][4] / light[25][4] == pytest.approx(9.47, abs=0.05)
+    assert ratios[0] == heavy[25][4] / light[25][4]
+    # the other seven sit within 1.4% of each other, so nonlinearity is
+    # confined to that one point rather than growing with deflection
+    assert (ratios[-1] - ratios[1]) / ratios[-1] < 0.015

@@ -456,6 +456,23 @@ class _RestDetector:
 #: detector. Rest means the deflection stopped changing between steps, not
 #: that it is right — if each step is equally under-converged it settles at a
 #: stable wrong value.
+#:
+#: **The error is relative and does not shrink with the load**, so a gentle
+#: load is no escape. The same grid at a tenth the load reproduces every
+#: relative figure to about a point:
+#:
+#:      quantity                 load 0.02   load 0.002
+#:      spread at 25 iters           90.9%        91.3%
+#:      spread at 100 iters          72.0%        71.7%
+#:      iters x4 at n=4             -71.2%       -72.7%
+#:      iters x4 at n=32            -11.6%       -11.0%
+#:
+#: Deflections track the load ratio across the whole grid — the eight cells
+#: span 9.47x to 9.98x against 10x — so this is not a large-deflection
+#: artifact either; the response is linear even through the badly converged
+#: arms. The lowest is n=4 at 25 iterations, the arm at 28% of beam length,
+#: and it is the only cell where geometry shows: the other seven sit within
+#: 1.4% of each other.
 MIN_USEFUL_SUBSTEPS = 16
 
 QUALITY_LEVELS = {
@@ -546,7 +563,9 @@ class XPBDSolver:
                 "the constraints stiffer and the inner solve harder, so a low "
                 "substep count cannot be bought back with iterations. "
                 "`solve_to_rest` will still report converged=True: rest means "
-                "the deflection stopped changing, not that it is right.",
+                "the deflection stopped changing, not that it is right. The "
+                "error is relative — a tenth the load reproduces the same "
+                "spread to within a point — so a gentle load is no escape.",
                 RuntimeWarning,
                 stacklevel=2,
             )
