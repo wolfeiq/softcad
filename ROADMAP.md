@@ -2853,6 +2853,55 @@ plausibly regularises the energy where a weak one leaves soft modes for the
 trust region to wander in — offered as an explanation, not measured. And the
 revalidation that would let the default change has not been attempted.
 
+
+### 1.46 The Poisson default is right, on accuracy — and 1.45 overcorrected
+
+1.45 measured that Tier 2's minimisation behaves erratically at
+`DEFAULT_POISSON = 0.45` and cleanly at the material's true 0.499, and
+rewrote this module's docstring from "0.499 simply costs iterations" to "it
+costs fewer". It left the revalidation open. Doing it closes the question and
+reverses half of that rewrite.
+
+**Against the analytic cantilever, same mesh, only `poisson_override`
+changed:**
+
+| mesh | nu = 0.45 | nu = 0.499 |
+|---|---|---|
+| 6521 elements | **0.6929** | 0.2554 |
+| 21688 elements | **0.7250** | 0.2970 |
+
+A **2.4-2.7x** accuracy loss at the true value, closely matching Tier 1's 0.50
+against 0.19 — the same volumetric locking, since Tier 2 uses linear tets too.
+Both arms refine toward the closed form from below, as documented.
+
+**And on this part 0.499 is also the slower arm**: 30 and 34 iterations
+against 20 and 22, at four times the wall clock. On 1.45's block the ordering
+reversed. So the iteration comparison is **part-dependent and neither
+direction generalises** — one part supports each. 1.45's rewrite was as
+overreaching as the sentence it replaced, from the same error of measuring one
+part.
+
+**What does generalise is the accuracy table**, and it is the reason the
+default exists. `xpbd.DEFAULT_POISSON` chose 0.45 because 0.499 halves Tier
+1's cantilever accuracy; Tier 2 loses the same factor for the same reason. The
+default is vindicated and the erratic capping at 0.45 is a price paid for
+accuracy rather than a mistake.
+
+**The closed form used here** is `F L^3 / 3EI`, which carries no `nu`, so one
+target serves both arms. It omits the `FL/kGA` shear term the project's
+verification description names; at `L/H = 10` that term is under 1% of bending
+and nearly `nu`-independent, so it cannot affect the comparison.
+
+**Written into the code:** the module docstring carries the accuracy table and
+both iteration results, and says plainly that neither cost generalisation
+holds. The default is unchanged, now for a measured reason rather than an
+inherited one.
+
+**Not done:** why 0.45 is erratic on the block specifically. That remains
+unexplained — 1.45 offered a soft-volumetric-modes story and this fire did
+not test it either. It is now a curiosity rather than a blocker, since the
+default is settled on other grounds.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

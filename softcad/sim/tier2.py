@@ -39,26 +39,29 @@ Rather than pretend otherwise, `solve_static` takes `poisson_override` and
 defaults it to 0.45: nearly all of the compressibility error, and the
 deflection of a bending part is governed by shear anyway.
 
-**But 0.499 does not "simply cost iterations", which is what this paragraph
-used to say — it costs fewer.** One 3790-element block, one mesh, load swept,
-counting iterations to convergence:
+**0.45 is the right default, and the reason is accuracy.** Against the
+analytic cantilever, same mesh, only `poisson_override` changed:
 
-    force        nu = 0.45           nu = 0.499
-      5 N        1500, capped        21
-     10 N          22                54
-     20 N          93                108
+    mesh              nu = 0.45      nu = 0.499
+    6521 elements     0.6929         0.2554
+    21688 elements    0.7250         0.2970
 
-At the material's true value the count is monotone and small. At the default
-it is erratic, and erratic between *runs*: 20 N read 93 above and 1500 capped
-on an earlier identical run. So for Tier 2's minimisation the default inherited
-from Tier 1 is the worse-behaved regime, which inverts the reason it was
-inherited.
+A **2.4-2.7x** loss at the true value, closely matching Tier 1's 0.50 against
+0.19 — the same volumetric locking, since these are linear tets too. Both
+refine toward the closed form from below, as the accuracy limit above
+describes.
 
-Why is not established. A strong volumetric penalty plausibly regularises the
-energy where a weak one leaves soft modes for the trust region to wander in,
-but that is an explanation offered, not a measurement. **The default is
-unchanged**: switching it moves every Tier 2 answer and needs the closed-form
-revalidation that `trust-krylov` got before it became the default.
+**Its cost in iterations is part-dependent, and no generalisation survives
+two parts.** On that cantilever 0.499 is the more expensive: 30 and 34
+iterations against 20 and 22, at four times the wall clock. On a 3790-element
+block under a load sweep the ordering reverses — 0.45 ran 1500 (capped), 22
+and 93 while 0.499 ran a monotone 21, 54, 108, and the 0.45 arm was erratic
+*between runs*, reading 93 once and 1500 capped on an identical earlier one.
+
+So "0.499 simply costs iterations" was too strong, and so was the "it costs
+fewer" that briefly replaced it here: one part supports each. What holds
+across both is the accuracy table, which is why the default is 0.45 and why
+changing it would need a reason better than solver behaviour on one part.
 """
 
 from __future__ import annotations

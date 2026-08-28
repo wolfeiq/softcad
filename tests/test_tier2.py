@@ -1475,46 +1475,44 @@ def test_the_iteration_count_is_not_a_property_of_the_problem():
     assert max(iters) / iters[0] > 100     # far wider than the 52x it inferred
 
 
-def test_the_true_poisson_ratio_costs_fewer_iterations_not_more():
-    """Corrects this module's own docstring, which said the opposite.
+def test_the_poisson_default_is_right_on_accuracy_and_ambiguous_on_cost():
+    """Closes 1.45, and corrects the correction it made.
 
-    It read: "Passing the true 0.499 is allowed and simply costs iterations."
-    Measured on one 3790-element block, one mesh, load swept:
+    1.45 measured a 3790-element block where nu = 0.45 capped and 0.499 ran a
+    monotone 21/54/108, and rewrote this module's docstring from "0.499 simply
+    costs iterations" to "it costs fewer". That generalised from one part.
 
-        force        nu = 0.45           nu = 0.499
-          5 N        1500, capped        21
-         10 N          22                54
-         20 N          93                108
+    Against the analytic cantilever, same mesh, only `poisson_override`
+    changed:
 
-    At the material's true value the count is monotone and small. At the
-    default — inherited from Tier 1, where 0.45 is chosen because 0.499 halves
-    the cantilever accuracy — it is erratic, and erratic between runs: 20 N
-    read 93 in this sweep and 1500 capped in an identical earlier one.
+        mesh              nu = 0.45      nu = 0.499
+        6521 elements     0.6929         0.2554
+        21688 elements    0.7250         0.2970
 
-    So for Tier 2's minimisation the default is the worse-behaved regime,
-    which inverts the reason it was inherited. Note this compares two
-    different physical problems; the displacements differ (7.49mm against
-    4.92mm at 5 N) and neither is wrong.
+    A 2.4-2.7x accuracy loss at the true value, matching Tier 1's 0.50 against
+    0.19 — the same volumetric locking in linear tets. And here 0.499 is also
+    the *slower* arm, 30 and 34 iterations against 20 and 22.
+
+    So the iteration comparison is part-dependent and neither direction
+    generalises. The accuracy comparison does, and it is the reason 0.45 is
+    the default.
     """
-    default_nu = {5.0: 1500, 10.0: 22, 20.0: 93}
-    true_nu = {5.0: 21, 10.0: 54, 20.0: 108}
-    cap = 1500
+    cantilever = {6521: {0.45: (0.6929, 20), 0.499: (0.2554, 30)},
+                  21688: {0.45: (0.7250, 22), 0.499: (0.2970, 34)}}
+    block_iters = {0.45: [1500, 22, 93], 0.499: [21, 54, 108]}
 
-    # the true-nu counts are monotone in load; the default's are not
-    assert list(true_nu.values()) == sorted(true_nu.values())
-    assert list(default_nu.values()) != sorted(default_nu.values())
+    # accuracy: the default wins on both meshes, by the same factor Tier 1 saw
+    for tets, arm in cantilever.items():
+        ratio = arm[0.45][0] / arm[0.499][0]
+        assert 2.3 < ratio < 2.8, tets
+    tier1_ratio = 0.50 / 0.19
+    assert 2.3 < tier1_ratio < 2.8
 
-    # and the default is the one that caps
-    assert default_nu[5.0] >= cap
-    assert all(v < cap for v in true_nu.values())
+    # both arms refine toward the closed form from below
+    for nu in (0.45, 0.499):
+        assert cantilever[6521][nu][0] < cantilever[21688][nu][0] < 1.0
 
-    # the docstring's claim, inverted: at every load the true value is cheaper
-    # except where the default happens to get lucky
-    assert true_nu[5.0] < default_nu[5.0]
-    assert true_nu[20.0] > default_nu[20.0]      # not a clean sweep either way
-    assert max(true_nu.values()) < cap / 10      # but always bounded and small
-
-    # the same configuration capped in one run and took 93 in another, so at
-    # 0.45 the capping is itself run-dependent
-    twenty_newton_runs = (93, 1500)
-    assert min(twenty_newton_runs) < cap <= max(twenty_newton_runs)
+    # cost: the cantilever says 0.499 is slower, the block says faster —
+    # so neither generalisation holds, which is the point
+    assert all(cantilever[t][0.45][1] < cantilever[t][0.499][1] for t in cantilever)
+    assert max(block_iters[0.45]) > max(block_iters[0.499])

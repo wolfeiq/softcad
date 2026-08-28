@@ -6164,3 +6164,53 @@ and it is flagged as such in the docstring too. The revalidation that would
 let the default change has not been attempted.
 
 1 new test; suite 532 passed, 78 deselected.
+
+
+## Session 101 — the default is right, and my correction to it was as wrong as what it replaced
+
+1.45 found Tier 2's minimisation erratic at `DEFAULT_POISSON = 0.45` and clean
+at the material's true 0.499, and rewrote this module's docstring from "0.499
+simply costs iterations" to "it costs fewer". It left the revalidation open,
+which is the only thing that could settle whether the default should change.
+
+**The counter-hypothesis was the obvious one and it holds.** Linear tets lock
+volumetrically near nu = 0.5, and Tier 1 measured exactly that: 0.50x analytic
+at 0.45 against 0.19x at 0.499. Tier 2 uses linear tets too. Against the
+analytic cantilever, same mesh, only `poisson_override` changed:
+
+| mesh | nu = 0.45 | nu = 0.499 |
+|---|---|---|
+| 6521 elements | **0.6929** | 0.2554 |
+| 21688 elements | **0.7250** | 0.2970 |
+
+A 2.4-2.7x accuracy loss, matching Tier 1's 2.6x. Both arms approach the
+closed form from below as the mesh refines, as the tier's documented accuracy
+limit says they should.
+
+**And on this part 0.499 is also the slower arm** — 30 and 34 iterations
+against 20 and 22, at four times the wall clock. On 1.45's block it was the
+faster one by a wide margin. So the iteration comparison is part-dependent,
+and 1.45's rewrite was exactly as overreaching as the sentence it replaced:
+both generalised from a single part, in opposite directions, and I wrote the
+second one having just been caught by the first.
+
+**The accuracy table does generalise, and it is why the default exists.** The
+erratic capping at 0.45 is a price paid for accuracy, not a mistake, and the
+default is now settled on a measurement rather than on inheritance from Tier
+1.
+
+Worth recording about the target: `_analytic()` is `F L^3 / 3EI` and carries
+no `nu`, so one number serves both arms. It omits the `FL/kGA` shear term this
+project's own verification description names — at `L/H = 10` that term is
+under 1% of bending and nearly `nu`-independent, so it cannot tilt the
+comparison. I checked that before running rather than after.
+
+**Written into the code:** the docstring carries the accuracy table and both
+iteration results, and states that neither cost generalisation holds.
+
+**Not done:** why 0.45 is erratic on the block. 1.45 offered a
+soft-volumetric-modes story; this fire did not test it either. It is a
+curiosity now rather than a blocker, because the default no longer rests on
+it.
+
+1 test replaced; suite 532 passed, 78 deselected.
