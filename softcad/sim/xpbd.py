@@ -395,6 +395,18 @@ PROJECTIONS = ("colored", "jacobi")
 #: is *smooth, converged-looking and several times too compliant* — the
 #: failure this project keeps finding. `XPBDSolver` warns when the budget is
 #: below the quality preset's colored iterations times `max_valence`.
+#: Steps the rest detector must see before it may fire.
+#:
+#: **Firing at this floor is not evidence of a settled answer.** On a
+#: pressurised shell every row of a substeps x iterations grid rested at
+#: exactly 25 steps — this floor plus one — while spanning **5.03x to 1.03x**
+#: of the Lame closed form. A row 400% wrong reported rest at the earliest
+#: step it was allowed to.
+#:
+#: Rest means the peak deflection stopped changing across `REST_WINDOW` steps
+#: within `REST_REL_TOLERANCE`. A uniformly under-converged step sequence
+#: satisfies that immediately, because each step is wrong by the same amount.
+#: See `MIN_USEFUL_SUBSTEPS`.
 REST_MIN_STEPS = 24
 
 
@@ -473,6 +485,25 @@ class _RestDetector:
 #: arms. The lowest is n=4 at 25 iterations, the arm at 28% of beam length,
 #: and it is the only cell where geometry shows: the other seven sit within
 #: 1.4% of each other.
+#:
+#: **This floor is derived from a bending part, and bending is the hard case.**
+#: The same grid on a pressurised thick shell, against the Lame closed form:
+#:
+#:      iterations   n=4      n=8      n=16     spread
+#:              25   5.027x   1.574x   1.143x    78.0%
+#:             100   1.161x   1.029x   1.119x    11.4%
+#:
+#: At 100 iterations the substep dependence has all but gone — 11.4% against
+#: the beam's 72% — and the iteration sensitivity collapses far faster: -76.9%,
+#: -34.6%, -2.1% against the beam's -71.2%, -59.2%, -24.7%. On a pressurised
+#: part iterations largely substitute for substeps; on a bending part they do
+#: not. So 16 is conservative under pressure, where 8 substeps and 100
+#: iterations already reach 1.03x of closed form, and it is the bending case
+#: that needs it.
+#:
+#: That is the same asymmetry `report.TierEnvelope` records for Tier 2, which
+#: reaches 0.72 of closed form in bending and 0.955 under pressure. Bending is
+#: the hard mode for both tiers, for unrelated reasons.
 MIN_USEFUL_SUBSTEPS = 16
 
 QUALITY_LEVELS = {

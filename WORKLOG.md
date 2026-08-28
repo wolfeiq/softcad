@@ -6541,3 +6541,59 @@ has `sub_dt` cancelling regardless of the load path, so there is reason to
 expect it — which is an argument and not a measurement.
 
 1 new test; suite 540 passed, 78 deselected.
+
+
+## Session 108 — the coupling is milder under pressure, and my prediction was wrong
+
+2.5 left one gap: both substep grids were a tip-loaded beam. Whether the
+coupling holds on a pressurised part was untested, and it matters because
+every Tier 1 pneumatic result in this project is a pressurised part. 2.3's
+fixed-point derivation says `sub_dt` cancels regardless of load path — an
+argument, not a measurement.
+
+The Lame thick-wall shell was the right subject twice over: pressurised, and
+carrying a closed form, so the run measures the coupling *and* which corner is
+right. The beam grid could only show that its corners disagreed.
+
+| iterations | n=4 | n=8 | n=16 | spread |
+|---|---|---|---|---|
+| 25 | 5.027x | 1.574x | 1.143x | **78.0%** |
+| 100 | 1.161x | **1.029x** | 1.119x | **11.4%** |
+
+**The shape does not transfer, which refutes what I registered.** At 25
+iterations it matches the beam well — 78.0% against 90.9%, coarse substeps
+over-predicting and converging as substeps rise. At 100 it comes apart: 11.4%
+where the beam still had 72%, and the residue is non-monotonic scatter rather
+than a trend. The iteration sensitivity collapses far faster: -76.9%, -34.6%,
+-2.1% against -71.2%, -59.2%, -24.7%.
+
+So on a pressurised part iterations largely substitute for substeps, and on a
+bending part they do not.
+
+**That lines up with something measured on the other tier entirely.** 1.49
+found Tier 2 reaching 0.72 of closed form in bending against 0.955 under
+pressure. Two tiers, two unrelated mechanisms — P1 shear locking there,
+substep/iteration coupling here — and bending is the hard mode in both. I did
+not go looking for that and it is the most interesting thing in the fire.
+
+**Rest fired at the floor on every single row.** All eight rested at exactly
+25 steps, `REST_MIN_STEPS + 1`, while spanning 5.03x to 1.03x of the closed
+form. A row 400% wrong reported rest at the earliest step it was permitted to.
+2.4 established that rest is necessary and not sufficient; this is the
+sharpest instance yet, because on the beam the bad rows at least took longer
+to settle.
+
+**Written into the code:** `MIN_USEFUL_SUBSTEPS` carries the pressurised
+comparison and states the floor is bending-derived and conservative under
+pressure — 8 substeps with 100 iterations already reaches 1.03x of closed
+form. `REST_MIN_STEPS` records that firing at the floor is not evidence of a
+settled answer, with the 5.03x-to-1.03x span as the demonstration.
+
+**Not done:** `n=32` at 100 iterations. Its 25-iteration counterpart took 573s
+and the 100-iteration row was past 20 minutes when I stopped it; the
+conclusion rests on the spread across n=4-16 and a fourth point could only
+refine it. And this suggests the `accurate` preset's 32 substeps may buy
+nothing over 16 on a pressurised part, which is exactly the kind of claim that
+needs its own measurement rather than an inference from three cells.
+
+2 new tests; suite 542 passed, 78 deselected.

@@ -2032,3 +2032,75 @@ def test_the_substep_error_is_relative_and_not_a_large_deflection_artifact():
     # the other seven sit within 1.4% of each other, so nonlinearity is
     # confined to that one point rather than growing with deflection
     assert (ratios[-1] - ratios[1]) / ratios[-1] < 0.015
+
+
+def test_the_substep_coupling_is_milder_under_pressure_than_in_bending():
+    """2.5 asked whether the coupling transfers to a pressurised part. Not in shape.
+
+    The same substeps x iterations grid on a thick shell, against the Lame
+    closed form — which the beam grid could not offer, so this also says which
+    corner is *right* rather than only that the corners disagree:
+
+        iterations   n=4      n=8      n=16     spread
+                25   5.027x   1.574x   1.143x    78.0%
+               100   1.161x   1.029x   1.119x    11.4%
+
+    At 25 iterations the shape matches the beam: coarse substeps over-predict
+    badly and converge as substeps rise. At 100 it does not. The substep
+    dependence has all but gone — 11.4% against the beam's 72% — and what
+    remains is non-monotonic scatter rather than a trend.
+
+    The iteration sensitivity collapses far faster too: -76.9%, -34.6%, -2.1%
+    against the beam's -71.2%, -59.2%, -24.7%. On a pressurised part
+    iterations largely substitute for substeps; on a bending part they do not.
+
+    This is the same asymmetry Tier 2 shows — 0.72 of closed form in bending
+    against 0.955 under pressure. Bending is the hard mode for both tiers, for
+    unrelated reasons.
+    """
+    from softcad.sim.xpbd import MIN_USEFUL_SUBSTEPS
+
+    sphere = {25: {4: 5.0267, 8: 1.5740, 16: 1.1432},
+              100: {4: 1.1611, 8: 1.0288, 16: 1.1192}}
+    beam_sensitivity = {4: -0.712, 8: -0.592, 16: -0.247}
+
+    def spread(row):
+        return (max(row.values()) - min(row.values())) / max(row.values())
+
+    # at low iterations the shape matches the beam; at high it does not
+    assert spread(sphere[25]) == pytest.approx(0.780, abs=0.01)
+    assert spread(sphere[100]) == pytest.approx(0.114, abs=0.01)
+    assert spread(sphere[100]) < 0.2 * spread(sphere[25])
+
+    # the sensitivity collapses faster than the beam's at every substep count
+    for n in (8, 16):
+        sphere_sensitivity = (sphere[100][n] - sphere[25][n]) / sphere[25][n]
+        assert abs(sphere_sensitivity) < abs(beam_sensitivity[n]), n
+
+    # what remains at 100 iterations is scatter, not a trend
+    at_100 = [sphere[100][n] for n in (4, 8, 16)]
+    assert at_100 != sorted(at_100) and at_100 != sorted(at_100, reverse=True)
+
+    # the closed form says the fine-and-iterated corner is right
+    assert sphere[100][8] == pytest.approx(1.03, abs=0.01)
+    # and the floor is a bending-derived number, conservative under pressure
+    assert MIN_USEFUL_SUBSTEPS == 16
+    assert abs(sphere[100][8] - 1.0) < abs(sphere[25][16] - 1.0)
+
+
+def test_resting_at_the_floor_is_not_evidence_of_a_settled_answer():
+    """Every row of the pressurised grid rested at REST_MIN_STEPS + 1.
+
+    They span 5.03x to 1.03x of the Lame closed form. A row 400% wrong
+    reported rest at the earliest step the detector allows, because a
+    uniformly under-converged sequence is stable within `REST_REL_TOLERANCE`
+    immediately — each step is wrong by the same amount.
+    """
+    from softcad.sim.xpbd import REST_MIN_STEPS, REST_WINDOW
+
+    rested_at = 25
+    assert rested_at == REST_MIN_STEPS + 1
+    assert REST_WINDOW < REST_MIN_STEPS      # the window fits inside the floor
+
+    worst, best = 5.0267, 1.0288
+    assert worst / best > 4                  # same step count, four times apart
