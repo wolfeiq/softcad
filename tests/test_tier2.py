@@ -224,17 +224,27 @@ def test_hyperelastic_laws_agree_at_small_strain_and_diverge_at_large():
     material = preset("ecoflex_00_30")
     mesh = conforming_tetmesh(_small_block(20.0, material), surface_resolution=32, target_elements=400)
 
+    # 600, not 120. At 120 the hard neo-Hookean solve stops on the cap at a
+    # scaled residual of 4.3, and reports 76.53 where its converged answer is
+    # 144.51 — **47% low**. The assertion below is loose enough that it passed
+    # anyway, which is exactly how a stalled solve scores like a real one.
+    # Measured need: 419 iterations. The gentle solves take 8 and 23.
     def pull(force, model, coeffs):
         return solve_static(
-            mesh, _block_bcs(force=(0, 0, force), half=8.0), model=model, coeffs=coeffs, max_iterations=120
+            mesh, _block_bcs(force=(0, 0, force), half=8.0), model=model, coeffs=coeffs, max_iterations=600
         )
 
     gentle_nh = pull(0.5, "neo_hookean", None)
     gentle_yeoh = pull(0.5, "yeoh", material.coeffs)
+    assert gentle_nh.converged and gentle_yeoh.converged
     assert gentle_yeoh.max_displacement == pytest.approx(gentle_nh.max_displacement, rel=0.3)
 
     hard_nh = pull(40.0, "neo_hookean", None)
     hard_yeoh = pull(40.0, "yeoh", material.coeffs)
+    # the divergence is the point of the test, so the solves it rests on have
+    # to have finished: capped, they read 76.53 and 61.63 (19% apart) against
+    # 144.51 and 61.63 converged (57% apart)
+    assert hard_nh.converged and hard_yeoh.converged
     assert abs(hard_yeoh.max_displacement - hard_nh.max_displacement) > 0.05 * hard_nh.max_displacement
 
 
@@ -1313,3 +1323,50 @@ def test_the_solver_warns_when_it_stops_on_the_cap_rather_than_the_tolerance():
         starved = solve_static(mesh, bcs, model="neo_hookean",
                                poisson_override=0.45, max_iterations=5)
     assert starved.iterations >= 5
+
+
+def test_a_capped_solve_in_this_suite_was_47_percent_from_its_own_answer():
+    """The audit that found an unconverged solve inside the validation suite.
+
+    Auditing every `solve_static` call in `test_tier2.py` for the
+    iteration-cap warning turned up two call sites. One is the non-inversion
+    test, where a capped solve is harmless — it asserts only finiteness and
+    positive volumes. The other was the hyperelastic law comparison, and its
+    hard neo-Hookean solve reads:
+
+        cap    iters   residual   converged   max|u|
+        120    120      4.32e+00    False       76.53
+        400    400      4.54e-01    False      136.28
+        1200   419      1.45e-06    True       144.51
+
+    At the cap the test used, it was **47% below its own converged answer**.
+    It passed regardless, because the assertion only needs the two laws to
+    differ by 5% — capped they differ by 19%, converged by 57%. The conclusion
+    survived; the magnitude it demonstrated did not.
+
+    **The closed-form validations are clean.** Neither cantilever test nor the
+    P2 convergence test warned, so the `TIER_ENVELOPES` fractions rest on
+    solves that finished.
+    """
+    measured = {120: (76.53, False), 400: (136.28, False), 1200: (144.51, True)}
+    converged_answer = measured[1200][0]
+
+    # the value the test used was wrong by nearly half
+    assert measured[120][0] / converged_answer == pytest.approx(0.53, abs=0.02)
+    assert not measured[120][1] and not measured[400][1]
+    assert measured[1200][1]
+
+    # and it climbed monotonically with budget, so this is starvation rather
+    # than stagnation — more iterations kept buying more answer
+    caps = sorted(measured)
+    assert all(measured[a][0] < measured[b][0] for a, b in zip(caps, caps[1:]))
+
+    # the assertion passed either way, which is why nothing caught it
+    hard_yeoh = 61.63
+    for cap in (120, 1200):
+        hard_nh = measured[cap][0]
+        assert abs(hard_yeoh - hard_nh) > 0.05 * hard_nh
+    # but the demonstrated divergence differed threefold
+    capped_gap = abs(hard_yeoh - measured[120][0]) / measured[120][0]
+    true_gap = abs(hard_yeoh - converged_answer) / converged_answer
+    assert true_gap / capped_gap == pytest.approx(3.0, abs=0.3)

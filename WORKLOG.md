@@ -5866,3 +5866,60 @@ from a diagnosis into a fix, or shows the solve stagnates rather than being
 merely starved.
 
 3 new tests; suite 527 passed, 78 deselected.
+
+
+## Session 96 — auditing the validation suite for the fault I had just described
+
+1.38 established that a solve stopping on its iteration cap lands wherever its
+trajectory reached, and is therefore run-dependent, and added a warning for
+it. That immediately raises a question about this project rather than about
+its parts: does its own validation run that way? An accuracy claim resting on
+a capped solve is an accuracy claim resting on a trajectory.
+
+The new warning makes it auditable, so I ran every `solve_static` call in the
+suite under it.
+
+**The reassuring half first.** Neither cantilever test nor the P2 convergence
+test warned. The `TIER_ENVELOPES` fractions — 0.71-0.75 for linear tets, 0.873
+for P2 — rest on solves that finished. That was the thing most worth checking
+and it came back clean.
+
+**The other half did not.** The hyperelastic law comparison was running its
+hard neo-Hookean solve into a cap of 120:
+
+| cap | iters | residual | converged | max u |
+|---|---|---|---|---|
+| 120 | 120 | 4.32e+00 | **False** | **76.53** |
+| 400 | 400 | 4.54e-01 | **False** | 136.28 |
+| 1200 | 419 | 1.45e-06 | True | **144.51** |
+
+The value the test used was **53% of its own converged answer**. Not the 1.3%
+run-dependence I had been carrying around from 1.34 — 47% wrong outright.
+
+And it passed. The assertion only needs the two laws to differ by more than
+5%; capped they differ by 19%, converged by 57%. So the test's *conclusion*
+was right and the magnitude it demonstrated was wrong by threefold. This is
+the shape session 78 named — a stalled solve scoring like a real one — sitting
+inside the suite that is supposed to catch exactly that.
+
+The climb is monotone with budget (76.53, 136.28, 144.51), so it is starvation
+rather than stagnation: more iterations kept buying more answer until it
+converged at 419.
+
+**Written into the code:** the test runs at `max_iterations=600` now and
+asserts `converged` on all four of its solves, with the measured table in a
+comment recording why 120 was not enough. A separate test pins the
+cap-versus-converged numbers so this cannot come back quietly.
+
+**Deliberately left alone:** the non-inversion test still caps at 80. It
+asserts only that positions are finite and element volumes positive, and a
+capped solve answers that honestly — making it four times slower would buy
+nothing. The only other capped solve in the suite is the truncation in
+`test_convergence_flag`, which exists to be truncated.
+
+**Not done:** 1.38's raised-cap finger run was still going when this was
+written, in `scratchpad/iters.log`. It is the test of whether raising the cap
+removes the 1.2% variation, and this session's block result — starvation, not
+stagnation — makes it more likely that it does.
+
+1 test hardened, 1 new test; suite 528 passed, 78 deselected.

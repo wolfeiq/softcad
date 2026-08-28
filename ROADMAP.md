@@ -2580,6 +2580,54 @@ finger at `max_iterations=1600` was still solving when this was written —
 `scratchpad/iters.log` — and it is the test that would turn this from a
 diagnosis into a fix.
 
+
+### 1.39 The validation suite audited for capped solves — one was 47% wrong
+
+1.38 established that a solve stopping on its iteration cap is run-dependent,
+and added a warning for it. The immediate question is whether this project's
+own validation runs that way, since an accuracy claim resting on a capped
+solve is an accuracy claim resting on a trajectory.
+
+**Audited: every `solve_static` call in the suite, via the new warning.**
+
+| module | capped call sites | verdict |
+|---|---|---|
+| `test_tier2.py` | 2 | one harmless, one **not** |
+| the other five | 1 | deliberate — the truncation test |
+
+**The closed-form validations are clean.** Neither cantilever test nor the P2
+convergence test warned, so the `TIER_ENVELOPES` fractions (0.71-0.75, 0.873)
+rest on solves that finished. That was the thing most worth checking.
+
+**But the hyperelastic law comparison was using a 47%-wrong solve:**
+
+| cap | iters | residual | converged | max u |
+|---|---|---|---|---|
+| 120 | 120 | 4.32e+00 | **False** | **76.53** |
+| 400 | 400 | 4.54e-01 | **False** | 136.28 |
+| 1200 | 419 | 1.45e-06 | True | **144.51** |
+
+At the cap the test used, the hard neo-Hookean solve read **53% of its own
+converged answer**. It passed anyway: the assertion only needs the two laws to
+differ by 5%, and capped they differ by 19% where converged they differ by
+57%. The conclusion survived and the magnitude it demonstrated was wrong by
+threefold — which is exactly how a stalled solve scores like a real one.
+
+The displacement climbs monotonically with budget, so this is starvation and
+not stagnation: more iterations kept buying more answer, right up to
+convergence at 419.
+
+**Written into the code:** that test now runs at `max_iterations=600` and
+asserts `converged` on all four of its solves, with the measured table in a
+comment saying why 120 was not enough. A test pins the cap-versus-converged
+numbers so the regression cannot return quietly.
+
+**Not done:** the non-inversion test still runs capped at 80, deliberately —
+it asserts only finiteness and positive element volumes, which a capped solve
+answers honestly. Left alone rather than made four times slower for nothing.
+Session 1.38's raised-cap finger run was still going when this was written
+(`scratchpad/iters.log`).
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*
