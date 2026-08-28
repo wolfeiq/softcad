@@ -3669,6 +3669,53 @@ time-discretisation floor from above rather than measuring one.
 `SolveResult.substeps` now carries the count, and a test pins the behaviour
 — it will **start failing if someone fixes this**, which is the signal.
 
+
+### 2.4 Which convergence is at fault: both, and they are coupled — 2.3 closed
+
+2.3 derived the fixed point, confirmed `sub_dt` cancels exactly, and left one
+thing open: *which* convergence produces the measured substep dependence. Its
+attempt was contaminated — raising iterations 50→200 shrank the 4-vs-16
+spread from 128% to 24%, "which looks like the inner solve, except the
+4-substep arm never reached rest at either setting".
+
+**Rest required on every row, one beam, one load:**
+
+| iterations | n=4 | n=8 | n=16 | n=32 | spread |
+|---|---|---|---|---|---|
+| 25 | 16.593 | 4.909 | 2.029 | 1.515 | **90.9%** |
+| 100 | 4.776 | 2.003 | 1.527 | 1.339 | **72.0%** |
+
+**Neither convergence is the culprit alone.** Quadrupling iterations moves
+n=4 by **-71.2%** and n=32 by **-11.6%**, so the inner solve is badly short at
+coarse substeps and nearly converged at fine ones — while the substep spread
+survives quadrupled iterations at 72%.
+
+The mechanism ties them: a larger `sub_dt` makes `alpha/dt^2` smaller, the
+constraints stiffer and each substep's inner solve harder. A coarse substep
+count is penalised **twice** — once by the time discretisation, once by an
+inner solve it has itself made difficult. That is why 2.3's reading was
+ambiguous in both directions at once.
+
+**Requiring rest is necessary and not sufficient**, which corrects 2.3's
+"requiring rest was the whole difficulty" where it is carried past the damping
+test. Every row above reported `converged=True`, including n=4/25 settling at
+16.593 against a converged 1.339. The rest detector says the deflection
+stopped changing between steps, not that it is right: a uniformly
+under-converged step sequence is stable at a wrong value.
+
+**Written into the code:** `MIN_USEFUL_SUBSTEPS = 16` with the measured table,
+and `XPBDSolver` warns below it — naming that iterations cannot buy a coarse
+substep count back, and that `solve_to_rest` will report converged anyway.
+Silent at both presets and at the floor itself.
+
+**Not done:** the deflections here run 1.3 to 16.6mm on a 60mm beam, so the
+worst arms sit at 28% of length, well into large deflection, while the
+converged corner is small-deflection. The *ordering* is unaffected — every row
+is the same load — but the spread magnitudes are inflated by the badly
+converged arms being in a different regime, and a smaller load would separate
+that. Both presets raise substeps and iterations together, which is why they
+behave; nothing here re-derives whether their particular pairs are optimal.
+
 ## Phase 3 — make it a design loop
 
 **3.1 Parameter sweeps** — *done*

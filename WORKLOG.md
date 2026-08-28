@@ -6431,3 +6431,58 @@ measured, and 1.49 showed the gripper conclusion surviving a 30% correction in
 either direction.
 
 1 new test; suite 537 passed, 78 deselected.
+
+
+## Session 106 — both convergences, and the rest flag that hid it
+
+Phase 1 is closed: 1.24 answered the gripper question, 1.49 showed the answer
+surviving the whole correction bracket, 1.50 closed the last design axis as
+unreachable. Its remaining items are explicitly low-value or untestable, so
+this fire moved to Phase 2, where 2.3 left a sharp question: the substep
+dependence is a convergence deficit rather than a formulation defect — *which*
+convergence?
+
+2.3 recorded why its own attempt failed: raising iterations shrank the spread,
+"which looks like the inner solve, except the 4-substep arm never reached rest
+at either setting". So I required rest on every row and discarded anything
+that did not settle.
+
+| iterations | n=4 | n=8 | n=16 | n=32 | spread |
+|---|---|---|---|---|---|
+| 25 | 16.593 | 4.909 | 2.029 | 1.515 | **90.9%** |
+| 100 | 4.776 | 2.003 | 1.527 | 1.339 | **72.0%** |
+
+**Both, and they are coupled.** Quadrupling iterations moves n=4 by -71.2% and
+n=32 by -11.6%: the inner solve is badly short at coarse substeps and nearly
+converged at fine ones. Yet the substep spread survives quadrupled iterations
+at 72%. A larger `sub_dt` makes `alpha/dt^2` smaller, the constraints stiffer,
+and each substep's inner solve harder — so a coarse substep count is penalised
+twice, once by the time discretisation and once by an inner solve it has made
+difficult. 2.3's reading was ambiguous because both readings were true.
+
+**And my own premise was wrong, which is the part worth keeping.** I designed
+this around "require rest and the comparison is clean". Every row reported
+`converged=True` — including n=4 at 25 iterations, settling at 16.593 against
+a converged 1.339, twelve times out. The rest detector says the deflection
+stopped changing between steps, not that it is right; a uniformly
+under-converged step sequence is perfectly stable at a wrong value. 2.3's
+"requiring rest was the whole difficulty" is true of its damping test and does
+not carry here.
+
+I noticed because the numbers were absurd before I trusted them: a 60mm beam
+deflecting 16.6mm under a load that gives 1.3mm when converged is not a
+plausible answer, whatever the flag says.
+
+**Written into the code:** `MIN_USEFUL_SUBSTEPS = 16` carrying the measured
+table, and `XPBDSolver` warns below it — saying that iterations cannot buy a
+coarse substep count back and that `solve_to_rest` will report converged
+regardless. Silent at both presets and at the floor.
+
+**Not done:** the worst arms here sit at 28% of the beam length, well into
+large deflection, while the converged corner is small-deflection. The ordering
+is unaffected — same load throughout — but the spread magnitudes are inflated
+by that, and a lighter load would separate the two effects. Nothing here
+re-derives whether the presets' particular (substeps, iterations) pairs are
+optimal; only that raising them together, which both do, is why they behave.
+
+2 new tests; suite 539 passed, 78 deselected.

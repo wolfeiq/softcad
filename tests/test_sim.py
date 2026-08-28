@@ -1891,3 +1891,88 @@ def test_tier1_convergence_is_a_stronger_claim_than_tier2s():
     # the same residual against a smaller load is not converged, so the flag
     # is doing real work — it is the *stopping reason* it cannot see
     assert not tier2_converged(finger_residual, 1.0)
+
+
+def test_substeps_and_iterations_are_coupled_not_independent_knobs():
+    """Answers 2.3's open question: *which* convergence is at fault. Both are.
+
+    Rest required on every row, one beam, one load:
+
+        iterations   n=4      n=8      n=16     n=32     spread
+                25   16.593   4.909    2.029    1.515     90.9%
+               100    4.776   2.003    1.527    1.339     72.0%
+
+    Quadrupling iterations moves n=4 by **-71.2%** and n=32 by **-11.6%**. So
+    the inner solve is badly short at coarse substeps and nearly converged at
+    fine ones, while the substep spread survives at high iterations. Neither
+    convergence is the culprit alone: a larger `sub_dt` makes `alpha/dt^2`
+    smaller, the constraints stiffer and the inner solve harder, so a coarse
+    substep count is penalised twice.
+
+    That is why 2.3's attempt read ambiguously — raising iterations shrank the
+    spread, which looks like the inner solve, but never removed it, which
+    looks like time discretisation.
+
+    **And every row reported rest.** 2.3 found "requiring rest was the whole
+    difficulty" for its damping test; here it is necessary and not sufficient.
+    The n=4/25 row settled at 16.593 against a converged 1.339 and the rest
+    detector fired, because a uniformly under-converged step sequence is
+    stable at a wrong value.
+    """
+    from softcad.sim.xpbd import MIN_USEFUL_SUBSTEPS
+
+    table = {25: {4: 16.5930, 8: 4.9085, 16: 2.0285, 32: 1.5148},
+             100: {4: 4.7755, 8: 2.0034, 16: 1.5270, 32: 1.3394}}
+
+    # the inner solve's sensitivity collapses as substeps rise
+    sensitivity = {n: (table[100][n] - table[25][n]) / table[25][n]
+                   for n in (4, 8, 16, 32)}
+    assert sensitivity[4] == pytest.approx(-0.712, abs=0.01)
+    assert sensitivity[32] == pytest.approx(-0.116, abs=0.01)
+    assert abs(sensitivity[4]) > 5 * abs(sensitivity[32])
+
+    # yet the substep spread survives quadrupled iterations
+    for iterations in (25, 100):
+        row = table[iterations]
+        spread = (max(row.values()) - min(row.values())) / max(row.values())
+        assert spread > 0.7
+    # and it does shrink, which is the entanglement
+    def spread(it):
+        row = table[it]
+        return (max(row.values()) - min(row.values())) / max(row.values())
+    assert spread(100) < spread(25)
+
+    # the floor is where the error stops being recoverable by iterations
+    assert MIN_USEFUL_SUBSTEPS == 16
+    assert table[100][8] / table[100][32] > 1.4      # 8 is still 50% high
+    assert table[100][16] / table[100][32] < 1.2     # 16 is within ~14%
+
+
+def test_a_low_substep_solver_says_so_before_it_is_used():
+    """The guard for the coupling above — silent at the presets."""
+    import warnings as _warnings
+
+    import softcad as sc
+    from softcad.materials import field as mfield
+    from softcad.materials.model import Material
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.xpbd import XPBDSolver
+
+    material = mfield.uniform(Material(name="s", E=593_000.0, nu=0.45, rho=1080.0))
+    beam = sc.box((60.0, 10.0, 10.0), center=(30.0, 0.0, 0.0)).with_material(material)
+    mesh = tetrahedralize(beam, resolution=6)
+    bcs = [FixedSupport(Selector("half_space", {"axis": "x", "value": 4.0,
+                                                "side": "below"}))]
+
+    with pytest.warns(RuntimeWarning, match="MIN_USEFUL_SUBSTEPS"):
+        XPBDSolver(mesh, bcs, substeps=4, iterations=25)
+    # and it names the trap: rest will still be reported
+    with pytest.warns(RuntimeWarning, match="not that it is right"):
+        XPBDSolver(mesh, bcs, substeps=8, iterations=100)
+
+    # both presets and the floor itself are silent
+    with _warnings.catch_warnings():
+        _warnings.simplefilter("error")
+        XPBDSolver(mesh, bcs, quality="preview")
+        XPBDSolver(mesh, bcs, quality="accurate")
+        XPBDSolver(mesh, bcs, substeps=16, iterations=12)

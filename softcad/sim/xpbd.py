@@ -435,6 +435,29 @@ class _RestDetector:
 #: ~2x too compliant, and 8/4 nearly 10x). Anything cheaper than "preview"
 #: would return a plausible-looking number that is simply wrong, so it is
 #: not offered.
+#: Fewest substeps worth solving at. Below this the answer is wrong by more
+#: than half and no iteration count tested rescues it.
+#:
+#: `substeps` and `iterations` are **not independent knobs**. A larger
+#: `sub_dt` makes `alpha/dt^2` smaller, the constraints stiffer, and each
+#: substep's inner solve harder — so a low substep count is penalised twice,
+#: once by the time discretisation and once by an inner solve it has made
+#: difficult. Measured on one beam, rest required on every row:
+#:
+#:      iterations   n=4      n=8      n=16     n=32
+#:              25   16.593   4.909    2.029    1.515
+#:             100    4.776   2.003    1.527    1.339
+#:
+#: Quadrupling iterations moves n=4 by -71% and n=32 by -12%: the inner solve
+#: is badly short at coarse substeps and nearly converged at fine ones. Both
+#: presets below raise the two together, which is why they behave.
+#:
+#: **Every one of those rows reported `converged=True`** from the rest
+#: detector. Rest means the deflection stopped changing between steps, not
+#: that it is right — if each step is equally under-converged it settles at a
+#: stable wrong value.
+MIN_USEFUL_SUBSTEPS = 16
+
 QUALITY_LEVELS = {
     "preview": (16, 12),   # ~20% too compliant; seconds on a coarse mesh
     "accurate": (32, 25),  # ~5% of analytic; slower, for a considered check
@@ -512,6 +535,21 @@ class XPBDSolver:
         self.dt = dt
         self.substeps = substeps
         self.iterations = iterations
+        if substeps is not None and substeps < MIN_USEFUL_SUBSTEPS:
+            warnings.warn(
+                f"substeps={substeps} is below MIN_USEFUL_SUBSTEPS="
+                f"{MIN_USEFUL_SUBSTEPS}. Measured on one beam with rest "
+                "required at every point: 4 substeps gave 16.593 against "
+                "1.339 at 32, and quadrupling iterations to 100 only brought "
+                "it to 4.776 — still 3.6x the converged corner. `substeps` "
+                "and `iterations` are coupled, because a larger sub_dt makes "
+                "the constraints stiffer and the inner solve harder, so a low "
+                "substep count cannot be bought back with iterations. "
+                "`solve_to_rest` will still report converged=True: rest means "
+                "the deflection stopped changing, not that it is right.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         self.damping = damping
         self.poisson_override = poisson_override
         if projection not in PROJECTIONS:
