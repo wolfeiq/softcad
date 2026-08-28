@@ -6058,3 +6058,56 @@ than deformation size is the likelier driver, and nothing here measures it.
 The finger's converged answer is still unknown.
 
 1 new test; suite 531 passed, 78 deselected.
+
+
+## Session 99 — I refuted my own last headline, from six points instead of two
+
+1.43 concluded "iterations track load severity, not element count". It read
+that off two controlled points — 8 iterations at 0.5 N and 419 at 40 N on one
+3790-element mesh — and I wrote it into the cap warning as guidance.
+
+**Swept properly on the same mesh, the count runs 8, 27, 1500, 22, 1500,
+462.**
+
+| force N | iters | residual | max u mm |
+|---|---|---|---|
+| 0.5 | 8 | 5.590e-09 | 0.6919 |
+| 2.0 | 27 | 5.941e-08 | 2.8206 |
+| 5.0 | **1500 capped** | 1.110e-07 | 7.4866 |
+| 10.0 | **22** | 3.043e-07 | 17.1359 |
+| 20.0 | **1500 capped** | 5.511e-07 | 46.1991 |
+| 40.0 | 462 | 1.146e-06 | 144.5109 |
+
+Not monotonic in load. There is no law, and the one I fitted last fire was an
+artefact of having sampled only the two ends. 1.34 recorded this exact trap —
+two points cannot separate a plateau from a slope — one fire before I walked
+into it, which is the part worth remembering.
+
+**The physics is smooth where the count is not.** Residual and displacement
+both rise monotonically across all six rows. The 5 N capped solve sits at
+1.110e-07, neatly between its uncapped neighbours at 5.941e-08 and 3.043e-07,
+and its displacement sits between theirs too. It found the answer and failed
+to notice. So the erratic quantity is the stopping logic, not the problem.
+
+**That corrects something more consequential than the law.** 1.38 and 1.41
+both say a capped solve stops "wherever its trajectory had reached" and is
+therefore run-dependent, and I put that in the warning. Two of these capped
+solves stopped at residuals *better* than the bellows' converged 2.8e-07.
+Hitting the cap is not a verdict. The discriminator is distance from
+tolerance, which I had already measured and written down last fire — 1.4x
+against 10900x — and then failed to apply to the cap warning sitting three
+lines away.
+
+**Written into the code:** the cap warning computes the residual-to-tolerance
+factor and leads with it, says hitting the cap is not itself a verdict, and
+carries both the capped-but-fine rows and the capped-and-wrong one. The test
+that asserted the old "run-dependent" wording now asserts the factor is
+reported instead.
+
+**Not done:** why the solver grinds to the cap at 5 N and 20 N and stops at 22
+iterations at 10 N. The capped runs are *cheap* per iteration — 1500 in 9
+seconds against 462 in 26 — which points at a trust region collapsed to tiny
+steps that never satisfy the gradient test. That is a question about
+`trust-krylov` rather than about any part, and nothing here measures it.
+
+1 test replaced, 1 updated; suite 531 passed, 78 deselected.

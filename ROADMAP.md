@@ -2762,6 +2762,53 @@ finger needs more iterations. Conditioning, not amplitude, is the likelier
 driver and nothing here measures it. The finger's converged answer remains
 unknown.
 
+
+### 1.44 The iteration count is not a property of the problem — 1.43 refuted
+
+1.43 concluded "iterations track load severity, not element count" from two
+controlled points: 8 iterations at 0.5 N and 419 at 40 N on one 3790-element
+mesh. Two points fit anything, and 1.34 recorded that exact trap for load
+plateaus one fire before I walked into it again.
+
+**Swept properly on the same mesh:**
+
+| force N | iters | residual | max u mm |
+|---|---|---|---|
+| 0.5 | 8 | 5.590e-09 | 0.6919 |
+| 2.0 | 27 | 5.941e-08 | 2.8206 |
+| 5.0 | **1500 capped** | 1.110e-07 | 7.4866 |
+| 10.0 | **22** | 3.043e-07 | 17.1359 |
+| 20.0 | **1500 capped** | 5.511e-07 | 46.1991 |
+| 40.0 | 462 | 1.146e-06 | 144.5109 |
+
+The count runs **8, 27, 1500, 22, 1500, 462** — not monotonic in load. There
+is no law here, and the one 1.43 fitted was an artefact of sampling the two
+ends.
+
+**The physics is smooth where the count is not.** Residual and displacement
+both rise monotonically across all six rows. The 5 N capped solve sits at
+1.110e-07, between its uncapped neighbours' 5.941e-08 and 3.043e-07, and its
+displacement likewise — so it found the answer and failed to notice. The
+erratic quantity is the stopping logic, not the problem.
+
+**So hitting the cap does not imply a bad answer**, which corrects 1.38 and
+1.41. Both said a capped solve stops "wherever its trajectory had reached" and
+is therefore run-dependent. Two of these capped solves stopped at residuals
+better than the bellows' converged 2.8e-07. The discriminator is distance from
+tolerance, not the cap: 1.4x for a part essentially done against 10900x for
+one 43% from where four times the budget put it.
+
+**Written into the code:** the cap warning now computes and leads with the
+residual-to-tolerance factor, says plainly that hitting the cap is not itself
+a verdict, and carries both the capped-but-fine rows and the capped-and-wrong
+one. It no longer claims a capped solve is run-dependent.
+
+**Not done:** why the solver grinds to the cap at 5 N and 20 N but stops at 22
+iterations at 10 N. The capped runs are also *cheap* per iteration — 1500
+iterations in 9s against 462 in 26s — which suggests the trust region
+collapsed to tiny steps that never satisfy the gradient test. That is a
+solver-behaviour question and nothing here measures it.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

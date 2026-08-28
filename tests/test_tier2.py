@@ -1318,11 +1318,18 @@ def test_the_solver_warns_when_it_stops_on_the_cap_rather_than_the_tolerance():
     assert good.iterations < 400
     assert not [w for w in caught if "iteration cap" in str(w.message)]
 
-    # starved of iterations, it says so
-    with pytest.warns(RuntimeWarning, match="run-dependent"):
+    # starved of iterations, it says so — and reports the factor by which the
+    # residual misses tolerance, which is the number that decides whether the
+    # answer is usable. The warning no longer claims a capped solve is
+    # run-dependent: a load sweep found capped solves landing on the smooth
+    # trend their uncapped neighbours set.
+    with pytest.warns(RuntimeWarning, match="Read that factor"):
         starved = solve_static(mesh, bcs, model="neo_hookean",
                                poisson_override=0.45, max_iterations=5)
     assert starved.iterations >= 5
+    with pytest.warns(RuntimeWarning, match=r"a factor of \d+"):
+        solve_static(mesh, bcs, model="neo_hookean", poisson_override=0.45,
+                     max_iterations=5)
 
 
 def test_a_capped_solve_in_this_suite_was_47_percent_from_its_own_answer():
@@ -1413,36 +1420,56 @@ def test_agreement_between_runs_is_not_distance_from_the_answer():
     assert residual_400 / residual_1600 == pytest.approx(20.2, abs=0.5)
 
 
-def test_iterations_track_load_severity_not_element_count():
-    """Why the cap cannot be defaulted by mesh size.
+def test_the_iteration_count_is_not_a_property_of_the_problem():
+    """Refutes 1.43, which read a law off two points.
 
-    Iterations to converge, from measurements across sessions 95-97:
+    1.43 concluded "iterations track load severity" from 8 iterations at 0.5 N
+    and 419 at 40 N on one mesh. Sweeping the same mesh properly:
 
-        part          tets      load   iters   converged
-        block         3790     0.5 N       8   True
-        block         3790     0.5 N      23   True   (yeoh)
-        block         3790      40 N     419   True
-        cantilever   12925    0.05 N      20   True
-        bellows      35897    20 kPa     400   True
-        finger      106352    20 kPa   >1600   False
+        force N   iters          residual   max|u| mm
+            0.5       8         5.590e-09      0.6919
+            2.0      27         5.941e-08      2.8206
+            5.0    1500 capped  1.110e-07      7.4866
+           10.0      22         3.043e-07     17.1359
+           20.0    1500 capped  5.511e-07     46.1991
+           40.0     462         1.146e-06    144.5109
 
-    The three block rows share **one mesh** — session 96 built it once and
-    reused it — so 8 against 419 is controlled: 52x the iterations for 80x
-    the load at identical element count.
+    The count runs 8, 27, 1500, 22, 1500, 462 — **not monotonic in load**, so
+    the two-point law was two points fitting anything. 1.34 recorded that trap
+    for load plateaus and it applies here unchanged.
 
-    And element count does not order the table. 12925 elements under a light
-    load converges in 20 iterations, fewer than 3790 elements under a heavy
-    one needs at 419. So scaling `max_iterations` with mesh size would be the
-    wrong model, and the guidance in the cap warning says so.
+    **The physics is smooth where the count is not.** Residual and
+    displacement both rise monotonically across all six. The 5 N capped solve
+    sits at 1.110e-07, between its uncapped neighbours' 5.941e-08 and
+    3.043e-07 — it found the answer and failed to stop. So the erratic part is
+    the stopping logic, not the problem.
+
+    **Which means hitting the cap does not imply a bad answer.** The
+    discriminator is distance from tolerance: 1.4x for a part essentially
+    done, 10900x for one 43% from where four times the budget put it.
     """
-    same_mesh = {"0.5 N": 8, "0.5 N yeoh": 23, "40 N": 419}
-    across_parts = [(3790, 419), (12925, 20), (35897, 400)]
+    sweep = [(0.5, 8, 5.590e-9, 0.6919), (2.0, 27, 5.941e-8, 2.8206),
+             (5.0, 1500, 1.110e-7, 7.4866), (10.0, 22, 3.043e-7, 17.1359),
+             (20.0, 1500, 5.511e-7, 46.1991), (40.0, 462, 1.146e-6, 144.5109)]
+    cap = 1500
 
-    # controlled: one mesh, load varied
-    assert same_mesh["40 N"] / same_mesh["0.5 N"] == pytest.approx(52, abs=2)
+    iters = [it for _, it, _, _ in sweep]
+    residuals = [r for _, _, r, _ in sweep]
+    displacement = [u for _, _, _, u in sweep]
 
-    # and size does not order iterations across parts
-    by_size = [it for _, it in sorted(across_parts)]
-    assert by_size != sorted(by_size)
-    smaller, bigger = across_parts[0], across_parts[1]
-    assert smaller[0] < bigger[0] and smaller[1] > bigger[1]
+    # the count is not monotonic in load, so no law reads off it
+    assert iters != sorted(iters)
+    # while both physical quantities are
+    assert residuals == sorted(residuals)
+    assert displacement == sorted(displacement)
+
+    # a capped solve landing on the smooth trend its neighbours set: it found
+    # the answer and did not notice
+    capped_5n = sweep[2]
+    assert capped_5n[1] >= cap
+    assert sweep[1][2] < capped_5n[2] < sweep[3][2]
+    assert sweep[1][3] < capped_5n[3] < sweep[3][3]
+
+    # 1.43's two points, and what they missed in between
+    assert iters[0] == 8
+    assert max(iters) / iters[0] > 100     # far wider than the 52x it inferred

@@ -1011,24 +1011,25 @@ def solve_static(
     #     bellows      35897     400, capped  2.8e-07   6.3e-06
     #     finger      106352     400, capped  8.5e-03   1.2%
     if result.nit >= max_iterations:
+        residual = float(np.linalg.norm(result.jac))
         warnings.warn(
             f"the minimisation stopped on its iteration cap ({max_iterations}), "
-            f"not on its tolerance: the residual is {float(np.linalg.norm(result.jac)):.2e} "
-            f"in scaled units against a `tolerance` of {tolerance:.0e}. "
-            "`Tier2Result.converged` may still be True — that is a separate, "
-            "looser check on the physical residual — but a capped solve stops "
-            "wherever its trajectory had reached and so is **run-dependent**. "
-            "Measured: parts that hit the cap moved 6.3e-06 and 1.2% between "
-            "runs, while a part that converged in 20 iterations was bit-exact. "
-            "**Agreement between runs is not accuracy** — the same capped part "
-            "sits 42.9% from where four times the budget puts it, which is "
-            "still capped. Judge by how far the residual is from `tolerance`: "
-            "1.4x on a part that was essentially done, 10900x on the one that "
-            "was not. Raise `max_iterations` — but not by a size rule, because "
-            "iterations track how hard the part is pushed rather than how many "
-            "elements it has. Measured on one mesh of 3790 elements: 8 "
-            "iterations at 0.5 N against 419 at 40 N, a 52x range at identical "
-            "size, while 12925 elements under a light load needed 20.",
+            f"not on its tolerance: the residual is {residual:.2e} in scaled "
+            f"units against a `tolerance` of {tolerance:.0e}, a factor of "
+            f"{residual / max(tolerance, 1e-300):.0f}. "
+            "**Read that factor, not this warning.** Hitting the cap does not "
+            "by itself mean the answer is wrong: on one mesh swept over load, "
+            "solves at 5 N and 20 N both ran the full 1500 iterations and "
+            "stopped at residuals of 1.1e-07 and 5.5e-07, sitting exactly on "
+            "the smooth trend their uncapped neighbours set. They found the "
+            "answer and failed to notice. What does mean trouble is stopping "
+            "far from tolerance — 1.4x on a part that was essentially done "
+            "against 10900x on one that was 43% from where four times the "
+            "budget put it. "
+            "Raising `max_iterations` is the remedy, and there is no rule for "
+            "how much: on that same mesh the count ran 8, 27, 1500, 22, 1500, "
+            "462 as the load rose, so it is neither a function of size nor of "
+            "load.",
             RuntimeWarning,
             stacklevel=2,
         )
