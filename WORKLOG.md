@@ -6006,3 +6006,55 @@ and did not get there. The slow tier of `test_sim.py` was audited statically
 rather than by instrumented run.
 
 2 tests hardened, 3 new tests; suite 530 passed, 78 deselected.
+
+
+## Session 98 — the experiment failed and the data was already on the shelf
+
+1.41 left two levers for the finger — far more budget, or a better-conditioned
+formulation — and the cheap question before either is how iterations scale
+with problem size. That also decides whether `max_iterations=400` can be fixed
+by a size rule.
+
+**My experiment for it was badly designed and produced nothing.** A
+pressurised tube at four mesh sizes with `max_iterations=3000`. The first row
+ran **40 minutes at three cores without reporting**, because an open-ended cap
+on a problem of unknown difficulty has no bound on its own runtime. I stopped
+it. The mistake is straightforward in hindsight: I set the cap generously so
+the solves would converge, which is exactly what makes a probe unbounded when
+they do not.
+
+**The answer was already in the record, and better controlled than my
+experiment would have been.** Session 96 built one 3790-element mesh and
+reused it across four configurations — I did that for a different reason and
+did not notice what it made possible:
+
+| part | tets | load | iters | converged |
+|---|---|---|---|---|
+| block | 3790 | 0.5 N | **8** | True |
+| block | 3790 | 0.5 N (yeoh) | 23 | True |
+| block | 3790 | **40 N** | **419** | True |
+| cantilever | 12925 | 0.05 N | 20 | True |
+| bellows | 35897 | 20 kPa | 400 | True |
+| finger | 106352 | 20 kPa | **>1600** | False |
+
+The three block rows share a mesh, so 8 against 419 is a controlled
+comparison: **52x the iterations for 80x the load at identical element
+count**.
+
+**And element count does not order the table.** 12925 elements under a light
+load converges in 20 iterations, fewer than 3790 elements under a heavy one
+needs at 419. Scaling `max_iterations` with mesh size — the obvious fix, and
+the one I would have reached for — is the wrong model.
+
+**Written into the code:** the cap warning tells a caller to raise
+`max_iterations` but not by a size rule, and carries the measured range so the
+advice has a number behind it.
+
+**Not done, and it is the interesting part:** what actually predicts the
+count. Load severity orders these six rows but amplitude does not explain
+them — the block at 40 N reaches 144mm of displacement where the finger
+reaches 2mm, and the finger still needs more iterations. Conditioning rather
+than deformation size is the likelier driver, and nothing here measures it.
+The finger's converged answer is still unknown.
+
+1 new test; suite 531 passed, 78 deselected.

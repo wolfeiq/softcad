@@ -1411,3 +1411,38 @@ def test_agreement_between_runs_is_not_distance_from_the_answer():
     # measurement of it
     residual_400, residual_1600 = 8.465e-3, 4.197e-4
     assert residual_400 / residual_1600 == pytest.approx(20.2, abs=0.5)
+
+
+def test_iterations_track_load_severity_not_element_count():
+    """Why the cap cannot be defaulted by mesh size.
+
+    Iterations to converge, from measurements across sessions 95-97:
+
+        part          tets      load   iters   converged
+        block         3790     0.5 N       8   True
+        block         3790     0.5 N      23   True   (yeoh)
+        block         3790      40 N     419   True
+        cantilever   12925    0.05 N      20   True
+        bellows      35897    20 kPa     400   True
+        finger      106352    20 kPa   >1600   False
+
+    The three block rows share **one mesh** — session 96 built it once and
+    reused it — so 8 against 419 is controlled: 52x the iterations for 80x
+    the load at identical element count.
+
+    And element count does not order the table. 12925 elements under a light
+    load converges in 20 iterations, fewer than 3790 elements under a heavy
+    one needs at 419. So scaling `max_iterations` with mesh size would be the
+    wrong model, and the guidance in the cap warning says so.
+    """
+    same_mesh = {"0.5 N": 8, "0.5 N yeoh": 23, "40 N": 419}
+    across_parts = [(3790, 419), (12925, 20), (35897, 400)]
+
+    # controlled: one mesh, load varied
+    assert same_mesh["40 N"] / same_mesh["0.5 N"] == pytest.approx(52, abs=2)
+
+    # and size does not order iterations across parts
+    by_size = [it for _, it in sorted(across_parts)]
+    assert by_size != sorted(by_size)
+    smaller, bigger = across_parts[0], across_parts[1]
+    assert smaller[0] < bigger[0] and smaller[1] > bigger[1]

@@ -1024,7 +1024,11 @@ def solve_static(
             "sits 42.9% from where four times the budget puts it, which is "
             "still capped. Judge by how far the residual is from `tolerance`: "
             "1.4x on a part that was essentially done, 10900x on the one that "
-            "was not. Raise `max_iterations`.",
+            "was not. Raise `max_iterations` — but not by a size rule, because "
+            "iterations track how hard the part is pushed rather than how many "
+            "elements it has. Measured on one mesh of 3790 elements: 8 "
+            "iterations at 0.5 N against 419 at 40 N, a 52x range at identical "
+            "size, while 12925 elements under a light load needed 20.",
             RuntimeWarning,
             stacklevel=2,
         )
