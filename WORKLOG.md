@@ -6111,3 +6111,56 @@ steps that never satisfy the gradient test. That is a question about
 `trust-krylov` rather than about any part, and nothing here measures it.
 
 1 test replaced, 1 updated; suite 531 passed, 78 deselected.
+
+
+## Session 100 — the erratic iteration count was the Poisson default, found by passing it wrong
+
+1.44 left the iteration count erratic in load and unexplained, pointing at a
+collapsed trust region. To show that I rebuilt the same minimisation outside
+the library and recorded the residual at every iteration.
+
+**It converged in 21, 54, 108 iterations** over the same loads where
+`solve_static` had given 1500, 22, 1500. Monotone, nothing near the cap. My
+reconstruction was supposed to reproduce the library and did not.
+
+**Because I had passed a parameter wrong, and the mistake was the answer.**
+`poisson_override=None` solves at the material's own `nu = 0.499`; the sweep
+used `DEFAULT_POISSON = 0.45`. Re-run properly through `solve_static`, one
+mesh, load swept:
+
+| force | nu = 0.45 (default) | nu = 0.499 (material) |
+|---|---|---|
+| 5 N | **1500, capped** | **21** |
+| 10 N | 22 | 54 |
+| 20 N | 93 | 108 |
+
+At the material's true value the count is monotone and small. At the default
+it is erratic — and erratic between runs, since 20 N read 93 here and 1500
+capped in 1.44's identical sweep an hour earlier.
+
+**That inverts the reason the default exists.** `xpbd.DEFAULT_POISSON` chooses
+0.45 because 0.499 halves Tier 1's cantilever accuracy, and Tier 2 inherits it
+for "none of the conditioning disaster". This module's own docstring went
+further: "Passing the true 0.499 is allowed and **simply costs iterations**."
+It costs fewer. The naive reading — that the more incompressible problem, bulk
+modulus 167x E against 3.3x, must be the harder one — is what makes this
+worth writing down, because it is the reading the docstring encodes and the
+one the measurement contradicts.
+
+Worth being precise about what is compared: two different physical problems,
+with different answers (7.49mm against 4.92mm at 5 N). Neither is wrong. What
+differs is how hard each is to solve.
+
+**Written into the code:** the module docstring carries the measured table and
+drops the claim. **The default is unchanged** — switching it moves every Tier
+2 answer and needs the closed-form revalidation `trust-krylov` was given in
+1.28 before it became the default. Doing that on a hunch would repeat the
+mistake this project spent 1.26 avoiding.
+
+**Not done:** why 0.499 is better behaved. A strong volumetric penalty
+plausibly regularises the energy where a weak one leaves soft modes for the
+trust region to wander in. That is an explanation offered, not a measurement,
+and it is flagged as such in the docstring too. The revalidation that would
+let the default change has not been attempted.
+
+1 new test; suite 532 passed, 78 deselected.

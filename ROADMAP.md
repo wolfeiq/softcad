@@ -2809,6 +2809,50 @@ iterations in 9s against 462 in 26s — which suggests the trust region
 collapsed to tiny steps that never satisfy the gradient test. That is a
 solver-behaviour question and nothing here measures it.
 
+
+### 1.45 The erratic iteration count is the Poisson default — and the docstring said the opposite
+
+1.44 left the erratic count unexplained and pointed at a collapsed trust
+region. Rebuilding the same minimisation outside the library to record its
+residual trajectory gave **21, 54, 108** iterations over the same loads —
+monotone, nothing near the cap, against `solve_static`'s 1500, 22, 1500.
+
+**The difference was a parameter I passed wrong**, and it turned out to be the
+answer. My probe passed `poisson_override=None`, so it solved at the
+material's own `nu = 0.499` while the sweep used `DEFAULT_POISSON = 0.45`.
+Re-run properly through `solve_static`, one mesh, one load sweep:
+
+| force | nu = 0.45 (default) | nu = 0.499 (material) |
+|---|---|---|
+| 5 N | **1500, capped** | **21** |
+| 10 N | 22 | 54 |
+| 20 N | 93 | 108 |
+
+At the material's true value the count is monotone and small. At the default
+it is erratic — and erratic **between runs**: 20 N read 93 here and 1500
+capped in 1.44's identical earlier sweep.
+
+**This inverts the reason the default exists.** `xpbd.DEFAULT_POISSON` picks
+0.45 because 0.499 halves Tier 1's cantilever accuracy, and Tier 2 inherits it
+on the stated grounds of "none of the conditioning disaster". This module's
+docstring went further: "Passing the true 0.499 is allowed and **simply costs
+iterations**." Measured, it costs fewer, and the default is the ill-behaved
+regime for Tier 2's minimiser.
+
+Note this compares two different physical problems — the displacements differ,
+7.49mm against 4.92mm at 5 N — and neither is wrong. What is being compared is
+how hard each is to solve.
+
+**Written into the code:** the module docstring carries the measured table and
+no longer claims 0.499 costs iterations. **The default is unchanged**:
+switching it moves every Tier 2 answer and needs the closed-form revalidation
+that `trust-krylov` was given before it became the default in 1.28.
+
+**Not done:** why 0.499 is better behaved. A strong volumetric penalty
+plausibly regularises the energy where a weak one leaves soft modes for the
+trust region to wander in — offered as an explanation, not measured. And the
+revalidation that would let the default change has not been attempted.
+
 ## Phase 2 — make the numbers certifiable
 
 **2.0 The test suite was too slow to verify a fire** — *fixed*

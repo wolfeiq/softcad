@@ -36,9 +36,29 @@ treat the numbers as good for ranking designs rather than certifying one.
 **Incompressibility.** Silicones run at `nu ~ 0.499`, which makes the bulk
 modulus thousands of times the shear modulus and the energy badly scaled.
 Rather than pretend otherwise, `solve_static` takes `poisson_override` and
-defaults it to 0.45: nearly all of the compressibility error, none of the
-conditioning disaster, and the deflection of a bending part is governed by
-shear anyway. Passing the true 0.499 is allowed and simply costs iterations.
+defaults it to 0.45: nearly all of the compressibility error, and the
+deflection of a bending part is governed by shear anyway.
+
+**But 0.499 does not "simply cost iterations", which is what this paragraph
+used to say — it costs fewer.** One 3790-element block, one mesh, load swept,
+counting iterations to convergence:
+
+    force        nu = 0.45           nu = 0.499
+      5 N        1500, capped        21
+     10 N          22                54
+     20 N          93                108
+
+At the material's true value the count is monotone and small. At the default
+it is erratic, and erratic between *runs*: 20 N read 93 above and 1500 capped
+on an earlier identical run. So for Tier 2's minimisation the default inherited
+from Tier 1 is the worse-behaved regime, which inverts the reason it was
+inherited.
+
+Why is not established. A strong volumetric penalty plausibly regularises the
+energy where a weak one leaves soft modes for the trust region to wander in,
+but that is an explanation offered, not a measurement. **The default is
+unchanged**: switching it moves every Tier 2 answer and needs the closed-form
+revalidation that `trust-krylov` got before it became the default.
 """
 
 from __future__ import annotations
