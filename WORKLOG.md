@@ -6808,3 +6808,68 @@ relative terms is unexplained. Whether the resolution trend continues past 16
 is unmeasured.
 
 3 new tests; suite 548 passed, 78 deselected.
+
+
+## Session 112 — auditing the measurement before explaining it, and killing two of my own corrections
+
+Last fire ended with me noting a pattern: I keep proposing mechanisms for a
+discrepancy instead of first checking whether the measurement is well posed.
+2.9 left exactly that kind of bait — "why is the symmetric setup *less*
+coherent than the clamped one?" — so this fire audited the number first.
+
+Three candidate corrections came out of it. Two are wrong, and both were mine.
+
+**A. "The mesh is not the nominal shape."** Free to check, no solve: the
+selector bands hold nodes at 11.665-14.843 mm (nominal 14) and 19.049-22.191
+(nominal 20), means 13.616 and 20.511. That reads as an effective wall of
+6.9 mm against 6.0, a closed form **1.170x** the one in use, and a 17%
+systematic under every ratio in 2.6-2.9. I had the correction written before I
+checked it.
+
+**Volume refutes it.** Summing tet volumes: 22134.8 mm^3 against a nominal
+22016.3, **1.005x** at resolution 16 and 0.980x at 12. The meshed body is the
+nominal body. Volume is the right invariant because it does not care how nodes
+are sampled, and node sampling was the whole error — the mean of a *band* is
+not a surface radius. Solving the outer radius from volume gives 19.839 mm and
+a correction of **1.045x**. Tier 1 moves 0.4821 -> 0.4615, not to 0.412.
+
+That is the second time in two fires that a plausible correction of mine died
+to a cheap invariance, and both times the invariance took under two minutes.
+
+**B. "The incoherence is a rigid drift."** A good candidate on paper: a rigid
+translation gives non-radial rms 0.82x its own size with a radial mean of
+exactly zero, so it mimics incoherence while contributing nothing to the
+quoted number. Refuted by decomposing the field — the cavity's rigid
+translation is 0.0027 mm and explains **1.0%** of the variance; removing it
+moves non-radial rms from 2.39x to 2.37x the mean. So Tier 1's incoherence is
+genuine per-node scatter, and 2.9's question is still open with one fewer
+answer available.
+
+**C. "A radius band is not a surface."** This one holds and is the fire's real
+result. `radius < inner + 1.0` is a band containing interior nodes, and `u(r)`
+is not flat across it — it is exactly zero at the anchored outer surface:
+
+| r mm | 14.00 | 14.25 | 14.50 | 14.75 | 15.00 |
+|---|---|---|---|---|---|
+| u(r), % of surface | 100.0 | 93.8 | 87.8 | 82.1 | **76.7** |
+
+A node 1 mm into the wall genuinely moves 76.7% as far as one on the surface.
+The band mixes true displacements differing by 23% and biases the mean down,
+then scores it against `u(a)` — one particular value from that range.
+
+**Written into the code:** `PRESSURE_BAND_DISPLACEMENT_DROP` with the profile
+and the fix, `REFUTED_PRESSURE_CORRECTIONS` with both dead candidates and the
+numbers that killed them, and the runtime pressure warning now says to score
+per node against each node's own rest radius.
+
+Recording the refutations in code rather than only here is the point: both are
+easy to re-derive from the same observations, and a future fire that
+rediscovers "the mesh is 17% off" should meet the volume check immediately.
+
+**Not done:** the per-node rescoring is specified but not applied — it needs
+the displacement field from each benchmark solve, and every recorded figure
+would shift upward by an unmeasured amount. Tier 1's incoherence is still
+unexplained with both obvious candidates eliminated. 2.9's capped 20 kPa row
+is still a lower bound.
+
+3 new tests; suite 550 passed, 78 deselected.

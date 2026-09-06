@@ -2272,3 +2272,60 @@ def test_anchoring_the_whole_outer_surface_removes_the_crossing():
     # finer meshes narrow the shortfall, but it is still an under-prediction
     assert TIER1_PRESSURE_BY_RESOLUTION[12] < TIER1_PRESSURE_BY_RESOLUTION[10]
     assert min(symmetric) > TIER1_PRESSURE_BY_RESOLUTION[10] * 3
+
+
+def test_a_radius_band_is_not_a_surface():
+    """u(r) falls 23% across the 1 mm band used to select "the cavity".
+
+    The band contains interior nodes, and in the anchored-outer case u(r)
+    reaches exactly zero at b, so a band mean averages materially different
+    true answers and is then scored against u(a) — one of them. The bias is
+    downward, because every interior node moves less than the surface.
+    """
+    from softcad.sim.xpbd import PRESSURE_BAND_DISPLACEMENT_DROP
+
+    E, nu = 2.0e5, 0.45
+    K, G = E / (3 * (1 - 2 * nu)), E / (2 * (1 + nu))
+
+    def u_of_r(r_mm, a_mm=14.0, b_mm=20.0, p=2e3):
+        a, b = a_mm * 1e-3, b_mm * 1e-3
+        A = -p / (3 * K + 4 * G * b ** 3 / a ** 3)
+        r = r_mm * 1e-3
+        return A * (r - b ** 3 / r ** 2) * 1000
+
+    surface = u_of_r(14.0)
+    assert u_of_r(15.0) / surface == pytest.approx(
+        PRESSURE_BAND_DISPLACEMENT_DROP, abs=0.005)
+    # monotone decrease through the band: every interior node moves less
+    profile = [u_of_r(r) for r in (14.0, 14.25, 14.5, 14.75, 15.0)]
+    assert profile == sorted(profile, reverse=True)
+    # and it vanishes at the anchored surface, which is why a band mean cannot
+    # be compared against a single u(a)
+    assert abs(u_of_r(20.0)) < 1e-12
+
+
+def test_two_pressure_corrections_that_looked_real_and_are_not():
+    """Both would have moved published numbers; both die to a cheap check.
+
+    Kept as a test so neither gets re-derived: the mean of a radius band is
+    not a surface radius (volume says the mesh is nominal to 0.5%), and the
+    incoherence is not a rigid drift (1.0% of variance).
+    """
+    from softcad.sim.xpbd import REFUTED_PRESSURE_CORRECTIONS
+
+    # A: the volume invariant, which does not care how nodes are sampled
+    def shell_volume(a, b):
+        return 4.0 / 3.0 * np.pi * (b ** 3 - a ** 3)
+
+    meshed = 22134.8                       # summed tet volumes, resolution 16
+    nominal = shell_volume(14.0, 20.0)
+    from_band_means = shell_volume(13.616, 20.511)
+    assert meshed / nominal == pytest.approx(1.005, abs=0.01)
+    assert abs(meshed / nominal - 1) < abs(meshed / from_band_means - 1)
+    # the claimed correction was 1.170x; the volume-consistent one is 1.045x
+    assert REFUTED_PRESSURE_CORRECTIONS["effective_geometry"] == 1.170
+    volume_fit = shell_volume(13.616, 19.839)
+    assert volume_fit == pytest.approx(meshed, rel=0.01)
+
+    # B: a rigid drift mimics incoherence but explains almost none of it
+    assert REFUTED_PRESSURE_CORRECTIONS["rigid_drift_variance"] < 0.02

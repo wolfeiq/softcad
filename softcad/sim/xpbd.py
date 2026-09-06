@@ -230,6 +230,49 @@ TIER1_PRESSURE_UNDERPREDICTION = (0.09, 0.13)
 #: displacement meaningful.
 TIER1_PRESSURE_BY_RESOLUTION = {10: 0.13, 12: 0.09, 16: (0.4516, 0.4818)}
 
+#: A radius band is not a surface, and this is what that costs.
+#:
+#: The pressure benchmarks select "the cavity" as `radius < inner + 1.0` and
+#: "the outer surface" as `radius > outer - 1.0`. Those are **bands**, and
+#: they contain interior nodes. `u(r)` is not flat across a band — in the
+#: anchored-outer case it falls to exactly zero at `b` — so a band mean
+#: averages materially different true answers and then scores the result
+#: against `u(a)`, a single one of them:
+#:
+#:      r mm      14.00   14.25   14.50   14.75   15.00
+#:      u(r)     100.0%   93.8%   87.8%   82.1%   76.7%   of the surface value
+#:
+#: A node 1 mm into the wall genuinely moves 76.7% as far as one on the
+#: surface, so the band mixes displacements differing by 23% and biases the
+#: mean **down**. Score per node against `u(r_i)` at that node's own rest
+#: radius, not a band mean against `u(a)`.
+PRESSURE_BAND_DISPLACEMENT_DROP = 0.767
+
+#: Two corrections that looked real and are not. Recorded because both are
+#: easy to re-derive and each would have shifted published numbers.
+#:
+#: **"The mesh is not the nominal shape."** Mean node radii in the bands above
+#: come out at 13.616 and 20.511 against a nominal 14 and 20, implying an
+#: effective wall of 6.9 mm rather than 6.0 and a closed form 1.170x the one
+#: in use — a 17% systematic under every ratio in 2.6-2.9.
+#: **Refuted by volume**, which is the invariant that does not care how nodes
+#: are sampled: summing tet volumes gives 22134.8 mm^3 against a nominal
+#: 22016.3 (**1.005x**) at resolution 16, and 0.980x at 12. The meshed body
+#: *is* the nominal body. The band mean simply is not a surface radius — the
+#: same defect `PRESSURE_BAND_DISPLACEMENT_DROP` describes. Solving the outer
+#: radius from the volume instead gives 19.839 mm and a correction of
+#: **1.045x**, which is the figure that survives.
+#:
+#: **"The incoherence is a rigid drift."** A rigid translation registers as
+#: non-radial rms 0.82x its own magnitude with a radial mean of zero, so it
+#: mimics incoherence exactly while contributing nothing to the quoted number.
+#: **Refuted by decomposition**: the cavity's rigid translation is 0.0027 mm
+#: and explains **1.0%** of the displacement variance; removing it moves
+#: non-radial rms from 2.39x to 2.37x the radial mean. Tier 1's incoherence
+#: under pressure is genuine per-node scatter and remains unexplained.
+REFUTED_PRESSURE_CORRECTIONS = {"effective_geometry": 1.170,
+                                "rigid_drift_variance": 0.010}
+
 #: What a non-symmetric support does to a comparison against a *spherical*
 #: closed form, measured on the shell used throughout 2.6-2.8.
 #:
@@ -812,6 +855,9 @@ class XPBDSolver:
                 "(`Selector(\"sphere\", {..., \"outside\": True})`); a support "
                 "on one side distorts the field into a 35-68x pole-to-pole "
                 "spread whose mean sits near 1.0x and looks like agreement. "
+                "Score per node against the closed form at that node's own "
+                "rest radius: a `radius < r` band is not a surface, and "
+                "averaging one mixes true displacements differing by 23%. "
                 "Tier 1 remains fine for ranking and interactive preview.",
                 RuntimeWarning,
                 stacklevel=2,

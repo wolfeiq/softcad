@@ -4016,6 +4016,60 @@ against the clamped 0.82-1.05x), which is unexplained and means neither setup
 yields a per-node pressure number worth quoting. Whether the resolution trend
 continues past 16 is unmeasured.
 
+
+### 2.10 Three candidate corrections to the pressure benchmark; two die to cheap checks
+
+2.9 left "why is the symmetric setup *less* coherent" as an open mechanism
+question, and last fire's lesson was that I answer those by proposing a
+mechanism instead of first asking whether the number means anything. So this
+fire audited the measurement before explaining it.
+
+**A. "The mesh is not the nominal shape." Refuted by volume.** With no solve
+at all, the node radii in the selector bands run 11.665-14.843 mm (nominal 14)
+and 19.049-22.191 (nominal 20), with means of 13.616 and 20.511 — implying an
+effective wall of 6.9 mm rather than 6.0 and a closed form **1.170x** the one
+in use. That is a 17% systematic under every ratio in 2.6-2.9, and it is
+wrong. Summing tet volumes gives 22134.8 mm^3 against a nominal 22016.3 —
+**1.005x** at resolution 16, 0.980x at 12. The meshed body *is* the nominal
+body. Volume is the right invariant here precisely because it does not care
+how nodes are sampled. Solving the outer radius from the volume instead of
+from a band mean gives 19.839 mm and a correction of **1.045x**, which is what
+survives: Tier 1 at resolution 16 moves 0.4821 -> 0.4615, not to 0.412.
+
+**B. "The incoherence is a rigid drift." Refuted by decomposition.** A rigid
+translation registers as non-radial rms 0.82x its own magnitude with a radial
+mean of exactly zero — it mimics incoherence perfectly while contributing
+nothing to the quoted number, which made it a good candidate. It is not the
+cause: the cavity's rigid translation is 0.0027 mm and explains **1.0%** of
+the displacement variance. Removing it moves non-radial rms from 2.39x to
+2.37x the radial mean. Tier 1's incoherence under pressure is genuine
+per-node scatter and stays unexplained.
+
+**C. "A radius band is not a surface." This one holds.** The benchmarks select
+"the cavity" as `radius < inner + 1.0`, which is a band containing interior
+nodes, and `u(r)` is not flat across it — in the anchored-outer case it is
+exactly zero at `b`:
+
+| r mm | 14.00 | 14.25 | 14.50 | 14.75 | 15.00 |
+|---|---|---|---|---|---|
+| u(r), % of surface | 100.0 | 93.8 | 87.8 | 82.1 | **76.7** |
+
+A node 1 mm into the wall genuinely moves 76.7% as far as one on the surface,
+so the band mixes true displacements differing by **23%** and biases the mean
+**down**. The fix is per-node scoring against `u(r_i)` at each node's own rest
+radius rather than a band mean against `u(a)`.
+
+**Written into the code:** `PRESSURE_BAND_DISPLACEMENT_DROP` carries the
+profile and the fix; `REFUTED_PRESSURE_CORRECTIONS` carries both dead
+candidates with the numbers that killed them, so neither is re-derived; and
+the runtime pressure warning now tells a caller to score per node.
+
+**Not done:** the per-node rescoring is described but not applied — doing it
+needs the displacement field from each benchmark solve, and the recorded
+figures would all shift upward by an unmeasured amount. Tier 1's genuine
+incoherence is still unexplained, with the two obvious candidates now
+eliminated. The symmetric 20 kPa row from 2.9 remains a capped lower bound.
+
 ## Phase 3 — make it a design loop
 
 **3.1 Parameter sweeps** — *done*
