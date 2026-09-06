@@ -7508,3 +7508,63 @@ from picked geometry, which is P3. The UI exposes origin and normal but not
 the reference, so a custom plane uses the default reference.
 
 11 new tests; suite 593 passed, 80 deselected. Frontend: tsc -b --force, vite build, oxlint clean.
+
+
+## Session 124 — the solve harness, and a comparison that had to fail first
+
+Mary's Phase C opens with the claim that one missing adapter is the entire
+reason six analysis modules are Python-only: they all take a
+`solve_at(value)` callable and nothing could build one from a `Document`.
+`softcad/sim/harness.py` is that adapter — clone, set a parameter, compile,
+collect boundary conditions, solve, extract one named scalar.
+
+**I checked fidelity as exact equality, not plausibility**, because agreeing
+with beam theory would not have proved anything: a slightly different mesh or
+boundary condition could still land near the right exponent. Same beam, same
+boundary conditions, no material on either side:
+
+| | exponent |
+|---|---|
+| hand-written `solve_at` | **-2.5296** |
+| driven from a `Document` | **-2.5296** |
+| difference | **0.0000** |
+
+**That comparison failed the first time, and the failure was the finding.**
+The first run gave -2.732 hand-written against -2.530 from the harness. A 0.20
+gap in an exponent is not noise, so rather than widen a tolerance I looked for
+the difference: the hand-written beam carried `E = 3.0e5` and my document had
+no material node. Removing the material from both gave exact agreement.
+
+**Which means a geometry sweep's exponent depends on the material, and it
+should not.** A cantilever's composite exponent is geometric — the modulus
+cancels out of the ratio:
+
+| | exponent |
+|---|---|
+| composite beam theory | -2.918 |
+| with `E = 3.0e5` | -2.732 |
+| with no material | -2.530 |
+
+This is `TIER1_STIFFNESS_CEILING` showing up in a **trend** rather than in an
+absolute number, which is new: the ceiling was measured as a stiffness-
+dependent error on single deflections, and here it distorts the *scaling law*
+by 0.20 — more than half the remaining gap to theory. So a swept exponent has
+to be quoted against its material, and two sweeps in different silicones are
+not comparable at this magnitude. `EXPONENT_SHIFT_WITH_MATERIAL` records it.
+
+**Written into the code:** the alternate-resolution solve is default-on, per
+Mary's argument that an optional one makes every result read NOT CHECKED and
+teaches users to ignore the mark. Two identical resolutions are refused —
+that compares a run against itself, agrees to the known ~1.3%
+reproducibility, and would mark every sweep trustworthy. `RESPONSES` is a
+registry so a caller cannot pick the flattering extractor. And a sweep clones
+per sample, so it never mutates the document it was handed — a sweep that left
+the part at its last sample would look like the user's own edit.
+
+**Not done:** C2 (analysis transport), C3 (async dispatch — without it a
+minutes-long sweep makes cancel structurally impossible), C4 (retain the last
+solve). The registry covers displacement scalars only; strain, volume and
+contact-force responses are not in it. A3's `revolve`/`loft`/`sweep_along_path`
+still take `axis=` only.
+
+5 new tests; suite 596 passed, 82 deselected.

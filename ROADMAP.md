@@ -555,6 +555,75 @@ pickable from geometry, which is P3 (face picking on the provenance tags).
 The UI exposes origin and normal but not the reference direction, so a custom
 plane currently uses the deterministic default reference.
 
+
+### 2.22 C1, the solve harness — and a swept exponent that depends on the material
+
+Mary's Phase C opens: *"Every deferred analysis takes a callable, not a
+document... Nothing in the repo can build that callable from a `Document`.
+That single missing adapter is the entire reason six modules are Python-only."*
+
+`softcad/sim/harness.py` is that adapter: clone, set a parameter, compile,
+collect boundary conditions, solve, extract one named scalar.
+`response_probe` returns the `solve_at(value)` callable that
+`parameter_sweep`, `solve_for_target`, `convergence_study`, `grip_envelope`,
+`actuator_curve` and `cavity_compliance` all already want.
+
+**Fidelity, checked as exact equality rather than plausibility.** The harness
+must produce *the same number* as the equivalent hand-written callable — beam
+theory alone would not prove it, since a slightly different mesh or boundary
+condition could still land near the right exponent. On the identical beam,
+identical boundary conditions, no material on either side:
+
+| | exponent |
+|---|---|
+| hand-written `solve_at` | **-2.5296** |
+| driven from a `Document` | **-2.5296** |
+| difference | **0.0000** |
+
+**The finding came out of that comparison failing first.** The initial run
+gave -2.732 hand-written against -2.530 from the harness, a 0.20 gap — because
+the hand-written case carried `E = 3.0e5` and the document carried no material
+node. Removing the material from both gave exact agreement, which isolated the
+cause rather than explaining it away.
+
+**So a geometry sweep's exponent moves 0.20 with the material, and it should
+not move at all.** A cantilever's composite exponent is geometric — the
+modulus cancels out of the ratio:
+
+| | exponent |
+|---|---|
+| composite beam theory | -2.918 |
+| with `E = 3.0e5` | -2.732 |
+| with no material | -2.530 |
+
+That is `TIER1_STIFFNESS_CEILING` appearing in a **trend** rather than in an
+absolute number: XPBD's compliance is `alpha/dt^2`, agreement degrades as
+stiffness rises, and a thickness sweep changes effective stiffness at every
+sample. The shift is over half the remaining gap to theory, so it is not a
+rounding detail — **quote a swept exponent against the material it was
+measured on**, and do not compare two sweeps in different silicones at this
+magnitude. `EXPONENT_SHIFT_WITH_MATERIAL` carries it.
+
+**Written into the code besides that:** the alternate-resolution solve is
+**default-on**, per Mary's load-bearing point — `trustworthy` is False
+whenever no alternate is supplied, so an optional second solve would make
+every UI result read NOT CHECKED and train users to ignore the mark. And two
+identical resolutions are **refused**: that compares a run against itself,
+agrees to the known ~1.3% reproducibility, and would report every sweep as
+trustworthy. `RESPONSES` is a registry rather than a free callable so a caller
+cannot pick the extractor that flatters the result.
+
+**Also verified:** a sweep never mutates the document it was given — a fresh
+`Document.from_json(to_json())` clone per sample — because a sweep that left
+the part at its last sampled value would look like the user's own edit and
+would not be undoable as one.
+
+**Not done:** C2 (generic analysis transport), C3 (async job dispatch, without
+which a minutes-long sweep makes cancel structurally impossible), C4 (retain
+the last solve on `ProjectRecord`). The registry covers displacement scalars
+only — strain, volume and contact-force responses are not in it. A3's
+`revolve`/`loft`/`sweep_along_path` still take `axis=` only.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

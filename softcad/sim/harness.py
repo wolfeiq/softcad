@@ -1,0 +1,179 @@
+"""Build a `solve_at(value)` callable from a `Document`.
+
+Six analyses in this package take a *callable*, not a document —
+`parameter_sweep`, `solve_for_target`, `convergence_study`, `grip_envelope`,
+`actuator_curve`, `cavity_compliance`. Nothing could build that callable from
+a feature tree, which is the whole reason those modules were reachable only
+from Python. This is the adapter: clone, set a parameter, compile, collect the
+boundary conditions, solve, extract one named scalar.
+
+The clone is what makes it safe to call repeatedly.
+`Document.from_json(doc.to_json())` is a lossless deep copy — the project
+store already relies on that for undo — so a sweep never touches the document
+the user is editing. A sweep that mutated its input would leave the part at
+whatever value the last sample happened to use, which looks like the user's
+own edit and is not undoable as one.
+"""
+
+from __future__ import annotations
+
+from typing import Callable, Dict, Optional, Sequence
+
+import numpy as np
+
+from ..tree.document import Document
+from .sweep import SweepResult, parameter_sweep
+from .tetmesh import tetrahedralize
+from .xpbd import XPBDSolver
+
+#: Resolution the primary sweep solves at, and the *different* one its
+#: alternate-resolution trace uses.
+#:
+#: They must differ. A second solve at the same resolution measures run-to-run
+#: reproducibility (~1.3% here) rather than discretisation, so the gap between
+#: the traces would collapse to noise and every sweep would report
+#: `trustworthy=True` regardless of whether its trend survives remeshing.
+#: `_require_distinct_resolutions` refuses that rather than producing a
+#: confident answer.
+DEFAULT_RESOLUTION = 8
+ALTERNATE_RESOLUTION = 10
+
+#: How far a geometry sweep's exponent moves when only the *material* changes.
+#:
+#: It should not move at all. A cantilever's deflection goes as `t^-3` in
+#: bending and `t^-1` in shear; the composite exponent is a property of the
+#: geometry and the load, not of the modulus, which cancels out of the ratio.
+#:
+#: Measured on one beam (L=64, t=8..22, identical boundary conditions), the
+#: same sweep run twice:
+#:
+#:      composite beam theory        -2.918
+#:      with E = 3.0e5 assigned      -2.732
+#:      with no material assigned    -2.530
+#:
+#: **0.20 of exponent, from the material alone.** That is
+#: `TIER1_STIFFNESS_CEILING` showing up in a *trend* rather than in an
+#: absolute number: XPBD's compliance is `alpha/dt^2`, so agreement with
+#: linear theory degrades as stiffness rises, and a sweep that changes the
+#: section thickness changes the effective stiffness at every sample.
+#:
+#: The practical consequence, which is why this is a constant and not a
+#: comment: **quote a swept exponent against the material it was measured
+#: on.** Two sweeps of the same geometry in different silicones are not
+#: directly comparable at this magnitude, and the difference is roughly the
+#: size of the gap to theory.
+EXPONENT_SHIFT_WITH_MATERIAL = 0.20
+
+#: Scalars a sweep can watch, by name.
+#:
+#: A registry rather than a free callable because the UI needs a vocabulary
+#: for "which number", and because a caller choosing its own extractor can
+#: quietly pick the flattering one. Each takes `(mesh, result)`.
+#:
+#: `peak_displacement` is the single largest node displacement. It is the
+#: least trustworthy of these per-node — Tier 1's pressure scatter runs larger
+#: than its own mean — so it is here because it is what beam theory predicts
+#: for a tip-loaded cantilever, not because a single node is reliable in
+#: general. `mean_displacement` averages over every node and is steadier.
+RESPONSES: Dict[str, Callable[[object, object], float]] = {
+    "peak_displacement": lambda mesh, r: float(r.max_displacement),
+    "mean_displacement": lambda mesh, r: float(
+        np.linalg.norm(np.asarray(r.displacement), axis=1).mean()
+    ),
+    "peak_displacement_x": lambda mesh, r: float(
+        np.abs(np.asarray(r.displacement)[:, 0]).max()
+    ),
+    "peak_displacement_y": lambda mesh, r: float(
+        np.abs(np.asarray(r.displacement)[:, 1]).max()
+    ),
+    "peak_displacement_z": lambda mesh, r: float(
+        np.abs(np.asarray(r.displacement)[:, 2]).max()
+    ),
+}
+
+
+def _require_distinct_resolutions(resolution: int, alternate: int) -> None:
+    if resolution == alternate:
+        raise ValueError(
+            f"the alternate resolution must differ from the primary one (both "
+            f"{resolution}). A second solve at the same resolution measures "
+            "run-to-run reproducibility, not discretisation, so the two traces "
+            "would agree by construction and every sweep would report "
+            "trustworthy=True whether or not its trend survives remeshing."
+        )
+
+
+def response_probe(
+    document: Document,
+    node_id: str,
+    parameter: str,
+    response: str = "peak_displacement",
+    *,
+    resolution: int = DEFAULT_RESOLUTION,
+    quality: str = "preview",
+    max_steps: int = 80,
+    apply: Optional[Callable[[Document, str, float], None]] = None,
+) -> Callable[[float], float]:
+    """`solve_at(value) -> scalar`, built from a feature tree.
+
+    `apply` overrides how the value reaches the document, for parameters that
+    are not plain scalars — a `Box` size is a 3-vector, so sweeping one
+    dimension of it needs a hook rather than a bare `set_param`.
+    """
+    if response not in RESPONSES:
+        raise ValueError(
+            f"unknown response {response!r}; choose one of {sorted(RESPONSES)}"
+        )
+    extract = RESPONSES[response]
+    source = document.to_json()
+
+    def solve_at(value: float) -> float:
+        # Fresh clone per sample: the caller's document is never touched, and
+        # neither is the previous sample's, so a sweep cannot accumulate.
+        doc = Document.from_json(source)
+        if apply is not None:
+            apply(doc, node_id, float(value))
+        else:
+            doc.set_param(node_id, parameter, float(value))
+
+        field = doc.compile()
+        mesh = tetrahedralize(field, resolution=resolution)
+        solver = XPBDSolver(mesh, doc.boundary_conditions(), quality=quality)
+        solver.field = field
+        return extract(mesh, solver.solve_to_rest(max_steps=max_steps))
+
+    return solve_at
+
+
+def sweep_document(
+    document: Document,
+    node_id: str,
+    parameter: str,
+    values: Sequence[float],
+    response: str = "peak_displacement",
+    *,
+    resolution: int = DEFAULT_RESOLUTION,
+    alternate_resolution: int = ALTERNATE_RESOLUTION,
+    quality: str = "preview",
+    max_steps: int = 80,
+    apply: Optional[Callable[[Document, str, float], None]] = None,
+) -> SweepResult:
+    """Sweep a feature-tree parameter, with the second resolution **on**.
+
+    `parameter_sweep` reports `trustworthy=False` whenever no alternate solve
+    is supplied, and rightly so — a geometry sweep remeshes at every point, so
+    without a second resolution there is no way to tell a design trend from a
+    meshing trend. Making that opt-in would mean every result in the UI reads
+    NOT CHECKED, and a mark that is always on is a mark nobody reads. It costs
+    2N solves instead of N, which is the price of the answer meaning anything.
+    """
+    _require_distinct_resolutions(resolution, alternate_resolution)
+    common = dict(response=response, quality=quality, max_steps=max_steps, apply=apply)
+    return parameter_sweep(
+        response_probe(document, node_id, parameter, resolution=resolution, **common),
+        values,
+        parameter=parameter,
+        alternate_solve=response_probe(
+            document, node_id, parameter, resolution=alternate_resolution, **common
+        ),
+    )
