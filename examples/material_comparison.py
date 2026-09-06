@@ -12,7 +12,7 @@ Dragon Skin. They would render the difference convincingly and mean nothing
 by it.
 
 Run:
-    .venv/Scripts/python.exe examples/material_comparison.py
+    python examples/material_comparison.py
 """
 
 import softcad as sc

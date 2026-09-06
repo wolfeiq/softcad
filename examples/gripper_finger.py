@@ -1,7 +1,7 @@
 """M0 demo: sketch -> extrude/taper -> smooth_union -> mesh -> STL.
 
 This is the milestone's "done" definition — see README.md M0. Run:
-    .venv/Scripts/python.exe examples/gripper_finger.py
+    python examples/gripper_finger.py
 """
 
 import softcad as sc

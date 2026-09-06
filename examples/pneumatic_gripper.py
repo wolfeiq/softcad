@@ -2,7 +2,7 @@
 library, solve it, and export STLs and molds.
 
 Run:
-    .venv/Scripts/python.exe examples/pneumatic_gripper.py
+    python examples/pneumatic_gripper.py
 """
 
 import numpy as np

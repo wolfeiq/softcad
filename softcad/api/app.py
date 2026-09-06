@@ -1,6 +1,6 @@
 """FastAPI app: REST project CRUD + the WebSocket live-edit loop.
 
-Run: .venv/Scripts/python.exe -m uvicorn softcad.api.app:app --reload --port 8000
+Run: python -m uvicorn softcad.api.app:app --reload --port 8000
 """
 
 from __future__ import annotations

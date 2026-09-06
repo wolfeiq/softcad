@@ -1,6 +1,13 @@
 # softcad — a general-purpose CAD tool for soft robotics
 
-Status: **M0–M5 complete.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, both solver tiers, rod mode, mold/volume export, and the soft-robotics feature library all work and are verified — 107 tests (102 fast, 5 slow Tier-2 validations), with every physics claim checked against a closed-form load case rather than against looking plausible.
+Status: **M0–M5 complete.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, both solver tiers, rod mode, mold/volume export, and the soft-robotics feature library all work and are verified — 649 tests (570 fast, 79 marked `slow`/`solve`), with every physics claim checked against a closed-form load case rather than against looking plausible.
+
+Two things named in the architecture below are **not built**, and are listed here so the status line above is not read as covering them:
+
+- **2D sketch constraint solving.** `softcad/sketch/constraints.py` is a stub whose `ConstraintSolver` raises `NotImplementedError`. Sketches take literal coordinate loops (`Sketch.rectangle`/`circle`/`polygon`).
+- **Dual contouring.** `softcad/mesh/dual_contour.py` is a stub whose `dual_contour` raises `NotImplementedError`. The interactive preview is marching cubes throughout.
+
+Both are re-exported from their packages, so `sc.mesh.dual_contour(...)` exists and raises rather than being absent.
 
 Known limits, stated plainly:
 
@@ -15,15 +22,21 @@ Treat the numbers as good for comparing designs, and validate against a physical
 ```bash
 # backend (kernel + solve + export; owns all physics)
 uv venv && uv pip install -e ".[dev]"
-.venv/Scripts/python.exe -m uvicorn softcad.api.app:app --reload --port 8000
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+python -m uvicorn softcad.api.app:app --reload --port 8000
 
 # frontend (in a second terminal)
 cd frontend && npm install && npm run dev   # http://localhost:5173
 
 # tests + the M0 scripted demo
-.venv/Scripts/python.exe -m pytest tests/
-.venv/Scripts/python.exe examples/gripper_finger.py   # writes a watertight gripper_finger.stl
+python -m pytest tests/                      # fast tier; add --override-ini "addopts=" for all 649
+python examples/gripper_finger.py            # writes a watertight gripper_finger.stl
 ```
+
+Every `python` above assumes the venv is active. The activate line differs by
+platform and the rest do not, which is why the interpreter is not spelled as a
+path — `.venv/Scripts/python.exe` is Windows-only and used to be written into
+every command here.
 
 ## Context
 
@@ -42,7 +55,7 @@ Closest prior art: **libfive/Antimony** (Matt Keeter) — the only real preceden
 - **Authoring layer**: an editable, named feature-tree DAG (`Sketch`, `Extrude`, `Revolve`, `Loft`, `Pattern`, `Boolean`, `Fillet/Blend`, `Shell`, `MaterialAssign`, `MaterialGradient`), parameters as expressions not just constants. This is the source of truth, serialized to JSON, and what supports undo/redo and parameter-drag editing.
 - **Compiled layer**: each feature-tree node lowers to a node in a pure implicit-field expression graph (`Field: (x,y,z) -> (signed_distance, material)`), rebuilt via dirty-propagation on edit — the direct analogue of libfive's `Tree`.
 - Every field node carries **provenance** (which feature-tree node produced it) from day one — needed later for face-picking and boundary-condition region selection; retrofitting this later is much harder than building it in from M0.
-- Sketches use a real 2D geometric constraint solver (e.g. `python-solvespace`) rather than inventing implicit sketching — 2D constraint solving is a solved, bounded problem, lift the resulting profile into 3D via extrude/revolve/loft/sweep.
+- Sketches are **intended** to use a real 2D geometric constraint solver (e.g. `python-solvespace`) rather than inventing implicit sketching — 2D constraint solving is a solved, bounded problem, lift the resulting profile into 3D via extrude/revolve/loft/sweep. **Not built:** `sketch/constraints.py` is a stub, and sketches currently take literal coordinate loops.
 
 ### Primitive & op set
 Primitives: `box`, `sphere`, `cylinder`, `cone`, `torus`, `sketch_profile`, `half_space`.
@@ -54,7 +67,7 @@ Material `M(x,y,z) -> (E, ν, ρ, hyperelastic model+coeffs)` evaluated at the s
 ## Tech stack
 
 - **Kernel + solver: Python + JAX.** Target community is Python-native (PyElastica, DisMech, most FEA post-processing); `jax.jit` XLA-compiles the field graph (the Python analogue of libfive's own JIT); `jax.grad` gives free differentiability through geometry+material+solve for future gradient-based actuator/topology optimization — a real capability edge over both libfive and SolidWorks. On a CUDA machine, `jax[cuda12]` gets GPU acceleration for free with no code changes — grid evaluation, meshing, and PBD solves all benefit directly.
-- **Meshing**: dual contouring (sharp-feature-preserving, libfive's approach) for interactive preview once perf matters; `scikit-image` marching cubes is fine to start with in M0. Export path always through **Trimesh** for manifold repair (`fix_normals`, `fill_holes`, `fix_winding`) before STL export — don't hand-roll mesh repair.
+- **Meshing**: dual contouring (sharp-feature-preserving, libfive's approach) was planned for interactive preview once perf mattered; `scikit-image` marching cubes is fine to start with in M0. **Not built** — `mesh/dual_contour.py` is still a stub and marching cubes carries the preview, including mid-drag. Export path always through **Trimesh** for manifold repair (`fix_normals`, `fill_holes`, `fix_winding`) before STL export — don't hand-roll mesh repair.
 - **UI**: web-based (zero-install, shareable — bigger adoption lever for a community tool than a native app), **React + Three.js (`@react-three/fiber`, WebGPU renderer)**. Raymarch the raw field directly in a shader while a parameter is actively being dragged (cheap, no remesh), snap to a real dual-contoured mesh ~100–200ms after interaction settles.
 - **Backend**: **FastAPI**, REST for project CRUD (feature-tree JSON save/load) + WebSocket for the live edit loop (client sends parameter change → server recompiles affected subgraph → streams back mesh/field data). Backend owns the JAX kernel and all solve/export logic; nothing physics-related lives in the browser. Because the UI talks to the kernel over FastAPI/WebSocket instead of running in-process, the backend can move to any machine (e.g. a remote GPU box) later with zero redesign.
 

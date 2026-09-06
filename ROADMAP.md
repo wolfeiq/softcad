@@ -246,6 +246,79 @@ rather than the solve mesh's node spacing (2.15). Next by Mary's ordering is
 **M-P1**, surfacing `grip_envelope` and `payload_capacity` — the tool's
 headline question, already answered in Python and still unreachable.
 
+
+## Mary's instructions updated — blob `2a27d4a`, commit `8ce82ea`
+
+The priority order in the M-P table below is **superseded**. Mary was asked
+directly what the tool should gain first and chose **"make it feel like CAD"**
+— the sketch workflow, filed there as M-P2. That is a product decision, so it
+outranks the audit's own ordering. P0 is marked done in her document
+(`1a09cb8`, `7d1c92b`).
+
+**The order is now:**
+
+1. **Part 7 Phase A** — sketching. A1 is the polygon editor: no Python
+   changes, and the largest change in how the tool feels.
+2. **Part 7 Phase B** — cheap honesty fixes, alongside A1.
+3. **Part 7 Phase C** — the parametric solve harness (`sim/harness.py`), one
+   adapter that unblocks six Python-only modules at once.
+4. **Part 7 Phase D** — analysis surfacing (sweep, material table, strain, report).
+5. Then P3 (face picking), P4 (hygiene), P5, P6.
+
+**M-P1 (grip) is deferred deliberately, not forgotten** — do not ship an
+absolute payload figure.
+
+### 2.17 The README made four false claims; A1 was gated on one of them
+
+Phase A1 is the top item and Mary gates it explicitly: *"Do not ship A1 while
+the README still claims a constraint solver exists."* So this fire cleared the
+gate, which is P4 items 1-4.
+
+| claim | reality |
+|---|---|
+| "107 tests (102 fast, 5 slow)" | **649 collected, 570 fast, 79 slow/solve** — wrong by 6x |
+| `.venv/Scripts/python.exe` in every quickstart command | Windows-only; **8 occurrences** across README, `api/app.py` and four examples — every documented entry point |
+| "Sketches use a real 2D geometric constraint solver" | `sketch/constraints.py` raises `NotImplementedError` |
+| "dual contouring ... for interactive preview" | `mesh/dual_contour.py` raises `NotImplementedError` |
+
+Both stubs are re-exported from their packages, so `sc.mesh.dual_contour(...)`
+exists and raises — which is precisely the shape that reads as shipped. The
+status line now names both as not built, and each claim carries its own
+**Not built** marker where it is made.
+
+Also removed: **165KB of tetgen debris** at the repo root (`_skipped.node`,
+`_skipped.face`, the third-largest file in the repo, committed incidentally in
+`751ff9e` 45 commits ago). Verified unreferenced by any module before
+deleting, and `_skipped.*` is now gitignored so it cannot return.
+
+**Verified by running the commands, not by reading them** — M-P6 rule 9. On
+this machine, with the venv activated the documented way:
+
+| command | result |
+|---|---|
+| `source .venv/Scripts/activate` then `python` | resolves to the venv interpreter |
+| `python -m pytest tests/` | 570 passed, 79 deselected |
+| `python examples/gripper_finger.py` | watertight, 66676 verts |
+| `python examples/pneumatic_gripper.py` | exit 0, both mold halves watertight |
+| `python examples/gripper_finger_mold.py` | exit 0, dose grid written |
+| `python examples/material_comparison.py` | exit 0 |
+| `python -m uvicorn softcad.api.app:app` | app imports as a `FastAPI` (not bound to a port) |
+
+**Two commands were not run and are named as such:** `uv venv && uv pip
+install -e ".[dev]"` would recreate the venv mid-fire, and `npm install && npm
+run dev` starts a dev server — `npm run build` was verified clean in 2.16.
+
+**Written into the code:** `tests/test_readme_honesty.py`, five tests that
+keep the README checkable — the test count is *collected* on both sides rather
+than hard-coded, so it fails on drift beyond 15 rather than needing a human to
+notice; no runnable command may name a Windows-only interpreter; both stubs
+must still raise and must still be named as stubs; and the tetgen debris must
+stay untracked and ignored. Confirmed discriminating: the old "107 tests" line
+fails the form assertion, and current drift is 0.
+
+**Not done:** P4 items 5-7 (no CI, no Dockerfile or lockfile, single-tenant
+backend) are untouched. Phase A1 is now unblocked.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

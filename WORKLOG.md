@@ -7234,3 +7234,55 @@ ordering is M-P1 — `grip_envelope` and `payload_capacity`, the tool's headline
 question, answered in Python and still unreachable from the app.
 
 3 new tests; suite 565 passed, 79 deselected. Frontend: tsc -b --force, vite build, oxlint clean.
+
+
+## Session 119 — clearing the gate on A1: the README was wrong four ways
+
+Mary's instructions changed during the last fire (blob `2a27d4a`). The order
+is now Part 7 Phase A first — sketching, because she was asked what the tool
+should gain and chose "make it feel like CAD". A1 is the polygon editor.
+
+A1 is gated: *"Do not ship A1 while the README still claims a constraint
+solver exists."* So this fire cleared the gate rather than starting A1, which
+is P4 items 1-4.
+
+| claim | reality |
+|---|---|
+| "107 tests (102 fast, 5 slow)" | **649 collected, 570 fast, 79 slow/solve** |
+| `.venv/Scripts/python.exe` everywhere | Windows-only, **8 occurrences** across the README, `api/app.py` and four examples |
+| "Sketches use a real 2D geometric constraint solver" | `sketch/constraints.py` raises |
+| "dual contouring ... for interactive preview" | `mesh/dual_contour.py` raises |
+
+The test count was wrong by 6x. The path bug covered *every documented entry
+point to the project*, so no quickstart command worked on macOS or Linux. And
+both stubs are re-exported from their packages, so `sc.mesh.dual_contour(...)`
+exists and raises — the shape that reads as shipped rather than as absent.
+
+Also deleted 165KB of tetgen debris from the repo root, committed incidentally
+45 commits ago and unreferenced by any module (checked before deleting).
+`_skipped.*` is gitignored so it cannot come back.
+
+**I ran the commands rather than reading them**, which is M-P6 rule 9 and the
+only way this class of error gets caught: `python -m pytest tests/` (570
+passed), all four example scripts (exit 0 each — gripper_finger watertight at
+66676 verts, both mold halves watertight, dose grid written), and the uvicorn
+target imports as a `FastAPI`. **Two I did not run, and say so:** `uv venv &&
+uv pip install` would recreate the venv mid-fire, and `npm run dev` starts a
+server — `npm run build` was verified clean last fire.
+
+**Written into the code:** `tests/test_readme_honesty.py`. The test count is
+*collected* on both sides rather than hard-coded, so it catches drift without
+anyone remembering to look; no runnable command may name a Windows-only
+interpreter; both stubs must still raise *and* still be named as stubs, so
+building one without updating the README also fails; and the debris must stay
+untracked. I checked it discriminates — the old "107 tests" line fails the
+form assertion, and current drift is 0.
+
+Adding those five tests changed the count I had just written, so the README
+went 644 → 649 and 565 → 570 before committing. A test that asserts a document
+about itself has to be re-read after the document changes.
+
+**Not done:** P4 items 5-7 — no CI, no Dockerfile or lockfile, single-tenant
+backend — are untouched and still outstanding. Phase A1 is unblocked.
+
+5 new tests; suite 570 passed, 79 deselected.

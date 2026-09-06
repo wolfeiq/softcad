@@ -9,3 +9,6 @@ dist/
 node_modules/
 projects/
 
+
+# tetgen debug output, written next to the CWD when a solve drops elements
+_skipped.*

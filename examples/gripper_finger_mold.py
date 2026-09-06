@@ -2,7 +2,7 @@
 two-part silicone mold.
 
 Run:
-    .venv/Scripts/python.exe examples/gripper_finger_mold.py
+    python examples/gripper_finger_mold.py
 """
 
 import numpy as np
