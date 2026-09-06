@@ -3873,6 +3873,76 @@ is fewer substeps and far more iterations than either preset offers, and the
 bending-derived floor is actively pointing the wrong way. 2.6's `n=32` at 100
 iterations, still unmeasured, is the cell that would settle it.
 
+
+### 2.8 The agreement with Lame is a crossing, not convergence — 2.7's lead killed
+
+2.7 ended with a lead worth acting on: 2.6's `(8, 100)` reached **1.0288x** of
+the Lame closed form — better than every cell of the preset 2x2, at 8
+substeps, *below* `MIN_USEFUL_SUBSTEPS`. If real, the efficient direction
+under pressure is fewer substeps and far more iterations than either preset
+offers, and a bending-derived floor is steering pressurised work away from its
+best corner.
+
+It reproduced to four figures across **three separate runs** (2.6, and twice
+here). It is still wrong.
+
+2.6's 100-iteration row reads n=4: 1.161, n=8: **1.029**, n=16: 1.119 —
+non-monotonic *through* 1.0, which is the cancelling-errors signature rather
+than convergence. Lame is linear, so a converged solve has a
+pressure-independent ratio. A tenth of the load:
+
+| corner | 2 kPa | 20 kPa | change | strain at 2 kPa |
+|---|---|---|---|---|
+| `(8, 100)` | 0.8297 | 1.0288 | **-19.4%** | 0.36% |
+| `(32, 12)` | 0.9226 | 1.0998 | **-16.1%** | 0.40% |
+
+**Both corners sweep through 1.0** — over-predicting at 20 kPa, under-
+predicting at 2 kPa. So 1.0288 is where that corner's curve crosses at that
+pressure, and the floor stays at 16.
+
+**The ranking reverses with the load**, which is the practical harm rather
+than a tidiness point. At 20 kPa `(8, 100)` is 2.9% out against `(32, 12)`'s
+10.0%; at 2 kPa it is 17.0% against 7.7%. Three times apart at both ends, in
+opposite directions. "Which setting is most accurate under pressure" has no
+answer that does not name a pressure — and 2.6 and 2.7 both ranked settings at
+a single pressure.
+
+**Which end is trustworthy is the opposite of which end looks good.** Lame is
+a small-strain linear solution, most valid at 2 kPa (0.4% strain) and least at
+20 kPa (4.4%). At the pressure where the closed form is in its own domain,
+Tier 1 **under**-predicts growth by 8-17%. The flattering agreement sits
+exactly where the target is least entitled to be believed. This is also the
+opposite sign to `QUALITY_LEVELS`' "too compliant", a uniaxial reading: under
+pressure the direction of the error itself depends on the load.
+
+**My registered prediction was wrong in its mechanism.** I predicted the ratio
+would *climb* as the load fell, on the theory that a hyperelastic material
+stiffening at 4.4% strain was being scored against a linear form. It fell
+instead — the opposite sign — so that mechanism is refuted. Stiffening would
+depress the high-pressure reading, and the high-pressure reading is the high
+one. What the data show is a positive, load-growing compliance error sitting
+on top of a load-independent under-prediction of roughly 8-17%.
+
+**Written into the code:** `LAME_RATIO_BY_PRESSURE` carries the sweep, the
+reversal, and the note about which end is in Lame's domain;
+`PRESSURISED_PRESET_ERROR` is now labelled a 20 kPa figure rather than a
+preset accuracy; and the `MIN_USEFUL_SUBSTEPS` docstring no longer says the
+floor is conservative under pressure on the strength of that 1.03x — the
+sentence that would have licensed going below it is replaced by the crossing.
+
+**Not done:** where the crossing actually falls, and whether it moves with
+mesh resolution. Two pressures a decade apart establish that it exists and
+bracket it; they do not locate it. The mechanism behind the residual
+under-prediction at small strain is also unidentified — Tier 1 already carries
+a separate recorded under-prediction on pressure-driven deflection, and
+whether these are the same effect is untested.
+
+**Process note:** the first attempt ran 20+ minutes with no output at
+`max_steps=3000`; at ~24s/step that cap is a 19-hour run. Killed and re-run
+bounded at 60 steps with the step count printed. The light `(8, 100)` row then
+rested at 55 steps where every row of 2.6 rested at 25, so the cap was doing
+real work and not merely trimming.
+
 ## Phase 3 — make it a design loop
 
 **3.1 Parameter sweeps** — *done*

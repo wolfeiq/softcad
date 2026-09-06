@@ -6666,3 +6666,73 @@ pressurised work away from its best corner. 2.6's unmeasured `n=32` at 100
 iterations is the cell that would settle it.
 
 2 new tests; suite 544 passed, 78 deselected.
+
+
+## Session 110 — the best number in the record was a crossing
+
+2.7 left a lead I thought was worth acting on: 2.6's `(8, 100)` reached
+1.0288x of the Lame closed form, better than every cell of the preset 2x2, at
+8 substeps — below `MIN_USEFUL_SUBSTEPS`. Acting on it would have meant
+relaxing the floor for pressurised parts.
+
+It reproduces to four figures across three separate runs. That is not the same
+as being right, and this fire is the clearest instance of that distinction the
+project has produced.
+
+2.6's 100-iteration row is non-monotonic *through* 1.0 — n=4: 1.161, n=8:
+1.029, n=16: 1.119 — which is the cancelling-errors signature. Lame is linear,
+so a converged solve has a pressure-independent ratio. That is a cheap,
+decisive test.
+
+| corner | 2 kPa | 20 kPa | change | strain at 2 kPa |
+|---|---|---|---|---|
+| `(8, 100)` | 0.8297 | 1.0288 | **-19.4%** | 0.36% |
+| `(32, 12)` | 0.9226 | 1.0998 | **-16.1%** | 0.40% |
+
+**Both corners sweep through 1.0.** 1.0288 is where that corner crosses at
+that pressure. The floor stays at 16.
+
+**And the ranking reverses.** At 20 kPa `(8, 100)` is 2.9% out against
+`(32, 12)`'s 10.0%; at 2 kPa it is 17.0% against 7.7% — three times apart at
+both ends, in opposite directions. That is the part with teeth: 2.6 and 2.7
+both ranked solver settings at a single pressure, and the ranking is an
+artifact of that pressure. Nothing in either session flagged it, including me
+last fire, when I wrote the 2x2's error figures into the code as though they
+characterised the presets.
+
+**Which end is trustworthy is the opposite of which end looks good.** Lame is
+small-strain linear: most valid at 2 kPa (0.4% strain), least at 20 kPa
+(4.4%). At the pressure where the closed form is in its own domain, Tier 1
+under-predicts by 8-17%. The good agreement sits where the target is least
+entitled to be believed — which is a general warning about this whole line of
+work, not a fact about one corner.
+
+**My prediction was wrong in its mechanism, not just its size.** I predicted
+the ratio would climb as the load fell, blaming hyperelastic stiffening at
+4.4% strain being scored against a linear form. Stiffening depresses the
+high-pressure reading; the high-pressure reading is the high one. It fell
+instead. So the mechanism is refuted and what remains is a positive,
+load-growing compliance error on top of a roughly load-independent
+under-prediction.
+
+**Written into the code:** `LAME_RATIO_BY_PRESSURE` carries the sweep, the
+reversal and the domain-of-validity note; `PRESSURISED_PRESET_ERROR` is
+labelled a 20 kPa figure rather than a preset accuracy; and the sentence in
+`MIN_USEFUL_SUBSTEPS` that would have licensed going below the floor under
+pressure — "16 is conservative under pressure, where 8 substeps and 100
+iterations already reach 1.03x" — is gone, replaced by the crossing that
+disproves it. I wrote that sentence two fires ago.
+
+**Process:** the first attempt ran 20+ minutes with no output at
+`max_steps=3000`; at ~24s/step that cap is a 19-hour run. Killed, re-run
+bounded at 60 steps with the step count printed. The light `(8, 100)` row
+rested at 55 steps where every row in 2.6 rested at 25, so the bound was doing
+real work rather than trimming a settled answer.
+
+**Not done:** where the crossing falls and whether it moves with mesh
+resolution — two pressures a decade apart establish it exists and bracket it,
+they do not locate it. The mechanism behind the small-strain under-prediction
+is unidentified, and whether it is the same effect as Tier 1's separately
+recorded pressure under-prediction is untested.
+
+2 new tests; suite 546 passed, 78 deselected.

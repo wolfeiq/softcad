@@ -2167,3 +2167,48 @@ def test_accurates_cost_is_its_substeps_not_its_iterations_under_pressure():
     assert sec[(32, 12)] < 0.5 * sec[(32, 25)]
     # and it beats the equal-cost row that spends the budget on iterations
     assert err[(32, 12)] < err[(16, 25)] and sec[(32, 12)] < sec[(16, 25)]
+
+
+def test_agreement_with_lame_is_a_crossing_not_convergence():
+    """Every corner measured sweeps through 1.0 as the load varies.
+
+    2.7 left a lead: (8, 100) reached 1.0288x of Lame, better than any preset
+    corner, at 8 substeps — below `MIN_USEFUL_SUBSTEPS`. It reproduced to four
+    figures across three separate runs. Lame is linear, so a converged solve
+    has a pressure-independent ratio; a tenth of the load says it is not
+    converged, it is crossing.
+    """
+    from softcad.sim.xpbd import LAME_RATIO_BY_PRESSURE, MIN_USEFUL_SUBSTEPS
+
+    for corner, by_p in LAME_RATIO_BY_PRESSURE.items():
+        heavy, light = by_p[20], by_p[2]
+        # over-predicts at 20 kPa, under-predicts at 2 kPa: it crosses 1.0
+        assert light < 1.0 < heavy, corner
+        # and the move is far too large to be the ~1 point that 2.5 measured
+        # for the *relative* substep error on a beam across a 10x load change
+        assert abs(light - heavy) / heavy > 0.15, corner
+
+    # the lead specifically: 1.0288 is not evidence 8 substeps suffice
+    assert LAME_RATIO_BY_PRESSURE[(8, 100)][20] == pytest.approx(1.0288, abs=1e-4)
+    assert MIN_USEFUL_SUBSTEPS == 16       # unchanged; the lead did not survive
+
+
+def test_which_solver_setting_is_most_accurate_reverses_with_the_load():
+    """At 20 kPa (8,100) beats (32,12); at 2 kPa it loses. Both by wide margins.
+
+    This is why the crossing matters practically rather than only tidily: a
+    sweep run at one pressure ranks the settings, and the ranking is an
+    artifact of that pressure. `PRESSURISED_PRESET_ERROR` is therefore
+    documented as a 20 kPa figure rather than as a preset accuracy.
+    """
+    from softcad.sim.xpbd import LAME_RATIO_BY_PRESSURE
+
+    def err(corner, kpa):
+        return abs(LAME_RATIO_BY_PRESSURE[corner][kpa] - 1.0)
+
+    coarse, fine = (8, 100), (32, 12)
+    assert err(coarse, 20) < err(fine, 20)      # coarse wins at high pressure
+    assert err(coarse, 2) > err(fine, 2)        # and loses at low
+    # not a hair's breadth either way — 3x apart at both ends
+    assert err(fine, 20) / err(coarse, 20) > 3
+    assert err(coarse, 2) / err(fine, 2) > 2

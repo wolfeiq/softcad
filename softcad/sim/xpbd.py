@@ -488,7 +488,48 @@ DEFAULT_QUALITY = "preview"
 #: rather than made a preset — but it is the opposite of what the beam grid on
 #: `MIN_USEFUL_SUBSTEPS` suggested, where iterations largely substituted for
 #: substeps.
+#:
+#: **These are 20 kPa figures and they do not transfer to another pressure.**
+#: The ratio to Lame is load-dependent — see `LAME_RATIO_BY_PRESSURE` — so
+#: read them as "how far this preset lands from the closed form on that
+#: shell at that pressure", never as a general accuracy for the preset.
 PRESSURISED_PRESET_ERROR = {"preview": 0.451, "accurate": 0.106}
+
+#: The ratio to the Lame closed form is **not a property of the solver
+#: setting — it is a function of the load**, and every corner measured sweeps
+#: through 1.0. `(substeps, iterations)` -> {pressure kPa: ratio}, same shell
+#: (8052 tets), rest reached on every row:
+#:
+#:      corner        2 kPa    20 kPa    change   strain at 2 kPa
+#:      (8, 100)     0.8297    1.0288    -19.4%             0.36%
+#:      (32, 12)     0.9226    1.0998    -16.1%             0.40%
+#:
+#: **Agreement that sweeps through 1.0 as the load varies is two errors
+#: cancelling, not accuracy.** `(8, 100)`'s 1.0288 was the best number in the
+#: whole record and reproduced to four figures across three runs — and it is
+#: simply where that corner crosses. Reproducibility says nothing about which
+#: side of the crossing you are on.
+#:
+#: **The ranking reverses with the load**, which is the practical harm: at
+#: 20 kPa `(8, 100)` is nearer the closed form than `(32, 12)` (2.9% against
+#: 10.0%), and at 2 kPa it is further (17.0% against 7.7%). "Which setting is
+#: most accurate under pressure" has no answer that does not name a pressure.
+#:
+#: Note which end is trustworthy. Lame is a **small-strain linear** solution,
+#: so it is most valid at 2 kPa (0.4% strain) and least at 20 kPa (4.4%).
+#: At the pressure where the closed form is actually in its domain, Tier 1
+#: **under**-predicts growth by 8-17% — the flattering agreement sits where
+#: the target is least entitled to be believed. Note also that this is the
+#: opposite sign to `QUALITY_LEVELS`' "too compliant", which is a
+#: uniaxial-tension reading: under pressure the direction itself depends on
+#: the load.
+#:
+#: Not measured: where the crossing falls, and whether it moves with mesh
+#: resolution. Two pressures a decade apart establish that it exists.
+LAME_RATIO_BY_PRESSURE = {
+    (8, 100): {2: 0.8297, 20: 1.0288},
+    (32, 12): {2: 0.9226, 20: 1.0998},
+}
 
 #: Fewest substeps worth solving at. Below this the answer is wrong by more
 #: than half and no iteration count tested rescues it.
@@ -540,9 +581,14 @@ PRESSURISED_PRESET_ERROR = {"preview": 0.451, "accurate": 0.106}
 #: the beam's 72% — and the iteration sensitivity collapses far faster: -76.9%,
 #: -34.6%, -2.1% against the beam's -71.2%, -59.2%, -24.7%. On a pressurised
 #: part iterations largely substitute for substeps; on a bending part they do
-#: not. So 16 is conservative under pressure, where 8 substeps and 100
-#: iterations already reach 1.03x of closed form, and it is the bending case
-#: that needs it.
+#: not.
+#:
+#: **That does not license going below this floor on a pressurised part.** The
+#: 1.029x at n=8 above reads like convergence and is not: it is where that
+#: corner's error curve crosses 1.0 at this particular pressure. Drop the load
+#: 10x and it falls to 0.830x, while n=32 at 12 iterations falls 1.100x ->
+#: 0.923x — see `LAME_RATIO_BY_PRESSURE`. Both corners sweep through 1.0, and
+#: which of them looks best reverses with the load. The floor stays at 16.
 #:
 #: That is the same asymmetry `report.TierEnvelope` records for Tier 2, which
 #: reaches 0.72 of closed form in bending and 0.955 under pressure. Bending is
