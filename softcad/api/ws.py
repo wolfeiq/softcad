@@ -133,8 +133,32 @@ async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict
         await websocket.send_json({"type": "error", "message": str(exc)})
 
 
+def _node_notes(record: ProjectRecord) -> dict:
+    """Per-node compile warnings, for the client to show on the node itself.
+
+    A library node that warns about its own design limit — `gripper()` states
+    plainly that its fingers will not close, 7.4x short — was writing that to
+    the server log, where the person who placed it never saw it. A warning
+    that reaches no user is not a warning.
+
+    Never fatal: a document that cannot compile still has a feature tree worth
+    displaying, and failing to attach notes must not cost the user their tree.
+    """
+    if record.document.is_empty:
+        return {}
+    try:
+        return record.document.node_notes()
+    except Exception:  # noqa: BLE001 — notes are advisory, the tree is not
+        return {}
+
+
 async def _send_document(websocket: WebSocket, record: ProjectRecord) -> None:
-    payload = {"type": "document", "name": record.name, **json.loads(record.document.to_json())}
+    payload = {
+        "type": "document",
+        "name": record.name,
+        **json.loads(record.document.to_json()),
+        "notes": _node_notes(record),
+    }
     await websocket.send_text(json.dumps(payload))
 
 

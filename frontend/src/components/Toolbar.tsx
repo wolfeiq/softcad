@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { listEnvelopes, type TierEnvelope } from '../api'
 import { useDocStore, type AnimateMode, type Quality } from '../store'
 import type { ParamValue, ProjectSummary } from '../types'
 
@@ -81,11 +82,30 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
   const requestComparison = useDocStore((s) => s.requestComparison)
   const animating = useDocStore((s) => s.animating)
   const animationProgress = useDocStore((s) => s.animationProgress)
-  const [quality, setQuality] = useState<Quality>('preview')
-  const [animateMode, setAnimateMode] = useState<AnimateMode>('dynamic')
+  // Both of these used to default to the least trustworthy option.
+  // `preview` cannot rank materials at all — `compare_materials` raises on it —
+  // and its measured error on a pressurised part is ~45%, so it is a preview
+  // in the literal sense. `dynamic` frames are not equilibria and their
+  // settling time is set by the damping constant rather than the material,
+  // so it is the mode to read for character and not for numbers.
+  const [quality, setQuality] = useState<Quality>('accurate')
+  const [animateMode, setAnimateMode] = useState<AnimateMode>('ramp')
   const [shape, setShape] = useState<string>('Box')
 
   const lastId = order[order.length - 1]
+
+  // Fetched once per session; the envelope is a property of the build, not of
+  // the document. Keyed to the selected tier so the strip describes what the
+  // Solve button will actually run.
+  const [envelopes, setEnvelopes] = useState<TierEnvelope[]>([])
+  useEffect(() => {
+    listEnvelopes()
+      .then(setEnvelopes)
+      .catch(() => setEnvelopes([]))
+  }, [])
+  const envelope = envelopes.find(
+    (e) => e.key === (quality === 'accurate' || quality === 'preview' ? 'tier1' : quality),
+  )
 
   // Contact forces the solver onto the numpy backend, because the XLA kernel
   // has no contact term. That is a real slowdown with no visible cause, so it
@@ -278,10 +298,16 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
       <span className="divider" />
 
       <select value={quality} onChange={(e) => setQuality(e.target.value as Quality)} title="Solve tier">
-        <option value="preview">Tier 1 preview</option>
+        <option value="preview">Tier 1 preview — ranking only</option>
         <option value="accurate">Tier 1 refined</option>
         <option value="tier2">Tier 2 hyperelastic</option>
-        <option value="tier2_p2">Tier 2 quadratic</option>
+        {/* Last, and labelled with its cost. Its own envelope records a seed
+            part at 175 CPU-minutes, and the interactive path caps it at
+            TIER2_MAX_ITERATIONS = 40 — so the likely outcome of picking the
+            most-accurate-sounding option is a long wait ending in
+            `converged: false`. Demoted rather than removed: uncapped, called
+            directly, it is the most accurate thing here. */}
+        <option value="tier2_p2">Tier 2 quadratic — very slow, usually hits the iteration cap</option>
       </select>
       <button
         onClick={() => requestSolve(quality)}
@@ -350,6 +376,22 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
 
       <span className="spacer" />
 
+      {/* The envelope of whatever tier is selected, stated permanently rather
+          than buried in the README. A number's envelope is part of the
+          number, and this one is already measured — `TierEnvelope.summary()`
+          formats it; the only thing missing was a way for the browser to ask. */}
+      {envelope && (
+        <details className="envelope-strip" title={envelope.basis}>
+          <summary>{envelope.summary}</summary>
+          {envelope.caveats.length > 0 && (
+            <ul>
+              {envelope.caveats.map((c, i) => (
+                <li key={i}>{c}</li>
+              ))}
+            </ul>
+          )}
+        </details>
+      )}
       {hasContact && (
         <span
           className="solve-readout"

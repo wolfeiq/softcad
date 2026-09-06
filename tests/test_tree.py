@@ -501,3 +501,96 @@ def test_the_polygon_editor_is_reachable_from_the_param_panel():
     offered = set(re.findall(r'<option value="([a-z]+)"', body))
     assert {"rectangle", "circle", "polygon"} <= offered, f"sketch kinds offered: {offered}"
     assert "SketchCanvas" in body, "the polygon branch does not mount the canvas"
+
+
+# --- Phase B: library warnings must reach the user, not the server log ---
+
+def test_a_library_nodes_own_warning_is_attached_to_that_node():
+    """`gripper()` states its fingers will not close, 7.4x short.
+
+    That warning went to the server log, where the person who placed the node
+    never saw it. A warning that reaches no user is not a warning. It is now
+    captured per node id at the one place a node's own compile runs.
+    """
+    from softcad.tree.nodes import BoxNode, GripperNode
+
+    doc = Document()
+    gid = doc.add(GripperNode(params={"finger_count": 3, "finger_length": 30.0}))
+    notes = doc.node_notes()
+
+    assert gid in notes and len(notes[gid]) == 1
+    assert "will not grip" in notes[gid][0]
+    assert "short" in notes[gid][0]
+
+    # the control: a node with nothing to say must produce no note, or the
+    # panel fills with noise and the real one stops being read
+    plain = Document()
+    plain.add(BoxNode(params={"size": (10, 10, 10)}))
+    assert plain.node_notes() == {}
+
+
+def test_capturing_a_note_does_not_swallow_the_warning():
+    """Capturing must not be the same as suppressing.
+
+    The server log and any caller filtering on these warnings behaved a
+    certain way before; attaching the note re-emits so that is unchanged.
+    """
+    import warnings
+
+    from softcad.tree.nodes import GripperNode
+
+    doc = Document()
+    doc.add(GripperNode(params={"finger_count": 3, "finger_length": 30.0}))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        doc.node_notes()
+    assert any(issubclass(w.category, RuntimeWarning) and "will not grip" in str(w.message)
+               for w in caught)
+
+
+def test_notes_survive_the_compile_cache():
+    """A note lives as long as the field it describes.
+
+    `_compile` returns early from cache on the second call, so a note stored
+    only during a fresh compile would vanish on the next document message —
+    which is every parameter edit.
+    """
+    from softcad.tree.nodes import GripperNode
+
+    doc = Document()
+    gid = doc.add(GripperNode(params={"finger_count": 3, "finger_length": 30.0}))
+    first = doc.node_notes()
+    second = doc.node_notes()
+    assert first[gid] == second[gid]
+
+    # and a parameter edit that removes the cause clears it: a 500mm finger
+    # sweeps past the closing threshold, so the warning must not persist
+    doc.set_param(gid, "finger_length", 500.0)
+    assert gid not in doc.node_notes()
+
+
+def test_the_solve_defaults_are_the_trustworthy_ones():
+    """`preview` cannot rank materials and `dynamic` frames are not equilibria.
+
+    Both were the default. `compare_materials` already refuses `preview` with
+    more than one material, so the UI defaulted to a setting the library
+    itself rejects for comparison.
+    """
+    import re
+    from pathlib import Path
+
+    toolbar = Path(__file__).resolve().parents[1] / "frontend" / "src" / "components" / "Toolbar.tsx"
+    if not toolbar.exists():
+        pytest.skip("frontend not present")
+    text = toolbar.read_text(encoding="utf-8")
+
+    quality = re.search(r"useState<Quality>\('([a-z0-9_]+)'\)", text)
+    mode = re.search(r"useState<AnimateMode>\('([a-z]+)'\)", text)
+    assert quality and mode, "could not read the defaults — the parse is wrong"
+    assert quality.group(1) != "preview", "quality still defaults to preview"
+    assert mode.group(1) == "ramp", f"animate mode defaults to {mode.group(1)}"
+
+    # tier2_p2 must not read as simply 'the most accurate option'
+    p2 = re.search(r'<option value="tier2_p2">([^<]*)</option>', text)
+    assert p2, "tier2_p2 option not found"
+    assert "slow" in p2.group(1).lower(), f"tier2_p2 label does not state its cost: {p2.group(1)!r}"

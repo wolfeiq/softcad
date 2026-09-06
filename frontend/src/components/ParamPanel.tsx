@@ -802,6 +802,8 @@ export default function ParamPanel() {
   const selectedNodeId = useDocStore((s) => s.selectedNodeId)
   const node = useDocStore((s) => (s.selectedNodeId ? s.nodes[s.selectedNodeId] : null))
   const setParamAction = useDocStore((s) => s.setParam)
+  // Read before the early return: hooks cannot run conditionally.
+  const allNotes = useDocStore((s) => s.nodeNotes)
 
   if (!selectedNodeId || !node) {
     return (
@@ -815,6 +817,7 @@ export default function ParamPanel() {
 
   const setParam: SetParamFn = (key, value, commit) => setParamAction(node.id, key, value, commit)
   const Form = FORMS[node.type]
+  const notes = allNotes[node.id] ?? []
 
   return (
     <div className="panel param-panel">
@@ -822,6 +825,15 @@ export default function ParamPanel() {
       <div className="param-panel-title">
         {node.type} — {node.name}
       </div>
+      {/* A library node that states its own design limit — a gripper whose
+          fingers will not close, 7.4x short — used to write that to the
+          server log only. It belongs where the person who placed the node is
+          looking. */}
+      {notes.map((note, i) => (
+        <p className="param-note warn" key={i}>
+          {note}
+        </p>
+      ))}
       {Form ? <Form node={node} setParam={setParam} /> : <p className="empty">no editable params for {node.type}</p>}
       <ExportPanel />
     </div>

@@ -7339,3 +7339,61 @@ deferred per Mary. The canvas has a fixed ±30mm view with no pan or zoom,
 which suits the seed parts and not a 130mm gripper.
 
 4 new tests; suite 573 passed, 80 deselected. Frontend: tsc -b --force, vite build, oxlint clean.
+
+
+## Session 121 — Phase B, and a warning that had never reached a user
+
+Mary specified Phase B as "hours not days, do alongside A1". A1 shipped last
+fire without it, so it was overdue. Four items, all done.
+
+**The one that mattered: `gripper()` tells you its fingers will not close, and
+nobody could hear it.** The whole of Phase 1 existed to establish that result —
+a 30mm finger is **14.7x short** of the sweep needed — and the node raised it
+as a `RuntimeWarning` into the server log. A user places a gripper, sees a
+perfectly good-looking part, and is never told it cannot grip.
+
+`Document._compile` now captures warnings per node id at the one place a
+node's own `compile()` runs; `node_notes()` exposes them; `ws.py` attaches
+them to the document message; `ParamPanel` renders them above the node's
+parameters.
+
+Three things I checked rather than assumed:
+
+- **Capturing is not swallowing.** `catch_warnings(record=True)` suppresses
+  propagation, so the server log would have gone quiet — a silent
+  "improvement" that removes a signal. Each warning is re-emitted after
+  capture and a test pins that it still fires.
+- **Notes survive the compile cache.** `_compile` returns early from cache, so
+  a note stored only on a fresh compile would vanish on the next document
+  message — which is every parameter edit.
+- **A control.** A plain `BoxNode` produces no notes. A panel that fills with
+  noise stops being read, so "no note" has to mean something.
+
+And notes clear when the cause goes: lengthening the finger past the closing
+threshold drops the warning, because they are invalidated with the field.
+
+**The two defaults were both the least trustworthy option in their menu** —
+`quality: preview` and `animateMode: dynamic`. `compare_materials` already
+*raises* on `preview` with more than one material, so the UI defaulted to a
+setting the library refuses for comparison. Now `accurate` and `ramp`.
+
+**`tier2_p2` demoted rather than removed.** It read as simply the most
+accurate choice while its envelope records 175 CPU-minutes on a seed part and
+`ws.py` caps it at 40 iterations, so clicking it most likely buys a long wait
+ending in `converged: false`. Last in the list and labelled with its cost;
+uncapped and called directly it genuinely is the most accurate thing here.
+
+**The envelope strip** needed a surface that did not exist: the bands have
+been measured since M4 and formatted by `TierEnvelope.summary()`, with no way
+for the browser to ask. `GET /envelopes` plus a disclosure strip keyed to the
+selected tier — tier1 0.36-0.56, tier2 0.71-0.75, tier2_p2 0.873 of closed
+form, now stated in the app rather than the README.
+
+**Not done, and it will bite Phase C:** `node_notes` uses
+`warnings.catch_warnings`, which is process-global. A compile running
+concurrently in another thread could have its notes attributed to the wrong
+node. That is fine for the API, which compiles one document per request, and
+not fine inside the parallel sweep Phase C introduces. Written into the
+method's docstring rather than left here.
+
+6 new tests; suite 578 passed, 80 deselected. Frontend: tsc -b --force, vite build, oxlint clean.

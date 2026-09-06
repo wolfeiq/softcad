@@ -380,6 +380,64 @@ and cannot be sketched on a face. A4 (constraints) stays deferred by Mary's
 instruction. The canvas has no pan or zoom; its view is a fixed ±30mm, which
 is adequate for the parts in the seed library and not for a 130mm gripper.
 
+
+### 2.19 Phase B: four honesty fixes, and a warning that reached no user
+
+Mary specified Phase B as "hours not days, do alongside A1". A1 shipped in
+2.18 without it, so it was overdue. All four items are done.
+
+**1. A live mis-signal, plugged.** `actuators.gripper()` states plainly that
+its fingers will not close — the whole of Phase 1 existed to establish that,
+and a 30mm finger comes out **14.7x short** of the sweep needed. It raised
+that as a `RuntimeWarning` **into the server log**, where the person who
+placed the node never saw it. A warning that reaches no user is not a warning.
+
+`Document._compile` now captures warnings per node id at the one place a
+node's own `compile()` runs, `Document.node_notes()` exposes them, `ws.py`
+attaches them to the document message, and `ParamPanel` renders them above the
+node's parameters. **Capturing is not swallowing** — each warning is re-emitted
+after capture, so the server log and any caller filtering on them behave
+exactly as before, and a test pins that.
+
+Notes are cached alongside the field and invalidated with it, so a parameter
+edit that removes the cause clears the note: lengthening the finger past the
+closing threshold drops it. Verified with a control — a plain `BoxNode`
+produces no notes, because a panel that fills with noise stops being read.
+
+**2 and 3. The two defaults flipped.** `quality` was `preview` and
+`animateMode` was `dynamic` — both the least trustworthy option in their
+menu. `compare_materials` already *raises* on `preview` with more than one
+material, so the UI defaulted to a setting the library itself refuses for
+comparison. Now `accurate` and `ramp`.
+
+**4. `tier2_p2` demoted, not removed.** It sat in the dropdown reading as
+simply the most accurate choice, while its own envelope records a seed part at
+175 CPU-minutes and `ws.py` caps it at `TIER2_MAX_ITERATIONS = 40` — so the
+likely outcome of picking it is a long wait ending in `converged: false`. It
+is now last and labelled with its cost. Uncapped and called directly it really
+is the most accurate thing here, which is why it stays.
+
+**5. The envelope strip.** `TIER_ENVELOPES` has held measured accuracy bands
+since M4 and `TierEnvelope.summary()` already formatted them; there was no way
+for the browser to ask. New `GET /envelopes`, and a disclosure strip in the
+toolbar keyed to the selected tier, so the strip describes what the Solve
+button will actually run. Measured values it now surfaces: tier1 0.36-0.56,
+tier2 0.71-0.75, tier2_p2 0.873 of closed form.
+
+**Verified:** the gripper note reaches `node_notes()` with a `BoxNode` control
+returning none; the warning is still emitted after capture; notes survive the
+compile cache and clear on a fixing edit; `/envelopes` matches
+`TIER_ENVELOPES` key for key and summary for summary, with every band inside
+(0, 1] since every tier under-predicts. Frontend `tsc -b --force`, `vite
+build`, `oxlint src` all clean.
+
+**Not done:** `node_notes` uses `warnings.catch_warnings`, which is
+process-global — a compile running concurrently in another thread could have
+its notes attributed to the wrong node. Fine for the API, which compiles one
+document per request, and **not** fine inside the parallel sweep Phase C
+introduces. Recorded in the method's own docstring. Next by Mary's ordering is
+A2/A3 (arcs, then real sketch planes) and then Phase C, the solve harness.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

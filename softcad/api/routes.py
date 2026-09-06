@@ -25,6 +25,28 @@ def list_materials():
     ]
 
 
+envelopes_router = APIRouter(prefix="/envelopes", tags=["envelopes"])
+
+
+@envelopes_router.get("")
+def list_envelopes():
+    """This project's measured accuracy envelope, per solve tier.
+
+    Surfaced so the UI can state it beside the solve controls rather than
+    leaving it in the README. The numbers are already measured and
+    `TierEnvelope.summary()` already formats them — the only thing missing
+    was a way for the browser to ask.
+    """
+    from ..report import TIER_ENVELOPES
+
+    return [
+        {"key": key, "name": env.name, "summary": env.summary(),
+         "low": env.fraction_of_closed_form[0], "high": env.fraction_of_closed_form[1],
+         "basis": env.basis, "caveats": list(getattr(env, "caveats", []) or [])}
+        for key, env in TIER_ENVELOPES.items()
+    ]
+
+
 @router.get("", response_model=list[ProjectSummary])
 def list_projects():
     return store.list()

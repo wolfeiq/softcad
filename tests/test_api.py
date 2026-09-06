@@ -297,3 +297,29 @@ def test_linear_tier2_still_routes_to_order_one(tmp_path, monkeypatch):
 
     assert seen["order"] == 1
     assert seen["target_elements"] == ws_module.TIER2_ELEMENTS
+
+
+def test_the_accuracy_envelope_is_reachable_from_the_browser():
+    """A number's envelope is part of the number.
+
+    `TIER_ENVELOPES` has held measured accuracy bands for every tier since M4
+    and `TierEnvelope.summary()` already formatted them — there was simply no
+    way for the UI to ask, so the envelope lived in the README while the
+    number it qualifies appeared in the app.
+    """
+    from softcad.report import TIER_ENVELOPES
+
+    resp = TestClient(app).get("/envelopes")
+    assert resp.status_code == 200
+    payload = {e["key"]: e for e in resp.json()}
+
+    assert set(payload) == set(TIER_ENVELOPES), "endpoint and registry disagree"
+    for key, env in TIER_ENVELOPES.items():
+        got = payload[key]
+        assert got["summary"] == env.summary()
+        low, high = env.fraction_of_closed_form
+        assert got["low"] == pytest.approx(low)
+        assert got["high"] == pytest.approx(high)
+        # every tier under-predicts; an envelope claiming otherwise would be
+        # the bug this whole project exists to catch
+        assert 0.0 < got["low"] <= got["high"] <= 1.0, key

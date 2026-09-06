@@ -22,6 +22,10 @@ export interface DocumentMessage {
   root: string | null
   order: string[]
   nodes: FeatureNodeData[]
+  /** node id -> warnings that node raised while compiling. A library node
+   *  that states its own design limit (a gripper whose fingers will not
+   *  close) used to write that only to the server log. */
+  notes?: Record<string, string[]>
 }
 
 export interface MeshMessage {

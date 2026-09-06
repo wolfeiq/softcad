@@ -53,6 +53,8 @@ interface DocState {
   projectId: string | null
   projectName: string
   nodes: Record<string, FeatureNodeData>
+  /** node id -> compile warnings raised by that node. */
+  nodeNotes: Record<string, string[]>
   order: string[]
   rootId: string | null
   selectedNodeId: string | null
@@ -108,6 +110,7 @@ export const useDocStore = create<DocState>((set, get) => ({
   projectName: '',
   nodes: {},
   order: [],
+  nodeNotes: {},
   rootId: null,
   selectedNodeId: null,
   mesh: null,
@@ -146,6 +149,7 @@ export const useDocStore = create<DocState>((set, get) => ({
           nodes,
           order: msg.order,
           rootId: msg.root,
+          nodeNotes: msg.notes ?? {},
           selectedNodeId: state.selectedNodeId && nodes[state.selectedNodeId] ? state.selectedNodeId : msg.root,
         }))
       } else if (msg.type === 'mesh') {

@@ -9,7 +9,7 @@ from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 
 from .export import router as export_router
-from .routes import materials_router, router
+from .routes import envelopes_router, materials_router, router
 from .ws import handle_ws
 
 app = FastAPI(title="softcad API")
@@ -25,6 +25,7 @@ app.add_middleware(
 
 app.include_router(router)
 app.include_router(materials_router)
+app.include_router(envelopes_router)
 app.include_router(export_router)
 
 

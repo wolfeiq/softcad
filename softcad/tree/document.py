@@ -8,6 +8,7 @@ of it recompiles) and undo/redo (a `Document` is just data, so snapshot
 from __future__ import annotations
 
 import json
+import warnings
 from typing import Dict, List, Optional, Set
 
 from ..fields.core import Field
@@ -21,6 +22,9 @@ class Document:
         self._order: List[str] = []
         self._cache: Dict[str, Field] = {}
         self._dirty: Set[str] = set()
+        #: node id -> warnings that node raised while compiling. Populated
+        #: by `_compile`, cleared per node when it recompiles cleanly.
+        self._notes: Dict[str, List[str]] = {}
         self._root_id: Optional[str] = None
 
     @property
@@ -77,10 +81,43 @@ class Document:
             return self._cache[node_id]
         node = self._nodes[node_id]
         input_fields = [self._compile(inp.id) for inp in node.inputs]
-        field = node.compile(input_fields)
+        # Library nodes warn about their own design limits while compiling —
+        # `actuators.gripper()` says outright that its fingers will not close,
+        # by a factor of 7.4. Uncaptured, that goes to the server log and the
+        # user who placed the node never sees it. Capturing it here, at the
+        # only place a node's own compile runs, attaches it to the node id so
+        # the UI can put it where the user is looking.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            field = node.compile(input_fields)
+        notes = [str(w.message) for w in caught]
+        if notes:
+            self._notes[node_id] = notes
+        else:
+            self._notes.pop(node_id, None)
+        # Re-emit so the server log and any caller filtering on these still
+        # behave as before; capturing must not be the same as swallowing.
+        for w in caught:
+            warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
         self._cache[node_id] = field
         self._dirty.discard(node_id)
         return field
+
+    def node_notes(self, node_id: Optional[str] = None) -> Dict[str, List[str]]:
+        """Warnings each node raised while compiling, keyed by node id.
+
+        Compiles first, because a note only exists once its node has run. The
+        result is cached alongside the field and invalidated with it, so a
+        parameter edit that fixes a design refreshes its note.
+
+        Caveat: `warnings.catch_warnings` is process-global, so a compile
+        running concurrently with another in a different thread could have its
+        notes attributed to the wrong node. The API compiles one document at a
+        time per request, which is why this is acceptable here and would not
+        be inside a parallel sweep.
+        """
+        self.compile(node_id)
+        return {nid: list(msgs) for nid, msgs in self._notes.items()}
 
     def boundary_conditions(self, node_id: Optional[str] = None) -> List:
         """Every boundary-condition node upstream of `node_id` (the root by

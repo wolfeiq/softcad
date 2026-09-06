@@ -6,6 +6,25 @@ export async function listMaterials(): Promise<MaterialPreset[]> {
   return resp.json()
 }
 
+export interface TierEnvelope {
+  key: string
+  name: string
+  summary: string
+  low: number
+  high: number
+  basis: string
+  caveats: string[]
+}
+
+/** The project's measured accuracy envelope per tier. Stated in the UI rather
+ *  than left in the README, because a number's envelope is part of the
+ *  number. */
+export async function listEnvelopes(): Promise<TierEnvelope[]> {
+  const resp = await fetch('/envelopes')
+  if (!resp.ok) throw new Error(`GET /envelopes: ${resp.status}`)
+  return resp.json()
+}
+
 export async function listProjects(): Promise<ProjectSummary[]> {
   const resp = await fetch('/projects')
   if (!resp.ok) throw new Error(`GET /projects: ${resp.status}`)
