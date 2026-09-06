@@ -394,3 +394,110 @@ def test_the_param_panel_offers_every_obstacle_kind_the_kernel_decodes():
     offered = set(re.findall(r'<option value="([a-z]+)"', body))
     missing = sorted(set(OBSTACLE_KINDS) - offered)
     assert not missing, f"obstacle kinds with no editor option: {missing}"
+
+
+# --- polygon sketching (instructions_mary.md Part 7, A1) ---
+
+SQUARE_10 = [[-5.0, -5.0], [5.0, -5.0], [5.0, 5.0], [-5.0, 5.0]]
+
+
+def _extruded_volume(field, lo, hi, n=64):
+    """Occupancy volume on a regular grid — coarse, but closed-form comparable."""
+    import numpy as np
+
+    axes = [np.linspace(lo[i], hi[i], n) for i in range(3)]
+    pts = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
+    cell = float(np.prod([(hi[i] - lo[i]) / (n - 1) for i in range(3)]))
+    return float((np.asarray(field(pts)) < 0).sum() * cell)
+
+
+@pytest.mark.solve
+def test_a_drawn_square_extrudes_to_its_closed_form_volume():
+    """The path the polygon editor drives, checked against L^2 * d.
+
+    The editor's whole output is `{kind: 'polygon', points: [...]}`, so this
+    is the kernel side of what a user draws. Winding is included because a
+    click-editor produces either direction freely and the even-odd rule makes
+    it irrelevant — measured identical, not assumed.
+    """
+    from softcad.sketch.profile import Sketch
+
+    expected = 10.0 * 10.0 * 8.0
+    for label, pts in (("ccw", SQUARE_10), ("cw", SQUARE_10[::-1])):
+        field = Sketch.polygon(pts).extrude(distance=8.0)
+        vol = _extruded_volume(field, (-12, -12, -2), (12, 12, 10))
+        assert vol == pytest.approx(expected, rel=0.05), f"{label}: {vol}"
+
+
+def test_degenerate_polygons_are_refused_rather_than_silently_empty():
+    """Fewer than 3 points, collinear, or coincident: all empty solids before.
+
+    Measured without the guard, extruding 8mm against a 10x10 square's 800
+    mm^3: two points gave 2.3, one point 0.0, collinear 0.0, coincident 0.0 —
+    and nothing raised. An empty solid meshes to nothing and solves to a
+    confident zero, which is indistinguishable from a very stiff part.
+    """
+    from softcad.sketch.profile import MIN_SKETCH_AREA, Sketch
+
+    assert MIN_SKETCH_AREA > 0
+    for pts in ([], [[0.0, 0.0]], [[0.0, 0.0], [1.0, 1.0]]):
+        with pytest.raises(ValueError, match="at least 3 points"):
+            Sketch.polygon(pts)
+    for pts in ([[-5.0, 0.0], [0.0, 0.0], [5.0, 0.0]],          # collinear
+                [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]):          # coincident
+        with pytest.raises(ValueError, match="MIN_SKETCH_AREA"):
+            Sketch.polygon(pts)
+
+    # the shapes the kernel builds itself must be unaffected
+    assert Sketch.rectangle(10, 10).loops[0].shape == (4, 2)
+    assert Sketch.circle(5).loops[0].shape == (64, 2)
+    assert Sketch.polygon(SQUARE_10).loops[0].shape == (4, 2)
+
+
+def test_a_self_intersecting_polygon_warns_and_is_not_mistaken_for_degenerate():
+    """A bowtie's signed shoelace area is exactly zero, and it is not empty.
+
+    Its lobes cancel, so an area-first guard would reject it as degenerate and
+    never reach the warning that describes it. Measured, it extrudes to 0.46x
+    a square's volume — a plausible solid of the wrong size, which is the
+    failure worth warning about.
+    """
+    import warnings
+
+    import numpy as np
+
+    from softcad.sketch.profile import Sketch, _polygon_area
+
+    bowtie = [[-5.0, -5.0], [5.0, 5.0], [5.0, -5.0], [-5.0, 5.0]]
+    assert _polygon_area(np.array(bowtie)) == pytest.approx(0.0, abs=1e-9)
+
+    with pytest.warns(RuntimeWarning, match="self-intersecting"):
+        sketch = Sketch.polygon(bowtie)
+    assert sketch.loops[0].shape == (4, 2)      # accepted, not refused
+
+    # and a simple loop must not trip it
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        Sketch.polygon(SQUARE_10)
+
+
+def test_the_polygon_editor_is_reachable_from_the_param_panel():
+    """`polygon` was the one sketch kind the kernel accepted and the UI hid.
+
+    M-P2 named it: "polygon has no editor at all, so the one kind that could
+    hold a drawn profile is unreachable from the UI".
+    """
+    import re
+    from pathlib import Path
+
+    panel = Path(__file__).resolve().parents[1] / "frontend" / "src" / "components" / "ParamPanel.tsx"
+    canvas = panel.parent / "SketchCanvas.tsx"
+    if not panel.exists():
+        pytest.skip("frontend not present")
+
+    assert canvas.exists(), "SketchCanvas.tsx is missing"
+    body = panel.read_text(encoding="utf-8").split("function SketchExtrudeParams")[1]
+    body = body.split("function SmoothUnionParams")[0]
+    offered = set(re.findall(r'<option value="([a-z]+)"', body))
+    assert {"rectangle", "circle", "polygon"} <= offered, f"sketch kinds offered: {offered}"
+    assert "SketchCanvas" in body, "the polygon branch does not mount the canvas"

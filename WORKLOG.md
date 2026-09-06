@@ -7286,3 +7286,56 @@ about itself has to be re-read after the document changes.
 backend — are untouched and still outstanding. Phase A1 is unblocked.
 
 5 new tests; suite 570 passed, 79 deselected.
+
+
+## Session 120 — the polygon editor, and what probing the kernel first changed
+
+Mary's top item: the sketch workflow was two canned shapes and a number field,
+and `polygon` — the one kind that could hold a drawn profile — had no editor,
+so it was unreachable from the app despite the kernel extruding it since M0.
+
+**Built `SketchCanvas.tsx`**: click to add, drag to move, select and remove, in
+the sketch's (u,v) plane with 0.5mm snapping. Mounted behind a new sketch-kind
+selector in `SketchExtrudeParams`, which also makes the kind switchable at all
+— it was previously fixed at node creation.
+
+**A1 was specified as "zero Python changes", and probing the kernel first is
+what showed it should not be.** `Sketch.polygon` was `cls([points])` with no
+validation, so every loop a click-editor produces was accepted. Extruded 8mm,
+against a 10x10 square's 800 mm^3:
+
+| loop | raises? | volume | vs closed form |
+|---|---|---|---|
+| square (control) | no | 784.8 | 0.981x |
+| wound clockwise | no | 784.8 | 0.981x |
+| two points | **no** | 2.3 | 0.003x |
+| one point / collinear / coincident | **no** | 0.0 | **0.000x** |
+| self-intersecting bowtie | **no** | 369.2 | **0.461x** |
+
+The degenerate loops give an **empty solid** — meshes to nothing, solves to a
+confident zero, indistinguishable from a very stiff part. The bowtie gives a
+plausible solid of half the intended area. A UI-only guard would have left the
+Python API and every other caller exposed, so the assumption I proceeded on is
+that rule 4 outranks the "zero Python changes" scoping note.
+
+**Winding turned out not to matter** — cw and ccw squares measured identical —
+so the editor does not enforce it. Worth measuring, because enforcing winding
+is the obvious defensive thing to write and would have been wasted work.
+
+**I got the check order wrong first, and a test caught it.** A symmetric
+bowtie's signed shoelace area is exactly zero, its lobes cancelling, so my
+area check rejected it as degenerate and it never reached the self-intersection
+warning that actually describes it. Shoelace area is the enclosed area only
+for a *simple* polygon. Self-intersection is now tested first, and the area
+check applies only to loops that pass it.
+
+**Verified against the closed form**: a drawn 10x10 square extruded 8mm lands
+within 5% of `L^2 * d` in both winding directions. Frontend `tsc -b --force`,
+`vite build` and `oxlint src` all clean.
+
+**Not done:** A2 (arcs/fillets) and A3 (sketch planes) — extrude still takes
+`axis: 'x'|'y'|'z'`, so you cannot sketch on a face. A4 (constraints) stays
+deferred per Mary. The canvas has a fixed ±30mm view with no pan or zoom,
+which suits the seed parts and not a 130mm gripper.
+
+4 new tests; suite 573 passed, 80 deselected. Frontend: tsc -b --force, vite build, oxlint clean.

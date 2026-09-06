@@ -319,6 +319,67 @@ fails the form assertion, and current drift is 0.
 **Not done:** P4 items 5-7 (no CI, no Dockerfile or lockfile, single-tenant
 backend) are untouched. Phase A1 is now unblocked.
 
+
+### 2.18 Phase A1: the polygon editor, and the kernel guard the probe forced
+
+Mary's top item. The kernel has accepted `{kind: 'polygon', points: [[u,v],…]}`
+and extruded it since M0; the only missing piece was a UI, and `polygon` was
+the one sketch kind with no editor — so the single kind that could hold a
+drawn profile was unreachable from the app.
+
+**`SketchCanvas.tsx`**: click to add a point, drag to move, select and remove,
+in the sketch's own (u,v) plane with 0.5mm snapping. Mounted from
+`SketchExtrudeParams` behind a new sketch-kind selector, which is also what
+makes `rectangle`/`circle`/`polygon` switchable at all — previously the kind
+was fixed at node creation.
+
+**The probe changed the scope.** A1 was specified as "zero Python changes". It
+should not be, and measuring first is what showed why. `Sketch.polygon` was
+`cls([points])` with no validation, so every loop a click-editor can produce
+was accepted. Extruded 8mm against a 10x10 square's 800 mm^3:
+
+| loop | raises? | volume | vs closed form |
+|---|---|---|---|
+| square (control) | no | 784.8 | 0.981x |
+| wound clockwise | no | 784.8 | 0.981x |
+| two points | **no** | 2.3 | 0.003x |
+| one point / collinear / coincident | **no** | 0.0 | **0.000x** |
+| self-intersecting bowtie | **no** | 369.2 | **0.461x** |
+
+Two distinct failures. The degenerate loops produce an **empty solid**, which
+meshes to nothing and solves to a confident zero — indistinguishable from a
+very stiff part, and the exact shape of error this project has shipped before.
+The bowtie is worse: the even-odd rule cancels the crossed region, so it makes
+a perfectly plausible solid of roughly half the intended area.
+
+**Winding does not matter** — clockwise and counter-clockwise squares measured
+identical at 784.8 — so the editor does not enforce it. Measured rather than
+assumed, because enforcing it would have been the obvious thing to do.
+
+**Written into the code:** `Sketch.polygon` now refuses fewer than three
+points and refuses loops below `MIN_SKETCH_AREA`, and warns on
+self-intersection rather than refusing it, since a crossed loop is legal and
+occasionally deliberate. `SketchCanvas` mirrors all three so the user learns
+before committing a parameter edit rather than after a failed solve; the
+Python side is the one that cannot be bypassed.
+
+**The check order is load-bearing and I got it wrong first.** A symmetric
+bowtie's signed shoelace area is exactly zero — its lobes cancel — so an
+area-first guard rejected it as degenerate and never reached the warning that
+actually describes it. Shoelace area is the enclosed area only for a *simple*
+polygon, so self-intersection is now tested first and the area check applies
+only to loops that pass it.
+
+**Verified** against `L^2 * d`: a drawn 10x10 square extruded 8mm measures
+within 5% of 800 mm^3 in both winding directions. Frontend: `tsc -b --force`,
+`vite build`, `oxlint src` all exit 0.
+
+**Not done:** A2 (arcs and fillets) and A3 (real sketch planes) — extrude
+still takes `axis: 'x'|'y'|'z'`, so profiles extrude along a world axis only
+and cannot be sketched on a face. A4 (constraints) stays deferred by Mary's
+instruction. The canvas has no pan or zoom; its view is a fixed ±30mm, which
+is adequate for the parts in the seed library and not for a 130mm gripper.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import Slider from './Slider'
+import SketchCanvas from './SketchCanvas'
 import ExportPanel from './ExportPanel'
 import { listMaterials } from '../api'
 import { useDocStore } from '../store'
@@ -178,9 +179,41 @@ function SketchExtrudeParams({ node, setParam }: { node: FeatureNodeData; setPar
   const setSketchField = (key: string, value: number, commit: boolean) =>
     setParam('sketch', { ...sketch, [key]: value }, commit)
 
+  const points = (sketch.points as number[][]) ?? []
+
   return (
     <>
-      <div className="param-group-label">sketch: {String(sketch.kind)}</div>
+      <label className="select-row">
+        <span>sketch</span>
+        <select
+          value={String(sketch.kind)}
+          onChange={(e) => {
+            const next = e.target.value
+            // Seed polygon with a square rather than an empty loop: an empty
+            // canvas compiles to an empty solid, and the node is already in
+            // the tree by the time this runs.
+            const base: Record<string, ParamValue> =
+              next === 'rectangle'
+                ? { kind: 'rectangle', width: 20, height: 10 }
+                : next === 'circle'
+                  ? { kind: 'circle', radius: 8 }
+                  : {
+                      kind: 'polygon',
+                      points: [
+                        [-10, -5],
+                        [10, -5],
+                        [10, 5],
+                        [-10, 5],
+                      ],
+                    }
+            setParam('sketch', base, true)
+          }}
+        >
+          <option value="rectangle">rectangle</option>
+          <option value="circle">circle</option>
+          <option value="polygon">polygon (draw)</option>
+        </select>
+      </label>
       {sketch.kind === 'rectangle' && (
         <>
           <Slider label="width" value={(sketch.width as number) ?? 10} min={0.5} max={60} step={0.5} onChange={(v, c) => setSketchField('width', v, c)} />
@@ -189,6 +222,12 @@ function SketchExtrudeParams({ node, setParam }: { node: FeatureNodeData; setPar
       )}
       {sketch.kind === 'circle' && (
         <Slider label="radius" value={(sketch.radius as number) ?? 5} min={0.5} max={30} step={0.5} onChange={(v, c) => setSketchField('radius', v, c)} />
+      )}
+      {sketch.kind === 'polygon' && (
+        <SketchCanvas
+          points={points}
+          onChange={(pts, commit) => setParam('sketch', { ...sketch, points: pts }, commit)}
+        />
       )}
       <Slider label="distance" value={distance} min={0.5} max={100} step={0.5} onChange={(v, c) => setParam('distance', v, c)} />
       <Slider label="taper_angle" value={taperAngle} min={-89} max={89} step={1} onChange={(v, c) => setParam('taper_angle', v, c)} />
