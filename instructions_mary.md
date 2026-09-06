@@ -14,6 +14,35 @@ by user-visible capability gained per day of work, not by interest.
 
 ---
 
+## STATUS AND CURRENT PRIORITY — read this before picking up any P-item
+
+**P0 is done.** Contact and SelfContact reached the feature tree and the UI in commits
+`1a09cb8` and `7d1c92b`. `ObstacleContactNode` and `SelfContactNode` are in `NODE_TYPES`,
+both are in `BOUNDARY_CONDITION_TYPES`, and both have toolbar buttons and param editors
+with the two silent-failure guards. Do not rebuild it.
+
+**The priority order below is superseded.** Mary was asked directly what the tool should
+gain first and chose **"make it feel like CAD"** — the sketch workflow, which this document
+filed as P2. That is a product decision, not a guess, so it outranks the ordering above.
+
+**The order is now:**
+
+1. **Part 7, Phase A** — sketching. Start with A1, the polygon editor: an afternoon, no
+   Python changes, and the largest change in how the tool feels.
+2. **Part 7, Phase B** — the cheap honesty fixes. Hours, do them alongside A1.
+3. **Part 7, Phase C** — the parametric solve harness. One adapter that unblocks six
+   Python-only modules at once.
+4. **Part 7, Phase D** — the analysis surfacing (sweep, material table, strain, report).
+5. Then P3 (face picking), P4 (hygiene — still all outstanding), P5, P6.
+
+**P1 (grip) is deferred deliberately**, not forgotten — see *What not to build* in Part 7.
+Do not ship an absolute payload figure.
+
+Part 7 at the end of this document is the full reasoning, written against a capability
+audit of every module in `sim/` and `fab/`. Read it before starting Phase A.
+
+---
+
 ## P0 — Contact and SelfContact as feature-tree nodes
 
 **Gap.** `softcad/sim/boundary.py:126` defines `Contact` (rigid obstacle as an SDF, with
@@ -361,3 +390,314 @@ Keep all five rules. Add four:
 
 A physics claim that reaches no user is not a shipped feature. Both halves of that
 sentence need to be in the rubric; right now only the first is.
+
+---
+
+# Part 7 — What the tool should let a user do, and the build path
+
+### Context
+
+You are building a soft robot and SolidWorks cannot help you: it is built for rigid bodies
+with discrete joints and linear-elastic FEA, and it cannot represent continuous deformation
+or hyperelastic materials. That gap is real and softcad aims at it correctly. But using
+softcad does not feel like using a design tool, and this document says why and what to do.
+
+**What you told me, which shapes everything:** you are still deciding what the robot is,
+you have not picked a fabrication route, you need all four design questions answered (will
+it work / what dimensions / which material / how much force), and you do not know what
+measuring your own material would involve.
+
+That is the defining constraint. **You need a tool that helps you decide, not one that
+certifies a design you have already committed to.** Those are different products. A
+certification tool optimises for absolute accuracy; an exploration tool optimises for
+letting you try ten things and see which direction is better. softcad's accuracy is
+0.71–0.75x closed form in bending — mediocre for certification, entirely adequate for
+ranking. The exploration product is the one the physics can already support.
+
+**The finding that explains the whole experience.** The WebSocket exposes four message
+types — `solve`, `animate`, `compare_materials`, geometry edits — and HTTP exposes four
+export endpoints. Everything else is Python-only:
+
+> parameter sweeps · inverse design · strain and failure margin · curl/sweep angle ·
+> grip force and payload · pneumatic fill and vent time · minimum wall · draft angle ·
+> shrinkage compensation · the engineering report · material fitting · rod mode ·
+> quantitative material comparison · convergence studies
+
+All built, tested, each with a measured accuracy envelope. A UI user reaches none of them.
+The app shows a shape that deforms and one number (`maxDisplacement`). **The physics library
+is largely finished; the tool around it is not.**
+
+---
+
+## 7.1 — The nine things this tool must let you do
+
+#### 1. Draw the thing — **the gap you chose to close first**
+
+**You should be able to:** pick a plane, draw a profile with lines and arcs, dimension and
+constrain it, extrude or revolve it, and change any of it later.
+
+**Today:** the feature tree, rollback, undo/redo and parametric re-evaluation are real CAD
+and work properly. The *drawing* does not exist. `Sketch` accepts literal coordinate loops;
+the node layer accepts `rectangle`, `circle`, `polygon`; and `ParamPanel.tsx:184-192`
+renders sliders for rectangle width/height and circle radius only. **`polygon` — the one
+kind that could hold a profile you drew — has no editor**, though the kernel accepts it
+today. No sketch plane (extrude takes a world axis), no arcs, no constraint solver
+(`sketch/constraints.py` is a stub).
+
+"Sketch" currently means: choose rectangle or circle, type two numbers.
+
+#### 2. Say what it is made of
+
+**Today: works, and it is the best-finished stage.** Ten presets (five cast silicones, TPU,
+three rigid plastics, aluminium) with Yeoh/Mooney-Rivlin coefficients. Material is a
+co-located field, not a mesh attribute, so a rigid mount grading into a silicone tip is one
+continuous field operation. `MaterialAssign`, `MaterialGradient`, Voigt/Reuss mixing and
+stiffness-colour viewport are all in the UI.
+
+**Gap:** small. `GET /materials` omits `coeffs`; `materials/fit.py` is Python-only (and
+should stay that way for you — see *What not to build*).
+
+#### 3. Say how it is held and driven
+
+**Today: works.** Boundary conditions are feature-tree nodes, so they re-evaluate after a
+parameter edit rather than breaking, and both tiers read one list.
+
+**Gap:** regions are geometric predicates, so "fix this face" is "fix everything below
+z = 5", and `ParamPanel.tsx:317` renders `region: {kind} (edit via the API)` — the UI
+declining to edit its own data. Face picking was designed for in M0 (every field node
+carries a provenance tag; the README says face-picking is why) and nothing uses it.
+
+#### 4. Watch it move
+
+**Today: works, and the honest distinction is built in.** `ramp` plays back true static
+equilibria — trustworthy for a decision. `dynamic` integrates forward with light damping so
+it wobbles — its own module says read it for character, not numbers.
+
+**Gap, and it is a one-line bug:** the UI defaults to `dynamic` (`Toolbar.tsx:85`) and to
+`preview` quality (`Toolbar.tsx:84`). **Both defaults select the least trustworthy option** —
+`preview` is the tier `compare_materials` outright *refuses* to use for ranking.
+
+#### 5. Measure the thing you actually care about
+
+**Today: none of this reaches you.** This is the largest capability gap, and it is exposure
+work, not research.
+
+| You want to know | What computes it | Status |
+|---|---|---|
+| Will it tear? | `strain.strain_report` → `margin_to(elongation_at_break)` | Python-only |
+| How many degrees does it curl? | `curvature.curl_report` (1415 lines of gates) | Python-only — **and should stay suppressed**, see below |
+| How hard does it grip? | `grip.grip_envelope`, `payload_capacity` | Python-only *and* structurally unreachable |
+| How fast does it inflate/vent? | `pneumatic.fill_report` / `vent_report` | Python-only |
+| Has the answer stopped moving? | `convergence.convergence_study` | Python-only |
+
+The solve response carries `maxDisplacement`, per-node magnitude, `converged`, `steps`. No
+strain, force, angle, uncertainty or trust flag crosses the socket.
+
+#### 6. Let it touch the world
+
+**Today: the physics is finished and completely unreachable.** `Contact` (rigid obstacle as
+an SDF, Coulomb friction) and `SelfContact` are implemented in `sim/boundary.py`, wired into
+the solver, covered by tests — and absent from `NODE_TYPES`. `ws.py` never imports them. No
+node, so no obstacle can be added, saved or reloaded. Four pieces of plumbing, already
+specced as P0 in `instructions_mary.md`.
+
+#### 7. Change it until it is right
+
+**Today: built, well validated, Python-only.** `sweep.parameter_sweep` reports a log-log
+exponent — checkable against theory, since structural responses are power laws — plus a
+measured noise floor and a `trustworthy` flag that is False when the floor was never
+measured. Verified to 6% of closed form. `inverse.solve_for_target` runs it backwards with
+three real guards: unreachable targets raise rather than clamp, undetermined answers report
+uncertainty instead of sixteen fake digits, non-monotone responses are refused.
+
+**This is the strongest capability in the codebase and the app cannot reach it.**
+
+#### 8. Make it
+
+**Today: partly reachable.** STL, undercut detection, two-part mold (registration pins,
+sprue channels) and multi-material voxel export are HTTP endpoints — a genuinely complete
+casting path, better than most research groups have.
+
+**Gap: the three checks that decide whether a cast part comes out right are Python-only** —
+`fab/wall.minimum_wall` ("is any wall too thin to cast", framed as *the* go/no-go),
+`fab/mold.draft_angles` (not even re-exported from `softcad.fab`), and the whole
+`fab/shrinkage` scale-factor layer. The API's `MoldRequest.shrink` is a different, cruder
+mechanism — a raw SDF offset in mm.
+
+#### 9. Know whether to believe it
+
+**Today: the machinery is exceptional and has zero UI surface.** `Quantity` refuses to be
+constructed without a basis, renders unchecked numbers as `**[NOT CHECKED]**`, and treats
+unknown as failure rather than pass. `TIER_ENVELOPES` carries each tier's measured fraction
+of closed form as data. `Report.certifiable` is False for an empty report, because a vacuous
+`all()` would make the emptiest document the most certifiable.
+
+Every analysis module returns a `trustworthy` flag defaulting to False when the corroborating
+measurement was not run. **This is the best thing about the project and no user has seen it.**
+
+---
+
+## 7.2 — Build path
+
+You chose **make it feel like CAD** first. Committing to that, with one note: sketching is
+where the tool *feels* broken, and stages 5/7 are where the *answers* live. The plan below
+front-loads the cheap sketch wins so you feel the change in days, then interleaves the
+analysis exposure rather than waiting weeks for it.
+
+#### Phase A — Sketching (your priority)
+
+**A1. Polygon editor — start here.** An afternoon, and the single biggest felt change. The
+kernel already accepts `{kind: 'polygon', points: [[u,v], …]}` and extrudes it today; the
+only missing piece is a UI. Click points in an orthographic view to build a loop, drag to
+move, delete to remove. **Zero Python changes.** Files: `frontend/src/components/ParamPanel.tsx`,
+a new `SketchCanvas.tsx`.
+
+**A2. Arcs and fillets.** `Sketch` stores polygon loops, so an arc is a tessellated run plus
+the parameters that generated it. Keep both — parameters so it stays editable, tessellation
+so `_loops_sdf` is untouched. Sharp internal corners in cast elastomer are tear-initiation
+sites; the library already radiuses them, so the sketcher should too.
+
+**A3. Real sketch planes.** Replace `axis: 'x'|'y'|'z'` on the sweep nodes with origin +
+normal + in-plane reference, defaulting to the three world planes so existing documents keep
+working. This is the change that makes the workflow feel like CAD rather than posing
+primitives. Files: `softcad/fields/sweep.py`, `softcad/tree/nodes.py`, `ParamPanel.tsx`.
+
+**A4. Constraints — defer deliberately.** `sketch/constraints.py` should stay a stub for
+now. `python-solvespace` is a separate project, and nothing else in this plan needs it. Do
+it once A1–A3 are in your hands and you know what you actually want to constrain.
+
+**Do not ship A1 while the README still claims a constraint solver exists** (it does, and
+`sketch/constraints.py` is a stub — see the hygiene items in `instructions_mary.md`).
+
+#### Phase B — Cheap honesty fixes (do alongside A1, hours not days)
+
+- **Flip the two defaults.** `animateMode` → `'ramp'`, `quality` → `'accurate'`
+  (`Toolbar.tsx:84-85`). Currently both point at the least trustworthy option.
+- **Plug a live mis-signal.** `GripperNode` is in `NODE_TYPES` and placeable today, and
+  `actuators.gripper()` raises its "will not grip — 7.4x short" `RuntimeWarning` **into the
+  server log**. A user places a gripper and never sees it. Route library-node warnings into
+  the document as node-level notes.
+- **Demote or gate `tier2_p2`.** It sits in the quality dropdown beside `preview`, but its
+  own envelope records a seed part at **175 CPU-minutes**, and `ws.py` caps it at
+  `TIER2_MAX_ITERATIONS = 40`. The likely outcome of clicking the most-accurate-sounding
+  option is a long wait ending in `converged: false`.
+- **Persistent envelope strip** near the solve controls. `TIER_ENVELOPES[…].summary()`
+  already returns the line; caveats behind a disclosure triangle. Zero new prose.
+
+#### Phase C — Infrastructure that unblocks six modules at once
+
+**C1. The parametric solve harness — one function, six modules.** Every deferred analysis
+takes a *callable*, not a document: `parameter_sweep(solve_at, …)`,
+`solve_for_target(solve_at, …)`, `convergence_study(solve_at, …)`, `grip_envelope(close_on, …)`,
+`actuator_curve(solve_at, …)`, `cavity_compliance(volume_at, …)`. **Nothing in the repo can
+build that callable from a `Document`.** That single missing adapter is the entire reason six
+modules are Python-only. `Document.from_json(doc.to_json())` already gives a lossless deep
+clone (`store.py:29` proves it). The harness is: clone → `set_param` → `compile` →
+`boundary_conditions()` → solve → extract a named scalar. New file: `softcad/sim/harness.py`.
+
+Ship with it a **named response registry** (the UI needs a vocabulary for "which scalar"),
+and make the **alternate-resolution second solve default-on**. That second point is
+load-bearing: `SweepResult.trustworthy` is False whenever `alternate is None`, so an
+optional second solve means *every result in the UI reads NOT CHECKED*, and users learn to
+ignore the mark within a day — training exactly the behaviour `report.py` exists to prevent.
+
+**C2. Generic analysis transport.** Two message types, not ten:
+
+```
+→ {type: "run_analysis", kind, params, request_id}
+← {type: "analysis_progress", request_id, done, total}
+← {type: "analysis", request_id, kind, quantities[], series[], overlays[], envelope, certifiable, notes[]}
+```
+
+`quantities` is `Quantity` verbatim — its no-empty-basis guard then travels to the wire for
+free. `series` carries curves `Quantity` cannot (plot the sweep *and* its alternate-resolution
+trace; the gap between them **is** the noise floor, made visible). Three changes to
+`report.py`: add `to_dict()` on both classes without weakening validation; let `tier` accept
+a non-solver envelope (add `TIER_ENVELOPES["geometry"]` rather than making it optional, so
+"no report without a stated envelope" survives); add `location` to `Quantity` so
+`strain_quantities` stops encoding coordinates in prose.
+
+**The frontend must never construct a `Quantity`** — the four adapters are functions
+precisely so a caller cannot pick the flattering flag.
+
+**C3. Async job dispatch.** `handle_ws` is a single `while True: receive_text()` loop
+awaiting `_handle_message` inline. Fine for a seconds-long solve; a sweep is 2N solves —
+minutes during which the socket cannot process anything, so **cancel is structurally
+impossible**. Dispatch into `asyncio.create_task` with a per-project cancel token; the
+progress pattern at `ws.py:186-192` generalises directly.
+
+**C4. Retain the last solve on `ProjectRecord`.** `_send_solve` computes `mesh` and `result`,
+sends JSON, drops both — and `strain_report` needs exactly `mesh.vertices`, `mesh.tets`,
+`result.positions`. One attribute plus invalidation on `set_param`. Cheapest item here.
+
+#### Phase D — The answers (all parallel once C lands)
+
+1. **Parameter sweep UI.** The highest-value item in the repo. It converts "what dimensions?"
+   — which the tool cannot answer absolutely — into "how does the response scale?", which it
+   can. The exponent is falsifiable against theory independent of solver accuracy.
+2. **Quantitative material comparison table.** A ratio on a *fixed* mesh, so the systematic
+   tier error cancels almost exactly. The animated variant is already wired; this is a table
+   renderer.
+3. **Strain margin.** The honest form of "will it work" — not force magnitude, but
+   `margin_to(elongation_at_break)`. Surface peak **location** (trustworthy) and peak
+   **magnitude** (usually not) separately; that split teaches more than either number.
+4. **Report export.** What makes 1–3 survive leaving the screen. Without it a user
+   screenshots a number and every caveat evaporates at the moment it gets shared.
+
+Then: inverse design (**after** sweep — its `response_noise` should come from a sweep's
+measured `noise_floor`, and a user who hasn't seen the curve can't pick sensible bounds),
+`minimum_wall` + `draft_angles` panels, real shrinkage compensation replacing
+`MoldRequest.shrink`, fill/vent time.
+
+#### Phase E — Gated
+
+Contact/SelfContact nodes → grip envelope. Sequential and four levels deep; gate on physical
+validation before showing anyone a force.
+
+---
+
+### What not to build
+
+- **Curl / "will my finger close."** The most tempting thing in the repo and the most
+  dangerous. 0.204 vs ~3.0 deg/mm is 15x short, but the shortfall is **not cleanly
+  attributable** — linear tets cannot bend a thin wall, so an unknown share is solver rather
+  than design. A user gets a number that could mean "your design is impossible" or "our
+  solver can't see it." If ever shipped: as a **ratio between two of your own designs**,
+  absolute suppressed, gated on `curvature.designs_are_distinguishable`.
+- **Payload capacity in kg.** `grip_envelope`'s own docstring records every size reporting
+  `holding`, including a 30 mm bar in a 24 mm gap.
+- **Absolute deflection as the headline.** Already shipped and already the most quotable
+  thing on screen. Pair it with the mode-labelled band; the project explicitly has not
+  resolved where a mixed-mode part sits between 0.71–0.75x and 0.955x.
+- **A material-fitting UI.** You said you're unsure what's involved — a fitting UI demands
+  uniaxial test data you don't have. Presets plus the comparison table is the right answer;
+  `materials/fit.py` is correct to stay a Python API. *(What it would involve, for later: a
+  dumbbell specimen pulled to ~200% strain on a tensile tester, force and extension logged.
+  `fit_uniaxial` then fits Yeoh coefficients in one least-squares solve.)*
+
+### How trust marks should surface
+
+The failure mode is **habituation**, not under-warning. Mark inline next to the value, never
+in a separate panel — a footnote does not travel with a copied row. Unchecked should read as
+*incomplete* (grey), not *dangerous* (red). **Make the mark actionable**: the dominant reason
+for `trustworthy=False` here is that the corroborating measurement was not run, so the mark
+should carry its fix as a button ("Run second resolution"). A mark you can click is a task; a
+mark you can only read is nagging, and nagging gets tuned out. **Don't block interaction —
+block extraction**: fire the `certifiable=False` banner at the export/copy boundary, the one
+moment worth interrupting.
+
+### Verification
+
+- **A1:** draw a five-point polygon, extrude it, confirm the mesh matches the drawn profile;
+  save and reload, confirm the points round-trip through project JSON.
+- **A3:** existing seed projects (`gripper_finger`, `pneumatic_gripper`) must open and solve
+  unchanged — sketch planes default to the world planes.
+- **B:** place a `Gripper` node and confirm the "will not grip" warning appears in the UI,
+  not just the server log.
+- **C1:** harness round-trip — clone a document, set a param, solve, and confirm the result
+  matches an equivalent hand-built solve. Add to `tests/test_tree.py`.
+- **D:** sweep a cantilever thickness 8→22 mm and confirm the exponent lands near −2.9
+  (the composite bending+shear value, already verified in `sim/sweep.py`); confirm
+  `trustworthy` is False when the alternate resolution is skipped.
+- Run `pytest` (fast tier, ~3 min) throughout; `pytest -m solve` before merging anything
+  touching the solve path.
