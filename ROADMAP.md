@@ -4137,6 +4137,72 @@ per-node scatter exceeding the mean means Tier 1 still has no per-node
 pressure number worth quoting at any resolution, and its cause remains the
 open question from 2.9 with both obvious candidates eliminated in 2.10.
 
+
+### 2.12 The valence hypothesis is untestable on this mesh — radius and valence collinear at 0.953
+
+2.11 left Tier 1 with no per-node pressure number worth quoting: mean 0.4542,
+sd 0.5061, scatter 111% of the mean. 2.9 asked why, and 2.10 eliminated rigid
+drift (1.0% of variance) and the effective-geometry story (refuted by volume).
+
+A third candidate was already written into this codebase and never tested
+against the per-node ratios — `MIN_LOADED_VALENCE`, whose docstring says a
+node on too few tets "takes its full share of the pressure with almost nothing
+to resist it, and becomes the peak displacement without meaning anything".
+
+**Measured, per-node ratio by tet valence:**
+
+| valence | n | mean | sd | sd/mean |
+|---|---|---|---|---|
+| 1-3 | 36 | 0.1165 | 0.4314 | **3.70** |
+| 4-7 | 54 | 0.4193 | 0.4011 | 0.96 |
+| 8-11 | 126 | 0.4464 | 0.4407 | 0.99 |
+| 12-15 | 80 | 0.4478 | 0.5084 | 1.14 |
+| 16+ | 102 | 0.6065 | 0.5845 | 0.96 |
+
+Low-valence nodes are genuinely disordered, but **filtering them does not
+rescue the number**: sd/mean is 1.03 at valence >= 4, 1.03 at >= 8 and 1.04 at
+>= 12, against 1.11 unfiltered. Valence accounts for **19.5%** of the
+variance. It also has the wrong sign for the recorded mechanism — those nodes
+*under*-shoot at 0.1165 rather than becoming the peak.
+
+**And the hypothesis cannot be settled on this mesh at all.**
+`correlation(valence, radius) = +0.953`; mean radius climbs 12.288 -> 12.779
+-> 13.292 -> 13.905 -> 14.700 straight across those bands. Since the per-node
+ratio divides by `u(r)`, which varies steeply with radius, a valence trend and
+a radius trend are the same variable here. The under-shoot is partly this:
+low-valence nodes have a mean expected displacement 1.41x the rest, which
+deflates their ratio by 1/1.41 before any solver behaviour.
+
+**A separate defect surfaced.** Those 36 nodes sit at a mean radius of
+**12.288 mm**, 1.7 mm inside a nominal 14 mm cavity — outside the material,
+where `u(r)` is an extrapolation that fails silently by returning a larger
+expected value. Across the whole selection, **73% of the nodes called "the
+cavity" lie inside the nominal cavity radius**; the meshed surface sits
+systematically inward, which is consistent with 2.10's volume check (the
+*volume* is nominal to 0.5% because both surfaces shift inward together).
+
+**Excluding them is right and is not a correction.** Restricting to the
+material band moves the mean 0.4542 -> 0.6080 and sd/mean 1.11 -> 0.95, which
+looks like progress and is not: the 108 surviving nodes are essentially the
+102 nodes of the top valence band (mean 0.6065), reached by the collinear
+variable a second time. One selection effect seen twice, not two corroborating
+results.
+
+**Written into the code:** `score_shell` now excludes nodes outside the
+material band and warns, having been checked to still return 1.000000
+(sd 2.1e-14) on the exact analytic field — a guard that moves a known-correct
+answer is a bug, not a guard. `ShellScore.usable` and `USABLE_SCATTER = 0.5`
+record when a mean is worth quoting; the bar sits well below 1.0 deliberately,
+because a threshold at 1.0 would pass 0.95 and fail 1.03 while both describe a
+distribution whose scatter is the size of its own centre.
+
+**Not done:** Tier 1's per-node pressure scatter remains unexplained after
+four candidates — rigid drift, effective geometry, node valence and the
+extrapolated nodes. Separating valence from radius needs a mesh where they are
+not collinear, which this geometry does not provide: the faceted cavity puts
+poorly-connected nodes at small radius by construction. A structured or
+sphere-conforming mesh would decorrelate them. Not attempted.
+
 ## Phase 3 — make it a design loop
 
 **3.1 Parameter sweeps** — *done*

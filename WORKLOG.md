@@ -6940,3 +6940,71 @@ and why its motion is incoherent remains 2.9's open question with both obvious
 candidates eliminated.
 
 4 new tests; suite 553 passed, 78 deselected.
+
+
+## Session 114 — testing a hypothesis the codebase had already written down, and finding it unanswerable here
+
+2.11 left Tier 1 with no per-node pressure number: mean 0.4542, sd 0.5061 —
+scatter 111% of the mean. Two candidates were already dead (rigid drift at
+1.0% of variance, effective geometry refuted by volume). A third was sitting
+in `MIN_LOADED_VALENCE`'s own docstring, written long ago and never checked
+against the per-node ratios: a node on too few tets "becomes the peak
+displacement without meaning anything".
+
+The control was free — `score_shell` returns sd 2.3e-14 on the exact analytic
+field, so it has no valence dependence by construction and any correlation
+found in a solve is the solver's.
+
+| valence | n | mean | sd | sd/mean |
+|---|---|---|---|---|
+| 1-3 | 36 | 0.1165 | 0.4314 | **3.70** |
+| 4-7 | 54 | 0.4193 | 0.4011 | 0.96 |
+| 8-11 | 126 | 0.4464 | 0.4407 | 0.99 |
+| 12-15 | 80 | 0.4478 | 0.5084 | 1.14 |
+| 16+ | 102 | 0.6065 | 0.5845 | 0.96 |
+
+Low-valence nodes are genuinely disordered, and filtering them changes almost
+nothing: sd/mean 1.03 at valence >= 4 and 1.04 at >= 12, against 1.11
+unfiltered. Valence explains 19.5% of the variance. My registered prediction
+was that it would explain a large share and that sd/mean would fall well below
+1.0 among well-connected nodes. It does not.
+
+**Then the trend turned out not to be a valence trend.**
+`correlation(valence, radius) = +0.953` on this mesh — mean radius rises
+12.288 -> 14.700 straight across those bands. The ratio divides by `u(r)`,
+which varies steeply with radius, so the two hypotheses are one variable here
+and the experiment cannot separate them. Part of the under-shoot is arithmetic:
+low-valence nodes have a mean expected displacement 1.41x the rest, deflating
+their ratio by 1/1.41 before the solver does anything. The sign was the clue —
+those nodes move *less*, where the recorded mechanism says they should move
+more, and a mechanism predicting the opposite of what you see is worth
+checking for a confound before it is worth believing.
+
+**A separate defect surfaced on the way.** Those 36 nodes sit at mean radius
+12.288 mm, 1.7 mm inside a nominal 14 mm cavity, where there is no material
+and `u(r)` is extrapolation — which fails silently, returning a larger
+expected value and quietly deflating the ratio. Across the whole selection
+**73% of the nodes called "the cavity" are inside the nominal cavity radius**.
+That is consistent with 2.10's volume result rather than contradicting it: the
+volume is nominal to 0.5% because both surfaces shift inward together.
+
+**Excluding them is correct and is not a correction.** In-band scoring moves
+the mean 0.4542 -> 0.6080 and sd/mean 1.11 -> 0.95. That reads as progress
+until you notice the 108 surviving nodes are essentially the 102 nodes of the
+top valence band at 0.6065 — the collinear variable again, one selection
+effect seen twice. I nearly wrote it up as a second, corroborating result.
+
+**Written into the code:** the material-band exclusion with a warning, checked
+to leave the exact field at 1.000000 (sd 2.1e-14) — a guard that moves a
+known-correct answer is a bug. And `USABLE_SCATTER = 0.5` with
+`ShellScore.usable`, set well below 1.0 on purpose: my first version used 1.0,
+which would have declared 0.95 usable and 1.03 not, a distinction this data
+cannot support.
+
+**Not done:** the scatter is unexplained after four candidates. Separating
+valence from radius needs a mesh where they are not collinear, and this
+geometry cannot provide one — a faceted cavity puts poorly-connected nodes at
+small radius by construction. A sphere-conforming mesh would decorrelate them.
+Not attempted.
+
+3 new tests; suite 555 passed, 78 deselected.

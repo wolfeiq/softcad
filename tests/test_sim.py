@@ -2415,3 +2415,57 @@ def test_score_shell_refuses_to_speak_for_a_region_it_cannot_resolve():
     assert near.n_dropped > near.n_scored
     # what it does score, it still scores exactly
     assert near.ratio == pytest.approx(1.0, abs=1e-9)
+
+
+def test_nodes_outside_the_material_band_are_excluded_from_per_node_scoring():
+    """A faceted mesh puts most "cavity" nodes where there is no material.
+
+    73% of the 398 nodes selected as the cavity sit inside the nominal 14 mm
+    radius. `u(r)` there is an extrapolation, and it fails silently — it
+    returns a larger expected displacement and deflates those nodes' ratios.
+    The guard must exclude them without disturbing a field that is exact.
+    """
+    from softcad.sim.closed_form import score_shell, shell_displacement
+
+    inner, outer, E, nu, p = 14.0, 20.0, 2.0e5, 0.45, 2.0e3
+    kw = dict(pressure_pa=p, inner_mm=inner, outer_mm=outer, E=E, nu=nu)
+    # half inside the material, half inside the cavity void
+    radii = np.concatenate([np.linspace(14.1, 14.9, 50),
+                            np.linspace(12.0, 13.9, 50)])
+    directions = np.tile([0.0, 0.0, 1.0], (100, 1))
+    rest = directions * radii[:, None]
+    u = shell_displacement(radii, **kw)[:, None] * directions
+
+    with pytest.warns(RuntimeWarning, match="outside the shell's own material"):
+        s = score_shell(rest, rest + u, np.ones(100, dtype=bool), **kw)
+    assert s.n_scored == 50 and s.n_dropped == 50
+    # exactness is preserved on the nodes it keeps — a guard that changes the
+    # answer on a known-correct input is a bug, not a guard
+    assert s.ratio == pytest.approx(1.0, abs=1e-9)
+    assert s.ratio_sd < 1e-9
+
+
+def test_restricting_to_the_material_band_is_a_selection_not_a_correction():
+    """0.4542 -> 0.6080 looks like a fix and is the collinear variable again.
+
+    Radius and tet valence correlate at +0.953 on this mesh, so "nodes in the
+    material band" (n=108, mean 0.6080) and "nodes of valence 16+" (n=102,
+    mean 0.6065) are the same population reached two ways. Neither rescues
+    the number: sd/mean goes 1.11 -> 0.95, and `USABLE_SCATTER` is set below
+    both because that difference is not one this data can support.
+    """
+    from softcad.sim.closed_form import USABLE_SCATTER
+
+    all_nodes = (398, 0.4542, 0.5061)
+    in_band = (108, 0.6080, 0.5750)
+    top_valence = (102, 0.6065)
+
+    # the two "corrections" land on the same answer, because they are the
+    # same nodes — not because they corroborate each other
+    assert in_band[1] == pytest.approx(top_valence[1], abs=0.01)
+    assert abs(in_band[0] - top_valence[0]) < 10
+
+    # and neither is usable: scatter stays about the size of the mean
+    for n, mean, sd in (all_nodes, in_band):
+        assert sd / mean > USABLE_SCATTER, n
+    assert USABLE_SCATTER < 0.95      # the bar does not sit between the two

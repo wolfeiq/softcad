@@ -49,6 +49,18 @@ MIN_EXPECTED_FRACTION = 0.05
 #: reporting on a subset too small to stand for the surface.
 MAX_DROPPED_FRACTION = 0.5
 
+#: Per-node scatter, as a fraction of the mean, below which a `ShellScore`
+#: mean is worth quoting.
+#:
+#: Set well below 1.0 on purpose. Tier 1 on the pressurised shell reads
+#: sd/mean **1.11** over all selected nodes and **0.95** over the material
+#: band, and those are not two results — the 108 nodes in the band are
+#: essentially the 102 nodes of the top valence band, because radius and
+#: valence are collinear on this mesh at **r = +0.953**. A bar at 1.0 would
+#: pass one and fail the other while both describe a distribution whose
+#: scatter is about the size of its own centre.
+USABLE_SCATTER = 0.5
+
 
 @dataclass(frozen=True)
 class ShellScore:
@@ -59,7 +71,24 @@ class ShellScore:
     band_mean_ratio: float     #: the old recipe: mean(u_rad) / u_exact(a)
     non_radial_fraction: float  #: rms non-radial motion over |mean radial|
     n_scored: int
-    n_dropped: int             #: too near the anchored surface to score
+    n_dropped: int             #: too near the anchored surface, or outside the
+                               #: material band, to be scored per node
+
+    @property
+    def usable(self) -> bool:
+        """Whether the mean stands for anything.
+
+        A scatter comparable to the mean is not a measurement with error bars,
+        it is a distribution with no useful centre — the same failure the
+        clamped shell's 35x pole-to-pole spread showed by averaging.
+
+        The bar is `USABLE_SCATTER`, deliberately well below 1.0. A threshold
+        at 1.0 would call sd/mean 0.95 usable and 1.03 not, which is a
+        distinction this data cannot support: those are the same measurement
+        under two node selections that differ by a collinear variable.
+        """
+        return bool(self.ratio and abs(self.ratio_sd / self.ratio)
+                    < USABLE_SCATTER)
 
     @property
     def band_bias(self) -> float:
@@ -159,6 +188,26 @@ def score_shell(
     u_rad = np.einsum("ij,ij->i", u, rhat)
     u_non = np.linalg.norm(u - u_rad[:, None] * rhat, axis=1)
 
+    # The closed form describes the material, and a faceted mesh puts nodes
+    # outside it: on this shell 36 of 398 "cavity" nodes sit at a mean radius
+    # of 12.288 mm, 1.7 mm inside a nominal 14 mm cavity where there is no
+    # material at all. Evaluating u(r) there is extrapolation, and it does not
+    # fail loudly -- it returns a larger expected displacement and quietly
+    # deflates those nodes' ratios.
+    in_body = (radii >= inner_mm) & (radii <= outer_mm)
+    n_outside = int((~in_body).sum())
+    if n_outside:
+        warnings.warn(
+            f"{n_outside} of {len(radii)} selected nodes ({n_outside/len(radii):.0%}) "
+            f"lie outside the shell's own material band [{inner_mm}, {outer_mm}] "
+            "mm, where the closed form is an extrapolation rather than a "
+            "solution. They are excluded from the score. This is normal for a "
+            "faceted mesh whose surface nodes straddle the nominal radius, and "
+            "it is why a band selector cannot be scored per node without it.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+
     expected = shell_displacement(
         radii, pressure_pa, inner_mm, outer_mm, E, nu, outer_fixed)
     # Reference the peak over the whole shell, not over the selection. Scaling
@@ -167,7 +216,7 @@ def score_shell(
     peak = np.abs(shell_displacement(
         np.linspace(inner_mm, outer_mm, 256), pressure_pa, inner_mm, outer_mm,
         E, nu, outer_fixed)).max()
-    keep = np.abs(expected) >= MIN_EXPECTED_FRACTION * peak
+    keep = (np.abs(expected) >= MIN_EXPECTED_FRACTION * peak) & in_body
     n_dropped = int((~keep).sum())
     if n_dropped > MAX_DROPPED_FRACTION * len(radii):
         warnings.warn(
