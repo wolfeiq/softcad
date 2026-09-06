@@ -153,3 +153,144 @@ def test_sweep_node_follows_its_path():
     assert hi[1] == pytest.approx(+20.0, abs=0.5)      # flat cap at the end
     assert hi[0] == pytest.approx(+4.0, abs=0.6)       # profile radius, sideways
     assert lo[1] == pytest.approx(-4.0, abs=0.6)
+
+
+# --- Contact and SelfContact as feature-tree nodes (instructions_mary.md P0) ---
+
+FLOOR_Z = -6.0
+
+
+def _chain(doc, node):
+    """Boundary-condition nodes take the previous node as input; that is how
+    `Document.boundary_conditions()` finds them, walking upstream from root."""
+    node.inputs = [doc.get_node(doc.root_id)]
+    doc.add(node)
+    return doc
+
+
+def _floor_document(with_obstacle: bool, with_self_contact: bool = False):
+    from softcad.tree.nodes import (BoxNode, FixedSupportNode, GravityNode,
+                                    ObstacleContactNode, SelfContactNode)
+
+    doc = Document()
+    doc.add(BoxNode(params={"size": (40, 10, 6), "center": (0, 0, 0)}))
+    _chain(doc, FixedSupportNode(params={
+        "selector_kind": "box",
+        "selector_params": {"lo": [-21, -6, -4], "hi": [-14, 6, 4]}}))
+    _chain(doc, GravityNode(params={"magnitude": 9.81}))
+    if with_obstacle:
+        _chain(doc, ObstacleContactNode(params={
+            "obstacle": {"kind": "plane", "point": [0, 0, FLOOR_Z],
+                         "normal": [0, 0, 1]},
+            "friction": 0.5}))
+    if with_self_contact:
+        _chain(doc, SelfContactNode(params={"thickness": 1.5,
+                                            "exclude_rings": 3}))
+    return doc
+
+
+def test_contact_nodes_round_trip_through_project_json():
+    """Both contact kinds survive save/reload as the right dataclasses.
+
+    The obstacle is described by parameters rather than held as a second tree
+    input, so it needs no new serialization rules — but that only works if the
+    field is genuinely rebuilt on load, which the sign check confirms.
+    """
+    import numpy as np
+
+    from softcad.sim.boundary import Contact, SelfContact
+
+    doc = _floor_document(with_obstacle=True, with_self_contact=True)
+    back = Document.from_json(doc.to_json())
+    bcs = back.boundary_conditions()
+
+    contacts = [b for b in bcs if isinstance(b, Contact)]
+    selfs = [b for b in bcs if isinstance(b, SelfContact)]
+    assert len(contacts) == 1 and len(selfs) == 1
+    assert contacts[0].friction == 0.5
+    assert selfs[0].thickness == 1.5 and selfs[0].exclude_rings == 3
+
+    # the obstacle field is reconstructed, not merely stored: negative inside
+    phi = np.asarray(contacts[0].obstacle(
+        np.array([[0.0, 0.0, FLOOR_Z - 5.0], [0.0, 0.0, FLOOR_Z + 5.0]])))
+    assert phi[0] < 0 < phi[1]
+
+
+def test_obstacle_kinds_all_decode_with_the_right_sign():
+    import numpy as np
+
+    from softcad.tree.nodes import _obstacle_from_params
+
+    inside_outside = {
+        ("plane",): ({"kind": "plane", "point": [0, 0, 0], "normal": [0, 0, 1]},
+                     [0, 0, -3.0], [0, 0, 3.0]),
+        ("sphere",): ({"kind": "sphere", "radius": 5.0}, [0, 0, 0], [0, 0, 9.0]),
+        ("box",): ({"kind": "box", "size": [10, 10, 10]}, [0, 0, 0], [0, 0, 9.0]),
+    }
+    for key, (params, inside, outside) in inside_outside.items():
+        field = _obstacle_from_params(params)
+        phi = np.asarray(field(np.array([inside, outside], dtype=float)))
+        assert phi[0] < 0, key       # negative inside, as Contact expects
+        assert phi[1] > 0, key
+
+    with pytest.raises(ValueError, match="unknown obstacle kind"):
+        _obstacle_from_params({"kind": "teapot"})
+
+
+@pytest.mark.solve
+def test_an_obstacle_node_actually_holds_the_part_up():
+    """The invariance, with the control that makes it mean something.
+
+    Serialization can pass while the feature does nothing, so this solves the
+    same document twice — once with the floor, once without. Without it the
+    part must fall through, or the test would be passing because nothing
+    moved rather than because contact worked.
+    """
+    import warnings
+
+    from softcad.sim import solve as solve_field
+
+    lowest = {}
+    for with_obstacle in (True, False):
+        doc = _floor_document(with_obstacle)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            _, result = solve_field(doc.compile(), doc.boundary_conditions(),
+                                    resolution=14, quality="preview")
+        z = result.positions[:, 2]
+        lowest[with_obstacle] = z.min()
+        below = int((z < FLOOR_Z - 0.5).sum())
+        if with_obstacle:
+            assert below == 0, f"{below} nodes passed through the floor"
+        else:
+            assert below > 0, "control failed: the part never reached the floor"
+
+    # the floor is doing the work, not gravity being too weak to matter
+    assert lowest[True] > lowest[False] + 2.0
+    assert lowest[True] == pytest.approx(FLOOR_Z, abs=0.5)
+
+
+def test_contact_forces_the_reference_backend():
+    """Adding contact silently drops the solve off the fast path.
+
+    The XLA kernel has no contact term, so the solver switches to numpy
+    rather than returning a smooth solve of the part passing through the
+    obstacle. Pinned here because any UI exposing these nodes has to report
+    it — an unexplained slowdown reads as the tool getting worse.
+    """
+    from softcad.sim.boundary import Contact
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.xpbd import XPBDSolver
+    from softcad.fields import primitives
+
+    doc = _floor_document(with_obstacle=True)
+    mesh = tetrahedralize(doc.compile(), resolution=10)
+    bcs = doc.boundary_conditions()
+    assert any(isinstance(b, Contact) for b in bcs)
+
+    with_contact = XPBDSolver(mesh, bcs, backend="jax")
+    assert with_contact.backend == "numpy"
+
+    without = XPBDSolver(mesh, [b for b in bcs if not isinstance(b, Contact)],
+                         backend="jax")
+    assert without.backend == "jax"

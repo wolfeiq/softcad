@@ -64,6 +64,80 @@ assumption is wrong, say so and the order changes.
    bending is what pneumatic curl is, and linear tets cannot do it at any
    tractable mesh density.
 
+
+## Build instructions from Mary — these take priority over the Phase ordering below
+
+Source: `instructions_mary.md` (blob `7426bed`), added in commit `23f7585` after
+an audit of the repo at `d308abe`. Priority is by user-visible capability
+gained per day of work, not by interest. The audit's central finding:
+
+> the physics for environment interaction is finished, tested, and
+> unreachable. `Contact`, `SelfContact`, `payload_capacity` and
+> `grip_envelope` all exist in `softcad/sim/` and none of them appear
+> anywhere in `softcad/tree/`, `softcad/api/`, or `frontend/src/`.
+
+with the diagnosis that the rubric these sessions ran against "is five rules,
+all answering *how do I know this number is right?* ... nothing in it points at
+a user." Sessions 88-110 are 21% of the project and added no user-facing
+capability. That is a fair reading of this log.
+
+| item | what | state |
+|---|---|---|
+| **M-P0** | `Contact`/`SelfContact` as feature-tree nodes | **kernel half done (2.14)**, UI outstanding |
+| **M-P1** | Surface the grip answer (`grip_envelope`, `payload_capacity`) via API + panel | not started |
+| **M-P2** | Make "sketch" mean sketch — polygon editor, arcs, sketch plane, constraints | not started |
+| **M-P3** | Face picking on the provenance tags already built for it | not started |
+| **M-P4** | Repo hygiene: Windows-only README paths, wrong test count, two stubs documented as shipped, 165KB of committed tetgen debris, no CI, no lockfile, single-tenant backend | not started |
+| **M-P5** | USD export; author here, hand off to Isaac Sim for manipulation | not started |
+| **M-P6** | Four additions to the build rubric | see below |
+
+**M-P6 is adopted for subsequent sessions.** Its four rules, kept verbatim in
+`instructions_mary.md`: a finding closes when written into the code; every
+session leaves one thing a user can do that they could not before, or declares
+itself a validation session, with no more than two consecutively; when an
+assumption would reorder the roadmap, stop and ask; and every README command
+must have been run on this machine before committing.
+
+### 2.14 M-P0, kernel half: contact reaches the feature tree
+
+`NODE_TYPES` listed `FixedSupport`, `AppliedLoad`, `AppliedPressure` and
+`Gravity`. An obstacle could not be added to a document, saved to project JSON
+or survive a reload, so the roadmap's opening question — does this gripper pick
+the thing up — was answerable in Python and nowhere else.
+
+Added `_obstacle_from_params` (plane/sphere/box, following the
+`_sketch_from_params` precedent so the obstacle round-trips as parameters
+rather than as a second tree input), `ObstacleContactNode` and
+`SelfContactNode`, both registered in `NODE_TYPES` and
+`BOUNDARY_CONDITION_TYPES`.
+
+**Verified by invariance, with the control that makes it mean something.** The
+same document solved twice, differing only by the obstacle node:
+
+| | lowest node z | nodes through the floor |
+|---|---|---|
+| with floor at z = -6 | **-6.000** | **0** |
+| without | -8.611 | 26 |
+
+The control is the point. My first attempt put the floor at z = -12, where the
+part sags only to -8.6 and never reaches it: both runs returned -8.61 and the
+test passed while proving nothing. A contact test that passes because the part
+never moved is worthless, and this project has shipped that shape of error
+before.
+
+Also pinned: all three obstacle kinds decode negative-inside (the sign
+`Contact` expects), an unknown kind raises, and **contact forces the numpy
+backend** — the XLA kernel has no contact term, so adding an obstacle silently
+drops the solve off the fast path. That last one is a test rather than a
+docstring because the UI must report it; an unexplained slowdown reads as the
+tool getting worse.
+
+**Not done:** the UI half of M-P0 — Toolbar buttons, ParamPanel editors with
+the two silent-failure guards (`thickness` below node spacing, `exclude_rings`
+below 2), obstacle rendering in the viewport, and the backend notice in the
+solve status line. The kernel is now ready for all four. `_BoundaryConditionNode.selector()`
+is inherited and unused by both nodes, as specified.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

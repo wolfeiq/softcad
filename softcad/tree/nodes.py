@@ -27,8 +27,10 @@ from ..materials.model import preset
 from ..sim.boundary import (
     AppliedLoad,
     AppliedPressure,
+    Contact,
     FixedSupport,
     Gravity,
+    SelfContact,
     Selector,
 )
 from ..sketch.profile import Sketch
@@ -45,6 +47,28 @@ def _sketch_from_params(params: Dict[str, Any]) -> Sketch:
     if kind == "polygon":
         return Sketch.polygon(params["points"])
     raise ValueError(f"unknown sketch kind: {kind!r}")
+
+
+def _obstacle_from_params(params: Dict[str, Any]) -> Field:
+    """The obstacle an ObstacleContact node holds back.
+
+    Described by parameters rather than taken as a second tree input, so it
+    round-trips through project JSON with no new serialization rules. Fields
+    are negative inside, which is the sign convention `Contact` expects.
+    """
+    kind = params["kind"]
+    if kind == "plane":
+        # half_space is negative on the -normal side, so point=(0,0,0) with
+        # normal=(0,0,1) is a floor: everything below z=0 is solid.
+        return primitives.half_space(
+            tuple(params.get("point", (0.0, 0.0, 0.0))),
+            tuple(params.get("normal", (0.0, 0.0, 1.0))),
+        )
+    if kind == "sphere":
+        return primitives.sphere(params["radius"], tuple(params.get("center", (0.0, 0.0, 0.0))))
+    if kind == "box":
+        return primitives.box(tuple(params["size"]), tuple(params.get("center", (0.0, 0.0, 0.0))))
+    raise ValueError(f"unknown obstacle kind: {kind!r}")
 
 
 class BoxNode(FeatureNode):
@@ -320,6 +344,56 @@ class GravityNode(_BoundaryConditionNode):
         )
 
 
+class ObstacleContactNode(_BoundaryConditionNode):
+    """A rigid thing in the world that the part cannot pass through.
+
+    Named ObstacleContact rather than Contact because the UI needs to say
+    which of the two contact kinds this is, and "Contact" next to
+    "SelfContact" in a toolbar reads as the same feature twice.
+
+    `_BoundaryConditionNode.selector()` is unused here — contact is not a
+    region predicate — but it is left inherited rather than overridden to
+    raise, since it costs nothing and the base class is shared.
+
+    Note that adding one of these drops the solve off the fast path:
+    `XPBDSolver` forces the numpy backend whenever a contact term is
+    present, because the XLA kernel has none. That is a real slowdown with
+    no visible cause, so any UI exposing this node has to say so.
+    """
+
+    node_type = "ObstacleContact"
+
+    def boundary_condition(self):
+        return Contact(
+            obstacle=_obstacle_from_params(self.params["obstacle"]),
+            friction=self.params.get("friction", 0.5),
+            stiffness_scale=self.params.get("stiffness_scale", 1.0),
+            name=self.name,
+        )
+
+
+class SelfContactNode(_BoundaryConditionNode):
+    """Stop the part passing through itself — a closing gripper needs it.
+
+    Both of this node's parameters fail silently when set too low, which is
+    why `SelfContact`'s own docstring spells out the floors: a `thickness`
+    below the mesh node spacing lets surfaces pass between samples, and
+    `exclude_rings` below 2 makes the part inflate rather than resist. The
+    defaults here are the safe ones; an editor that exposes them has to
+    carry the warnings too, because neither failure looks like a failure.
+    """
+
+    node_type = "SelfContact"
+
+    def boundary_condition(self):
+        return SelfContact(
+            thickness=self.params.get("thickness", 1.0),
+            exclude_rings=self.params.get("exclude_rings", 2),
+            stiffness_scale=self.params.get("stiffness_scale", 1.0),
+            name=self.name,
+        )
+
+
 class MaterialGradientNode(FeatureNode):
     """Grade one material into another along an axis — the rigid-base-into-
     silicone-tip case that motivates material-as-a-field."""
@@ -357,6 +431,8 @@ NODE_TYPES = {
     "AppliedLoad": AppliedLoadNode,
     "AppliedPressure": AppliedPressureNode,
     "Gravity": GravityNode,
+    "ObstacleContact": ObstacleContactNode,
+    "SelfContact": SelfContactNode,
     "FingerActuator": FingerActuatorNode,
     "Bellows": BellowsNode,
     "CompliantHinge": CompliantHingeNode,
@@ -366,4 +442,5 @@ NODE_TYPES = {
 
 LIBRARY_TYPES = ("FingerActuator", "Bellows", "CompliantHinge", "Gripper", "PneumaticCavity")
 
-BOUNDARY_CONDITION_TYPES = ("FixedSupport", "AppliedLoad", "AppliedPressure", "Gravity")
+BOUNDARY_CONDITION_TYPES = ("FixedSupport", "AppliedLoad", "AppliedPressure", "Gravity",
+                            "ObstacleContact", "SelfContact")

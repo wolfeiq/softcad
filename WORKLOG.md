@@ -7072,3 +7072,60 @@ produces the scatter is still unknown; this fire establishes only which
 component owns it.
 
 3 new tests; suite 558 passed, 78 deselected.
+
+
+## Session 116 — Mary's build instructions, and contact reaches the feature tree
+
+`instructions_mary.md` arrived in commit `23f7585` (blob `7426bed`), an audit
+of the repo at `d308abe`. Its central finding is that the physics for
+environment interaction is finished, tested and unreachable: `Contact`,
+`SelfContact`, `payload_capacity` and `grip_envelope` all exist in
+`softcad/sim/` and appear nowhere in `softcad/tree/`, `softcad/api/` or
+`frontend/src/`.
+
+Its diagnosis of why is worth recording in full, because it is about this log:
+the rubric these sessions ran against "is five rules, all answering *how do I
+know this number is right?* ... nothing in it points at a user." Sessions
+88-110 are 21% of the project and added no user-facing capability. Having
+written most of those entries, I think that is accurate. The instructions are
+folded into ROADMAP.md above the Phase ordering as M-P0 through M-P6.
+
+**This fire took the kernel half of M-P0.** The UI half is three frontend
+components and does not fit in one session; the kernel half stands alone and
+is what the UI needs to exist first.
+
+Added `_obstacle_from_params` (plane/sphere/box, following the
+`_sketch_from_params` precedent so an obstacle round-trips as parameters
+rather than as a second tree input), `ObstacleContactNode` and
+`SelfContactNode`, registered in `NODE_TYPES` and `BOUNDARY_CONDITION_TYPES`.
+
+**Verified by invariance — and the first version of that test was worthless.**
+I put the floor at z = -12. The part sags to -8.6 under gravity and never
+reaches it, so both runs returned -8.61 and the assertion passed while proving
+nothing. I had written the control into the probe specifically to catch this
+and it caught it. With the floor moved into the part's actual path:
+
+| | lowest node z | nodes through the floor |
+|---|---|---|
+| with floor at z = -6 | **-6.000** | **0** |
+| without | -8.611 | 26 |
+
+Round-trip through `to_json`/`from_json` returns both dataclasses with their
+parameters, and the obstacle field is rebuilt rather than merely stored —
+checked by evaluating its SDF either side of the plane and confirming negative
+inside, which is the sign convention `Contact` expects.
+
+Also pinned: all three obstacle kinds decode with the right sign, an unknown
+kind raises, and **contact forces the numpy backend**. The XLA kernel has no
+contact term, so adding an obstacle drops the solve off the fast path with no
+visible cause. That is a test rather than a docstring because the UI has to
+surface it.
+
+**Not done:** the UI half — Toolbar buttons, ParamPanel editors carrying the
+two silent-failure guards (`thickness` below mesh node spacing lets surfaces
+pass between samples; `exclude_rings` below 2 inflates the part), obstacle
+rendering in the viewport, and the backend notice in the solve status line.
+Mary's acceptance criteria also include a `closing_gripper` self-contact
+animation, which needs the UI half.
+
+4 new tests; suite 561 passed, 79 deselected.
