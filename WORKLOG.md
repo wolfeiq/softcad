@@ -6736,3 +6736,75 @@ is unidentified, and whether it is the same effect as Tier 1's separately
 recorded pressure under-prediction is untested.
 
 2 new tests; suite 546 passed, 78 deselected.
+
+
+## Session 111 — the benchmark under three sessions was the wrong problem
+
+`TIER1_PRESSURE_UNDERPREDICTION` exists because a number of exactly this kind
+was wrong once before — it read `(2.0, 4.4)` "over-predicts" and was really
+`(0.09, 0.13)` "under-predicts". What caught it was an invariance, not a
+better solve: on a spherically symmetric problem displacement is purely
+radial, and Tier 1's non-radial motion exceeded its own radial mean.
+
+I went looking for something else entirely. That constant says Tier 1 lands at
+0.09-0.13x of a pressure closed form; 2.8 had just measured 0.83-0.92x on a
+pressurised shell. An 8x disagreement between two numbers in the same repo is
+worth an hour on its own. The reconciliation turned out to be that one of them
+was measuring the wrong problem, and it was mine.
+
+2.6, 2.7 and 2.8 all score a mean outer growth against Lame on a shell
+anchored by a `FixedSupport` **box across its bottom**. Lame assumes spherical
+symmetry. I never ran the invariance that had already caught this once.
+
+| polar angle | 0-30 | 30-60 | 60-90 | 90-120 | 120-150 | 150-180 |
+|---|---|---|---|---|---|---|
+| ratio, 20 kPa | 2.089 | 1.804 | 1.402 | 0.868 | 0.316 | **0.059** |
+| ratio, 2 kPa | 1.891 | 1.549 | 1.204 | 0.728 | 0.216 | **0.028** |
+
+**35x pole to pole at 20 kPa, 68x at 2 kPa — and the mean lands at 1.084 and
+0.921.** Non-radial rms was 0.82x and 1.05x of the radial mean on a problem
+where it is exactly zero. Three sessions read "within 10% of a closed form"
+off the average of a field the clamp had bent from 2.09x at the free pole to
+0.059x at the support.
+
+Anchoring the whole outer surface instead — `Selector("sphere", {...,
+"outside": True})`, which exists for this and says so in its docstring:
+
+| | clamped | symmetric |
+|---|---|---|
+| ratio at 20 kPa | 1.0839 | 0.4516 (capped, a bound) |
+| ratio at 2 kPa | 0.9206 | 0.4818 |
+| load dependence | **-16.1%** | **+6.7%** |
+| pole-to-pole spread | 35x / 68x | 2.0x / 1.9x |
+
+**2.8's crossing was substantially the clamp.** Its conclusion — the agreement
+was never accuracy — stands and was understated. Its diagnosis was wrong, and
+so was the mechanism I registered last fire and the one I registered before
+that. Three predictions, three misses, and the measurement that settled it was
+a five-line invariance I could have run in session 106.
+
+**What survives:** the growth figures reproduce to four figures across three
+runs, and relative comparisons between settings on identical geometry still
+describe the solver. What does not: every "N% from the closed form", including
+the `PRESSURISED_PRESET_ERROR` figures I wrote into the code two fires ago.
+
+**A real number fell out.** On the symmetric setup Tier 1 reaches 0.45-0.48x
+at resolution 16 against 0.09-0.13x on record at 10-12 — the shortfall narrows
+with resolution, roughly 2x rather than 8-11x. That reconciles the two numbers
+I started the fire over. The incoherence does not narrow: non-radial rms is
+still 2.4-3.6x the mean at 16, so the finer mesh moves the average toward the
+closed form without making any node's displacement mean anything.
+
+**Written into the code:** `CLAMPED_SHELL_POLAR_SPREAD` (the polar table and
+the lesson), `TIER1_PRESSURE_BY_RESOLUTION` (the trend), a retraction on
+`PRESSURISED_PRESET_ERROR`, a correction on `LAME_RATIO_BY_PRESSURE`, and the
+runtime pressure warning now names the fix — anchor the whole outer surface —
+and warns that a one-sided support produces a mean near 1.0 that reads as
+agreement.
+
+**Not done:** the symmetric 20 kPa row hit its 60-step cap without resting, so
+0.4516 is a lower bound. Why the symmetric setup is *less* coherent in
+relative terms is unexplained. Whether the resolution trend continues past 16
+is unmeasured.
+
+3 new tests; suite 548 passed, 78 deselected.

@@ -205,7 +205,62 @@ MIN_LOADED_VALENCE = 4
 #:
 #: Tier 2 on the same mesh and boundary conditions is coherent and lands at
 #: 0.79-0.82x.
+#:
+#: **The shortfall narrows sharply with resolution** — see
+#: `TIER1_PRESSURE_BY_RESOLUTION`. This range is a resolution 10-12 figure;
+#: at 16 the same symmetric setup reaches 0.45-0.48x. Still an under-
+#: prediction of roughly 2x, but not the 8-11x this pair alone implies.
 TIER1_PRESSURE_UNDERPREDICTION = (0.09, 0.13)
+
+#: Tier 1's cavity growth as a fraction of the closed form, by mesh
+#: resolution, on the spherically symmetric setup (outer surface anchored via
+#: `Selector("sphere", {..., "outside": True})`, internal pressure, measured
+#: as the mean radial displacement of the cavity nodes):
+#:
+#:      resolution      10       12       16
+#:      fraction       0.13x    0.09x    0.45-0.48x
+#:
+#: The 16 figures are 20 kPa and 2 kPa on an 8052-tet shell; the 20 kPa row
+#: hit a 60-step cap without resting, so it is a lower bound.
+#:
+#: **The motion is still not coherent at 16.** Non-radial rms runs 2.4-3.6x
+#: the radial mean, on a problem where non-radial displacement is exactly
+#: zero, and node-to-node scatter is 1.15-1.46x the mean. A finer mesh moves
+#: the average toward the closed form without making any individual node's
+#: displacement meaningful.
+TIER1_PRESSURE_BY_RESOLUTION = {10: 0.13, 12: 0.09, 16: (0.4516, 0.4818)}
+
+#: What a non-symmetric support does to a comparison against a *spherical*
+#: closed form, measured on the shell used throughout 2.6-2.8.
+#:
+#: That setup anchored the sphere with a `FixedSupport` box across its bottom
+#: (z < -18 on a 20 mm radius) and scored the mean outer growth against Lame.
+#: Lame assumes spherical symmetry; a box on one side is not that, and the
+#: closed form does not describe the clamped problem at all.
+#:
+#: The damage is not subtle, and it does not look like damage:
+#:
+#:      polar angle      0-30    30-60   60-90   90-120  120-150  150-180
+#:      ratio, 20 kPa   2.089    1.804   1.402    0.868    0.316    0.059
+#:      ratio,  2 kPa   1.891    1.549   1.204    0.728    0.216    0.028
+#:
+#: A 35x pole-to-pole spread at 20 kPa and 68x at 2 kPa, whose **mean lands at
+#: 1.084 and 0.921** — looking like agreement to within 10% of a closed form.
+#: Non-radial rms was 0.82x the mean at 20 kPa and 1.05x at 2 kPa.
+#:
+#: Anchoring the whole outer surface instead collapses the spread to 2.0x and
+#: 1.9x, and the ratio drops to 0.45-0.48x at both pressures — no longer
+#: anywhere near 1.0. **So the near-agreement was the boundary condition, not
+#: the solver.** It also removes most of the load dependence: the clamped
+#: setup moved -16.1% across a 10x load change and the symmetric one +6.7%,
+#: so the "crossing through 1.0" recorded in `LAME_RATIO_BY_PRESSURE` is
+#: substantially an artifact of the clamp.
+#:
+#: The general lesson, which is why this is a constant and not a comment: a
+#: closed form scores the problem it describes. Averaging over a field the
+#: boundary conditions have distorted can land on the right number for the
+#: wrong reason, and a mean is exactly the statistic that hides it.
+CLAMPED_SHELL_POLAR_SPREAD = {20: 35.0, 2: 68.0}
 
 #: Fractional change in the converged answer per doubling of `substeps`.
 #:
@@ -489,10 +544,15 @@ DEFAULT_QUALITY = "preview"
 #: `MIN_USEFUL_SUBSTEPS` suggested, where iterations largely substituted for
 #: substeps.
 #:
-#: **These are 20 kPa figures and they do not transfer to another pressure.**
-#: The ratio to Lame is load-dependent — see `LAME_RATIO_BY_PRESSURE` — so
-#: read them as "how far this preset lands from the closed form on that
-#: shell at that pressure", never as a general accuracy for the preset.
+#: **RETRACTED as a distance from a closed form.** These were measured with a
+#: `FixedSupport` box clamping one side of the sphere, which is not the
+#: spherically symmetric problem Lame describes — see
+#: `CLAMPED_SHELL_POLAR_SPREAD`. The underlying growth figures are
+#: reproducible, and the *relative* comparison between solver settings on the
+#: identical geometry still says something about the solver. But "45% from the
+#: closed form" does not: the field varies 35x across the sphere and its mean
+#: only happens to land near 1.0. Anchor the whole outer surface before
+#: quoting any number here as accuracy.
 PRESSURISED_PRESET_ERROR = {"preview": 0.451, "accurate": 0.106}
 
 #: The ratio to the Lame closed form is **not a property of the solver
@@ -524,8 +584,13 @@ PRESSURISED_PRESET_ERROR = {"preview": 0.451, "accurate": 0.106}
 #: uniaxial-tension reading: under pressure the direction itself depends on
 #: the load.
 #:
-#: Not measured: where the crossing falls, and whether it moves with mesh
-#: resolution. Two pressures a decade apart establish that it exists.
+#: **Largely explained since: the crossing is mostly the clamp.** These rows
+#: use the box-supported shell, and re-anchoring the whole outer surface
+#: leaves the ratio at 0.4516 (20 kPa) and 0.4818 (2 kPa) — never near 1.0,
+#: so nothing crosses. The load dependence also drops from -16.1% to +6.7%.
+#: See `CLAMPED_SHELL_POLAR_SPREAD`. What survives is the warning itself:
+#: agreement that sweeps through 1.0 is a symptom, and here the cause turned
+#: out to be the boundary condition rather than the solver.
 LAME_RATIO_BY_PRESSURE = {
     (8, 100): {2: 0.8297, 20: 1.0288},
     (32, 12): {2: 0.9226, 20: 1.0998},
@@ -740,6 +805,13 @@ class XPBDSolver:
                 "Read a pressure result as an average over many nodes, never "
                 "as a single node's displacement, and use `solve_accurate` "
                 "(0.79-0.82x, coherent) for a number you intend to quote. "
+                "The shortfall narrows with resolution — 0.45-0.48x at 16 — "
+                "but the incoherence does not: non-radial rms is still "
+                "2.4-3.6x the radial mean there. If you are scoring against "
+                "a symmetric closed form, anchor the whole outer surface "
+                "(`Selector(\"sphere\", {..., \"outside\": True})`); a support "
+                "on one side distorts the field into a 35-68x pole-to-pole "
+                "spread whose mean sits near 1.0x and looks like agreement. "
                 "Tier 1 remains fine for ranking and interactive preview.",
                 RuntimeWarning,
                 stacklevel=2,

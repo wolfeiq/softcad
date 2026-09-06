@@ -3943,6 +3943,79 @@ bounded at 60 steps with the step count printed. The light `(8, 100)` row then
 rested at 55 steps where every row of 2.6 rested at 25, so the cap was doing
 real work and not merely trimming.
 
+
+### 2.9 The shell benchmark was never the problem Lame describes — 2.6-2.8 corrected
+
+`TIER1_PRESSURE_UNDERPREDICTION` records that a number of exactly this kind
+was wrong once before: it read `(2.0, 4.4)` "over-predicts" and was really
+`(0.09, 0.13)` "under-predicts". What caught it was not a better solve but an
+**invariance** — on a spherically symmetric problem the exact displacement is
+purely radial, and Tier 1's non-radial motion was larger than its own radial
+mean.
+
+2.6, 2.7 and 2.8 all divide a mean outer growth by the Lame form on a shell
+anchored by a `FixedSupport` **box across its bottom**. Lame assumes spherical
+symmetry. A box on one side is not that, and the same invariance was never
+run. It should have been.
+
+| polar angle | 0-30 | 30-60 | 60-90 | 90-120 | 120-150 | 150-180 |
+|---|---|---|---|---|---|---|
+| ratio, 20 kPa | 2.089 | 1.804 | 1.402 | 0.868 | 0.316 | **0.059** |
+| ratio, 2 kPa | 1.891 | 1.549 | 1.204 | 0.728 | 0.216 | **0.028** |
+
+**A 35x pole-to-pole spread at 20 kPa and 68x at 2 kPa, whose mean lands at
+1.084 and 0.921.** Non-radial rms was 0.82x the radial mean at 20 kPa and
+1.05x at 2 kPa, on a problem where it is exactly zero. The agreement to within
+10% of a closed form was an average over a field the clamp had distorted.
+
+**Anchoring the whole outer surface** — `Selector("sphere", {..., "outside":
+True})`, which exists for exactly this and whose docstring says so — changes
+the picture completely:
+
+| | clamped | symmetric |
+|---|---|---|
+| ratio at 20 kPa | 1.0839 | 0.4516 (capped, a bound) |
+| ratio at 2 kPa | 0.9206 | 0.4818 |
+| load dependence | **-16.1%** | **+6.7%** |
+| pole-to-pole spread | 35x / 68x | 2.0x / 1.9x |
+
+**So 2.8's crossing is substantially the clamp.** With a boundary condition
+the closed form describes, the ratio sits at 0.45-0.48 at both pressures and
+never approaches 1.0, so there is nothing to cross. 2.8's conclusion — that
+the agreement was not accuracy — stands and is if anything understated; its
+diagnosis of *why* was wrong.
+
+**What survives from 2.6-2.8.** The growth figures are reproducible (three
+runs agree to four figures) and the *relative* comparisons between solver
+settings on identical geometry still describe the solver. What does not
+survive is every claim of the form "N% from the closed form", including
+`PRESSURISED_PRESET_ERROR`'s 45.1% and 10.6%, and 2.7's "which corner is
+closest". Those needed the closed form to describe the problem, and it did
+not.
+
+**A real number, as a by-product.** On the symmetric setup Tier 1 reaches
+0.45-0.48x at resolution 16, against 0.09-0.13x on record at resolution 10-12.
+The shortfall narrows sharply with resolution — roughly 2x rather than 8-11x
+— which reconciles two numbers in this repo that differed by 8x and were
+never compared. The incoherence does not narrow: non-radial rms is still
+2.4-3.6x the radial mean at 16.
+
+**Written into the code:** `CLAMPED_SHELL_POLAR_SPREAD` carries the polar
+table and the lesson; `TIER1_PRESSURE_BY_RESOLUTION` carries the resolution
+trend; `PRESSURISED_PRESET_ERROR` is marked retracted as a closed-form
+distance; `LAME_RATIO_BY_PRESSURE` records that its crossing is mostly the
+clamp; and the runtime pressure warning now tells a caller to anchor the whole
+outer surface when scoring against a symmetric closed form, and that a
+one-sided support yields a mean near 1.0 that looks like agreement.
+
+**Not done:** the symmetric 20 kPa row hit a 60-step cap without resting, so
+0.4516 is a lower bound — the conclusion only needs it to be far from 1.0,
+which a bound establishes, but the figure itself is soft. The symmetric setup
+is also *less* coherent in relative terms (non-radial rms 2.4-3.6x the mean
+against the clamped 0.82-1.05x), which is unexplained and means neither setup
+yields a per-node pressure number worth quoting. Whether the resolution trend
+continues past 16 is unmeasured.
+
 ## Phase 3 — make it a design loop
 
 **3.1 Parameter sweeps** — *done*

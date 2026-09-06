@@ -2212,3 +2212,63 @@ def test_which_solver_setting_is_most_accurate_reverses_with_the_load():
     # not a hair's breadth either way — 3x apart at both ends
     assert err(fine, 20) / err(coarse, 20) > 3
     assert err(coarse, 2) / err(fine, 2) > 2
+
+
+def test_the_clamped_shell_is_not_the_problem_lame_describes():
+    """A support on one side turns a 35x field into a mean that reads 1.08x.
+
+    Lame assumes spherical symmetry. 2.6-2.8 anchored the sphere with a
+    `FixedSupport` box across its bottom and scored the mean outer growth
+    against it. The field runs 2.089x at the free pole to 0.059x at the clamp;
+    the mean lands at 1.084 and looks like agreement to within 10%.
+
+    This is the project's signature failure rendering beautifully: no crash,
+    no absurd value, just a statistic that hides its own distribution.
+    """
+    from softcad.sim.xpbd import CLAMPED_SHELL_POLAR_SPREAD
+
+    by_angle = {20: [2.089, 1.804, 1.402, 0.868, 0.316, 0.059],
+                2: [1.891, 1.549, 1.204, 0.728, 0.216, 0.028]}
+    quoted_mean = {20: 1.0839, 2: 0.9206}
+
+    for kpa, bins in by_angle.items():
+        spread = max(bins) / min(bins)
+        assert spread == pytest.approx(CLAMPED_SHELL_POLAR_SPREAD[kpa], rel=0.05)
+        assert spread > 30, kpa                      # the field is not uniform
+        # yet the quoted mean sits inside the band the closed form would imply
+        assert 0.9 < quoted_mean[kpa] < 1.1, kpa
+        # and it is bracketed by bins on both sides — an average, not a plateau
+        assert min(bins) < quoted_mean[kpa] < max(bins), kpa
+        # monotone from free pole to clamp, which is the clamp's signature
+        assert bins == sorted(bins, reverse=True), kpa
+
+
+def test_anchoring_the_whole_outer_surface_removes_the_crossing():
+    """With a symmetric BC the ratio sits at 0.45-0.48 and never nears 1.0.
+
+    Same mesh, same solver setting, same two pressures — only the support
+    changes. The pole-to-pole spread collapses 35x -> 2.0x, the ratio stops
+    straddling 1.0, and the load dependence drops from -16.1% to +6.7%. So
+    2.8's crossing was substantially the boundary condition.
+
+    The 20 kPa symmetric row hit a 60-step cap without resting, so it is a
+    lower bound; the conclusion rests on it being nowhere near 1.0, which a
+    bound is enough to establish.
+    """
+    from softcad.sim.xpbd import (LAME_RATIO_BY_PRESSURE,
+                                  TIER1_PRESSURE_BY_RESOLUTION)
+
+    symmetric = TIER1_PRESSURE_BY_RESOLUTION[16]           # (20 kPa, 2 kPa)
+    assert all(0.4 < r < 0.55 for r in symmetric)
+    assert all(r < 0.9 for r in symmetric)                 # nowhere near 1.0
+
+    clamped = LAME_RATIO_BY_PRESSURE[(32, 12)]
+    assert clamped[2] < 1.0 < clamped[20]                  # clamped: crosses
+    # symmetric: same corner, same loads, no crossing and a far flatter move
+    moved_sym = abs(symmetric[1] - symmetric[0]) / symmetric[0]
+    moved_clamped = abs(clamped[2] - clamped[20]) / clamped[20]
+    assert moved_sym < 0.5 * moved_clamped
+
+    # finer meshes narrow the shortfall, but it is still an under-prediction
+    assert TIER1_PRESSURE_BY_RESOLUTION[12] < TIER1_PRESSURE_BY_RESOLUTION[10]
+    assert min(symmetric) > TIER1_PRESSURE_BY_RESOLUTION[10] * 3
