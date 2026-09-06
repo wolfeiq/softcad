@@ -6873,3 +6873,70 @@ unexplained with both obvious candidates eliminated. 2.9's capped 20 kPa row
 is still a lower bound.
 
 3 new tests; suite 550 passed, 78 deselected.
+
+
+## Session 113 — applying the fix I specified, which reversed my own conclusion
+
+2.10 ended by describing the per-node fix and not doing it. That is the worst
+place to stop: the docs then claim the recorded numbers are biased without
+saying by how much, and — as it turns out — with the direction wrong.
+
+**Built `softcad/sim/closed_form.py`**: `shell_displacement` for both boundary
+conditions (anchored outer and traction-free are different problems, and
+2.6-2.8 mixed them), `score_shell` comparing each node against the closed form
+at its own rest radius, and `band_mean_ratio` reproducing the old recipe so
+the gap between them stays measured.
+
+**The decisive check runs no solver.** Hand both the exact analytic field:
+
+| scorer | on the exact field |
+|---|---|
+| `score_shell` | **1.000000** (sd 2.3e-14) |
+| `score_shell`, half the field | **0.500000** |
+| `band_mean_ratio` | **1.1202** |
+
+A scorer that cannot return 1.0 on the closed form scores nothing. The old
+recipe misses by 12.0% on an answer that is exactly right, and no solver was
+involved, so the figure cannot be contaminated by one.
+
+**2.10 had the sign backwards, and I shipped it.** I recorded that the band
+biases the mean *down*, because the extra nodes sit outward in the wall where
+`u` is smaller. They do not — the band's nodes are centred at 13.616, mostly
+*inside* 14, where `u` is larger. The 23% drop across the band was right
+arithmetic attached to the wrong population. I reasoned about which nodes were
+in the band instead of looking at their radii, which I had already printed in
+the previous fire.
+
+**The bias is not a fixed factor.** The real 2 kPa solve gives **1.0608**
+against the exact field's 1.1202, because it depends on how the measured field
+is distributed across radii. So there is no single correction to apply to the
+recorded numbers, only a range.
+
+| | band mean | per node |
+|---|---|---|
+| Tier 1, res 16, symmetric, 2 kPa | 0.4818 | **0.4542** |
+
+**The bigger finding is the scatter.** Per-node sd is **0.5061** on a mean of
+0.4542 — 111% of it, over 398 nodes. The band mean concealed that by averaging
+first. It was not merely biased; it reported a central value for a
+distribution with no useful centre, which is exactly the failure the 35x
+pole-to-pole spread showed in 2.9 by a different route. Three fires have now
+found the same shape of error three ways.
+
+**Written into the code:** the module; `BAND_MEAN_BIAS_ON_EXACT_FIELD` with
+both bias figures, the corrected value and the scatter; the sign correction on
+`PRESSURE_BAND_DISPLACEMENT_DROP`. `score_shell` refuses to speak for a region
+it cannot resolve — near an anchored surface the expectation is exactly zero,
+so those nodes are dropped and dropping most of them warns. A test caught that
+the drop threshold was originally scaled to the *selection's* peak, which let
+a sliver hard against the anchor pass by being uniformly negligible; it now
+references the peak over the whole shell.
+
+**Not done:** only the resolution-16 symmetric 2 kPa figure is rescored. The
+clamped figures from 2.6-2.8 are not worth rescoring — their boundary
+condition is wrong independently and per-node scoring cannot repair that.
+Tier 1 still has no per-node pressure number worth quoting at any resolution,
+and why its motion is incoherent remains 2.9's open question with both obvious
+candidates eliminated.
+
+4 new tests; suite 553 passed, 78 deselected.

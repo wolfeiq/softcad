@@ -243,10 +243,42 @@ TIER1_PRESSURE_BY_RESOLUTION = {10: 0.13, 12: 0.09, 16: (0.4516, 0.4818)}
 #:      u(r)     100.0%   93.8%   87.8%   82.1%   76.7%   of the surface value
 #:
 #: A node 1 mm into the wall genuinely moves 76.7% as far as one on the
-#: surface, so the band mixes displacements differing by 23% and biases the
-#: mean **down**. Score per node against `u(r_i)` at that node's own rest
-#: radius, not a band mean against `u(a)`.
+#: surface, so the band mixes displacements differing by 23%. Score per node
+#: against `u(r_i)` at that node's own rest radius, not a band mean against
+#: `u(a)` — `sim.closed_form.score_shell` does this.
+#:
+#: **The direction of the resulting bias is up, not down.** This constant
+#: originally said the band "biases the mean **down**", reasoning that the
+#: extra nodes sit outward in the wall where `u` is smaller. They do not: the
+#: band's nodes are centred at radius 13.616, mostly *inside* 14, where `u` is
+#: **larger**. The arithmetic above was right and the population it was
+#: attached to was wrong. Measured rather than reasoned — see
+#: `BAND_MEAN_BIAS_ON_EXACT_FIELD`.
 PRESSURE_BAND_DISPLACEMENT_DROP = 0.767
+
+#: What the band-mean recipe returns when handed the **exact analytic field**.
+#:
+#: A correct scorer must return 1.0 on the exact solution. Feeding both the
+#: closed-form displacement at every node — no solver involved, so nothing can
+#: inherit a solver's error — `sim.closed_form.score_shell` returns 1.000000
+#: (sd 2.3e-14) and is linear (half the field scores 0.500000), while the band
+#: mean returns **1.1202**. That 12.0% is the recipe's bias, measured.
+#:
+#: **It is not a constant you can divide out.** On the real 2 kPa solve the
+#: same comparison gives 1.0608, because the bias depends on how the measured
+#: field is distributed across radii and the solver's field is not the exact
+#: one. Recorded figures are overstated by somewhere in this range; there is
+#: no single factor that corrects them.
+#:
+#: Corrected where it has been measured: Tier 1 at resolution 16, symmetric
+#: BC, 2 kPa reads **0.4542 per node** against the 0.4818 recorded in 2.9.
+#:
+#: **And the per-node scatter is larger than the mean** — sd 0.5061 on a mean
+#: of 0.4542, 111% of it, across 398 nodes. Averaging first concealed that.
+#: The band mean was not merely biased, it was reporting a central value for a
+#: distribution that has no useful centre, which is the same failure as the
+#: 35x pole-to-pole spread in `CLAMPED_SHELL_POLAR_SPREAD`.
+BAND_MEAN_BIAS_ON_EXACT_FIELD = 1.1202
 
 #: Two corrections that looked real and are not. Recorded because both are
 #: easy to re-derive and each would have shifted published numbers.

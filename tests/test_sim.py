@@ -2329,3 +2329,89 @@ def test_two_pressure_corrections_that_looked_real_and_are_not():
 
     # B: a rigid drift mimics incoherence but explains almost none of it
     assert REFUTED_PRESSURE_CORRECTIONS["rigid_drift_variance"] < 0.02
+
+
+def test_score_shell_is_exact_on_the_exact_field():
+    """A scorer that cannot return 1.0 on the closed form scores nothing.
+
+    No solver runs here, so the check cannot inherit a solver's error: build
+    the analytic displacement at every node, hand it to both scorers, and see
+    which one recovers it.
+    """
+    from softcad.sim.closed_form import score_shell, shell_displacement
+
+    inner, outer, E, nu, p = 14.0, 20.0, 2.0e5, 0.45, 2.0e3
+    rng = np.random.default_rng(0)
+    # nodes scattered through the wall, deliberately not on a single surface
+    radii = rng.uniform(inner, inner + 1.0, 400)
+    directions = rng.normal(size=(400, 3))
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+    rest = directions * radii[:, None]
+    rhat = directions
+    u = shell_displacement(radii, p, inner, outer, E, nu)[:, None] * rhat
+    mask = np.ones(len(rest), dtype=bool)
+
+    kw = dict(pressure_pa=p, inner_mm=inner, outer_mm=outer, E=E, nu=nu)
+    exact = score_shell(rest, rest + u, mask, **kw)
+    assert exact.ratio == pytest.approx(1.0, abs=1e-9)
+    assert exact.ratio_sd < 1e-9                 # every node agrees, not just the mean
+    assert exact.non_radial_fraction < 1e-9      # the field is purely radial
+
+    # linear in the load, which a ratio to a linear closed form must be
+    half = score_shell(rest, rest + 0.5 * u, mask, **kw)
+    assert half.ratio == pytest.approx(0.5, abs=1e-9)
+
+    # and the old recipe does NOT recover the exact answer
+    assert abs(exact.band_mean_ratio - 1.0) > 0.05
+
+
+def test_the_band_mean_overstates_and_not_by_a_fixed_factor():
+    """1.1202 on the exact field, 1.0608 on the real solve.
+
+    2.10 recorded that the band mean biases *down*, reasoning that its extra
+    nodes sit outward in the wall where u is smaller. The band's nodes are
+    centred at 13.616, mostly inside 14, where u is larger — so the bias is
+    upward. The arithmetic was right and its population was wrong.
+    """
+    from softcad.sim.xpbd import (BAND_MEAN_BIAS_ON_EXACT_FIELD,
+                                  PRESSURE_BAND_DISPLACEMENT_DROP)
+
+    assert BAND_MEAN_BIAS_ON_EXACT_FIELD > 1.0          # overstates, not under
+    on_real_solve = 1.0608
+    assert on_real_solve > 1.0
+    # field-dependent: the two differ by more than either differs from noise,
+    # so there is no single factor that corrects the recorded figures
+    assert abs(BAND_MEAN_BIAS_ON_EXACT_FIELD - on_real_solve) > 0.04
+
+    # the 23% drop across the band is still correct arithmetic
+    assert PRESSURE_BAND_DISPLACEMENT_DROP == pytest.approx(0.767, abs=0.005)
+
+    # the corrected figure, and the scatter the band mean concealed
+    band, per_node, sd = 0.4818, 0.4542, 0.5061
+    assert per_node < band
+    assert band / per_node == pytest.approx(on_real_solve, abs=0.002)
+    assert sd > per_node        # scatter exceeds the mean: no useful centre
+
+
+def test_score_shell_refuses_to_speak_for_a_region_it_cannot_resolve():
+    """Near the anchored surface the closed form predicts zero, so a per-node
+    ratio divides by nothing. Those nodes are dropped, and dropping most of
+    them warns rather than quietly reporting on the remainder."""
+    from softcad.sim.closed_form import (MIN_EXPECTED_FRACTION, score_shell,
+                                         shell_displacement)
+
+    inner, outer, E, nu, p = 14.0, 20.0, 2.0e5, 0.45, 2.0e3
+    assert 0 < MIN_EXPECTED_FRACTION < 1
+    # a band straddling the anchored outer surface, where u -> 0 exactly:
+    # the far end is still resolvable, the near end is not
+    radii = np.linspace(outer - 0.7, outer, 200)
+    directions = np.tile([0.0, 0.0, 1.0], (200, 1))
+    rest = directions * radii[:, None]
+    u = shell_displacement(radii, p, inner, outer, E, nu)[:, None] * directions
+    kw = dict(pressure_pa=p, inner_mm=inner, outer_mm=outer, E=E, nu=nu)
+
+    with pytest.warns(RuntimeWarning, match="not well posed"):
+        near = score_shell(rest, rest + u, np.ones(200, dtype=bool), **kw)
+    assert near.n_dropped > near.n_scored
+    # what it does score, it still scores exactly
+    assert near.ratio == pytest.approx(1.0, abs=1e-9)
