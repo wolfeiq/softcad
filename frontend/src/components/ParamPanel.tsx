@@ -505,6 +505,233 @@ const SweepParams = numericForm(
   'Rounds the joints between path segments. At zero the sweep is a chain of prisms with hard internal corners, which concentrate stress in a cast part.',
 )
 
+/**
+ * Median edge length of the display surface, as a stand-in for solve-mesh
+ * node spacing.
+ *
+ * It is a proxy and is labelled as one: the tet mesh the solver builds is a
+ * separate mesh from the surface drawn here, so this is the right order of
+ * magnitude rather than the exact number `SelfContact` compares against. It
+ * is what the frontend has — the store carries the display mesh only — and a
+ * proxy that is honest about being one beats no guard, because a `thickness`
+ * set below node spacing fails silently by letting surfaces pass between
+ * samples.
+ */
+function useSurfaceSpacing(): number | null {
+  const mesh = useDocStore((s) => s.mesh)
+  if (!mesh || mesh.faces.length < 3) return null
+  const v = mesh.vertices
+  const lengths: number[] = []
+  // Sample rather than measure every edge: this runs on every render and the
+  // median of a few hundred edges is stable enough to size a warning.
+  const step = Math.max(3, Math.floor(mesh.faces.length / 900) * 3)
+  for (let i = 0; i + 2 < mesh.faces.length; i += step) {
+    const a = mesh.faces[i] * 3
+    const b = mesh.faces[i + 1] * 3
+    const dx = v[a] - v[b]
+    const dy = v[a + 1] - v[b + 1]
+    const dz = v[a + 2] - v[b + 2]
+    lengths.push(Math.sqrt(dx * dx + dy * dy + dz * dz))
+  }
+  if (!lengths.length) return null
+  lengths.sort((p, q) => p - q)
+  return lengths[Math.floor(lengths.length / 2)]
+}
+
+function ObstacleContactParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  const obstacle = (node.params.obstacle as Record<string, ParamValue>) ?? { kind: 'plane' }
+  const kind = (obstacle.kind as string) ?? 'plane'
+  const setObs = (key: string, value: ParamValue, commit: boolean) =>
+    setParam('obstacle', { ...obstacle, [key]: value }, commit)
+
+  // A plane is exposed as a height and an up/down direction. Nobody places a
+  // floor by typing a normal vector, and the kernel only ever needs point and
+  // normal back, so the translation lives here.
+  const normal = (obstacle.normal as number[]) ?? [0, 0, 1]
+  const point = (obstacle.point as number[]) ?? [0, 0, 0]
+  const solidBelow = normal[2] >= 0
+  const center = (obstacle.center as number[]) ?? [0, 0, 0]
+
+  return (
+    <>
+      <label className="select-row">
+        <span>shape</span>
+        <select
+          value={kind}
+          onChange={(e) => {
+            const next = e.target.value
+            const base: Record<string, ParamValue> =
+              next === 'plane'
+                ? { kind: 'plane', point: [0, 0, 0], normal: [0, 0, 1] }
+                : next === 'sphere'
+                  ? { kind: 'sphere', radius: 10, center: [0, 0, -20] }
+                  : { kind: 'box', size: [40, 40, 10], center: [0, 0, -15] }
+            setParam('obstacle', base, true)
+          }}
+        >
+          <option value="plane">floor / plane</option>
+          <option value="sphere">sphere</option>
+          <option value="box">box</option>
+        </select>
+      </label>
+
+      {kind === 'plane' && (
+        <>
+          <Slider
+            label="height"
+            value={point[2]}
+            min={-100}
+            max={100}
+            step={0.5}
+            onChange={(v, c) => setObs('point', [point[0], point[1], v], c)}
+          />
+          <label className="select-row">
+            <span>solid side</span>
+            <select
+              value={solidBelow ? 'below' : 'above'}
+              onChange={(e) => setObs('normal', e.target.value === 'below' ? [0, 0, 1] : [0, 0, -1], true)}
+            >
+              <option value="below">below (a floor)</option>
+              <option value="above">above (a ceiling)</option>
+            </select>
+          </label>
+        </>
+      )}
+
+      {kind === 'sphere' && (
+        <Slider
+          label="radius"
+          value={(obstacle.radius as number) ?? 10}
+          min={1}
+          max={100}
+          step={0.5}
+          onChange={(v, c) => setObs('radius', v, c)}
+        />
+      )}
+
+      {kind === 'box' && (
+        <>
+          <div className="param-group-label">size</div>
+          {['x', 'y', 'z'].map((axis, i) => {
+            const size = (obstacle.size as number[]) ?? [40, 40, 10]
+            return (
+              <Slider
+                key={axis}
+                label={axis}
+                value={size[i]}
+                min={1}
+                max={200}
+                step={1}
+                onChange={(v, c) => {
+                  const next = size.slice()
+                  next[i] = v
+                  setObs('size', next, c)
+                }}
+              />
+            )
+          })}
+        </>
+      )}
+
+      {kind !== 'plane' && (
+        <>
+          <div className="param-group-label">center</div>
+          {['x', 'y', 'z'].map((axis, i) => (
+            <Slider
+              key={axis}
+              label={axis}
+              value={center[i]}
+              min={-100}
+              max={100}
+              step={0.5}
+              onChange={(v, c) => {
+                const next = center.slice()
+                next[i] = v
+                setObs('center', next, c)
+              }}
+            />
+          ))}
+        </>
+      )}
+
+      <Slider
+        label="friction"
+        value={(node.params.friction as number) ?? 0.5}
+        min={0}
+        max={1.5}
+        step={0.05}
+        onChange={(v, c) => setParam('friction', v, c)}
+      />
+      {((node.params.friction as number) ?? 0.5) === 0 && (
+        <p className="param-note warn">
+          A frictionless gripper cannot hold anything, so its payload comes out zero however well the fingers
+          wrap. Zero is not the conservative choice here — it is the useless one.
+        </p>
+      )}
+      <p className="param-note">
+        Contact runs on the reference backend: the fast kernel has no contact term, so adding this makes the
+        solve slower.
+      </p>
+    </>
+  )
+}
+
+function SelfContactParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  const spacing = useSurfaceSpacing()
+  const thickness = (node.params.thickness as number) ?? 1.0
+  const rings = (node.params.exclude_rings as number) ?? 2
+  const [allowLowRings, setAllowLowRings] = useState(rings < 2)
+
+  return (
+    <>
+      <Slider
+        label="thickness"
+        value={thickness}
+        min={0.1}
+        max={10}
+        step={0.1}
+        onChange={(v, c) => setParam('thickness', v, c)}
+      />
+      <p className="param-note">
+        {spacing === null
+          ? 'Separation held between surface nodes, in mm. Keep it at or above the solve mesh node spacing.'
+          : `Display mesh edge ≈ ${spacing.toFixed(2)} mm (a proxy for solve node spacing — the solver builds its own mesh).`}
+      </p>
+      {spacing !== null && thickness < spacing && (
+        <p className="param-note warn">
+          Below the mesh spacing. A node-based check only sees contact at node resolution, so surfaces pass
+          between each other's samples — silently, with a converged solve and a plausible grip force.
+        </p>
+      )}
+
+      <Slider
+        label="exclude rings"
+        value={rings}
+        min={allowLowRings ? 0 : 2}
+        max={6}
+        step={1}
+        onChange={(v, c) => setParam('exclude_rings', v, c)}
+      />
+      {rings < 2 ? (
+        <p className="param-note warn">
+          Below 2, a surface pushes against itself everywhere at once — every node has neighbours nearer than
+          any plausible thickness — and the part inflates instead of resisting contact.
+        </p>
+      ) : (
+        <label className="select-row">
+          <span>allow &lt; 2</span>
+          <input
+            type="checkbox"
+            checked={allowLowRings}
+            onChange={(e) => setAllowLowRings(e.target.checked)}
+            title="Two rings is the smallest that reliably clears a node's own patch. Unlock only deliberately."
+          />
+        </label>
+      )}
+    </>
+  )
+}
+
 const FORMS: Record<string, (props: { node: FeatureNodeData; setParam: SetParamFn }) => ReactElement> = {
   Box: BoxParams,
   Sphere: SphereParams,
@@ -523,6 +750,8 @@ const FORMS: Record<string, (props: { node: FeatureNodeData; setParam: SetParamF
   AppliedLoad: AppliedLoadParams,
   AppliedPressure: AppliedPressureParams,
   Gravity: GravityParams,
+  ObstacleContact: ObstacleContactParams,
+  SelfContact: SelfContactParams,
   FingerActuator: FingerActuatorParams,
   Gripper: GripperParams,
   Bellows: BellowsParams,

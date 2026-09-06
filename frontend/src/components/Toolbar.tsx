@@ -87,6 +87,13 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
 
   const lastId = order[order.length - 1]
 
+  // Contact forces the solver onto the numpy backend, because the XLA kernel
+  // has no contact term. That is a real slowdown with no visible cause, so it
+  // is reported rather than left for the user to attribute to the tool.
+  const hasContact = order.some(
+    (id) => nodes[id]?.type === 'ObstacleContact' || nodes[id]?.type === 'SelfContact',
+  )
+
   return (
     <div className="toolbar">
       <span className="brand">softcad</span>
@@ -246,6 +253,27 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
       >
         + Load
       </button>
+      <button
+        disabled={!lastId}
+        onClick={() =>
+          lastId &&
+          addNode(
+            'ObstacleContact',
+            { obstacle: { kind: 'plane', point: [0, 0, 0], normal: [0, 0, 1] }, friction: 0.5 },
+            [lastId],
+          )
+        }
+        title="A rigid obstacle the part presses against — a floor, a sphere, a box"
+      >
+        + Obstacle
+      </button>
+      <button
+        disabled={!lastId}
+        onClick={() => lastId && addNode('SelfContact', { thickness: 1.0, exclude_rings: 2 }, [lastId])}
+        title="Stop the part passing through itself — required for a closing gripper"
+      >
+        + Self-contact
+      </button>
 
       <span className="divider" />
 
@@ -322,6 +350,14 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
 
       <span className="spacer" />
 
+      {hasContact && (
+        <span
+          className="solve-readout"
+          title="The XLA kernel has no contact term, so a document containing contact solves on the numpy reference backend instead. Expect it to be slower — the tool has not got worse, it is running a different path."
+        >
+          contact present — reference backend
+        </span>
+      )}
       {solve && (
         <span className="solve-readout" title={`${solve.steps} steps, ${solve.quality} quality`}>
           max {solve.maxDisplacement.toFixed(2)} mm

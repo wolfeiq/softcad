@@ -294,3 +294,51 @@ def test_contact_forces_the_reference_backend():
     without = XPBDSolver(mesh, [b for b in bcs if not isinstance(b, Contact)],
                          backend="jax")
     assert without.backend == "jax"
+
+
+def test_every_node_type_the_frontend_adds_exists_in_the_kernel():
+    """The UI names node types as strings; the kernel resolves them in a dict.
+
+    Nothing checks that those agree. A typo builds cleanly, ships, and fails
+    only when a user clicks the button — which is this project's whole failure
+    mode: it renders beautifully and means nothing. This is the cheapest
+    place to catch it, and it covers every node type rather than the two that
+    prompted it.
+    """
+    import re
+    from pathlib import Path
+
+    from softcad.tree.nodes import NODE_TYPES
+
+    toolbar = Path(__file__).resolve().parents[1] / "frontend" / "src" / "components" / "Toolbar.tsx"
+    if not toolbar.exists():                       # kernel-only checkouts
+        pytest.skip("frontend not present")
+
+    referenced = set(re.findall(r"addNode\(\s*'([A-Za-z]+)'", toolbar.read_text(encoding="utf-8")))
+    assert referenced, "no addNode calls found — the parse is wrong, not the code"
+    assert "ObstacleContact" in referenced and "SelfContact" in referenced
+    unknown = sorted(referenced - set(NODE_TYPES))
+    assert not unknown, f"Toolbar adds node types the kernel does not define: {unknown}"
+
+
+def test_every_boundary_condition_type_has_a_param_editor():
+    """A node you can add but cannot edit is only half-plumbed.
+
+    `ParamPanel` dispatches on node type through a `FORMS` record; a boundary
+    condition missing from it renders with no editor at all, which is how
+    `polygon` ended up unreachable from the UI while the kernel accepted it.
+    """
+    import re
+    from pathlib import Path
+
+    from softcad.tree.nodes import BOUNDARY_CONDITION_TYPES
+
+    panel = Path(__file__).resolve().parents[1] / "frontend" / "src" / "components" / "ParamPanel.tsx"
+    if not panel.exists():
+        pytest.skip("frontend not present")
+
+    text = panel.read_text(encoding="utf-8")
+    forms = text.split("const FORMS")[-1]
+    editable = set(re.findall(r"^\s*([A-Za-z]+):\s*[A-Za-z]+Params,", forms, re.M))
+    missing = [t for t in BOUNDARY_CONDITION_TYPES if t not in editable]
+    assert not missing, f"boundary conditions with no ParamPanel editor: {missing}"

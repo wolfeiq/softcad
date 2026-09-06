@@ -138,6 +138,63 @@ below 2), obstacle rendering in the viewport, and the backend notice in the
 solve status line. The kernel is now ready for all four. `_BoundaryConditionNode.selector()`
 is inherited and unused by both nodes, as specified.
 
+
+### 2.15 M-P0, UI half: contact is addable and editable, with both guards
+
+2.14 put `ObstacleContact` and `SelfContact` in the kernel's `NODE_TYPES`.
+They still could not be reached from the app. This adds the three pieces that
+make them usable, leaving only viewport rendering.
+
+**Toolbar** — `+ Obstacle` and `+ Self-contact` in the boundary-condition
+group, following the existing `addNode(type, params, [lastId])` pattern.
+
+**ParamPanel** — an editor for each, registered in `FORMS`. The obstacle has a
+shape select (plane/sphere/box) with the relevant sliders, and **a plane is
+exposed as a height plus a solid-side choice rather than a point and a normal**
+— nobody places a floor by typing a normal vector, so the translation to
+`point`/`normal` lives in the editor.
+
+**Both silent-failure guards are in the UI, not only in docstrings**, which is
+what M-P0 asked for:
+
+- `thickness` below mesh node spacing lets surfaces pass between samples. The
+  panel shows a spacing figure and warns below it.
+- `exclude_rings` below 2 inflates the part instead of resisting contact. The
+  slider floors at 2 and needs a deliberate checkbox to go lower, which then
+  warns.
+
+A third was added unprompted: `friction = 0` warns, because a frictionless
+gripper computes a payload of zero however well it wraps, and `Contact`'s own
+docstring says zero is not a conservative simplification but a useless one.
+
+**The backend notice** is in the toolbar status line — "contact present —
+reference backend" — since the XLA kernel has no contact term and a document
+containing contact silently drops to numpy.
+
+**Verified.** `tsc -b --force` and `vite build` both exit 0, and `oxlint src`
+is clean. The first build reported success in 406ms against a 6.13s baseline,
+which was `tsc -b` reusing its incremental cache rather than checking the new
+code; `--force` is what actually typechecked it.
+
+**A green build proves nothing about the strings, though**, and that is the
+real risk: the UI names node types as string literals and the kernel resolves
+them through a dict, with nothing checking the two agree. A typo compiles,
+ships, and fails when a user clicks the button. Two tests now close that:
+
+- every `addNode('X')` in `Toolbar.tsx` must exist in `NODE_TYPES` — 11 types
+  currently cross-checked, not just the two added here;
+- every entry in `BOUNDARY_CONDITION_TYPES` must have a `ParamPanel` editor —
+  a node you can add but cannot edit is half-plumbed, which is how `polygon`
+  ended up unreachable while the kernel accepted it (M-P2).
+
+**Not done:** viewport rendering of the obstacle, the last piece of M-P0. A
+part sinking into an invisible floor reads as a broken solve, so this matters
+for the acceptance criteria even though the physics is correct without it.
+The spacing figure in the self-contact panel is the **display surface**'s
+median edge length, not the solve mesh's node spacing — the store carries only
+the display mesh — so it is the right order of magnitude and is labelled as a
+proxy rather than quoted as the number `SelfContact` compares against.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

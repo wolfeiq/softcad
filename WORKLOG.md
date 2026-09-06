@@ -7129,3 +7129,55 @@ Mary's acceptance criteria also include a `closing_gripper` self-contact
 animation, which needs the UI half.
 
 4 new tests; suite 561 passed, 79 deselected.
+
+
+## Session 117 — M-P0's UI half: the nodes are now reachable
+
+2.14 put both contact nodes in `NODE_TYPES`; they were still unreachable from
+the app. This fire added the toolbar buttons, the parameter editors with both
+of M-P0's required guards, and the backend notice — leaving viewport rendering
+as the only remaining piece.
+
+The obstacle editor exposes a plane as **a height and a solid-side choice**
+rather than a point and a normal, per the instruction that nobody places a
+floor by typing a normal vector. The translation back to `point`/`normal` is
+in the editor, so the kernel sees what it already expects.
+
+**Both silent-failure guards are in the UI:** `thickness` below mesh spacing
+shows the spacing and warns; `exclude_rings` floors at 2 and needs a
+deliberate checkbox to go below, which then warns. I added a third that was
+not asked for — `friction = 0` warns — because `Contact`'s docstring says a
+frictionless gripper computes zero payload however well it wraps, and that is
+the same class of silent-uselessness as the other two.
+
+**On verification, the first build lied and I nearly took it.** `npm run build`
+reported success in 406ms against a 6.13s baseline. That is `tsc -b` reusing
+its incremental cache, not a typecheck of the code I had just written.
+`npx tsc -b --force` is what actually checked it (exit 0), with `vite build`
+and `oxlint src` also clean. A suspiciously fast green is still a suspicious
+result.
+
+**And a green build proves nothing about the part most likely to be wrong.**
+The UI names node types as string literals; the kernel resolves them through a
+dict; nothing checked that the two agree. `addNode('ObstacleContactNode')`
+would compile, ship, and fail only when a user clicked the button — render
+beautifully, mean nothing, which is this project's entire failure mode moved
+across a language boundary. Two tests now close it, and deliberately cover
+every node type rather than the two that prompted them:
+
+- every `addNode('X')` in `Toolbar.tsx` exists in `NODE_TYPES` — 11 types
+  checked;
+- every `BOUNDARY_CONDITION_TYPES` entry has a `ParamPanel` editor — 6
+  checked against 24 editors.
+
+I verified both parses actually find content before trusting them: 11 and 24
+matches respectively, not two empty sets agreeing with each other.
+
+**Not done:** viewport rendering, the last piece of M-P0 — a part sinking into
+an invisible floor reads as a broken solve. And the spacing figure shown next
+to `thickness` is the **display surface**'s median edge length, not the solve
+mesh's node spacing: the store carries only the display mesh. It is the right
+order of magnitude, and the panel says it is a proxy rather than quoting it as
+the number `SelfContact` actually compares against.
+
+2 new tests; suite 563 passed, 79 deselected. Frontend: tsc -b --force, vite build, oxlint all clean.
