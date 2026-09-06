@@ -7620,3 +7620,52 @@ two browser tabs on one project still have independent jobs and can race the
 document, which the refusal does not cover.
 
 5 new tests; suite 601 passed, 82 deselected.
+
+
+## Session 126 — the analysis transport, and the difference between finished and certifiable
+
+C2. Two message types instead of ten, wired to the one analysis C1 made
+reachable from a `Document`. `run_analysis` joins `LONG_RUNNING`, so it
+inherits C3's cancellation — a sweep is 2N solves and would otherwise hold the
+socket for minutes.
+
+**The interesting field is `certifiable`, and the point is that it is not
+"the job finished".** A sweep whose trend does not clear its own
+discretisation noise ran perfectly and returned numbers that are not an
+answer. I pinned it both ways rather than one: a strong trend (response moving
+3x, the two resolutions agreeing to 2%) is `certifiable: true`; a flat
+response whose resolutions disagree by more than it moves is `false`, with a
+note saying explicitly that the solve did not fail.
+
+The number still travels in the failing case, carrying `trustworthy: false`
+and a mark. Suppressing it would hide the evidence, which is a different
+failure from over-claiming it.
+
+**Three `report.py` changes, none of which weaken validation.** `to_dict()` on
+both classes — constructing a `Quantity` is what enforces "no number without a
+basis", so serialising an existing one carries the guarantee to the wire, and
+the frontend never builds one. `TIER_ENVELOPES["geometry"]` so an analysis
+reporting pure geometry still has to name an envelope, rather than `tier`
+becoming optional and the no-report-without-an-envelope rule quietly ending
+for a whole class of results. And `location` on `Quantity`, because peak
+location is stable across meshes while peak magnitude is one element's value
+and usually is not — a field rather than prose lets the trustworthy half be
+read separately.
+
+**Both resolution traces go on the wire**, so the gap between them, which *is*
+the noise floor, can be drawn instead of collapsed into a boolean.
+
+**On what the tests actually cover**, since it would be easy to overstate:
+they fabricate the sweep's *data* but construct a real `SweepResult`, so the
+attribute contract is genuinely exercised and only the 2N solves are skipped.
+Those are checked in `test_harness`, against a hand-written callable and a
+closed form. Running them again here would be minutes to verify a JSON shape.
+
+**Not done:** C4 (retain the last solve, which `strain_report` needs).
+`ANALYSIS_KINDS` has one entry; the other five harness-driven analyses are
+unwired. And progress is emitted only *before* the sweep — `parameter_sweep`
+takes no callback, so a long run shows 0/8 until it completes, which is worse
+than no progress bar in the sense that it looks stalled. Recorded rather than
+papered over.
+
+7 new tests; suite 608 passed, 82 deselected.

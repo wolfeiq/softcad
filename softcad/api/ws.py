@@ -107,7 +107,7 @@ async def handle_ws(websocket: WebSocket, project_id: str) -> None:
 #: `receive_text()` was not reached again until the job finished. A sweep is
 #: 2N solves, minutes during which no message could arrive, which made cancel
 #: structurally impossible rather than merely unimplemented.
-LONG_RUNNING = frozenset({"solve", "animate", "compare_materials"})
+LONG_RUNNING = frozenset({"solve", "animate", "compare_materials", "run_analysis"})
 
 
 async def _cancel_job(websocket: WebSocket, job: dict) -> None:
@@ -198,6 +198,9 @@ async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict
 
         elif mtype == "compare_materials":
             await _send_material_comparison(websocket, record, msg)
+
+        elif mtype == "run_analysis":
+            await _run_analysis(websocket, record, msg)
 
         else:
             await websocket.send_json({"type": "error", "message": f"unknown message type {mtype!r}"})
@@ -564,3 +567,88 @@ def _stiffness_per_vertex(field, mesh) -> list:
     log_E = np.log10(np.clip(E, lo, hi))
     normalized = (log_E - np.log10(lo)) / (np.log10(hi) - np.log10(lo))
     return np.round(normalized, 4).tolist()
+
+
+#: Analyses reachable over the wire, by kind.
+#:
+#: A registry rather than a branch per analysis, so adding one is a dict entry
+#: and the transport stays two message types instead of ten. Each entry names
+#: the adapter that turns its result into `Quantity` objects — the frontend
+#: never constructs one, because constructing it is what enforces "no number
+#: without a basis", and a client free to build its own could pick the
+#: flattering `trustworthy` flag.
+ANALYSIS_KINDS = ("parameter_sweep",)
+
+
+async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
+    """One transport for every analysis: `run_analysis` in, `analysis` out.
+
+    `certifiable` is the field the UI keys on, and it is deliberately *not*
+    the same as "the solve finished". A sweep whose trend does not clear its
+    own discretisation noise ran perfectly and means nothing; rendering that
+    as an answer is the failure this whole reporting layer exists to prevent.
+    """
+    kind = msg.get("kind")
+    request_id = msg.get("request_id")
+    if kind not in ANALYSIS_KINDS:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"unknown analysis kind {kind!r}; expected one of {list(ANALYSIS_KINDS)}",
+        })
+        return
+
+    params = msg.get("params") or {}
+    node_id = params["node_id"]
+    parameter = params["parameter"]
+    values = [float(v) for v in params["values"]]
+
+    from ..report import TIER_ENVELOPES, sweep_quantities
+    from ..sim.harness import sweep_document
+
+    total = 2 * len(values)          # primary and alternate resolution
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": total})
+
+    sweep = await asyncio.to_thread(
+        sweep_document, record.document, node_id, parameter, values,
+        response=params.get("response", "peak_displacement"),
+        quality=params.get("quality", DEFAULT_QUALITY),
+    )
+
+    envelope = TIER_ENVELOPES["tier1" if params.get("quality", DEFAULT_QUALITY)
+                              in ("preview", "accurate") else "tier2"]
+    quantities = [q.to_dict() for q in sweep_quantities(sweep)]
+
+    notes = list(sweep.notes) if hasattr(sweep, "notes") else []
+    if not sweep.trustworthy:
+        notes.append(
+            "The trend does not clear this sweep's own discretisation noise, so "
+            "the exponent is not reportable as a result. It is not that the "
+            "solve failed — it ran and returned numbers; they just do not "
+            "separate a design trend from a meshing one."
+        )
+    notes.append(
+        "A swept exponent moves ~0.20 with the material on identical geometry, "
+        "which it should not — quote it against the material it was measured on."
+    )
+
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": kind,
+        "quantities": quantities,
+        # Both traces, so the gap between them — which *is* the noise floor —
+        # is visible rather than collapsed into a single flag.
+        "series": [
+            {"name": f"{parameter} (primary)", "xs": [float(v) for v in sweep.values],
+             "ys": [float(v) for v in sweep.responses]},
+            *([{"name": f"{parameter} (alternate resolution)",
+                "xs": [float(v) for v in sweep.values],
+                "ys": [float(v) for v in sweep.alternate]}]
+              if sweep.alternate is not None else []),
+        ],
+        "overlays": [],
+        "envelope": envelope.to_dict(),
+        "certifiable": bool(sweep.trustworthy),
+        "notes": notes,
+    })

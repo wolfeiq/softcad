@@ -65,6 +65,16 @@ class TierEnvelope:
         band = f"{low:.3f}" if low == high else f"{low:.2f}-{high:.2f}"
         return f"{self.name}: {band} of closed form, against {self.basis}"
 
+    def to_dict(self) -> Dict[str, object]:
+        return {
+            "name": self.name,
+            "summary": self.summary(),
+            "low": self.fraction_of_closed_form[0],
+            "high": self.fraction_of_closed_form[1],
+            "basis": self.basis,
+            "caveats": list(self.caveats),
+        }
+
 
 #: The project's measured accuracy envelope, keyed by the tier identifiers
 #: the solvers already use. Sourced from the measurements in WORKLOG, not
@@ -117,6 +127,25 @@ TIER_ENVELOPES: Dict[str, TierEnvelope] = {
             "batch, not interactive",
         ),
     ),
+    # Not a solver tier. Added so an analysis that reports pure geometry —
+    # a volume, a wall thickness, an undercut fraction — still has to name an
+    # envelope, rather than `tier` becoming optional and "no report without a
+    # stated envelope" quietly ceasing to hold for a whole class of results.
+    "geometry": TierEnvelope(
+        name="Geometry (no solve)",
+        # Exact in the continuum; the error is discretisation, not modelling.
+        fraction_of_closed_form=(1.0, 1.0),
+        basis="the field evaluated directly, with no solver in the path",
+        caveats=(
+            "sampled on a grid, so a measured volume carries the marching-cubes "
+            "error of that resolution — a filleted square matched its closed "
+            "form to 1e-5 at 64 segments and 0.995 at 4",
+            "the meshed body is the nominal body to 0.5% at resolution 16 and "
+            "2.0% at 12, verified by summed tet volume against the analytic one",
+            "says nothing about whether the part works, only about what shape "
+            "it is",
+        ),
+    ),
 }
 
 #: Marker put beside any quantity that was not verified. Deliberately ugly
@@ -144,6 +173,15 @@ class Quantity:
     trustworthy: Optional[bool] = None
     #: Absolute uncertainty in the same unit, if one was measured.
     uncertainty: Optional[float] = None
+    #: Where in the part this number came from, when that is knowable.
+    #:
+    #: Peak *location* and peak *magnitude* have very different standing in
+    #: this project: the location of a strain concentration is stable across
+    #: meshes while its magnitude is a single element's value and usually is
+    #: not. Carrying the location as a field rather than folding it into
+    #: `basis` prose lets a reader see the trustworthy half separately from
+    #: the untrustworthy one.
+    location: Optional[Tuple[float, float, float]] = None
 
     def __post_init__(self):
         if not self.basis or not self.basis.strip():
@@ -186,6 +224,29 @@ class Quantity:
         if self.uncertainty is not None and np.isfinite(self.uncertainty):
             text += f" ± {self.uncertainty:.3g}"
         return text
+
+    def to_dict(self) -> Dict[str, object]:
+        """Wire form, with the validation already applied.
+
+        Constructing a `Quantity` is what enforces "no number without a
+        basis", so serialising an existing one carries that guarantee to the
+        client for free. The frontend must never build one of these itself —
+        the adapters below are functions precisely so a caller cannot pick
+        the flattering `trustworthy` flag.
+        """
+        return {
+            "name": self.name,
+            "value": float(self.value),
+            "unit": self.unit,
+            "basis": self.basis,
+            "trustworthy": self.trustworthy,
+            "uncertainty": (float(self.uncertainty)
+                            if self.uncertainty is not None else None),
+            "location": list(self.location) if self.location is not None else None,
+            "qualified": self.qualified,
+            "mark": self.mark,
+            "rendered": self.rendered_value(),
+        }
 
 
 @dataclass

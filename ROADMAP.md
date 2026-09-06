@@ -672,6 +672,67 @@ have independent jobs and can still race the document — the refusal only
 covers one socket. `LONG_RUNNING` will need `run_analysis` added when C2
 lands.
 
+
+### 2.24 C2, the analysis transport — `certifiable` is not "the job finished"
+
+Two message types rather than ten, so adding an analysis is a registry entry
+and not a protocol change:
+
+    -> {type: "run_analysis", kind, params, request_id}
+    <- {type: "analysis_progress", request_id, done, total}
+    <- {type: "analysis", request_id, kind, quantities[], series[],
+        overlays[], envelope, certifiable, notes[]}
+
+Wired to `parameter_sweep`, the analysis C1 made reachable from a `Document`.
+`run_analysis` joins `LONG_RUNNING`, so it is cancellable through the
+dispatch C3 built — a sweep is 2N solves and would otherwise block the socket
+for minutes.
+
+**The field that carries the weight is `certifiable`, and it is deliberately
+not the same as "the solve finished".** A sweep whose trend does not clear its
+own discretisation noise ran perfectly and returned numbers that are not an
+answer. Pinned both ways: a strong trend (response moving 3x, resolutions
+agreeing to 2%) comes back `certifiable: true`; a flat one whose two
+resolutions disagree by more than the response moves comes back `false`, with
+a note saying it is not that the solve failed.
+
+The number still travels in the failing case. Suppressing it would hide the
+evidence; it carries `trustworthy: false` and a mark instead.
+
+**Three `report.py` changes**, per Mary's spec, none weakening validation:
+
+- `Quantity.to_dict()` and `TierEnvelope.to_dict()`. Constructing a `Quantity`
+  is what enforces "no number without a basis", so serialising an existing one
+  carries that guarantee to the wire for free. **The frontend must never
+  construct one** — a client free to build its own could pick the flattering
+  `trustworthy` flag.
+- `TIER_ENVELOPES["geometry"]`, so an analysis reporting pure geometry still
+  has to name an envelope rather than `tier` becoming optional and "no report
+  without a stated envelope" quietly ending for a whole class of results. It
+  is `(1.0, 1.0)` — exact in the continuum — and still carries caveats, since
+  the error there is discretisation.
+- `location` on `Quantity`. Peak *location* is stable across meshes while peak
+  *magnitude* is a single element's value and usually is not; a field rather
+  than prose lets a reader see the trustworthy half separately.
+
+**Both traces travel** in `series`, primary and alternate resolution, so the
+gap between them — which *is* the noise floor — can be drawn rather than
+collapsed into a boolean.
+
+**Verified:** every quantity on the wire carries a non-empty basis; the
+envelope matches `TIER_ENVELOPES` summary-for-summary and has caveats; an
+unknown kind is refused by name; progress precedes the result and counts both
+resolutions. The tests fabricate the sweep's *data* but use the real
+`SweepResult` class, so the attribute contract is genuinely exercised — only
+the 2N solves are skipped, and those are checked in `test_harness`.
+
+**Not done:** C4 (retain the last solve on `ProjectRecord`, which
+`strain_report` needs). `ANALYSIS_KINDS` holds one entry — the other five
+harness-driven analyses are not wired. No progress is emitted *during* the
+sweep, only before it: `parameter_sweep` takes no callback, so a long sweep
+shows 0/8 until it finishes. The frontend has no panel for any of this yet,
+which is Phase D.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

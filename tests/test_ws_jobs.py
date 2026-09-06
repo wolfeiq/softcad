@@ -169,7 +169,10 @@ def test_short_messages_stay_inline_so_their_order_is_kept(project):
     """
     assert "set_param" not in ws_module.LONG_RUNNING
     assert "add_node" not in ws_module.LONG_RUNNING
-    assert ws_module.LONG_RUNNING == frozenset({"solve", "animate", "compare_materials"})
+    # Exact, not a subset check: a cheap message added to this set silently
+    # loses its ordering guarantee, which is the failure this test exists for.
+    assert ws_module.LONG_RUNNING == frozenset(
+        {"solve", "animate", "compare_materials", "run_analysis"})
 
     client, pid = project
     with client.websocket_connect(f"/ws/{pid}") as sock:
