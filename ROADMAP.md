@@ -4203,6 +4203,63 @@ not collinear, which this geometry does not provide: the faceted cavity puts
 poorly-connected nodes at small radius by construction. A structured or
 sphere-conforming mesh would decorrelate them. Not attempted.
 
+
+### 2.13 The second solver exonerates the mesh — and the recorded shortfall does not reproduce
+
+2.12 concluded the valence question needed a mesh where valence and radius are
+not collinear, which is a large build. There was a cheaper and more decisive
+test that had never been run: **the second solver on the same nodes**. Tier 1
+and Tier 2 fail differently by construction — XPBD projects positions by mass,
+Tier 2 minimises a global energy — so if the faceted mesh produces the scatter
+both should show it, and if only one does the mesh is exonerated.
+
+Identical mesh (3312 tets, resolution 12), identical cavity nodes, identical
+boundary conditions, identical load, identical scoring:
+
+| tier | n | mean | sd | sd/mean | non-radial | sec |
+|---|---|---|---|---|---|---|
+| 1 | 60 | 0.5920 | 0.6217 | **1.05** | 1.740 | 144 |
+| 2 | 60 | 1.2052 | 0.1762 | **0.15** | 0.247 | 4 |
+
+**Tier 2 is 7.2x tighter and 7.0x more coherent on the same nodes.** So
+neither the mesh nor the per-node scoring produces the scatter — it is Tier 1's
+position projection. That closes the question 2.9 opened, after four candidates
+that all asked what was wrong with the *measurement* rather than which
+component was at fault.
+
+**The verification anchor failed, and that is the second finding.**
+`TIER1_PRESSURE_UNDERPREDICTION` records 0.09-0.13 at this resolution and Tier
+2 at 0.79-0.82. Rebuilt exactly as its docstring specifies:
+
+| tier | per-node in-band | band mean (old method) | recorded |
+|---|---|---|---|
+| 1 | 0.5920 | **0.7572** | 0.09 |
+| 2 | 1.2052 | **1.3169** | 0.79-0.82 |
+
+The old method on this setup gives 0.7572 against a recorded 0.09 — **8.4x
+out**, so the gap is not the scoring method. The description is missing
+something that mattered: a different cavity-node selection, resolution 10
+rather than 12, another material or another pressure. Until that is found the
+pair is **not independently reproducible**, and it was being quoted in a
+runtime warning on every pressure solve as a measured fact.
+
+**Written into the code:** `TIER_SCATTER_ON_ONE_MESH` carries the two-tier
+comparison, which is a controlled within-run result and does not depend on the
+disputed figure at all; `TIER1_PRESSURE_UNDERPREDICTION`'s docstring records
+the non-reproduction with both rebuilt numbers; and the runtime warning now
+says the figure does not reproduce and should be read as a direction rather
+than a magnitude, since it may overstate Tier 1's error by an order of
+magnitude. The coherence claim in that warning is independently supported by
+the table above and is still stated plainly.
+
+**Not done:** what in the docstring's setup differs from the rebuild is
+unidentified — resolution 10 is the obvious first thing to try, and a
+different cavity-node selection the second. Tier 2 sits at **1.2052**,
+over-predicting per node by 21%, which is its own unexplained result and was
+not the subject here. And the mechanism inside Tier 1's projection that
+produces the scatter is still unknown; what this fire establishes is only
+which component owns it.
+
 ## Phase 3 — make it a design loop
 
 **3.1 Parameter sweeps** — *done*

@@ -210,7 +210,53 @@ MIN_LOADED_VALENCE = 4
 #: `TIER1_PRESSURE_BY_RESOLUTION`. This range is a resolution 10-12 figure;
 #: at 16 the same symmetric setup reaches 0.45-0.48x. Still an under-
 #: prediction of roughly 2x, but not the 8-11x this pair alone implies.
+#:
+#: **These values do not reproduce from the setup described above.** Rebuilt
+#: at resolution 12 — anchored outer surface, internal pressure, mean radial
+#: displacement of the cavity nodes, exactly as this docstring specifies —
+#: Tier 1 reads **0.7572** by the band mean and **0.5920** per node in the
+#: material band, against the 0.09 recorded here. Tier 2 on the same mesh
+#: reads 1.3169 and 1.2052 against the recorded 0.79-0.82. Both are out, and
+#: Tier 1 by 8.4x.
+#:
+#: The description is therefore missing something that mattered — a different
+#: cavity-node selection, resolution 10 rather than 12, another material, or
+#: another pressure. Until that is identified, treat this pair as **not
+#: independently reproducible**: it is quoted in a runtime warning on every
+#: pressure solve, where it may be overstating Tier 1's error by roughly an
+#: order of magnitude. The warning has been softened accordingly. What is not
+#: in doubt is the *direction* — every method tried under-predicts against the
+#: closed form — and `TIER_SCATTER_ON_ONE_MESH`, which is a controlled
+#: within-run comparison and does not depend on this figure at all.
 TIER1_PRESSURE_UNDERPREDICTION = (0.09, 0.13)
+
+#: Per-node scatter (sd over mean) of the two tiers on **one** mesh.
+#:
+#: Five sessions failed to explain Tier 1's per-node pressure scatter: rigid
+#: drift (1.0% of variance), effective geometry (refuted by volume), node
+#: valence (collinear with radius at +0.953, so untestable on this geometry),
+#: and the extrapolated nodes (excluding them is a selection effect). Each of
+#: those asked what was wrong with the *measurement*. The remaining question
+#: was whether the faceted mesh itself produces the scatter — and the second
+#: solver answers it without needing a better mesh.
+#:
+#: Identical mesh (3312 tets), identical cavity nodes, identical boundary
+#: conditions, identical load, identical scoring:
+#:
+#:      tier     n     mean       sd   sd/mean   non-radial    sec
+#:      1       60   0.5920   0.6217      1.05        1.740    144
+#:      2       60   1.2052   0.1762      0.15        0.247      4
+#:
+#: **Tier 2 is 7.2x tighter and 7.0x more coherent on the same nodes**, so the
+#: mesh does not produce the scatter and neither does the scoring. It is
+#: Tier 1's position projection. Tier 1 and Tier 2 fail differently by
+#: construction — XPBD projects positions by mass, Tier 2 minimises a global
+#: energy — which is what makes this a test rather than a repetition.
+#:
+#: Note Tier 2 sits **above** 1.0 here, over-predicting by 21% per node. That
+#: is its own open question and is not evidence against the comparison, which
+#: is about scatter rather than mean.
+TIER_SCATTER_ON_ONE_MESH = {"tier1": 1.05, "tier2": 0.15}
 
 #: Tier 1's cavity growth as a fraction of the closed form, by mesh
 #: resolution, on the spherically symmetric setup (outer surface anchored via
@@ -871,9 +917,13 @@ class XPBDSolver:
 
         if any(isinstance(bc, AppliedPressure) for bc in bcs):
             warnings.warn(
-                "Tier 1 under-predicts pressure-driven deflection: measured "
-                f"{TIER1_PRESSURE_UNDERPREDICTION[0]:.2f}-"
-                f"{TIER1_PRESSURE_UNDERPREDICTION[1]:.2f}x a closed form, and "
+                "Tier 1 under-predicts pressure-driven deflection. The "
+                f"recorded {TIER1_PRESSURE_UNDERPREDICTION[0]:.2f}-"
+                f"{TIER1_PRESSURE_UNDERPREDICTION[1]:.2f}x does not reproduce "
+                "from the setup its docstring describes (rebuilt: 0.76x by "
+                "the same method, 0.59x per node), so treat it as a direction "
+                "rather than a magnitude — the shortfall is real but may be "
+                "far smaller than that pair implies. What is solid is that "
                 "the response is not coherent — on a spherically symmetric "
                 "case the node-to-node scatter exceeded the mean and most of "
                 "the motion was non-radial, where the exact answer is zero. "

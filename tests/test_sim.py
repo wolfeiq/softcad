@@ -2469,3 +2469,69 @@ def test_restricting_to_the_material_band_is_a_selection_not_a_correction():
     for n, mean, sd in (all_nodes, in_band):
         assert sd / mean > USABLE_SCATTER, n
     assert USABLE_SCATTER < 0.95      # the bar does not sit between the two
+
+
+def test_the_second_solver_exonerates_the_mesh():
+    """Same mesh, nodes, BCs, load and scoring: Tier 2 scatters 7.2x less.
+
+    Four candidates for Tier 1's pressure scatter asked what was wrong with
+    the measurement. This asks whether the faceted mesh produces it, and
+    answers no — Tier 1 and Tier 2 fail differently by construction (position
+    projection vs global energy minimisation), so agreement would implicate
+    the mesh and disagreement localises the defect to Tier 1.
+    """
+    from softcad.sim.closed_form import USABLE_SCATTER
+    from softcad.sim.xpbd import TIER_SCATTER_ON_ONE_MESH
+
+    t1 = TIER_SCATTER_ON_ONE_MESH["tier1"]
+    t2 = TIER_SCATTER_ON_ONE_MESH["tier2"]
+    assert t1 / t2 > 5                       # not a marginal difference
+    assert t2 < USABLE_SCATTER < t1          # one is quotable, the other is not
+    # the mesh cannot be the cause of a scatter only one solver shows
+    assert t1 > 1.0 and t2 < 0.2
+
+
+def test_the_recorded_pressure_shortfall_does_not_reproduce():
+    """0.09 recorded, 0.7572 rebuilt by the same method. Direction, not size.
+
+    Rebuilt at resolution 12 exactly as `TIER1_PRESSURE_UNDERPREDICTION`'s
+    docstring specifies — anchored outer surface, internal pressure, mean
+    radial displacement of the cavity nodes. Both scoring methods land an
+    order of magnitude away, so the description omits something that mattered
+    and the pair cannot be quoted as a magnitude.
+    """
+    from softcad.sim.xpbd import TIER1_PRESSURE_UNDERPREDICTION
+
+    recorded_low, recorded_high = TIER1_PRESSURE_UNDERPREDICTION
+    rebuilt_band_mean, rebuilt_per_node = 0.7572, 0.5920
+
+    # the direction survives: every method under-predicts
+    for v in (recorded_low, recorded_high, rebuilt_band_mean, rebuilt_per_node):
+        assert 0.0 < v < 1.0
+
+    # the magnitude does not — 8x apart, far outside any scoring difference
+    assert rebuilt_band_mean / recorded_low > 8
+    # and it is not the scoring method: both rebuilt figures are far from it
+    assert min(rebuilt_band_mean, rebuilt_per_node) / recorded_high > 4
+
+
+def test_the_pressure_warning_no_longer_states_the_figure_as_measured():
+    """A user-facing number that does not reproduce must not read as fact."""
+    from softcad.sim import AppliedPressure, Selector
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.xpbd import XPBDSolver
+
+    material = mfield.uniform(Material(name="m", E=2.0e5, nu=0.45, rho=1070.0))
+    part = sc.box((20, 20, 20), center=(0, 0, 0)).with_material(material)
+    mesh = tetrahedralize(part, resolution=6)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        XPBDSolver(mesh, [AppliedPressure(
+            Selector("sphere", {"center": [0, 0, 0], "radius": 5.0}),
+            kilopascals=10.0)])
+    text = " ".join(str(w.message) for w in caught)
+    assert "does not reproduce" in text
+    assert "direction rather than a magnitude" in text
+    # the coherence claim is separately supported and stays stated plainly
+    assert "not coherent" in text

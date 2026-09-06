@@ -7008,3 +7008,67 @@ small radius by construction. A sphere-conforming mesh would decorrelate them.
 Not attempted.
 
 3 new tests; suite 555 passed, 78 deselected.
+
+
+## Session 115 — the second solver, and a user-facing number that does not reproduce
+
+2.12 ended pointing at a sphere-conforming mesher to decorrelate valence from
+radius. That is a large build with an uncertain payoff, and there was a
+cheaper test of the same question sitting unused: **run the other solver on
+the same nodes.** Tier 1 and Tier 2 fail differently by construction, so if
+the faceted mesh produces the scatter both should show it.
+
+Identical mesh, cavity nodes, boundary conditions, load and scoring:
+
+| tier | n | mean | sd | sd/mean | non-radial | sec |
+|---|---|---|---|---|---|---|
+| 1 | 60 | 0.5920 | 0.6217 | **1.05** | 1.740 | 144 |
+| 2 | 60 | 1.2052 | 0.1762 | **0.15** | 0.247 | 4 |
+
+**7.2x tighter, 7.0x more coherent.** The mesh does not produce the scatter
+and neither does the scoring: it is Tier 1's position projection. Five
+sessions of candidates — rigid drift, effective geometry, valence, the
+extrapolated nodes — all asked what was wrong with the measurement. The
+question that resolved it asked which component was at fault, and cost one
+four-second solve.
+
+**Then the verification anchor failed, which is the more consequential half.**
+I chose resolution 12 precisely so the run had a recorded number to reproduce
+before its new measurement counted for anything.
+`TIER1_PRESSURE_UNDERPREDICTION` says 0.09-0.13 there; I got 0.5920. My first
+thought was that this is the scoring method, since I score per node and the
+record used a band mean. `score_shell` returns both, so that is directly
+checkable:
+
+| tier | per-node in-band | band mean (old method) | recorded |
+|---|---|---|---|
+| 1 | 0.5920 | **0.7572** | 0.09 |
+| 2 | 1.2052 | **1.3169** | 0.79-0.82 |
+
+**It is not the method.** The old method on this setup gives 0.7572 against a
+recorded 0.09, 8.4x out. So the docstring's description omits something that
+mattered, and I cannot tell what from here — resolution 10 rather than 12, a
+different cavity-node selection, another material or pressure.
+
+That matters because the pair is quoted in a runtime warning on **every**
+pressure solve, telling users Tier 1 is 8-11x off a closed form. My best
+attempts to reproduce it say roughly 0.6-0.76. The warning now says the figure
+does not reproduce and should be read as a direction rather than a magnitude.
+I have not changed the constant's value — I cannot show the record wrong, only
+that it does not follow from its own description, and overwriting a measured
+number with my own non-reproduction would be the same error in reverse.
+
+**Written into the code:** `TIER_SCATTER_ON_ONE_MESH` with the two-tier
+comparison — deliberately a within-run controlled result, so it stands
+independent of the disputed figure; the non-reproduction in
+`TIER1_PRESSURE_UNDERPREDICTION`'s docstring with both rebuilt numbers; and
+the softened warning. The coherence half of that warning is supported by the
+table above and stays stated plainly.
+
+**Not done:** which setup difference explains the gap — resolution 10 is the
+obvious first thing to try. Tier 2 reads 1.2052, over-predicting per node by
+21%, unexplained and not the subject here. And what inside Tier 1's projection
+produces the scatter is still unknown; this fire establishes only which
+component owns it.
+
+3 new tests; suite 558 passed, 78 deselected.
