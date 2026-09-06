@@ -195,6 +195,57 @@ median edge length, not the solve mesh's node spacing — the store carries only
 the display mesh — so it is the right order of magnitude and is labelled as a
 proxy rather than quoted as the number `SelfContact` compares against.
 
+
+### 2.16 M-P0 complete: the obstacle is drawn, and three cross-boundary checks hold it together
+
+The last piece of M-P0. `ObstacleView` draws each `ObstacleContact` node's
+obstacle from **the same parameter description the kernel decodes**, so the
+picture cannot disagree with the physics — there is no kernel geometry to
+fetch, since a rigid obstacle is never meshed.
+
+It renders outside `Scene` deliberately: an obstacle is world geometry, not
+one of the mutually exclusive part views, so it stays visible across the rest
+pose, the solved pose and an animation. Translucent with `depthWrite={false}`,
+because a solid obstacle would hide the contact the user added it to see. An
+unrecognised kind is skipped rather than falling through to a floor — an
+obstacle drawn in the wrong place is worse than one visibly absent.
+
+**Why this piece was not optional.** Without it a part resting on a floor
+looks like a part that stopped deforming for no reason, and one configured to
+miss the floor entirely looks identical to one whose obstacle the solver
+ignored. Both read as a broken solve while the solve is correct.
+
+**`OBSTACLE_KINDS` is now the single source of truth**, in `tree/nodes.py`,
+and three tests keep the two languages in step:
+
+- the viewport draws every kind the kernel decodes, and no kind it rejects —
+  a kernel-only kind is an *invisible wall*;
+- the declared list matches the actual dispatch, or it documents a lie;
+- the ParamPanel offers every kind, since a kind the kernel supports and the
+  editor hides is unreachable — exactly how `polygon` became unusable (M-P2).
+
+Verified by a negative control before being trusted: simulating a fourth
+kernel kind makes the first test fail, and all three parses were confirmed to
+find real content rather than matching empty sets.
+
+**Frontend verification:** `tsc -b --force`, `vite build` and `oxlint src` all
+exit 0. The `--force` matters — 2.15 recorded `tsc -b` reporting success in
+406ms off its incremental cache without checking new code.
+
+**M-P0 acceptance, against Mary's four criteria:** the floor-holds-the-part
+invariance is measured in 2.14 (-6.000 with the floor, -8.611 and 26 nodes
+through it without); save/reload round-trips both node types; the
+`test_tree.py` round-trip test exists. **The fourth — loading the
+`closing_gripper` seed, adding self-contact and animating — is not verified**,
+because it needs the app running rather than a test process. The self-contact
+physics has its own tests, but that specific end-to-end path does not.
+
+**Not done:** the `closing_gripper` acceptance walkthrough above. The
+self-contact spacing figure is still the display surface's median edge length
+rather than the solve mesh's node spacing (2.15). Next by Mary's ordering is
+**M-P1**, surfacing `grip_envelope` and `payload_capacity` — the tool's
+headline question, already answered in Python and still unreachable.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

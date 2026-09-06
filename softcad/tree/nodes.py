@@ -49,6 +49,17 @@ def _sketch_from_params(params: Dict[str, Any]) -> Sketch:
     raise ValueError(f"unknown sketch kind: {kind!r}")
 
 
+#: Obstacle shapes an `ObstacleContact` node can describe.
+#:
+#: The single source of truth for the set, because it has to agree across a
+#: language boundary: the kernel decodes these, `ParamPanel` offers them, and
+#: `Viewport` draws them. A kind added here and not drawn there is an
+#: invisible obstacle, and a part sinking into one reads as a broken solve
+#: rather than as a missing renderer. `tests/test_tree.py` checks the
+#: frontend covers every entry.
+OBSTACLE_KINDS = ("plane", "sphere", "box")
+
+
 def _obstacle_from_params(params: Dict[str, Any]) -> Field:
     """The obstacle an ObstacleContact node holds back.
 
@@ -68,7 +79,7 @@ def _obstacle_from_params(params: Dict[str, Any]) -> Field:
         return primitives.sphere(params["radius"], tuple(params.get("center", (0.0, 0.0, 0.0))))
     if kind == "box":
         return primitives.box(tuple(params["size"]), tuple(params.get("center", (0.0, 0.0, 0.0))))
-    raise ValueError(f"unknown obstacle kind: {kind!r}")
+    raise ValueError(f"unknown obstacle kind: {kind!r} (expected one of {OBSTACLE_KINDS})")
 
 
 class BoxNode(FeatureNode):

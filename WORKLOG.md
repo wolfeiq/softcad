@@ -7181,3 +7181,56 @@ order of magnitude, and the panel says it is a proxy rather than quoting it as
 the number `SelfContact` actually compares against.
 
 2 new tests; suite 563 passed, 79 deselected. Frontend: tsc -b --force, vite build, oxlint all clean.
+
+
+## Session 118 — M-P0 finished: drawing the obstacle, and three checks across the language boundary
+
+The last piece. `ObstacleView` draws each obstacle from the same parameter
+description the kernel decodes — not from kernel geometry, because a rigid
+obstacle is never meshed, and drawing from the same numbers means the picture
+cannot disagree with the physics.
+
+It sits outside `Scene` on purpose: an obstacle is world geometry rather than
+one of the mutually exclusive part views, so it survives switching between the
+rest pose, the solved pose and an animation. Translucent, `depthWrite={false}`
+— a solid obstacle hides the contact the user added it to see. An unrecognised
+kind is skipped rather than defaulting to a floor, since an obstacle drawn in
+the wrong place is worse than one visibly absent.
+
+**This piece was not cosmetic.** A part resting on a floor and a part whose
+obstacle the solver ignored look the same when the obstacle is invisible, and
+both read as a broken solve while the solve is correct.
+
+**The interesting work was the cross-boundary checks.** 2.15 added two after
+noticing a green build proves nothing about string literals shared between
+TypeScript and Python. This adds a third axis — obstacle kinds — with
+`OBSTACLE_KINDS` in `tree/nodes.py` as the single source of truth:
+
+- the viewport draws every kind the kernel decodes and none it rejects;
+- the declared list matches the actual dispatch, or it documents a lie;
+- the ParamPanel offers every kind.
+
+I checked these discriminate before trusting them, which this project has
+taught repeatedly: all three parses find real content (3, 3 and 5 matches),
+and simulating a fourth kernel kind makes the first test fail with
+`missing: ['cylinder']`. A test whose parse silently matches nothing passes
+forever.
+
+**Frontend:** `tsc -b --force`, `vite build`, `oxlint src` all exit 0. The
+`--force` is load-bearing — 2.15 caught `tsc -b` reporting success in 406ms
+from its incremental cache without checking the new code.
+
+**M-P0 against its four acceptance criteria:** the floor-holds-the-part
+invariance is measured (2.14: -6.000 with the floor against -8.611 and 26
+nodes through it without); save/reload round-trips both node types; the
+round-trip test exists. **The fourth is not verified** — loading the
+`closing_gripper` seed, adding self-contact and animating needs the app
+running rather than a test process, and I have not done it. The self-contact
+physics has its own tests; that end-to-end path does not.
+
+**Not done:** that walkthrough. The self-contact spacing figure is still the
+display surface's median edge, not solve-mesh node spacing. Next by Mary's
+ordering is M-P1 — `grip_envelope` and `payload_capacity`, the tool's headline
+question, answered in Python and still unreachable from the app.
+
+3 new tests; suite 565 passed, 79 deselected. Frontend: tsc -b --force, vite build, oxlint clean.

@@ -434,6 +434,103 @@ function ComparisonView() {
   )
 }
 
+/** Draw the obstacles an ObstacleContact node holds the part against.
+ *
+ * Without this a part resting on a floor looks like a part that stopped
+ * deforming for no reason, and one configured to miss the floor entirely
+ * looks identical to one the solver ignored. Both read as a broken solve.
+ *
+ * Drawn from the node's own parameter description rather than from kernel
+ * geometry: the obstacle is rigid and is never meshed, so there is nothing to
+ * fetch — and drawing it from the same numbers the solver decodes means the
+ * picture cannot disagree with the physics.
+ *
+ * Kinds must stay in step with `tree.nodes.OBSTACLE_KINDS`; a kind decoded by
+ * the kernel and missing here is an invisible wall. `tests/test_tree.py`
+ * enforces that.
+ */
+const OBSTACLE_KINDS_DRAWN = ['plane', 'sphere', 'box'] as const
+
+function ObstacleView() {
+  const nodes = useDocStore((s) => s.nodes)
+  const order = useDocStore((s) => s.order)
+
+  const obstacles = useMemo(
+    () =>
+      order
+        .filter((id) => nodes[id]?.type === 'ObstacleContact')
+        .map((id) => ({ id, obstacle: (nodes[id].params.obstacle ?? {}) as Record<string, unknown> })),
+    [nodes, order],
+  )
+
+  if (!obstacles.length) return null
+
+  return (
+    <>
+      {obstacles.map(({ id, obstacle }) => {
+        const declared = (obstacle.kind as string) ?? 'plane'
+        // An unrecognised kind must not silently fall through to a floor: an
+        // obstacle drawn in the wrong place is worse than one not drawn, so
+        // it is skipped and left visibly absent.
+        if (!(OBSTACLE_KINDS_DRAWN as readonly string[]).includes(declared)) return null
+        const kind = declared
+        // Translucent and unlit-ish, and never writing depth: the obstacle is
+        // context, not the subject, and a solid one would hide the very
+        // contact the user added it to see.
+        const material = (
+          <meshStandardMaterial
+            color="#c98f5a"
+            transparent
+            opacity={0.22}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+            roughness={0.8}
+          />
+        )
+
+        if (kind === 'sphere') {
+          const c = (obstacle.center as number[]) ?? [0, 0, 0]
+          return (
+            <mesh key={id} position={[c[0], c[1], c[2]]}>
+              <sphereGeometry args={[(obstacle.radius as number) ?? 10, 48, 32]} />
+              {material}
+            </mesh>
+          )
+        }
+
+        if (kind === 'box') {
+          const c = (obstacle.center as number[]) ?? [0, 0, 0]
+          const s = (obstacle.size as number[]) ?? [40, 40, 10]
+          return (
+            <mesh key={id} position={[c[0], c[1], c[2]]}>
+              <boxGeometry args={[s[0], s[1], s[2]]} />
+              {material}
+            </mesh>
+          )
+        }
+
+        // plane: a quad large enough to read as unbounded. The kernel's
+        // half_space is solid on the -normal side, so the drawn surface is
+        // the boundary and the solid half is below it for normal +z.
+        const p = (obstacle.point as number[]) ?? [0, 0, 0]
+        const n = (obstacle.normal as number[]) ?? [0, 0, 1]
+        // Only axis-aligned normals are offered by the editor; a general
+        // normal still orients correctly via the default +Z quad normal.
+        const quat = new THREE.Quaternion().setFromUnitVectors(
+          new THREE.Vector3(0, 0, 1),
+          new THREE.Vector3(n[0], n[1], n[2]).normalize(),
+        )
+        return (
+          <mesh key={id} position={[p[0], p[1], p[2]]} quaternion={quat}>
+            <planeGeometry args={[400, 400]} />
+            {material}
+          </mesh>
+        )
+      })}
+    </>
+  )
+}
+
 function Scene() {
   const solve = useDocStore((s) => s.solve)
   const showSolved = useDocStore((s) => s.showSolved)
@@ -480,6 +577,10 @@ export default function Viewport() {
         position={[0, 0, -0.01]}
       />
       <Scene />
+      {/* Outside `Scene` on purpose: an obstacle is world geometry, not one
+          of the mutually exclusive part views, so it stays visible whether
+          the rest pose, the solved pose or an animation is showing. */}
+      <ObstacleView />
       <FitCamera />
       <OrbitControls makeDefault target={[0, 0, 10]} />
       <GizmoHelper alignment="bottom-right" margin={[70, 70]}>

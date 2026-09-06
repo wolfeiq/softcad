@@ -342,3 +342,55 @@ def test_every_boundary_condition_type_has_a_param_editor():
     editable = set(re.findall(r"^\s*([A-Za-z]+):\s*[A-Za-z]+Params,", forms, re.M))
     missing = [t for t in BOUNDARY_CONDITION_TYPES if t not in editable]
     assert not missing, f"boundary conditions with no ParamPanel editor: {missing}"
+
+
+def test_the_viewport_draws_every_obstacle_kind_the_kernel_decodes():
+    """A kind the kernel accepts and the viewport ignores is an invisible wall.
+
+    That is the worst of the three failure shapes here: the part stops against
+    something the user cannot see, which reads as a broken solve rather than
+    as a missing renderer — and the solve is in fact correct.
+    """
+    import re
+    from pathlib import Path
+
+    from softcad.tree.nodes import OBSTACLE_KINDS
+
+    viewport = Path(__file__).resolve().parents[1] / "frontend" / "src" / "components" / "Viewport.tsx"
+    if not viewport.exists():
+        pytest.skip("frontend not present")
+
+    text = viewport.read_text(encoding="utf-8")
+    match = re.search(r"OBSTACLE_KINDS_DRAWN = \[(.*?)\]", text, re.S)
+    assert match, "Viewport no longer declares which obstacle kinds it draws"
+    drawn = set(re.findall(r"'([a-z]+)'", match.group(1)))
+    assert drawn, "the parse found no kinds — the test is broken, not the code"
+
+    missing = sorted(set(OBSTACLE_KINDS) - drawn)
+    assert not missing, f"kernel decodes obstacle kinds the viewport cannot draw: {missing}"
+    extra = sorted(drawn - set(OBSTACLE_KINDS))
+    assert not extra, f"viewport draws obstacle kinds the kernel rejects: {extra}"
+
+    # the declared list has to match the dispatch, or it documents a lie
+    body = text.split("function ObstacleView")[1].split("function Scene")[0]
+    for kind in OBSTACLE_KINDS:
+        assert f"'{kind}'" in body, f"{kind} declared drawn but absent from the dispatch"
+
+
+def test_the_param_panel_offers_every_obstacle_kind_the_kernel_decodes():
+    """A kind the kernel supports and the editor hides is unreachable —
+    exactly how `polygon` ended up unusable from the UI (M-P2)."""
+    import re
+    from pathlib import Path
+
+    from softcad.tree.nodes import OBSTACLE_KINDS
+
+    panel = Path(__file__).resolve().parents[1] / "frontend" / "src" / "components" / "ParamPanel.tsx"
+    if not panel.exists():
+        pytest.skip("frontend not present")
+
+    body = panel.read_text(encoding="utf-8").split("function ObstacleContactParams")[1]
+    body = body.split("function SelfContactParams")[0]
+    offered = set(re.findall(r'<option value="([a-z]+)"', body))
+    missing = sorted(set(OBSTACLE_KINDS) - offered)
+    assert not missing, f"obstacle kinds with no editor option: {missing}"
