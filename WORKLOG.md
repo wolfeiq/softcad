@@ -7397,3 +7397,50 @@ not fine inside the parallel sweep Phase C introduces. Written into the
 method's docstring rather than left here.
 
 6 new tests; suite 578 passed, 80 deselected. Frontend: tsc -b --force, vite build, oxlint clean.
+
+
+## Session 122 — fillets, checked twice
+
+Mary's A2 is "arcs and fillets". I took fillets, the half with an engineering
+reason: a sharp internal corner in a cast elastomer is a tear initiation site,
+and `library/actuators.py` already radiuses its own chambers while the
+sketcher could not.
+
+`Sketch.polygon(points, fillet=r)` replaces each corner with an arc tangent to
+both edges, tessellated into the loop. The radius stays a parameter and only
+the tessellation reaches the kernel, so the profile stays editable and
+`_loops_sdf` is untouched.
+
+**The closed form is exact here, which is rare and worth using.** A square of
+side L with corner radius r encloses `L^2 - (4-pi)r^2` — each corner loses a
+square of side r and gains back a quarter disc. Measured at 64 segments: 1.00000,
+1.00000, 1.00000 and 0.99998 of exact for r = 0, 1, 2.5 and 5.
+
+**The convergence rate is the better check, and it is the one I would not have
+thought to run a few sessions ago.** Matching a closed form at one setting is
+what a tuned constant does. An inscribed polygon must under-measure an arc and
+must converge as O(h^2):
+
+| segments | 4 | 8 | 16 | 32 | 64 |
+|---|---|---|---|---|---|
+| error | 2.003 | 0.504 | 0.126 | 0.0315 | 0.0080 |
+| ratio | — | 3.98 | 3.99 | **4.00** | 3.93 |
+
+Four per doubling, always from below. An arc placed outside the corner instead
+of inside would overshoot — same magnitude, wrong sign — and would have passed
+a single-point area check.
+
+**Written into the code:** `MAX_FILLET_OVERLAP = 0.5`. A corner needs a
+setback of `r / tan(theta/2)` along each edge and both ends of an edge get
+filleted, so past half an edge the two overlap and the loop folds through
+itself. That still meshes and still looks like a part while enclosing the
+wrong area. Refused rather than clamped: a silently reduced radius is a
+geometry change the user did not ask for and cannot see.
+
+**Not done:** arcs as a drawable segment — this is fillets only. A3, real
+sketch planes, is untouched, so profiles still extrude along a world axis and
+cannot be sketched on a face; Mary calls that the change that makes the
+workflow feel like CAD rather than posing primitives, so it is the next thing
+worth doing. A4 stays deferred by her instruction.
+
+4 new tests; suite 582 passed, 80 deselected. Frontend: tsc -b --force, vite build, oxlint clean.

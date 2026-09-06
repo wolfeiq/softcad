@@ -224,10 +224,26 @@ function SketchExtrudeParams({ node, setParam }: { node: FeatureNodeData; setPar
         <Slider label="radius" value={(sketch.radius as number) ?? 5} min={0.5} max={30} step={0.5} onChange={(v, c) => setSketchField('radius', v, c)} />
       )}
       {sketch.kind === 'polygon' && (
-        <SketchCanvas
-          points={points}
-          onChange={(pts, commit) => setParam('sketch', { ...sketch, points: pts }, commit)}
-        />
+        <>
+          <SketchCanvas
+            points={points}
+            onChange={(pts, commit) => setParam('sketch', { ...sketch, points: pts }, commit)}
+          />
+          <Slider
+            label="fillet"
+            value={(sketch.fillet as number) ?? 0}
+            min={0}
+            max={10}
+            step={0.1}
+            onChange={(v, c) => setSketchField('fillet', v, c)}
+          />
+          <p className="param-note">
+            Rounds every corner. Not cosmetic — a sharp internal corner in a cast elastomer is a tear
+            initiation site, which is why the feature library radiuses its own chambers. A radius too large
+            for its edge is refused rather than clamped, since a folded loop still meshes and encloses the
+            wrong area.
+          </p>
+        </>
       )}
       <Slider label="distance" value={distance} min={0.5} max={100} step={0.5} onChange={(v, c) => setParam('distance', v, c)} />
       <Slider label="taper_angle" value={taperAngle} min={-89} max={89} step={1} onChange={(v, c) => setParam('taper_angle', v, c)} />

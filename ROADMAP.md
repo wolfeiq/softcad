@@ -438,6 +438,58 @@ document per request, and **not** fine inside the parallel sweep Phase C
 introduces. Recorded in the method's own docstring. Next by Mary's ordering is
 A2/A3 (arcs, then real sketch planes) and then Phase C, the solve harness.
 
+
+### 2.20 A2, fillets: verified against an exact area and a convergence rate
+
+Mary's A2 is "arcs and fillets". This fire took fillets — the half with a
+design reason rather than a drawing one. A sharp internal corner in a cast
+elastomer is a tear initiation site, which is why `library/actuators.py`
+already radiuses its own chambers; the sketcher could not.
+
+`Sketch.polygon(points, fillet=r)` replaces each corner with a circular arc
+tangent to both its edges, tessellated into the loop. The radius stays in the
+node's params and only the tessellation reaches the kernel, so the profile
+remains editable and `_loops_sdf` is untouched — which is exactly what Mary
+specified.
+
+**Verified against an exact closed form.** A square of side L with corner
+radius r encloses `L^2 - (4-pi)r^2`: each corner loses a square of side r and
+gains back a quarter disc.
+
+| r | measured | exact | ratio |
+|---|---|---|---|
+| 0.0 | 400.0000 | 400.0000 | 1.00000 |
+| 1.0 | 399.1413 | 399.1416 | 1.00000 |
+| 2.5 | 394.6331 | 394.6350 | 1.00000 |
+| 5.0 | 378.5318 | 378.5398 | 0.99998 |
+
+**And by convergence rate, which is the stronger check.** An inscribed
+polygon under-measures an arc, so the error must be positive and must fall as
+`O(h^2)`. Measured at r=5:
+
+| segments | 4 | 8 | 16 | 32 | 64 |
+|---|---|---|---|---|---|
+| error | 2.003 | 0.504 | 0.126 | 0.0315 | 0.0080 |
+| ratio | — | 3.98 | 3.99 | **4.00** | 3.93 |
+
+Four per doubling, from below, every time. A construction that merely matched
+at one segment count would not do that, and an arc placed *outside* the corner
+would overshoot rather than undershoot.
+
+**Written into the code:** `MAX_FILLET_OVERLAP = 0.5`. A corner of interior
+angle theta needs a setback of `r / tan(theta/2)` along each edge, and both
+ends of an edge get filleted — so past half an edge the two overlap and the
+loop folds through itself. That still meshes and still looks like a part; it
+just encloses the wrong area. Refused rather than clamped, because a silently
+reduced radius is a geometry change the user did not ask for and cannot see.
+
+**Not done:** arcs as a drawable primitive — this is fillets only, so a
+profile can be rounded but an arc cannot yet be authored as a segment. A3
+(real sketch planes) is untouched, so profiles still extrude along a world
+axis and cannot be sketched on a face; Mary calls that "the change that makes
+the workflow feel like CAD rather than posing primitives". A4 (constraints)
+stays deferred by her instruction.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

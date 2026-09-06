@@ -20,6 +20,15 @@ import jax.numpy as jnp
 #: encloses 0.3 mm^2.
 MIN_SKETCH_AREA = 1e-6
 
+#: Largest share of an edge one corner's fillet setback may consume.
+#:
+#: Both ends of an edge get filleted, so each may take up to this fraction
+#: before the two overlap. Half would be the exact limit; 0.5 leaves no
+#: margin for the tessellation, so the guard trips slightly early rather than
+#: letting a loop fold through itself — which still meshes, and encloses the
+#: wrong area without looking wrong.
+MAX_FILLET_OVERLAP = 0.5
+
 
 def _polygon_area(loop: np.ndarray) -> float:
     """Unsigned shoelace area. Unsigned because winding does not matter to
@@ -56,6 +65,61 @@ def _self_intersects(loop: np.ndarray) -> bool:
     return False
 
 
+def _fillet_loop(loop: np.ndarray, radius: float, segments: int) -> np.ndarray:
+    """Replace each corner with a circular arc tangent to both its edges.
+
+    The arc is tessellated into the loop, so `_loops_sdf` is untouched — the
+    radius stays in the node's params, which is what keeps it editable, and
+    only the resulting points reach the kernel.
+
+    A corner of interior angle `theta` needs a setback of `r / tan(theta/2)`
+    along each edge. That is what limits the radius: two corners sharing a
+    short edge will each want more of it than exists, and the failure mode is
+    a loop that folds through itself and encloses the wrong area while still
+    meshing. `MAX_FILLET_OVERLAP` catches that rather than clamping quietly.
+    """
+    n = len(loop)
+    out: list[np.ndarray] = []
+    for i in range(n):
+        prev, cur, nxt = loop[(i - 1) % n], loop[i], loop[(i + 1) % n]
+        v_in, v_out = cur - prev, nxt - cur
+        len_in, len_out = np.linalg.norm(v_in), np.linalg.norm(v_out)
+        if len_in < 1e-12 or len_out < 1e-12:
+            out.append(cur)
+            continue
+        u_in, u_out = v_in / len_in, v_out / len_out
+        # interior angle between the incoming and outgoing edges
+        cos_t = float(np.clip(-np.dot(u_in, u_out), -1.0, 1.0))
+        theta = np.arccos(cos_t)
+        if theta < 1e-6 or abs(theta - np.pi) < 1e-6:
+            out.append(cur)          # straight run or a reversal: nothing to round
+            continue
+        setback = radius / np.tan(theta / 2.0)
+        if setback > MAX_FILLET_OVERLAP * min(len_in, len_out):
+            raise ValueError(
+                f"fillet radius {radius:g} needs a {setback:.3g}mm setback at "
+                f"corner {i}, but its shorter edge is {min(len_in, len_out):.3g}mm. "
+                "Two corners sharing that edge would each consume more of it "
+                "than exists, folding the loop through itself — which still "
+                "meshes, and encloses the wrong area. Reduce the radius or "
+                "lengthen the edge."
+            )
+        start = cur - u_in * setback
+        end = cur + u_out * setback
+        # centre lies along the interior bisector, at r / sin(theta/2)
+        bisector = (u_out - u_in)
+        bisector = bisector / np.linalg.norm(bisector)
+        centre = cur + bisector * (radius / np.sin(theta / 2.0))
+        a0 = np.arctan2(*(start - centre)[::-1])
+        a1 = np.arctan2(*(end - centre)[::-1])
+        # take the short way round; the arc spans pi - theta
+        sweep = (a1 - a0 + np.pi) % (2 * np.pi) - np.pi
+        for t in np.linspace(0.0, 1.0, segments + 1):
+            ang = a0 + sweep * t
+            out.append(centre + radius * np.array([np.cos(ang), np.sin(ang)]))
+    return np.asarray(out, dtype=np.float64)
+
+
 class Sketch:
     def __init__(self, loops):
         # loops: list of (N, 2) point sequences, each an implicitly-closed
@@ -77,8 +141,15 @@ class Sketch:
         return cls([loop])
 
     @classmethod
-    def polygon(cls, points) -> "Sketch":
+    def polygon(cls, points, fillet: float = 0.0, fillet_segments: int = 8) -> "Sketch":
         """An arbitrary closed loop of literal (u, v) coordinates.
+
+        `fillet` rounds every corner to that radius. It is a real design
+        parameter rather than a cosmetic one: a sharp internal corner in a
+        cast elastomer is a tear initiation site, which is why the feature
+        library already radiuses its own chambers. The radius stays in the
+        caller's params and only the tessellated result reaches the kernel,
+        so the profile remains editable and `_loops_sdf` is unchanged.
 
         Unlike `rectangle` and `circle`, whose loops this class builds itself,
         this one takes whatever the caller drew — so it is the only entry
@@ -134,6 +205,8 @@ class Sketch:
                 RuntimeWarning,
                 stacklevel=2,
             )
+        if fillet > 0.0:
+            loop = _fillet_loop(loop, float(fillet), int(fillet_segments))
         return cls([loop])
 
     def sdf(self, uv) -> jnp.ndarray:

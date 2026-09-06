@@ -45,7 +45,13 @@ def _sketch_from_params(params: Dict[str, Any]) -> Sketch:
     if kind == "circle":
         return Sketch.circle(params["radius"], tuple(params.get("center", (0.0, 0.0))), params.get("segments", 64))
     if kind == "polygon":
-        return Sketch.polygon(params["points"])
+        # `fillet` travels as a parameter and only its tessellation reaches
+        # the kernel, so the radius stays editable after the profile is drawn.
+        return Sketch.polygon(
+            params["points"],
+            fillet=params.get("fillet", 0.0),
+            fillet_segments=params.get("fillet_segments", 8),
+        )
     raise ValueError(f"unknown sketch kind: {kind!r}")
 
 

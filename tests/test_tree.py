@@ -594,3 +594,102 @@ def test_the_solve_defaults_are_the_trustworthy_ones():
     p2 = re.search(r'<option value="tier2_p2">([^<]*)</option>', text)
     assert p2, "tier2_p2 option not found"
     assert "slow" in p2.group(1).lower(), f"tier2_p2 label does not state its cost: {p2.group(1)!r}"
+
+
+# --- A2: fillets on a drawn profile ---
+
+def test_a_filleted_square_matches_its_closed_form_area():
+    """A square of side L with corner radius r encloses L^2 - (4-pi)r^2.
+
+    Each corner loses a square of side r and gains back a quarter disc, so
+    the deficit is exactly (4 - pi)r^2 over the four corners. Exact, which
+    makes this a real check rather than a plausibility one.
+    """
+    import math
+
+    import numpy as np
+
+    from softcad.sketch.profile import Sketch, _polygon_area
+
+    L = 20.0
+    square = [[-L / 2, -L / 2], [L / 2, -L / 2], [L / 2, L / 2], [-L / 2, L / 2]]
+    for r in (1.0, 2.5, 5.0):
+        loop = Sketch.polygon(square, fillet=r, fillet_segments=64).loops[0]
+        exact = L * L - (4 - math.pi) * r * r
+        assert _polygon_area(loop) == pytest.approx(exact, rel=1e-4), r
+
+    # fillet=0 must be the untouched profile, not a re-tessellation of it
+    assert np.allclose(Sketch.polygon(square, fillet=0.0).loops[0],
+                       Sketch.polygon(square).loops[0])
+
+
+def test_the_fillet_tessellation_converges_second_order_from_below():
+    """Error falls 4x per doubling, and never overshoots.
+
+    An inscribed polygon under-measures an arc, so a fillet area *above* the
+    closed form would mean the arc is being placed outside the corner — a
+    plausible-looking profile of the wrong size. The convergence rate is what
+    distinguishes a correct construction from one tuned to match at a single
+    segment count.
+    """
+    import math
+
+    from softcad.sketch.profile import Sketch, _polygon_area
+
+    L, r = 20.0, 5.0
+    square = [[-L / 2, -L / 2], [L / 2, -L / 2], [L / 2, L / 2], [-L / 2, L / 2]]
+    exact = L * L - (4 - math.pi) * r * r
+
+    errors = []
+    for segments in (4, 8, 16, 32):
+        area = _polygon_area(Sketch.polygon(square, fillet=r, fillet_segments=segments).loops[0])
+        assert area < exact, f"{segments} segments overshot the closed form"
+        errors.append(exact - area)
+
+    for a, b in zip(errors, errors[1:]):
+        assert 3.5 < a / b < 4.5, f"convergence rate {a / b:.2f}, expected ~4"
+
+
+def test_a_fillet_too_large_for_its_edge_is_refused():
+    """Two corners sharing a short edge would each consume more than exists.
+
+    The loop folds through itself, which still meshes and still looks like a
+    part — it just encloses the wrong area. Refused rather than clamped,
+    because a silently reduced radius is a geometry change the user never
+    asked for and cannot see.
+    """
+    from softcad.sketch.profile import MAX_FILLET_OVERLAP, Sketch
+
+    assert 0 < MAX_FILLET_OVERLAP <= 0.5
+    square = [[-10.0, -10.0], [10.0, -10.0], [10.0, 10.0], [-10.0, 10.0]]
+
+    Sketch.polygon(square, fillet=9.9)                      # just fits
+    with pytest.raises(ValueError, match="setback"):
+        Sketch.polygon(square, fillet=11.0)
+
+
+def test_the_fillet_parameter_survives_a_document_round_trip():
+    """The radius stays a parameter; only its tessellation reaches the kernel.
+
+    That is what keeps a drawn profile editable — storing the rounded points
+    alone would bake the radius in and there would be no way back.
+    """
+    from softcad.tree.nodes import SketchExtrudeNode
+
+    doc = Document()
+    nid = doc.add(SketchExtrudeNode(params={
+        "sketch": {"kind": "polygon",
+                   "points": [[-10, -5], [10, -5], [10, 5], [-10, 5]],
+                   "fillet": 2.0},
+        "distance": 10.0}))
+    back = Document.from_json(doc.to_json())
+    assert back.get_node(nid).params["sketch"]["fillet"] == 2.0
+
+    # and it actually reaches the geometry: a filleted profile is smaller
+    import numpy as np
+
+    from softcad.sketch.profile import Sketch, _polygon_area
+    pts = [[-10, -5], [10, -5], [10, 5], [-10, 5]]
+    sharp = _polygon_area(np.asarray(Sketch.polygon(pts).loops[0], dtype=float))
+    round_ = _polygon_area(np.asarray(Sketch.polygon(pts, fillet=2.0).loops[0], dtype=float))
+    assert round_ < sharp
