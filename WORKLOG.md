@@ -7444,3 +7444,67 @@ workflow feel like CAD rather than posing primitives, so it is the next thing
 worth doing. A4 stays deferred by her instruction.
 
 4 new tests; suite 582 passed, 80 deselected. Frontend: tsc -b --force, vite build, oxlint clean.
+
+
+## Session 123 — sketch planes, and a mirrored axis that has been there all along
+
+A3 is the item Mary calls "the change that makes the workflow feel like CAD
+rather than posing primitives". `extrude` took `axis: 'x'|'y'|'z'`, so a
+profile could only be lifted along a world axis.
+
+The build is small: `plane_frame(origin, normal, reference)` makes an
+orthonormal right-handed frame, and `extrude(..., plane=...)` transforms into
+it before running the existing logic. The reference direction is the piece
+that is easy to leave out and is the one that matters — it fixes rotation
+*within* the plane, and without it a profile lands at an angle that moves
+whenever the normal is nudged.
+
+**The finding is in the old code, not the new.** `axis="y"` is left-handed:
+
+|  | (u, v) | u x v | right-handed? |
+|---|---|---|---|
+| `axis="x"` | (y, z) | +x | yes |
+| `axis="z"` | (x, y) | +z | yes |
+| `axis="y"` | (x, z) | **-y** | **no** |
+
+A profile extruded along y is a mirror image of the same profile along x or z.
+Measured on an asymmetric profile: centred, so the axial direction cancels,
+`axis="y"` matches a `-y` normal to **0.000** and differs from `+y` by
+**6.000**; uncentred, `-y` then extrudes the wrong way, differing by **28.5**.
+The in-plane frame wants `-y`, the extrusion direction wants `+y`, and no
+right-handed plane gives both.
+
+I left it alone. Fixing the convention would silently mirror every stored
+document using `axis="y"` — a part that meshes, exports and solves perfectly
+while being wrong. `plane_for_axis("y")` raises instead of returning the
+nearest plane, because the nearest plane is a mirror.
+
+**My first version of the equivalence check was worthless and said so with a
+clean pass.** I compared frames using `Sketch.rectangle(20, 10)` — symmetric
+about both axes, so a v-flip is invisible and `+y` and `-y` *both* reported
+exact agreement. The profile is now asymmetric in both u and v, and there is a
+test asserting the profile can detect a mirror at all, so the equivalence
+checks cannot pass by comparing a shape to its own reflection. That is the
+third time in this project a symmetric test case has hidden the thing it was
+meant to catch.
+
+**Verified:** exact SDF agreement (< 1e-5 across 4000 points) for `x` and `z`
+against their planes; volume preserved to 0.5% across four orientations
+including an arbitrary one — the check that catches a non-orthonormal frame,
+since an un-normalised reference or `v = u x n` instead of `n x u` scales the
+profile while still closing a plausible solid; orthonormality and handedness
+asserted directly; and a document with no `plane` key reproduces the legacy
+path exactly.
+
+**Written into the code:** a reference parallel to the normal is refused — its
+projection is the zero vector, normalising gives NaN, and NaN propagates into
+the field as *absent geometry* rather than as an error. Zero normal refused.
+With no reference, a deterministic one is chosen so a plane round-trips to the
+same geometry rather than spinning.
+
+**Not done:** `revolve`, `loft` and `sweep_along_path` still take `axis=` only
+— this is `extrude` alone. Sketching on an actual face needs the plane to come
+from picked geometry, which is P3. The UI exposes origin and normal but not
+the reference, so a custom plane uses the default reference.
+
+11 new tests; suite 593 passed, 80 deselected. Frontend: tsc -b --force, vite build, oxlint clean.

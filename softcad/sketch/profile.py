@@ -214,9 +214,11 @@ class Sketch:
         (`..., 2`); negative inside, even-odd rule for holes."""
         return _loops_sdf(jnp.asarray(uv), self.loops)
 
-    def extrude(self, distance: float, taper_angle: float = 0.0, axis: str = "z", center: bool = False):
+    def extrude(self, distance: float, taper_angle: float = 0.0, axis: str = "z",
+                center: bool = False, plane=None):
         from ..fields.sweep import extrude
-        return extrude(self, distance, taper_angle=taper_angle, axis=axis, center=center)
+        return extrude(self, distance, taper_angle=taper_angle, axis=axis,
+                       center=center, plane=plane)
 
     def revolve(self, axis: str = "z"):
         from ..fields.sweep import revolve

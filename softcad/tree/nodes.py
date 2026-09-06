@@ -115,7 +115,19 @@ class SketchExtrudeNode(FeatureNode):
         taper_angle = self.params.get("taper_angle", 0.0)
         axis = self.params.get("axis", "z")
         center = self.params.get("center", False)
-        return tag(sketch.extrude(distance, taper_angle=taper_angle, axis=axis, center=center), self.id)
+        # `plane` supersedes `axis` when present. Absent — which every stored
+        # document is — the old path runs untouched, so nothing that exists
+        # today changes shape. See `sweep.WORLD_PLANES` for why `axis="y"`
+        # has no exact plane equivalent and is not silently converted.
+        # `or None` so an empty dict clears it: the UI needs a way to return a
+        # node to the legacy axis path, and `axis="y"` is only reachable that
+        # way — its frame is left-handed, so no plane reproduces it.
+        plane = self.params.get("plane") or None
+        return tag(
+            sketch.extrude(distance, taper_angle=taper_angle, axis=axis,
+                           center=center, plane=plane),
+            self.id,
+        )
 
 
 class CylinderNode(FeatureNode):

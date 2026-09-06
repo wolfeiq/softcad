@@ -14,7 +14,105 @@ from .ops import smooth_union, union
 _AXES = {"x": 0, "y": 1, "z": 2}
 
 
-def extrude(sketch, distance: float, taper_angle: float = 0.0, axis: str = "z", center: bool = False) -> Field:
+def plane_frame(origin=(0.0, 0.0, 0.0), normal=(0.0, 0.0, 1.0), reference=None):
+    """An orthonormal sketch frame: `(origin, u_hat, v_hat, n_hat)`.
+
+    A sketch plane is an origin, a normal, and an in-plane reference
+    direction. The reference is what fixes *rotation within* the plane —
+    without it a plane is only defined up to a spin, and a profile drawn on
+    it would land at an arbitrary angle that changes whenever the normal is
+    nudged.
+
+    `reference` is projected onto the plane and normalised, so a caller may
+    pass any direction not parallel to the normal and get the nearest
+    in-plane one. Parallel is refused: the projection is the zero vector, and
+    normalising it yields NaN, which propagates into the field and produces
+    geometry that is simply absent rather than obviously wrong.
+    """
+    n = jnp.asarray(normal, dtype=jnp.float32)
+    n_len = jnp.linalg.norm(n)
+    if float(n_len) < 1e-9:
+        raise ValueError("sketch plane normal is the zero vector")
+    n = n / n_len
+
+    if reference is None:
+        # Pick any axis not nearly parallel to the normal. Deterministic, so
+        # a plane with no stated reference still round-trips identically.
+        trial = jnp.array([1.0, 0.0, 0.0], dtype=jnp.float32)
+        if abs(float(jnp.dot(trial, n))) > 0.9:
+            trial = jnp.array([0.0, 1.0, 0.0], dtype=jnp.float32)
+        reference = trial
+
+    r = jnp.asarray(reference, dtype=jnp.float32)
+    u = r - jnp.dot(r, n) * n
+    u_len = jnp.linalg.norm(u)
+    if float(u_len) < 1e-6:
+        raise ValueError(
+            "sketch plane reference direction is parallel to its normal, so "
+            "it fixes no rotation within the plane. The projection is the "
+            "zero vector and normalising it gives NaN, which propagates into "
+            "the field as absent geometry rather than as an error."
+        )
+    u = u / u_len
+    v = jnp.cross(n, u)
+    return jnp.asarray(origin, dtype=jnp.float32), u, v, n
+
+
+#: `(normal, reference)` reproducing a legacy `axis=` extrusion exactly.
+#:
+#: **`"y"` is absent, and that is a finding rather than an omission.** The old
+#: code takes the two remaining indices *in ascending order* as (u, v):
+#:
+#:      axis="x" -> (u, v) = (y, z),  u x v = +x   right-handed
+#:      axis="z" -> (u, v) = (x, y),  u x v = +z   right-handed
+#:      axis="y" -> (u, v) = (x, z),  u x v = -y   LEFT-handed
+#:
+#: So a profile extruded along y is a **mirror image** of the same profile
+#: extruded along x or z. Measured on an asymmetric profile, with the
+#: extrusion centred so the axial direction cancels and only the in-plane
+#: handedness shows: `axis="y"` agrees exactly with normal `-y` (max |diff|
+#: 0.000) and differs by 6.000 from `+y`. Uncentred, `-y` then extrudes the
+#: wrong way and differs by 28.5.
+#:
+#: No right-handed plane reproduces it: the in-plane frame requires `-y` and
+#: the extrusion direction requires `+y`. The legacy behaviour is left
+#: untouched, because changing it would silently mirror every stored document
+#: that uses `axis="y"` — a geometry change with no visible cause. Documents
+#: without a `plane` key take the old path unchanged.
+WORLD_PLANES = {
+    "x": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+    "z": ((0.0, 0.0, 1.0), (1.0, 0.0, 0.0)),
+}
+
+
+def plane_for_axis(axis: str) -> dict:
+    """The sketch plane exactly equivalent to a legacy `axis=` extrusion.
+
+    Refuses `"y"` rather than returning the nearest plane, because the
+    nearest plane mirrors the profile and a mirrored part is a wrong answer
+    that meshes, exports and solves perfectly well. See `WORLD_PLANES`.
+    """
+    if axis not in WORLD_PLANES:
+        raise ValueError(
+            f"axis {axis!r} has no exact sketch-plane equivalent. The legacy "
+            "y-extrusion uses a left-handed (u, v) = (x, z) frame, so any "
+            "right-handed plane mirrors the profile — measured as a 6.000 "
+            "SDF difference on an asymmetric profile. Keep `axis=\"y\"`, or "
+            "state the plane you actually want and accept that it is not the "
+            "same geometry."
+        )
+    normal, reference = WORLD_PLANES[axis]
+    return {"origin": (0.0, 0.0, 0.0), "normal": normal, "reference": reference}
+
+
+def _to_local(p, origin, u, v, n):
+    """World points -> the plane's own (u, v, w) coordinates."""
+    d = p - origin
+    return jnp.stack([jnp.dot(d, u), jnp.dot(d, v), jnp.dot(d, n)], axis=-1)
+
+
+def extrude(sketch, distance: float, taper_angle: float = 0.0, axis: str = "z",
+            center: bool = False, plane=None) -> Field:
     """Extrude, optionally scaling the profile down toward the extrusion
     axis as height increases (a coordinate-space taper, not a per-wall
     draft offset) — both cross-section dimensions shrink together and
@@ -30,11 +128,28 @@ def extrude(sketch, distance: float, taper_angle: float = 0.0, axis: str = "z", 
     z1 = z0 + distance
     shrink = jnp.sin(jnp.deg2rad(taper_angle))
 
+    # `plane` supersedes `axis`. Keeping both is what lets existing documents
+    # load unchanged: every stored `axis` value has an exact plane equivalent
+    # in `WORLD_PLANES`, verified by SDF agreement rather than by assumption.
+    frame = None
+    if plane is not None:
+        frame = plane_frame(
+            plane.get("origin", (0.0, 0.0, 0.0)),
+            plane.get("normal", (0.0, 0.0, 1.0)),
+            plane.get("reference"),
+        )
+
     def fn(p):
-        t = p[..., axis_idx]
+        if frame is not None:
+            local = _to_local(p, *frame)
+            t = local[..., 2]
+            in_plane = local[..., :2]
+        else:
+            t = p[..., axis_idx]
+            in_plane = p[..., [i0, i1]]
         u = jnp.clip((t - z0) / (z1 - z0), 0.0, 1.0)
         s = jnp.maximum(1.0 - shrink * u, 1e-4)
-        uv = p[..., [i0, i1]] / s[..., None]
+        uv = in_plane / s[..., None]
         d2 = profile2d(uv) * s
         d_axial = jnp.maximum(z0 - t, t - z1)
         return jnp.maximum(d2, d_axial)

@@ -180,6 +180,7 @@ function SketchExtrudeParams({ node, setParam }: { node: FeatureNodeData; setPar
     setParam('sketch', { ...sketch, [key]: value }, commit)
 
   const points = (sketch.points as number[][]) ?? []
+  const plane = node.params.plane as Record<string, ParamValue> | null | undefined
 
   return (
     <>
@@ -247,6 +248,60 @@ function SketchExtrudeParams({ node, setParam }: { node: FeatureNodeData; setPar
       )}
       <Slider label="distance" value={distance} min={0.5} max={100} step={0.5} onChange={(v, c) => setParam('distance', v, c)} />
       <Slider label="taper_angle" value={taperAngle} min={-89} max={89} step={1} onChange={(v, c) => setParam('taper_angle', v, c)} />
+
+      <div className="param-group-label">sketch plane</div>
+      <label className="select-row">
+        <span>on</span>
+        <select
+          value={plane ? 'custom' : (node.params.axis as string) ?? 'z'}
+          onChange={(e) => {
+            const next = e.target.value
+            if (next === 'custom') {
+              setParam('plane', { origin: [0, 0, 0], normal: [0, 0, 1], reference: [1, 0, 0] }, true)
+            } else {
+              // Clearing the plane returns the node to the legacy axis path,
+              // which is the only thing that reproduces `axis="y"` — its frame
+              // is left-handed, so no plane matches it.
+              setParam('plane', {}, true)
+              setParam('axis', next, true)
+            }
+          }}
+        >
+          <option value="x">world YZ (extrude along x)</option>
+          <option value="y">world XZ (extrude along y)</option>
+          <option value="z">world XY (extrude along z)</option>
+          <option value="custom">custom plane…</option>
+        </select>
+      </label>
+      {plane && (
+        <>
+          {(['normal', 'origin'] as const).map((field) => (
+            <div key={field}>
+              <div className="param-group-label">{field}</div>
+              {['x', 'y', 'z'].map((ax, i) => (
+                <Slider
+                  key={ax}
+                  label={ax}
+                  value={((plane[field] as number[]) ?? [0, 0, field === 'normal' ? 1 : 0])[i]}
+                  min={field === 'normal' ? -1 : -60}
+                  max={field === 'normal' ? 1 : 60}
+                  step={field === 'normal' ? 0.05 : 0.5}
+                  onChange={(v, c) => {
+                    const cur = ((plane[field] as number[]) ?? [0, 0, field === 'normal' ? 1 : 0]).slice()
+                    cur[i] = v
+                    setParam('plane', { ...plane, [field]: cur }, c)
+                  }}
+                />
+              ))}
+            </div>
+          ))}
+          <p className="param-note">
+            The reference direction fixes rotation within the plane; without one a profile would land at an
+            arbitrary angle that changes whenever the normal is nudged. A reference parallel to the normal is
+            refused rather than producing NaN geometry.
+          </p>
+        </>
+      )}
     </>
   )
 }
