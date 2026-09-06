@@ -65,6 +65,12 @@ async def handle_ws(websocket: WebSocket, project_id: str) -> None:
     await _send_document(websocket, record)
     await _send_mesh(websocket, record)
 
+    # One long job at a time, dispatched off the receive loop. Everything
+    # else is still handled inline: those are milliseconds and ordering
+    # matters for them — a `set_param` that overtook the `add_node` before it
+    # would edit a node the document does not have yet.
+    job: dict = {"task": None, "kind": None}
+
     try:
         while True:
             raw = await websocket.receive_text()
@@ -73,9 +79,76 @@ async def handle_ws(websocket: WebSocket, project_id: str) -> None:
             except json.JSONDecodeError:
                 await websocket.send_json({"type": "error", "message": "invalid JSON"})
                 continue
+
+            mtype = msg.get("type")
+            if mtype == "cancel":
+                await _cancel_job(websocket, job)
+                continue
+
+            if mtype in LONG_RUNNING:
+                await _start_job(websocket, record, msg, job)
+                continue
+
             await _handle_message(websocket, record, msg)
     except WebSocketDisconnect:
         pass
+    finally:
+        # A disconnected client cannot read the result, and the job holds a
+        # reference to the record it was solving.
+        task = job.get("task")
+        if task is not None and not task.done():
+            task.cancel()
+
+
+#: Message kinds run off the receive loop, so the socket keeps reading.
+#:
+#: Each already offloads its CPU work with `asyncio.to_thread`, so the event
+#: loop was never blocked — but `_handle_message` was awaited *inline*, so
+#: `receive_text()` was not reached again until the job finished. A sweep is
+#: 2N solves, minutes during which no message could arrive, which made cancel
+#: structurally impossible rather than merely unimplemented.
+LONG_RUNNING = frozenset({"solve", "animate", "compare_materials"})
+
+
+async def _cancel_job(websocket: WebSocket, job: dict) -> None:
+    task = job.get("task")
+    if task is None or task.done():
+        await websocket.send_json({"type": "cancelled", "kind": None, "was_running": False})
+        return
+    kind = job.get("kind")
+    task.cancel()
+    await websocket.send_json({"type": "cancelled", "kind": kind, "was_running": True})
+
+
+async def _start_job(websocket: WebSocket, record: ProjectRecord, msg: dict, job: dict) -> None:
+    """Run one long message off the receive loop.
+
+    Refuses a second concurrent job rather than queueing or replacing it.
+    Two jobs share `record.document`, and the second would recompile it under
+    the first — a race whose symptom is a solve of a shape that never existed,
+    which is exactly the kind of plausible wrong answer this project keeps
+    finding. One at a time, and `cancel` to change your mind.
+    """
+    running = job.get("task")
+    if running is not None and not running.done():
+        await websocket.send_json({
+            "type": "error",
+            "message": f"a {job.get('kind')} is already running; send "
+                       "{'type': 'cancel'} first. Two jobs would share one "
+                       "document and could solve a shape that never existed.",
+        })
+        return
+
+    async def run() -> None:
+        try:
+            await _handle_message(websocket, record, msg)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # nothing awaits this task, so it reports itself
+            await websocket.send_json({"type": "error", "message": str(exc)})
+
+    job["kind"] = msg.get("type")
+    job["task"] = asyncio.create_task(run())
 
 
 async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:

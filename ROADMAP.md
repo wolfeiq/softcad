@@ -624,6 +624,54 @@ the last solve on `ProjectRecord`). The registry covers displacement scalars
 only — strain, volume and contact-force responses are not in it. A3's
 `revolve`/`loft`/`sweep_along_path` still take `axis=` only.
 
+
+### 2.23 C3, async job dispatch — cancel was structurally impossible
+
+`handle_ws` was `while True: receive_text()` awaiting `_handle_message`
+inline. The CPU work was already offloaded with `asyncio.to_thread`, so the
+event loop was never blocked — but the loop did not reach `receive_text()`
+again until the job finished, so **no message could arrive during one**. A
+sweep is 2N solves; cancel was not unimplemented, it was unreachable.
+
+`solve`, `animate` and `compare_materials` now dispatch into
+`asyncio.create_task` with a per-connection handle, and a `cancel` message
+cancels it. Everything else stays inline, deliberately: those are
+milliseconds and their *order* matters — a `set_param` that overtook the
+`add_node` before it would edit a node the document does not have yet.
+
+**Verified by the invariance that was previously impossible.** Start a job,
+then send a cheap `request_mesh` while it runs: the mesh must come back
+*before* the job does, which cannot happen if the receive loop is awaiting the
+job. Also pinned: cancel actually stops a running job (its completion flag
+stays False) and leaves the socket usable; cancelling nothing reports
+`was_running: False` rather than erroring; and the inline path preserves
+`add_node` -> `set_param` ordering.
+
+**Written into the code:** a second concurrent job is **refused**, not queued
+or raced. Two jobs share one `record.document`, and the second would
+recompile it under the first — the symptom being a solve of a shape that
+never existed, which is a plausible wrong answer rather than a crash. The
+refusal names the fix (`cancel` first). On disconnect the running task is
+cancelled, since a client that has gone cannot read the result and the task
+holds the record.
+
+**A test artifact worth recording, because it cost the suite 300 seconds.**
+The controllable stand-in for slow work blocks a worker thread on a
+`threading.Event`. Cancelling the task does *not* stop that thread, and
+closing the websocket joins the executor — so releasing the event after the
+socket closed deadlocked teardown, and releasing it not at all made the
+interpreter wait 300s at shutdown. It is released before the socket closes.
+Real handlers offload work that terminates on its own; a test stand-in that
+does not is a trap only in the test.
+
+**Not done:** C2 (generic analysis transport — `run_analysis` /
+`analysis_progress` / `analysis`, and the three `report.py` changes it needs)
+and C4 (retain the last solve on `ProjectRecord`). The cancel is
+per-connection rather than per-project, so two browser tabs on one project
+have independent jobs and can still race the document — the refusal only
+covers one socket. `LONG_RUNNING` will need `run_analysis` added when C2
+lands.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

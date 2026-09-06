@@ -7568,3 +7568,55 @@ contact-force responses are not in it. A3's `revolve`/`loft`/`sweep_along_path`
 still take `axis=` only.
 
 5 new tests; suite 596 passed, 82 deselected.
+
+
+## Session 125 — dispatching long jobs, and a 300-second test artifact
+
+C3, and the thing I flagged last fire as the structural blocker. `handle_ws`
+was a single `while True: receive_text()` awaiting `_handle_message` inline.
+The CPU work was already in `asyncio.to_thread`, so the event loop was never
+blocked — but the loop never reached `receive_text()` again until the job
+finished. A sweep is 2N solves. Cancel was not unimplemented; it was
+unreachable.
+
+`solve`, `animate` and `compare_materials` now go into `asyncio.create_task`
+with a per-connection handle and a `cancel` message. Everything else stays
+inline on purpose: those are milliseconds and their order matters, since a
+`set_param` overtaking its `add_node` would edit a node that does not exist
+yet.
+
+**The test is the invariance that was impossible before**: start a job, send a
+cheap `request_mesh` while it runs, and require the mesh back *first*. That
+cannot happen if the receive loop is awaiting the job, so it fails against the
+old code by construction rather than by timing.
+
+**Written into the code:** a second concurrent job is refused rather than
+queued or raced — two jobs share one `record.document` and the second would
+recompile it under the first, whose symptom is a solve of a shape that never
+existed. On disconnect the task is cancelled, since a client that has gone
+cannot read the result.
+
+**Two mistakes in the test harness, both mine, both instructive.** First I
+gated the fake slow job on an `asyncio.Event` and set it from the test thread
+— `asyncio.Event` is not thread-safe and `TestClient` runs the app in its own
+loop, so the waiter only woke when the loop next happened to run. The run took
+five minutes and I read it as a deadlock. A `threading.Event` awaited through
+`to_thread` is the correct shape.
+
+Then, having fixed that, I released the event *after* the `with` block closed
+the socket — and closing the socket joins the executor, which was waiting on
+the thread the event gates. That deadlocked teardown outright (exit 124),
+where leaving it unreleased had merely cost 300 seconds at interpreter
+shutdown. Released before the socket closes, the file runs in **8.21s**
+against **308s**.
+
+Neither is a production bug: real handlers offload work that terminates on its
+own. Both are recorded because a 300-second stall reads as "the suite is slow"
+rather than as "a thread is blocked", and I nearly filed it that way.
+
+**Not done:** C2 (analysis transport and the `report.py` changes it needs) and
+C4 (retain the last solve). The cancel is per-*connection*, not per-project —
+two browser tabs on one project still have independent jobs and can race the
+document, which the refusal does not cover.
+
+5 new tests; suite 601 passed, 82 deselected.
