@@ -1400,6 +1400,56 @@ in a comment rather than pinning versions there, since pinning belongs in the
 project rather than in its runner. P4.7, the single-tenant backend decision,
 is untouched.
 
+
+### 2.39 P4.6: a lockfile, verified before it was adopted
+
+Every dependency was declared unpinned, so 2.38's CI resolved fresh on every
+run — a release upstream could turn it red with no commit here, and a green
+run described whatever the index happened to hold that morning.
+
+`uv.lock` pins 69 packages. CI now installs with `uv sync --all-extras
+--frozen`; the flag is load-bearing, because without it `uv sync` re-resolves
+and the lock guarantees nothing.
+
+**The finding that made this worth doing carefully: a lock resolved today is
+not the environment that passes.** Nine direct dependencies differed from what
+was installed and passing —
+
+| | locked | was installed |
+|---|---|---|
+| jax / jaxlib | 0.11.1 | 0.11.0 |
+| numpy | 2.5.3 | 2.5.2 |
+| trimesh | 5.1.0 | 5.0.0 |
+| scipy | 1.18.1 | 1.18.0 |
+| pydantic | 2.13.5 | 2.13.4 |
+| websockets | 17.1 | 17.0.1 |
+| uvicorn | 0.52.4 | 0.52.3 |
+| pyvista | 0.48.4 | *absent* |
+
+So adopting the lock unverified would have pointed CI at an environment nobody
+had ever run, while looking like an improvement in reproducibility. A
+lockfile's whole claim is "this configuration works", and an unverified one is
+a false guarantee rather than a missing feature.
+
+**Verified by installing it and running the suite: 673 passed**, the same
+count as the development environment, in a clean venv carrying the locked
+versions (confirmed: jax 0.11.1, numpy 2.5.3, trimesh 5.1.0). The lock now
+describes a measured configuration.
+
+**Written into the code:** a test asserts the lock exists, covers every
+declared dependency including the dev extras, and that CI passes `--frozen`
+rather than merely `uv sync`. The README documents `uv sync --all-extras` as
+the install and notes that `uv pip install -e ".[dev]"` still works and
+resolves fresh — useful for finding out whether a newer dependency breaks
+anything, and not what CI runs, so a green result there says less.
+
+**Not done:** no Dockerfile, the other half of P4.6. `uv sync` itself was not
+run on this machine — it replaces `.venv`, which would have destroyed the
+working environment mid-fire — so the *locked set* is verified and that exact
+command is not; the equivalent install was done through `uv export` plus
+`uv pip install`. P4.7, the single-tenant backend, remains a decision rather
+than a task.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

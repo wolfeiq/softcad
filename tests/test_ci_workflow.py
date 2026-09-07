@@ -107,13 +107,36 @@ def test_the_frontend_typecheck_is_forced():
     assert "vite build" in runs and "oxlint" in runs
 
 
-def test_the_workflow_installs_the_same_way_the_readme_documents():
+def test_the_workflow_installs_from_the_lock_and_the_readme_says_so():
     """CI that installs differently from the documented path tests a
-    configuration nobody uses."""
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert 'uv pip install -e ".[dev]"' in readme
+    configuration nobody uses.
 
+    `--frozen` is the load-bearing flag: without it `uv sync` re-resolves and
+    a dependency release upstream changes what CI tests with no commit here,
+    so a green run would describe an environment nobody measured.
+    """
     runs = " ".join(step.get("run", "")
                     for job in _workflow()["jobs"].values()
                     for step in job["steps"])
-    assert 'uv pip install -e ".[dev]"' in runs
+    assert "uv sync" in runs
+    assert "--frozen" in runs, "CI may re-resolve, so the lock guarantees nothing"
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "uv sync" in readme
+
+
+def test_the_lockfile_exists_and_covers_every_declared_dependency():
+    """A lock missing a direct dependency pins nothing about it."""
+    import re
+    import tomllib
+
+    lock = ROOT / "uv.lock"
+    assert lock.exists(), "no lockfile, so `--frozen` has nothing to freeze"
+
+    locked = set(re.findall(r'name = "([^"]+)"', lock.read_text(encoding="utf-8")))
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    declared = project["dependencies"] + project["optional-dependencies"]["dev"]
+    names = {re.split(r"[<>=\[]", d)[0].strip().lower() for d in declared}
+
+    missing = sorted(names - {n.lower() for n in locked})
+    assert not missing, f"declared but not locked: {missing}"

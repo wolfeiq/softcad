@@ -12,6 +12,12 @@
 # The fast tier runs on every push. The solve tier runs nightly because it
 # takes roughly a hundred minutes, which is its design point rather than a
 # defect: each of those tests runs a real solve.
+#
+# Both install from `uv.lock` with `--frozen`, so CI tests the environment the
+# suite was measured in. The locked set was verified before being adopted:
+# installed into a clean venv and run, 673 passed — the same count as the
+# development environment, whose versions it does *not* match (jax 0.11.1
+# against 0.11.0, numpy 2.5.3 against 2.5.2, trimesh 5.1.0 against 5.0.0).
 
 name: tests
 
@@ -34,13 +40,11 @@ jobs:
           python-version: "3.13"
       - uses: astral-sh/setup-uv@v5
       - name: install
-        # No lockfile yet, so this resolves fresh each run and a dependency
-        # release can turn CI red without a commit. Recorded in ROADMAP as
-        # P4.6 rather than pinned here, since pinning belongs in the project
-        # rather than in its runner.
-        run: |
-          uv venv
-          uv pip install -e ".[dev]"
+        # `--frozen` uses uv.lock as written and fails rather than
+        # re-resolving. Without it a dependency release upstream changes what
+        # CI tests with no commit here, and a green run would be describing an
+        # environment nobody has measured.
+        run: uv sync --all-extras --frozen
       - name: fast tier
         run: uv run pytest tests/ -q
 
@@ -80,8 +84,6 @@ jobs:
           python-version: "3.13"
       - uses: astral-sh/setup-uv@v5
       - name: install
-        run: |
-          uv venv
-          uv pip install -e ".[dev]"
+        run: uv sync --all-extras --frozen
       - name: solve tier
         run: uv run pytest tests/ -q --override-ini "addopts=" -m "slow or solve"

@@ -8327,3 +8327,45 @@ belongs in the project. P4.7 — the single-tenant backend decision — is
 untouched, and it is a decision rather than a task.
 
 5 new tests; suite 673 passed, 87 deselected.
+
+
+## Session 141 — a lockfile, and checking it before trusting it
+
+2.38 shipped CI that resolved dependencies fresh on every run, and said so in
+a comment. That is the half of P4.6 worth closing first: without a lock, a
+release upstream changes what CI tests with no commit here, and a green run
+describes whatever the index held that morning.
+
+Generating `uv.lock` took two seconds. The part worth the fire was refusing to
+adopt it on sight.
+
+**A lock resolved today is not the environment that passes.** Nine direct
+dependencies came out different from the ones installed and passing: jax
+0.11.1 against 0.11.0, numpy 2.5.3 against 2.5.2, trimesh 5.1.0 against 5.0.0,
+scipy, pydantic, websockets, uvicorn each a patch ahead — and pyvista, which
+was not installed locally at all. Pointing CI at that would have looked like
+an improvement in reproducibility while aiming it at an environment nobody had
+ever run. A lockfile's entire claim is "this configuration works"; an
+unverified one is a false guarantee, which is worse than no lockfile because
+it invites trust.
+
+So I installed it into a clean venv — deliberately not `uv sync`, which
+replaces `.venv` and would have destroyed the working environment mid-fire —
+confirmed the scratch env really carried the locked versions, and ran the
+suite there. **673 passed, the same count as the development environment.**
+The lock now describes a configuration that has been measured rather than one
+that merely resolves.
+
+**`--frozen` is the load-bearing flag** and has its own assertion: without it
+`uv sync` re-resolves, and the lock would sit in the repo guaranteeing
+nothing while looking like it guaranteed everything.
+
+**Not done, and stated precisely because the distinction matters:** I verified
+the locked *set*, not the literal command. `uv sync --all-extras` is what the
+README and CI now say, and what I ran was `uv export` piped into
+`uv pip install` in a scratch venv — the same package versions by
+construction, but not the same command, and M-P6 rule 9 asks for the command.
+Running it here would have replaced the venv this fire was using. No
+Dockerfile yet, which is the other half of P4.6.
+
+2 new tests; suite 674 passed, 87 deselected.
