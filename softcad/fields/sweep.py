@@ -558,6 +558,88 @@ def _initial_frame(direction, up):
     return jnp.stack([u, jnp.cross(direction, u), direction], axis=-1)
 
 
+#: Turn angle, in degrees, above which `sweep_along_path` warns about the
+#: notch at a bend.
+#:
+#: 45 degrees rather than 0, though the defect exists at *every* bend: at 15
+#: degrees it costs 0.7% of the swept volume, which is smaller than the
+#: marching-cubes error on the same part, and a warning that fires on every
+#: non-straight path is a warning nobody reads.
+BEND_WARN_DEGREES = 45.0
+
+#: `(turn degrees, channel length lost at the corner, in profile radii)`.
+#:
+#: **The union of two prisms leaves the outside of a bend empty.** On the
+#: plane bisecting the corner, `P . (d_in + d_out) = 0` forces
+#: `t_out = -t_in`, so *both* prisms fall on the same half-plane — the inner
+#: side — and the outer half lies in neither. The section there is
+#: `A / (2 cos(phi/2))`, exactly **half** what a mitered joint carries.
+#: Measured against that closed form at 15, 30, 45, 60, 90 and 120 degrees,
+#: the agreement is 0.994 to 0.997.
+#:
+#: Quoted as *lost length in radii* rather than as a percentage of the part,
+#: because the notch is local to the corner: a percentage depends on how much
+#: straight run happens to be either side of it and says more about the test
+#: part than about the bend. The same defect on a radius-3 channel with 20mm
+#: either side reads 3.5% at 90 degrees, and would read half that with twice
+#: the run.
+#:
+#: **Verified scale-invariant**, which is what makes this form legitimate:
+#: measured at radius 2, 3 and 5 the ratios agree to three decimals, so the
+#: notch is genuinely a fixed multiple of the profile size.
+BEND_LOSS_IN_RADII = (
+    (30.0, 0.152),
+    (60.0, 0.283),
+    (90.0, 0.465),
+    (120.0, 0.772),
+)
+
+#: What `k` (the smooth-union blend) does to the notch, at a 90-degree bend on
+#: a radius-3 channel, as `(k / radius, lost length in mm)`.
+#:
+#: It is a real mitigation and it **overshoots**: the loss falls through zero
+#: somewhere between `k/R = 0.67` and `k/R = 1.33`, past which the blend adds
+#: more material at the corner than a mitered joint would have. So `k` trades
+#: a notch for a bulge rather than fixing the joint, and there is no single
+#: value that is simply correct.
+BEND_BLEND_RESPONSE = (
+    (0.00, 1.394),
+    (0.33, 1.233),
+    (0.67, 0.724),
+    (1.33, -1.735),
+)
+
+
+def _warn_on_sharp_bends(directions) -> None:
+    """Warn about the sharpest corner in a path.
+
+    One warning naming the worst bend, not one per corner: a path with six
+    corners would otherwise produce six near-identical messages and the node
+    note would become a wall.
+    """
+    if len(directions) < 2:
+        return
+    worst = 0.0
+    for previous, current in zip(directions[:-1], directions[1:]):
+        cos_t = float(jnp.clip(jnp.dot(previous, current), -1.0, 1.0))
+        worst = max(worst, math.degrees(math.acos(cos_t)))
+    if worst <= BEND_WARN_DEGREES:
+        return
+    warnings.warn(
+        f"the sharpest bend in this path turns {worst:.1f} degrees, and a "
+        "swept path is a union of straight prisms, so the outside of every "
+        "corner is left empty rather than mitered. On the bisecting plane "
+        "both prisms fall on the inner half, giving a section of "
+        "A/(2 cos(phi/2)) — half what a mitered joint carries. Measured, and "
+        "scale-invariant to three decimals: a 90-degree corner loses 0.465 "
+        "profile radii of channel length, a 120-degree one 0.772. Pass "
+        "`k > 0` to blend the joint — it fills the notch and overshoots past "
+        "roughly k = 1 radius — or subdivide the corner into smaller turns.",
+        RuntimeWarning,
+        stacklevel=3,
+    )
+
+
 def sweep_along_path(sketch, path_points, k: float = 0.0, up=None) -> Field:
     """Sweep a profile along a polyline path by unioning (or smooth-unioning,
     with `k > 0`) per-segment straight extrusions. Simple and robust; not a
@@ -578,6 +660,11 @@ def sweep_along_path(sketch, path_points, k: float = 0.0, up=None) -> Field:
     Segments after the first are carried by the smallest rotation from the
     previous direction, so adjacent segments of one path cannot twist relative
     to each other wherever the path points.
+
+    **The outside of every corner is left empty**, because the result is a
+    union of straight prisms rather than a mitered joint — see
+    `BEND_LOSS_IN_RADII`. `k > 0` blends the joint and fills the notch, and
+    past about one radius it overfills it (`BEND_BLEND_RESPONSE`).
 
     `up` fixes the roll of the **first** segment, projected perpendicular to
     it. It is the only remaining choice, and it has to be a choice: no rule
@@ -601,6 +688,8 @@ def sweep_along_path(sketch, path_points, k: float = 0.0, up=None) -> Field:
             )
         directions.append(seg_vec / length)
         lengths.append(length)
+
+    _warn_on_sharp_bends(directions)
 
     if up is None:
         tilt = float(jnp.linalg.norm(jnp.cross(

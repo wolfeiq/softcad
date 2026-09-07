@@ -1853,6 +1853,66 @@ reachable through the document and the API but not by hand. The sharp-bend
 approximation named in the docstring ("not exact at sharp path bends") is
 still unmeasured — a separate item from the framing fixed here.
 
+
+### 2.45 "Not exact at sharp path bends", measured
+
+`sweep_along_path`'s docstring has carried that phrase since M0 with nothing
+measuring it and nothing enforcing it — the same shape as `loft`'s "will
+misbehave on dissimilar profiles", closed two fires ago. Measured, it is both
+worse and more specific than the phrase suggests: the union of prisms does not
+approximate a mitered joint, it **leaves the outside of every corner empty**.
+
+**Closed form.** On the plane bisecting a corner, `P . (d_in + d_out) = 0`
+gives `t_in = -t_out`. Prism 1 requires `t_in <= 0` and prism 2 requires
+`t_out >= 0` — the *same* half-plane, the inner side of the bend. The outer
+half lies in neither. What remains is a half-ellipse of semi-axes `R` and
+`R / cos(phi/2)`, so the section is
+
+    A / (2 cos(phi/2))
+
+exactly **half** what a mitered joint carries, at every turn angle. Measured
+against that at 15, 30, 45, 60, 90 and 120 degrees: ratio **0.994 to 0.997**.
+The section's inward extent at 90 degrees measures 4.225 against a predicted
+`R/cos(45) = 4.243`.
+
+**How much is lost, in a unit that travels.** Quoted as channel length in
+profile radii rather than as a percentage of a part, because the notch is
+local to the corner and a percentage mostly describes how much straight run
+the test part happened to have — the same defect reads 3.5% at 90 degrees on a
+radius-3 channel with 20mm either side, and would read half that with twice
+the run.
+
+| turn | lost length, in profile radii |
+|---|---|
+| 30 deg | 0.152 |
+| 60 deg | 0.283 |
+| 90 deg | 0.465 |
+| 120 deg | 0.772 |
+
+**Verified scale-invariant**, which is what makes that unit legitimate rather
+than convenient: measured at radius 2, 3 and 5 the ratios agree to three
+decimals.
+
+**`k` is a mitigation, not a correction.** The blend fills the notch and then
+overshoots: at a 90-degree bend on a radius-3 channel the lost length runs
+1.394, 1.233, 0.724 and **-1.735** mm as `k/R` goes 0, 0.33, 0.67, 1.33.
+Negative means the blend puts *more* material at the corner than a mitered
+joint would. So it trades a notch for a bulge and there is no value of `k`
+that is simply right.
+
+**Written into the code:** `BEND_WARN_DEGREES = 45`, and a warning naming the
+sharpest corner in the path with the measured loss. 45 rather than 0 although
+the defect exists at every bend — at 15 degrees it costs 0.7% of the swept
+volume, below the marching-cubes error on the same part, and a warning that
+fires on every non-straight path is one nobody reads. One warning per path,
+not per corner, so a five-corner path does not produce a wall of near-identical
+notes. It reaches the node in the UI through `node_notes`.
+
+**Not done:** the `Sweep` panel still has no `up` control, carried over from
+2.44 — the parameter is reachable through the document and the API but not by
+hand. Nothing mitres the joint; that would be a real change to the sweep
+construction rather than a limit on it.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

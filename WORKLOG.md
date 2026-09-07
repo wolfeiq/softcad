@@ -8819,3 +8819,71 @@ rediscovered. And the docstring's "not exact at sharp path bends" is still
 unmeasured prose; it is a separate limit from the framing fixed here.
 
 29 new tests; suite 781 passed, 94 deselected (fast tier); the new slow closed-form test run explicitly.
+
+
+## Session 147 — measuring a phrase that had been in the docstring since M0
+
+`sweep_along_path` said it was "not exact at sharp path bends". That is the
+third prose limit of this shape I have found in `fields/sweep.py`, after
+`loft`'s "will misbehave on dissimilar profiles" and `revolve`'s claim that
+`u < 0` folds. Each time the measurement has been more specific than the
+sentence, and twice now it has been worse.
+
+**It does not approximate a miter. It leaves the outside of the corner
+empty.** On the plane bisecting a bend, `P . (d_in + d_out) = 0` forces
+`t_in = -t_out`; prism 1 needs `t_in <= 0` and prism 2 needs `t_out >= 0`,
+which is the same half-plane. Everything on the outer side is in neither
+prism. The section is a half-ellipse — `A / (2 cos(phi/2))`, exactly half a
+miter's — and measured against that closed form at six turn angles the ratio
+is 0.994 to 0.997.
+
+**The measurement went wrong twice before it went right, both times in ways
+worth recording.**
+
+First, every ratio came out at a suspiciously exact 0.498 and the
+straight-path control returned an area of **zero**. That is last fire's own
+finding biting within the hour: `union` is `min`, so at a seam both prisms'
+axial terms are exactly zero and the whole plane reads 0, where `< 0` is
+false. I had documented it and then immediately sampled a section on one. The
+fix was to validate the probe first — on a straight sweep it reads 0.9998 of
+the profile area — and only then trust it on a bend.
+
+Second, I wrote a test asserting the missing half is the *outer* one and it
+failed: the probe point came back solid at -1.06. I had probed along the
+bisector plane's **normal**, which walks back along the path and is solid for
+reasons that have nothing to do with the corner. Probing in-plane instead, the
+solid spans 0 to +4.225 inward and nothing outward — and 4.225 against a
+predicted `R/cos(45) = 4.243` is the half-ellipse the algebra called for. The
+claim was right and my probe was pointing the wrong way, which is a better
+outcome than the reverse and only distinguishable by checking.
+
+**Reported in radii, not percent.** The first table I produced was volume lost
+as a fraction of the part: 0.7% at 15 degrees up to 5.8% at 120. Those numbers
+are real but they mostly describe the 20mm of straight run I happened to put
+either side of the corner — double the run and they halve. The notch is local,
+so the honest unit is channel length lost per corner in profile radii: 0.152,
+0.283, 0.465, 0.772 at 30, 60, 90 and 120 degrees. **Verified scale-invariant
+at radius 2, 3 and 5, agreeing to three decimals**, which is what makes that
+unit a property of the bend rather than of my test part.
+
+**`k` is not the fix it reads as.** "Pass `k > 0` to blend the joint" would
+imply a correction. Measured at a 90-degree bend, the lost length goes 1.394,
+1.233, 0.724, **-1.735** mm as `k/R` rises through 0, 0.33, 0.67, 1.33. It
+crosses zero and keeps going: past about one radius the blend adds more
+material at the corner than a miter would have. It trades a notch for a bulge,
+and the warning says so rather than recommending a value.
+
+**The floor is 45 degrees, and that is a judgement.** The defect exists at
+every bend; at 15 degrees it costs 0.7% of the swept volume, which is smaller
+than the marching-cubes error on the same part. A warning that fires on every
+non-straight path is one nobody reads, so it is set where the loss becomes
+worth acting on and the threshold is named in the code with the table beside
+it. One warning per path naming the worst corner, not one per corner.
+
+**Not done:** the `Sweep` panel still has no `up` control — carried over
+unfixed from 2.44 for a second fire, so it is now the oldest open item I own.
+And nothing mitres the joint. That is a change to the sweep construction
+rather than a limit on it, and it is not a thing to start in the last twenty
+minutes of a fire.
+
+20 new tests; suite 797 passed, 98 deselected (fast tier); the 4 new slow closed-form tests run explicitly, 4 passed.
