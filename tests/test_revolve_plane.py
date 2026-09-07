@@ -315,9 +315,26 @@ class TestThePanelOffersWhatTheKernelAccepts:
                 / "ParamPanel.tsx").read_text(encoding="utf-8")
 
     def _revolve_block(self):
+        """`RevolveParams`, sliced to the next top-level declaration.
+
+        Anchored on structure rather than on whichever component happens to
+        follow. The first version ended the slice at the literal string
+        "const LoftParams" and broke the moment that component was rewritten
+        as a `function` — four failures with one cause, none of them about
+        revolve. A slice keyed to a neighbour's declaration form is a test
+        that fails when unrelated code is edited.
+        """
+        import re
+
         source = self._panel()
         start = source.index("function RevolveParams")
-        return source[start:source.index("const LoftParams", start)]
+        nxt = re.search(r"^(?:function|const|class)\s", source[start + 1:],
+                        re.M)
+        assert nxt, "no declaration follows RevolveParams; the slice is the rest of the file"
+        end = start + 1 + nxt.start()
+        block = source[start:end]
+        assert "setParam" in block, "the slice captured no component body"
+        return block
 
     def test_every_axis_the_panel_offers_is_one_the_kernel_knows(self):
         import re

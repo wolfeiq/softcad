@@ -1680,6 +1680,101 @@ two-thirds outstanding. `loft` needs more thought than `revolve` did — it
 interpolates two profiles along an axis and a plane version has to decide
 whether the second profile sits on a parallel plane or its own.
 
+
+### 2.43 A3 for `loft`, and the cost of blending distance fields
+
+`revolve` got planes last fire. `loft` is the third of four sweep nodes and
+the one whose method is an approximation, so the plane work was the smaller
+half of this.
+
+**Loft takes the extrude constraint, not the revolve one — measured.** Its
+(u, v) come from two world axes in ascending order, exactly as `extrude`'s do,
+so `axis="y"` is left-handed. x and z reproduce exactly (max abs diff
+**0.000**); every same-order plane choice for y — sixteen combinations of
+origin, normal sign and reference — is off by **at least 2.000**. There is a
+match at normal `-y` with the two profiles **exchanged** (1.9e-06), but that
+is a different call rather than a plane a caller can be handed, so
+`plane_for_axis` still refuses `"y"` and is right to.
+
+**Verified against the frustum closed form.** A linear blend of two similar
+profiles is a frustum: `V = 4L/3 (ha^2 + ha hb + hb^2)` for squares,
+`pi L/3 (ra^2 + ra rb + rb^2)` for circles.
+
+| | 64 | 96 | 128 | 160 |
+|---|---|---|---|---|
+| circles 4->2 | 0.9956 | 0.9977 | 0.9984 | 0.9987 |
+| squares 4->2 | 0.9882 | 0.9895 | 0.9899 | 0.9904 |
+
+Circles reach the closed form; squares stall near 0.990 on the same mesh. That
+gap is not meshing — it is the finding below. Tilting the blend direction is a
+rigid motion and the volume does not move (spread < 1% across four normals),
+which is what exercises the plane path rather than index arithmetic.
+
+**The blend cuts corners, between *identical* shapes.** Measured by bisection
+along rays — no grid, no meshing, so this is the method's own error. Squares
+of half-width 4 and 2 blended at t=0.5 should give half-width 3:
+
+| ray | blend | interpolated square |
+|---|---|---|
+| 15, 30, 60, 75 deg | exact | exact (diff 0.00000) |
+| 45 deg (the corner) | 4.000 | 4.2426 |
+
+The corner is chamfered by **0.243**. Interior distance is measured to the
+nearest *edge* while exterior distance near a corner is measured to the
+*point*, and those do not interpolate to the same shape. Costs 1.38% of area
+at mid-height for a square, 0.55% for a hexagon, 0 at either end where nothing
+is blended, and **0 for circles** — the -0.018% measured there is exactly a
+192-gon's own approximation of a circle. Recorded as `LOFT_CORNER_CHAMFER`.
+
+**The obvious similarity screen is blind to the worst case.** The first metric
+tried was the isoperimetric ratio `4 pi A / P^2` — scale- and
+rotation-invariant, cheap, and it scores a square lofted to *the same square
+turned 45 degrees* at **0.000**, which is the largest error in the whole
+calibration at **-19.6%**. It was replaced by the normalised symmetric
+difference between the profiles, each centred and scaled to unit area, and the
+calibration re-run against the true (Minkowski) loft:
+
+| case | gap | error |
+|---|---|---|
+| circle -> circle | 0.000 | -0.00% |
+| square -> square | 0.000 | -1.38% |
+| hexagon -> hexagon | 0.000 | -0.55% |
+| circle -> hexagon | 0.074 | -2.37% |
+| circle -> square | 0.184 | -7.47% |
+| hexagon -> square | 0.202 | -8.86% |
+| square -> square rot 45 | 0.342 | -19.60% |
+| circle -> triangle | 0.365 | -10.16% |
+
+`LOFT_SIMILARITY_FLOOR = 0.10` sits in the gap between -2.4% and -7.5%. The
+relationship is monotone but not a predictor (0.365 scores -10.2% where 0.342
+scores -19.6%), so it warns and does not correct. Kept as
+`LOFT_SIMILARITY_CALIBRATION` data with a test that the code still reproduces
+every row.
+
+**`LoftNode`'s own docstring advertised the worst case.** It offered
+"transitions from a round port to a rectangular chamber" as an example; that
+pairing has a gap of 0.184 and comes out 7.5% under a real loft. It now says
+so, warns, and the warning reaches the node in the UI.
+
+**Also:** `LoftParams` had a distance slider and nothing else, so every loft
+in the app blended along world Z. It now has the same world/custom selector
+the extrude panel has.
+
+**A four-failure wall with one cause, and it was my own test.** Last fire's
+`test_revolve_plane` sliced `ParamPanel.tsx` from `function RevolveParams` to
+the literal string `const LoftParams`. Converting `LoftParams` from a
+`numericForm` constant into a real component deleted that anchor, and four
+revolve tests failed for a reason with nothing to do with revolve. Both
+files' slices now end at the next top-level declaration, matched structurally,
+and assert that the captured block contains a component body — a slice keyed
+to a neighbour's declaration form is a test that fails when unrelated code is
+edited.
+
+**Not done:** `sweep_along_path` still takes no plane — it is the last A3 item
+and a different shape of problem, since a path already carries its own
+directions. Loft profiles still cannot be edited in the panel ("edit the
+profiles in the document for now"), so the node is only half reachable.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

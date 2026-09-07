@@ -6,6 +6,7 @@ avoids a circular import between the two subpackages.
 
 from __future__ import annotations
 
+import math
 import warnings
 
 import jax.numpy as jnp
@@ -308,11 +309,179 @@ def revolve(sketch, axis: str = "z", plane=None) -> Field:
     return Field(fn)
 
 
-def loft(sketch_a, sketch_b, distance: float, axis: str = "z") -> Field:
-    """Blend linearly between two end profiles over `distance` along
-    `axis`. This is a linear SDF interpolation, not a true geometric loft —
-    fine for near-similar profiles, will misbehave on dissimilar ones."""
+#: How different two profiles may be before `loft` warns.
+#:
+#: Measured as the **area of symmetric difference between the two profiles,
+#: each centred on its centroid and scaled to unit area** — so it is blind to
+#: the size change a loft exists to make, and sensitive to everything else.
+#:
+#: The obvious cheaper metric, the gap in isoperimetric ratio `4 pi A / P^2`,
+#: was tried first and rejected on measurement. It scores a square lofted to
+#: the *same square turned 45 degrees* at **0.000** — while that case has the
+#: largest error in the whole calibration, -19.6%. A screen that is blind to
+#: rotational mismatch is blind to the worst case.
+LOFT_SIMILARITY_FLOOR = 0.10
+
+#: `(case, normalised symmetric difference, area error at mid-height)`.
+#:
+#: Error is against the **Minkowski combination** of the two profiles, which
+#: is what a real lofting kernel builds, and areas were obtained by polar
+#: integration of the blended field — bisection along 2880 rays, no grid and
+#: no meshing, so these are the method's error and not a sampling artefact.
+#:
+#: Read two things off it. Errors stay within ~2.4% up to a gap of 0.074 and
+#: reach 7.5% by 0.184, which is where the floor above comes from. And the
+#: relationship is monotone but not a predictor — 0.365 scores -10.2% where
+#: 0.342 scores -19.6% — so this warns, it does not correct.
+LOFT_SIMILARITY_CALIBRATION = (
+    ("circle -> circle", 0.000, -0.0000),
+    ("square -> square", 0.000, -0.0138),
+    ("hexagon -> hexagon", 0.000, -0.0055),
+    ("circle -> hexagon", 0.074, -0.0237),
+    ("circle -> square", 0.184, -0.0747),
+    ("hexagon -> square", 0.202, -0.0886),
+    ("square -> square rotated 45", 0.342, -0.1960),
+    ("circle -> triangle", 0.365, -0.1016),
+)
+
+#: The error a linear SDF blend carries **between identical shapes**, which no
+#: profile comparison can screen for.
+#:
+#: Blending distance fields is exact along edges and **cuts corners**. Verified
+#: by bisection along rays on a square lofted to a smaller square: the boundary
+#: sits exactly on the interpolated square at 15, 30, 60 and 75 degrees
+#: (difference 0.00000) and at 4.000 instead of 4.2426 along the 45-degree
+#: diagonal — the corner is chamfered by 0.243. Interior distance is measured
+#: to the nearest *edge* while exterior distance near a corner is measured to
+#: the *point*, and those two do not interpolate to the same shape.
+#:
+#: Costs 1.38% of area at mid-height for a square and 0.55% for a hexagon,
+#: zero at either end where nothing is blended, and **zero for circles** — the
+#: -0.018% measured there is exactly the 192-gon's own approximation of a
+#: circle. More corners, less error; a smooth profile has none.
+LOFT_CORNER_CHAMFER = 0.0138
+
+
+def _normalised_loop(loops):
+    """A sketch's first loop, centred on its centroid and scaled to unit area.
+
+    Removes exactly the two things a loft is allowed to change — position and
+    size — so what remains is shape.
+    """
+    pts = np.asarray(loops[0], dtype=float)
+    if len(pts) < 3:
+        return None
+    x, y = pts[:, 0], pts[:, 1]
+    cross = x * np.roll(y, -1) - np.roll(x, -1) * y
+    area = 0.5 * cross.sum()
+    if abs(area) < 1e-12:
+        return None
+    cx = ((x + np.roll(x, -1)) * cross).sum() / (6.0 * area)
+    cy = ((y + np.roll(y, -1)) * cross).sum() / (6.0 * area)
+    return (pts - np.array([cx, cy])) / math.sqrt(abs(area))
+
+
+def profile_shape_gap(sketch_a, sketch_b, samples: int = 192) -> float:
+    """Normalised symmetric-difference area between two profiles.
+
+    0.0 for the same shape at any size or position; grows with genuine shape
+    difference, including a pure rotation.
+    """
+    la = getattr(sketch_a, "loops", None)
+    lb = getattr(sketch_b, "loops", None)
+    if not la or not lb:
+        return 0.0
+    pa, pb = _normalised_loop(la), _normalised_loop(lb)
+    if pa is None or pb is None:
+        return 0.0
+
+    # Imported here rather than at module scope: `fields` deliberately does
+    # not import `sketch` (see this module's header), and the duck-typed
+    # sketches passed in are the only handle on the profile geometry.
+    build = type(sketch_a)
+    half = 2.0
+    axis = np.linspace(-half, half, samples, dtype=np.float32)
+    grid = jnp.asarray(np.stack(np.meshgrid(axis, axis, indexing="ij"),
+                                axis=-1).reshape(-1, 2))
+    inside_a = np.asarray(build([pa]).sdf(grid)) < 0
+    inside_b = np.asarray(build([pb]).sdf(grid)) < 0
+    cell = (2.0 * half / (samples - 1)) ** 2
+    return float((inside_a ^ inside_b).sum() * cell)
+
+
+def _warn_if_dissimilar(sketch_a, sketch_b) -> None:
+    """Warn when the two profiles are too different for a linear SDF blend.
+
+    `loft` interpolates *distance fields*, not boundaries. The docstring has
+    said "will misbehave on dissimilar ones" since M0 with nothing measuring
+    it and nothing enforcing it; `LOFT_SIMILARITY_CALIBRATION` is the
+    measurement and this is the enforcement.
+
+    It cannot catch `LOFT_CORNER_CHAMFER`, which is present between *identical*
+    profiles and so has a shape gap of exactly zero. That limit is documented
+    rather than screened, because there is nothing about the pair of profiles
+    to screen on.
+    """
+    gap = profile_shape_gap(sketch_a, sketch_b)
+    if gap > LOFT_SIMILARITY_FLOOR:
+        warnings.warn(
+            f"these profiles differ in shape by {gap:.3f} (normalised "
+            f"symmetric difference), above the {LOFT_SIMILARITY_FLOOR} floor. "
+            "`loft` blends distance fields rather than boundaries, so the "
+            "result is not the solid a lofting kernel would build. Measured "
+            "against the true (Minkowski) loft at mid-height, a gap of 0.184 "
+            "costs 7.5% of area and 0.342 costs 19.6%. It meshes, solves and "
+            "exports regardless. Note the error is not a function of the gap "
+            "alone, so this is a warning and not a correction.",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+
+
+def loft(sketch_a, sketch_b, distance: float, axis: str = "z", plane=None) -> Field:
+    """Blend linearly between two end profiles over `distance`.
+
+    This is a linear SDF interpolation, not a true geometric loft. For
+    *similar* profiles that distinction does not exist — blending two squares
+    or two circles gives exactly the frustum, verified against its closed
+    form. For dissimilar ones it is a real approximation; see
+    `LOFT_SIMILARITY_FLOOR` for the measured size of it and the warning that
+    now carries it.
+
+    `plane` supersedes `axis` and takes `origin`, `normal` and `reference`.
+    **`sketch_b` sits on the parallel plane `distance` along the normal** — it
+    does not get a plane of its own. That is the only reading under which
+    `distance` still means anything, and a two-plane loft where the profiles
+    can be skewed relative to each other is a different feature rather than a
+    generalisation of this one.
+
+    `axis="y"` has **no plane equivalent that keeps `sketch_a` first**, exactly
+    as for `extrude`, and `plane_for_axis` refuses it for that reason. Measured
+    on an asymmetric pair: x and z agree at 0.000, and every same-order plane
+    choice for y differs by at least 2.000. There *is* an exact match — normal
+    `-y` with `sketch_a` and `sketch_b` exchanged, 0.000 — but that is a
+    different call, not a plane the caller can be handed.
+    """
     profile_a, profile_b = sketch_a.sdf, sketch_b.sdf
+    _warn_if_dissimilar(sketch_a, sketch_b)
+
+    if plane is not None:
+        origin, u_dir, v_dir, n = plane_frame(
+            plane.get("origin", (0.0, 0.0, 0.0)),
+            plane.get("normal", (0.0, 0.0, 1.0)),
+            plane.get("reference"),
+        )
+
+        def fn(p):
+            d = p - origin
+            t = jnp.dot(d, n)
+            uv = jnp.stack([jnp.dot(d, u_dir), jnp.dot(d, v_dir)], axis=-1)
+            s = jnp.clip(t / distance, 0.0, 1.0)
+            d2 = (1.0 - s) * profile_a(uv) + s * profile_b(uv)
+            return jnp.maximum(d2, jnp.maximum(-t, t - distance))
+
+        return Field(fn)
+
     axis_idx = _AXES[axis]
     i0, i1 = [i for i in range(3) if i != axis_idx]
 

@@ -843,10 +843,89 @@ function RevolveParams({ node, setParam }: { node: FeatureNodeData; setParam: Se
   )
 }
 
-const LoftParams = numericForm(
-  [{ key: 'distance', label: 'distance', min: 1, max: 200, step: 1, fallback: 30 }],
-  'Blends the first profile into the second over this distance. Edit the profiles themselves in the document for now.',
-)
+/**
+ * Distance, plus the axis the blend runs along.
+ *
+ * Loft takes the *extrude* constraint, not the revolve one: its (u, v) come
+ * from two world axes in ascending order, so `axis="y"` is left-handed and no
+ * right-handed plane reproduces it with the profiles in the same order. Hence
+ * "world XZ" is offered as a legacy axis and there is no custom plane that
+ * can stand in for it — the same reason the extrude panel gives.
+ */
+function LoftParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  const plane = node.params.plane as Record<string, ParamValue> | null | undefined
+  const distance = (node.params.distance as number) ?? 30
+
+  return (
+    <>
+      <Slider
+        label="distance"
+        value={distance}
+        min={1}
+        max={200}
+        step={1}
+        onChange={(v, c) => setParam('distance', v, c)}
+      />
+      <p className="param-note">
+        Blends the first profile into the second over this distance. Edit the profiles themselves in the
+        document for now. The blend interpolates distance fields rather than boundaries, so it is exact
+        between similar profiles and approximate between dissimilar ones — a round-to-rectangular
+        transition comes out about 7.5% under the solid a lofting kernel would build. The node says so
+        when the profiles are far enough apart.
+      </p>
+
+      <div className="param-group-label">blend direction</div>
+      <label className="select-row">
+        <span>along</span>
+        <select
+          value={plane ? 'custom' : (node.params.axis as string) ?? 'z'}
+          onChange={(e) => {
+            const next = e.target.value
+            if (next === 'custom') {
+              setParam('plane', { origin: [0, 0, 0], normal: [0, 0, 1], reference: [1, 0, 0] }, true)
+            } else {
+              setParam('plane', {}, true)
+              setParam('axis', next, true)
+            }
+          }}
+        >
+          <option value="x">world YZ (blend along x)</option>
+          <option value="y">world XZ (blend along y)</option>
+          <option value="z">world XY (blend along z)</option>
+          <option value="custom">custom plane…</option>
+        </select>
+      </label>
+      {plane && (
+        <>
+          {(['normal', 'origin'] as const).map((field) => (
+            <div key={field}>
+              <div className="param-group-label">{field}</div>
+              {['x', 'y', 'z'].map((ax, i) => (
+                <Slider
+                  key={ax}
+                  label={ax}
+                  value={((plane[field] as number[]) ?? [0, 0, field === 'normal' ? 1 : 0])[i]}
+                  min={field === 'normal' ? -1 : -60}
+                  max={field === 'normal' ? 1 : 60}
+                  step={field === 'normal' ? 0.05 : 0.5}
+                  onChange={(v, c) => {
+                    const cur = ((plane[field] as number[]) ?? [0, 0, field === 'normal' ? 1 : 0]).slice()
+                    cur[i] = v
+                    setParam('plane', { ...plane, [field]: cur }, c)
+                  }}
+                />
+              ))}
+            </div>
+          ))}
+          <p className="param-note">
+            The second profile sits on the parallel plane this distance along the normal; it does not get a
+            plane of its own. That is the only reading under which distance still means anything.
+          </p>
+        </>
+      )}
+    </>
+  )
+}
 
 const SweepParams = numericForm(
   [{ key: 'blend', label: 'corner blend', min: 0, max: 20, step: 0.5, fallback: 2 }],

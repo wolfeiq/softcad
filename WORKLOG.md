@@ -8644,3 +8644,100 @@ profiles along an axis, and a plane version has to decide whether the second
 profile sits on a parallel plane or gets its own.
 
 23 new tests; suite 727 passed, 90 deselected (fast tier); the 3 new slow tests run explicitly.
+
+
+## Session 145 — a loft on a real plane, and two limits that were prose
+
+Third of the four sweep nodes. The plane work turned out to be the smaller
+half, because `loft` is the one whose *method* is an approximation and nothing
+had ever measured it.
+
+**Loft is the mirror image of last fire's finding.** `revolve` turned out to
+be *less* constrained than `extrude`: its radius is a norm, so all three world
+axes have exact plane equivalents. I half-expected the same here and it is the
+opposite — `loft`'s (u, v) come straight from two world axes in ascending
+order, exactly as `extrude`'s do, so `axis="y"` is left-handed and inherits
+the whole problem. x and z reproduce at 0.000; all sixteen same-order plane
+choices for y are off by at least 2.000.
+
+There *is* an exact-ish match: normal `-y` with the two profiles exchanged,
+1.9e-06. That is a different call, not a plane anyone can be handed, so
+refusing `"y"` remains right — but it is a sharper statement than "y doesn't
+work", and it is the kind of thing that only appears if you look for the
+match rather than assuming the analogy.
+
+**The frustum closed form separated two things I would have conflated.** A
+linear blend of similar profiles is a frustum. Circles converge to 0.9987 of
+it; squares stall at 0.9904 on the same mesh. My first instinct was that
+squares mesh worse — sharp edges, first-order convergence, the usual. It is
+not that.
+
+**The blend cuts corners, and it does so between identical shapes.** Measured
+by bisection along rays, with no grid and no meshing in the path: blending
+squares of half-width 4 and 2 at t=0.5 should give half-width 3, and it does
+so *exactly* at 15, 30, 60 and 75 degrees — difference 0.00000. Along the
+45-degree diagonal the boundary sits at 4.000 where the interpolated square's
+corner is at 4.2426. The corner is chamfered by 0.243.
+
+The reason is worth writing down because it is not obvious: interior distance
+is measured to the nearest *edge*, exterior distance near a corner is measured
+to the *point*, and those two do not interpolate to the same shape. It costs
+1.38% of area at mid-height for a square, 0.55% for a hexagon, nothing at
+either end where nothing is blended, and nothing at all for circles — the
+-0.018% I measured there is exactly a 192-gon's own error as a circle, which
+is a pleasing check that the measurement is clean.
+
+No comparison of the two profiles can screen for this, because the two
+profiles can be the *same shape*. So it is documented as `LOFT_CORNER_CHAMFER`
+rather than guarded, and the guard says explicitly that it cannot catch it.
+
+**Then the screen I built was blind to its own worst case.** I first used the
+isoperimetric ratio `4 pi A / P^2`: scale-invariant, rotation-invariant,
+cheap, four lines. Calibrating it, a square lofted to the same square turned
+45 degrees scored **0.000** — and that case has the largest error in the whole
+table, **-19.6%**. Rotation-invariance was the feature and it was exactly the
+defect: a metric that cannot see a rotational mismatch cannot see the worst
+mismatch there is.
+
+I had already written that metric, its constant and its docstring, including a
+line claiming the rotated-square case measured 0.23%. That number came from an
+earlier probe comparing a square of half-width 4 against a 4-gon of
+*circumradius* 4 — two different sizes. The comparison was meaningless and the
+number flattered the metric I was about to ship.
+
+The replacement is the normalised symmetric difference: centre each profile on
+its centroid, scale to unit area, measure the area they do not share. Blind to
+position and size — the two things a loft exists to change — and sensitive to
+everything else including rotation, which scores 0.342. The floor is 0.10,
+sitting in the measured gap between -2.4% and -7.5% error. It is monotone but
+not a predictor (0.365 gives -10.2% where 0.342 gives -19.6%), so it warns and
+does not correct, and the docstring says that.
+
+**`LoftNode` was advertising the worst case in its own docstring** —
+"transitions from a round port to a rectangular chamber", which is a gap of
+0.184 and 7.5% under a real loft. It now says so, and the warning reaches the
+node in the UI through `node_notes`.
+
+**One more read-a-rounded-number-as-exact.** My probe printed the swapped-y
+agreement as "0.0000" and I wrote a test asserting `== 0.0`. It is 1.9e-06 —
+that route computes `t = distance - p_y` in float32 where the legacy path uses
+`p_y` directly. The x and z equivalences *are* bit-exact, because their origin
+is the origin and no subtraction happens. The test found it; four decimal
+places had hidden it.
+
+**And a wall of four failures with one cause, which was my own test.** Last
+fire I pinned the revolve panel tests by slicing `ParamPanel.tsx` from
+`function RevolveParams` to the literal `const LoftParams`. Rewriting
+`LoftParams` as a real component this fire deleted that anchor, and four
+revolve tests went red for a reason with nothing to do with revolve. Session
+135 already recorded that a wall of red is not evidence of a large problem;
+this is the same lesson from the other side, where *I* wrote the fragile
+anchor. Both slices now end at the next top-level declaration and assert that
+what they captured contains a component body.
+
+**Not done:** `sweep_along_path` still takes no plane — the last A3 item, and
+a different problem, since a path already carries its own directions. Loft
+profiles still are not editable in the panel, so the node is only half
+reachable even with the axis control added.
+
+29 new tests; suite 753 passed, 93 deselected (fast tier); the 3 new slow closed-form tests run explicitly.

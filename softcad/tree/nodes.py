@@ -201,15 +201,28 @@ class RevolveNode(FeatureNode):
 
 class LoftNode(FeatureNode):
     """A blend between two profiles a distance apart — tapered fingers,
-    transitions from a round port to a rectangular chamber."""
+    transitions from a round port to a rectangular chamber.
+
+    That second example is the case this node is *worst* at, which is worth
+    saying where it is advertised. A round-to-rectangular transition has a
+    normalised shape gap of 0.184 and comes out 7.5% under the solid a real
+    lofting kernel would build (`sweep.LOFT_SIMILARITY_CALIBRATION`). It now
+    warns, and the warning reaches the node in the UI.
+    """
 
     node_type = "Loft"
 
     def compile(self, input_fields: List[Field]) -> Field:
         a = _sketch_from_params(self.params["sketch_a"])
         b = _sketch_from_params(self.params["sketch_b"])
+        # `plane` supersedes `axis`, as on SketchExtrude and Revolve. Loft
+        # shares the *extrude* constraint rather than the revolve one: its
+        # (u, v) come straight from two world axes in ascending order, so
+        # `axis="y"` is left-handed and `plane_for_axis` refuses it.
+        plane = self.params.get("plane") or None
         return tag(
-            sweep.loft(a, b, self.params["distance"], axis=self.params.get("axis", "z")),
+            sweep.loft(a, b, self.params["distance"],
+                       axis=self.params.get("axis", "z"), plane=plane),
             self.id,
         )
 
