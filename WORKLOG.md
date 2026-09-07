@@ -8526,7 +8526,14 @@ this fire is that a chart which flatters is worse than no chart, so it is not a
 thing to add in the last ten minutes. `indices` editor still read-only. Still
 only one retained analysis. No Dockerfile.
 
-31 new tests; suite 706 passed, 87 deselected.
+31 new tests; suite 707 passed, 87 deselected.
+
+*Corrected after the fact:* the first figure written here was 706, which
+was the run that still had `test_the_readme_quotes_the_real_test_count`
+failing — the README-honesty guard catching that 31 tests had been added
+without updating the count it states. It did exactly what it is for. The
+green figure is 707 passed on a clean re-run, and the README now says 794
+(707 fast, 87 marked slow/solve).
 
 **Instructions check this fire.** `git fetch origin` showed `origin/main`
 identical to local HEAD — nothing to pull, so `git pull --rebase` was a no-op
