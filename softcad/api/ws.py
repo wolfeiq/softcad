@@ -19,7 +19,7 @@ from ..sim.boundary import AppliedLoad, AppliedPressure, FixedSupport, Gravity
 from ..sim.tetmesh import outer_surface_faces, tetrahedralize
 from ..sim.xpbd import DEFAULT_QUALITY, XPBDSolver
 from ..tree.nodes import NODE_TYPES
-from .store import ProjectRecord, store
+from .store import ProjectRecord, SolveSnapshot, store
 
 LIVE_RESOLUTION = (48, 48, 48)
 SOLVE_RESOLUTION = 8
@@ -159,6 +159,7 @@ async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict
             inputs = [record.document.get_node(i) for i in msg.get("input_ids", [])]
             node = node_cls(name=msg.get("name"), params=msg.get("params", {}), inputs=inputs)
             record.document.add(node, set_root=msg.get("set_root", True))
+            record.invalidate_solve()
             record.snapshot()
             store.save(record.id)
             await _send_document(websocket, record)
@@ -166,12 +167,14 @@ async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict
 
         elif mtype == "set_root":
             record.document.set_root(msg["node_id"])
+            record.invalidate_solve()
             record.snapshot()
             store.save(record.id)
             await _send_mesh(websocket, record)
 
         elif mtype == "set_param":
             record.document.set_param(msg["node_id"], msg["key"], msg["value"])
+            record.invalidate_solve()
             if msg.get("commit", True):
                 record.snapshot()
                 store.save(record.id)
@@ -179,11 +182,13 @@ async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict
 
         elif mtype == "undo":
             if record.undo():
+                record.invalidate_solve()
                 await _send_document(websocket, record)
                 await _send_mesh(websocket, record)
 
         elif mtype == "redo":
             if record.redo():
+                record.invalidate_solve()
                 await _send_document(websocket, record)
                 await _send_mesh(websocket, record)
 
@@ -534,6 +539,16 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
     if not np.isfinite(result.positions).all():
         await websocket.send_json({"type": "error", "message": "solve diverged; try a coarser load or finer quality"})
         return
+
+    # Retained for the analyses that run *after* a solve — `strain_report`
+    # needs `mesh.tets`, which never goes on the wire and cannot be rebuilt
+    # from the surface faces the client receives. Stamped with the document
+    # that produced it so a consumer can check freshness rather than trusting
+    # that invalidation fired.
+    record.last_solve = SolveSnapshot(
+        mesh=mesh, result=result, quality=quality,
+        document_json=record.document.to_json(),
+    )
 
     magnitude = np.linalg.norm(result.displacement, axis=1)
     faces = outer_surface_faces(mesh.vertices, mesh.tets)

@@ -7669,3 +7669,53 @@ than no progress bar in the sense that it looks stalled. Recorded rather than
 papered over.
 
 7 new tests; suite 608 passed, 82 deselected.
+
+
+## Session 127 — retaining the last solve, and what makes that dangerous
+
+C4, and the last of Phase C. `_send_solve` computed a mesh and a result,
+serialised them and dropped both — while `strain_report` needs exactly
+`mesh.vertices`, `mesh.tets` and `result.positions`. `tets` never goes on the
+wire and cannot be reconstructed from the surface faces the client gets, so
+every analysis after a solve had to re-solve from scratch.
+
+`ProjectRecord.last_solve` holds a `SolveSnapshot`: mesh, result, quality, and
+the document JSON that produced it. One per project, not a history — a solve
+is tens of thousands of floats and the only consumer is the analysis running
+now.
+
+**Almost all the work here is about staleness, because that is the only way
+this feature hurts.** A solve kept past an edit is a deformation of a shape
+that no longer exists. Nothing crashes: a strain report would pair new
+geometry with old displacements and draw a plausible field on the wrong part.
+
+So `invalidate_solve()` runs unconditionally at every mutation site —
+`add_node`, `set_root`, `set_param`, `undo`, `redo` — rather than comparing
+hashes, because an always-drop cannot be got wrong and a stale-detection
+scheme can. The snapshot separately stamps the document that produced it, so a
+consumer can check freshness instead of trusting that a future mutation site
+remembers to call it.
+
+**Verified per mutation rather than once.** Each of `set_param`, `undo` and
+`add_node` solves, confirms something was retained, mutates, and requires it
+gone. Testing one site would leave two untested, and a missed site is silent
+by construction.
+
+**The `undo` case hung, and the reason is a real protocol property.** A fresh
+project has no undo point, so `record.undo()` returns False and the handler
+sends *nothing* — not an error, not a document, not a mesh. My test waited
+forever for a reply that was never coming, which read as a deadlock in my
+dispatch until I looked. The test now makes an undo point first. I am
+recording it rather than only fixing it, because a real client that awaits a
+response to `undo` at the start of a session will hang in exactly the same
+way, and that is not a test bug.
+
+**Phase C is complete**: C1 harness, C2 transport, C3 async dispatch, C4
+retained solve.
+
+**Not done:** nothing consumes `last_solve` yet — wiring `strain_report` to it
+is Phase D item 3. Memory is one solve per project for the life of the
+process, unbounded in the number of projects. The no-op `undo` silence is
+unfixed.
+
+6 new tests; suite 610 passed, 86 deselected.

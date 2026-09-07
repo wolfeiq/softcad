@@ -733,6 +733,61 @@ sweep, only before it: `parameter_sweep` takes no callback, so a long sweep
 shows 0/8 until it finishes. The frontend has no panel for any of this yet,
 which is Phase D.
 
+
+### 2.25 C4, retain the last solve — and the staleness that makes it dangerous
+
+Phase C closes. `_send_solve` computed a mesh and a result, serialised them
+and dropped both, while `strain_report` needs exactly `mesh.vertices`,
+`mesh.tets` and `result.positions`. `tets` never goes on the wire and cannot
+be rebuilt from the surface faces the client receives, so every analysis that
+follows a solve had to re-solve.
+
+`ProjectRecord.last_solve` now holds a `SolveSnapshot` — mesh, result,
+quality, and the document JSON that produced it. One per project rather than a
+history: a solve is tens of thousands of floats and the only consumer is the
+analysis running now.
+
+**The risk is entirely staleness, and that is what the tests are about.** A
+solve held past an edit is a deformation of a shape that no longer exists.
+Nothing would crash — a strain report would pair the new geometry with the old
+displacements and render a plausible field on the wrong part, which is this
+project's signature failure exactly.
+
+`invalidate_solve()` is called unconditionally at **every** mutation site:
+`add_node`, `set_root`, `set_param`, `undo`, `redo`. Unconditional rather than
+compared by hash, because a cheap always-drop cannot be got wrong and a
+stale-detection scheme can. The snapshot *also* stamps the document that
+produced it, so a consumer can assert freshness rather than trusting that
+every future mutation site remembers to call it — belt and braces, since the
+failure is silent.
+
+**Verified per mutation, not once**: `set_param`, `undo` and `add_node` each
+solve first, confirm something was retained, mutate, and require the retained
+solve to be gone. Checking once would leave the other two sites untested, and
+a missed site never announces itself.
+
+Also pinned: a solve leaves `mesh.tets` with 4 nodes per element and
+`result.positions` matching `mesh.vertices` in shape — the specific pieces
+`strain_report` reaches for; and `invalidate_solve()` is safe when nothing is
+retained, since it runs on every mutation and most follow no solve at all.
+
+**A test-authoring trap worth recording.** The `undo` case hung: a fresh
+project has no undo point, so `record.undo()` returns False and the handler
+sends *nothing at all* — no error, no document, no mesh. The test waited
+forever for a reply that was never coming. The fix is a committed `set_param`
+first to create an undo point. Worth noting because "the handler silently
+sends nothing on a no-op" is a live property of the protocol, not just a test
+problem: a client that awaits a response to `undo` at the start of a session
+will hang the same way.
+
+**Phase C is complete** — C1 (harness), C2 (transport), C3 (async dispatch),
+C4 (retained solve).
+
+**Not done:** nothing consumes `last_solve` yet; `strain_report` is not wired
+to it, which is Phase D item 3. Memory is one solve per project held for the
+life of the process, unbounded in project count. And the no-op `undo` silence
+above is unfixed.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

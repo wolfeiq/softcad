@@ -8,13 +8,36 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from ..tree.document import Document
 
 PROJECTS_DIR = Path(__file__).resolve().parents[2] / "projects"
 _MAX_HISTORY = 100
+
+
+@dataclass(frozen=True)
+class SolveSnapshot:
+    """What a solve leaves behind for the analyses that follow it.
+
+    Deliberately the mesh and the result rather than the serialised payload:
+    `strain_report` wants `mesh.tets`, which never goes on the wire, and
+    reconstructing tets from the surface faces the client received is not
+    possible.
+
+    One per project, not a history. A solve is tens of thousands of floats
+    and the only consumer is "the analysis I am running now"; keeping every
+    solve would grow without bound for a benefit nobody asked for.
+    """
+
+    mesh: Any            # TetMesh
+    result: Any          # SolveResult
+    quality: str
+    #: The document that produced it, so a consumer can assert freshness
+    #: rather than trusting that invalidation fired.
+    document_json: str
 
 
 class ProjectRecord:
@@ -24,6 +47,27 @@ class ProjectRecord:
         self.document = document
         self._history: List[str] = [document.to_json()]
         self._index = 0
+        #: The most recent solve, or None. `_send_solve` used to compute the
+        #: mesh and result, serialise them and drop both — while
+        #: `strain_report` needs exactly `mesh.vertices`, `mesh.tets` and
+        #: `result.positions`, so every downstream analysis had to re-solve.
+        self.last_solve: Optional["SolveSnapshot"] = None
+
+    def invalidate_solve(self) -> None:
+        """Drop the retained solve because the document no longer matches it.
+
+        This is the whole risk in keeping one. A solve held past an edit is a
+        deformation of a shape that no longer exists, and every consumer of it
+        — a strain report, a margin, an exported figure — would be computed
+        against the new geometry and the old displacements. It would not
+        crash: it would produce a plausible field on the wrong part, which is
+        this project's signature failure.
+
+        Called from every mutation rather than compared by hash, because a
+        cheap unconditional drop cannot be got wrong and a stale-detection
+        scheme can.
+        """
+        self.last_solve = None
 
     def snapshot(self) -> None:
         self._history = self._history[: self._index + 1]
