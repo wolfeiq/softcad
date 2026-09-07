@@ -94,6 +94,7 @@ interface DocState {
     /** Index into a vector parameter, e.g. 0 for a Box `size` thickness. */
     component?: number
   }) => void
+  runMaterialTable: (materials?: string[]) => void
   cancelAnalysis: () => void
   clearAnalysis: () => void
   requestComparison: (materials?: string[]) => void
@@ -288,6 +289,14 @@ export const useDocStore = create<DocState>((set, get) => ({
     set({ analysis: null, analysisRunning: true, errorMessage: null,
           analysisProgress: { done: 0, total: 2 * params.values.length } })
     send({ type: 'run_analysis', kind: 'parameter_sweep', request_id: 'sweep', params })
+  },
+  runMaterialTable: (materials) => {
+    // Solves once per material, so the total is N rather than a sweep's 2N.
+    const count = materials?.length ?? 3
+    set({ analysis: null, analysisRunning: true, errorMessage: null,
+          analysisProgress: { done: 0, total: count } })
+    send({ type: 'run_analysis', kind: 'material_table', request_id: 'materials',
+           params: materials ? { materials } : {} })
   },
   cancelAnalysis: () => {
     send({ type: 'cancel' })

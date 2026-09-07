@@ -592,7 +592,7 @@ def _stiffness_per_vertex(field, mesh) -> list:
 #: never constructs one, because constructing it is what enforces "no number
 #: without a basis", and a client free to build its own could pick the
 #: flattering `trustworthy` flag.
-ANALYSIS_KINDS = ("parameter_sweep",)
+ANALYSIS_KINDS = ("parameter_sweep", "material_table")
 
 
 async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
@@ -613,6 +613,10 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         return
 
     params = msg.get("params") or {}
+    if kind == "material_table":
+        await _run_material_table(websocket, record, params, request_id)
+        return
+
     node_id = params["node_id"]
     parameter = params["parameter"]
     values = [float(v) for v in params["values"]]
@@ -683,5 +687,68 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         "overlays": [],
         "envelope": envelope.to_dict(),
         "certifiable": bool(sweep.trustworthy),
+        "notes": notes,
+    })
+
+
+async def _run_material_table(websocket, record, params: dict, request_id) -> None:
+    """The same part in several materials, on one shared mesh.
+
+    Quantitative where an absolute deflection is not, and for a specific
+    reason: one mesh and one Poisson ratio mean the tier's systematic error is
+    common to every solve and divides out of the ratio. That is also why
+    `compare_materials` refuses `quality="preview"` with more than one
+    material — preview reaches *self-inconsistent* fractions of closed form
+    (0.55 and 0.88 for two silicones where accurate gives 0.50 and 0.56), and
+    an error that varies with stiffness is exactly what a ranking cannot have.
+    The refusal is left to raise: `_start_job` reports it, and softening it
+    here would be re-adding the trap one layer up.
+    """
+    from ..report import TIER_ENVELOPES, comparison_quantities
+    from ..sim.compare import compare_materials
+
+    if record.document.is_empty:
+        await websocket.send_json({"type": "error", "request_id": request_id,
+                                   "message": "nothing to compare"})
+        return
+
+    materials = list(params.get("materials") or DEFAULT_COMPARE_MATERIALS)
+    field = record.document.compile()
+    bcs = record.document.boundary_conditions()
+    total = len(materials)
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": total})
+
+    comparison = await asyncio.to_thread(
+        compare_materials, field, bcs, materials,
+        int(params.get("resolution", COMPARE_RESOLUTION)),
+        "accurate",                       # the guard above, not a default
+        int(params.get("max_steps", 60)),
+    )
+
+    quantities = [q.to_dict() for q in comparison_quantities(comparison)]
+    unconverged = [r.material.name for r in comparison.results if not r.converged]
+    notes = [
+        "One shared mesh and one Poisson ratio across every material, so the "
+        "tier's systematic error is common to all of them and cancels in the "
+        "ratio. The absolute deflections are marked unverified for that same "
+        "reason — the ratio is the result, not the millimetres.",
+    ]
+    if unconverged:
+        notes.append(
+            f"{len(unconverged)} of {len(comparison.results)} solves did not "
+            f"converge ({', '.join(unconverged)}). A ratio against an "
+            "unfinished number is not a ranking."
+        )
+
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "material_table",
+        "quantities": quantities,
+        "series": [],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["tier1"].to_dict(),
+        "certifiable": not unconverged,
         "notes": notes,
     })

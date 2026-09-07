@@ -246,3 +246,118 @@ def test_a_sweep_without_a_progress_callback_still_runs():
 
     result = parameter_sweep(lambda v: v ** -2.0, [1.0, 2.0, 4.0])
     assert result.exponent == pytest.approx(-2.0, abs=1e-6)
+
+
+# --- material comparison table (Phase D.2) ---
+
+def _comparison(converged=True):
+    """A real `Comparison`, so the attribute contract is exercised."""
+    from softcad.materials.model import PRESETS
+    from softcad.sim.compare import Comparison, MaterialResult
+
+    return Comparison(
+        results=[
+            MaterialResult(material=PRESETS["ecoflex_00_30"], max_displacement=6.9964,
+                           tip_displacement=np.zeros(3), converged=converged, steps=40),
+            MaterialResult(material=PRESETS["dragon_skin_10"], max_displacement=3.2278,
+                           tip_displacement=np.zeros(3), converged=True, steps=40),
+        ],
+        load_description="same geometry, same load",
+    )
+
+
+def test_the_fixed_mesh_ratio_is_what_gets_reported_as_trustworthy():
+    """Absolute deflections are marked unverified; the ratio is not.
+
+    That split is the whole argument for this table. One mesh and one Poisson
+    ratio mean the tier's systematic error is common to every solve and
+    divides out of the ratio — measured at **0.983 of exact 1/E** on a beam
+    whose absolute deflections are 0.36-0.56 of closed form.
+    """
+    from softcad.report import comparison_quantities
+
+    quantities = comparison_quantities(_comparison())
+    by_name = {q.name: q for q in quantities}
+
+    peaks = [q for q in quantities if "peak deflection" in q.name]
+    ratios = [q for q in quantities if "vs softest" in q.name]
+    assert peaks and ratios
+
+    assert all(q.trustworthy is False for q in peaks), (
+        "an absolute deflection from this tier is not a verified number"
+    )
+    assert all(q.trustworthy is True for q in ratios)
+
+    # the ratio itself, against the modulus gap it should reproduce
+    stiff = by_name["Dragon Skin 10 vs softest"]
+    assert stiff.value == pytest.approx(6.9964 / 3.2278, rel=1e-6)
+    modulus_gap = 152000 / 68900
+    assert stiff.value == pytest.approx(modulus_gap, rel=0.05)
+
+
+def test_a_ratio_against_an_unconverged_solve_is_not_trustworthy():
+    """A ranking built on a run that stopped early is a ratio to an
+    unfinished number, which looks exactly like a ratio to a finished one."""
+    from softcad.report import comparison_quantities
+
+    quantities = comparison_quantities(_comparison(converged=False))
+    ratios = [q for q in quantities if "vs softest" in q.name]
+    assert ratios and all(q.trustworthy is False for q in ratios)
+
+
+def test_the_material_table_travels_with_its_envelope_and_certifiability(project, monkeypatch):
+    from softcad.sim import compare as compare_module
+
+    client, pid = project
+    monkeypatch.setattr(compare_module, "compare_materials", lambda *a, **k: _comparison())
+
+    with client.websocket_connect(f"/ws/{pid}") as sock:
+        sock.receive_json()
+        sock.receive_json()
+        sock.send_json({"type": "run_analysis", "kind": "material_table",
+                        "request_id": "m", "params": {}})
+        msg = None
+        for _ in range(20):
+            got = sock.receive_json()
+            if got["type"] in {"analysis", "error"}:
+                msg = got
+                break
+
+    assert msg is not None and msg["type"] == "analysis", msg
+    assert msg["kind"] == "material_table"
+    assert msg["certifiable"] is True
+    assert msg["envelope"]["caveats"]
+    assert msg["series"] == [], "a table has no curves"
+    assert any("cancels in the ratio" in n for n in msg["notes"])
+    for q in msg["quantities"]:
+        assert q["basis"].strip()
+
+
+def test_the_material_table_is_a_registered_kind_and_cancellable():
+    assert "material_table" in ws_module.ANALYSIS_KINDS
+    assert "run_analysis" in ws_module.LONG_RUNNING
+
+
+def test_a_ranking_at_preview_quality_is_refused_end_to_end():
+    """`compare_materials` raises on preview with more than one material.
+
+    Measured: an 8.61x modulus gap reads as 5.37x at preview against 7.72x at
+    accurate, because preview reaches self-inconsistent fractions of closed
+    form (0.55 and 0.88) for the two materials. The transport passes
+    "accurate" explicitly rather than forwarding a client's choice, so the
+    guard cannot be argued past from the UI.
+    """
+    import inspect
+
+    from softcad.sim.compare import compare_materials
+
+    # the guard itself still refuses, whatever the transport does
+    with pytest.raises(ValueError, match="accurate"):
+        compare_materials(None, [], ["ecoflex_00_30", "dragon_skin_10"],
+                          quality="preview")
+
+    # and the transport pins the quality rather than forwarding a client's,
+    # so the refusal cannot be argued past from the UI
+    source = inspect.getsource(ws_module._run_material_table)
+    assert '"accurate"' in source, "the transport does not pin the quality"
+    assert 'params.get("quality"' not in source, "quality is taken from the client"

@@ -606,6 +606,54 @@ def fill_quantities(report) -> List[Quantity]:
     ]
 
 
+def comparison_quantities(report) -> List[Quantity]:
+    """Quantities from a `sim.compare.Comparison`.
+
+    The ratios are the point, and they are why this can be quantitative where
+    an absolute deflection cannot. Every material solves on **one shared
+    mesh** at one Poisson ratio, so the tier's systematic error — 0.36-0.56 of
+    closed form for Tier 1 — is very nearly common to all of them and divides
+    out of the ratio. What survives is the modulus difference, which is the
+    thing being asked about.
+
+    Absolute deflections are reported too, marked `trustworthy=False`: they
+    are the same numbers the ratio is built from, and hiding them would leave
+    a reader unable to see how large the deformation was. A ratio between two
+    parts that both barely moved is not the same evidence as one between two
+    that moved visibly.
+    """
+    results = list(report.results)
+    if not results:
+        return []
+    softest = max(r.max_displacement for r in results)
+
+    quantities: List[Quantity] = []
+    for r in results:
+        quantities.append(Quantity(
+            name=f"{r.material.name} peak deflection",
+            value=float(r.max_displacement),
+            unit="mm",
+            basis=("single-node peak on a shared mesh; the tier under-predicts "
+                   "absolutely, so read the ratio rather than this number"),
+            trustworthy=False,
+        ))
+    for r in results:
+        if r.max_displacement <= 0:
+            continue
+        quantities.append(Quantity(
+            name=f"{r.material.name} vs softest",
+            value=float(softest / r.max_displacement),
+            unit="x less deflection",
+            basis=("one shared mesh and one Poisson ratio, so the tier's "
+                   "systematic error is common to both solves and cancels in "
+                   "the ratio; anchored on the softest material"),
+            # Only if every solve in the comparison converged: a ratio built
+            # on a run that stopped early is a ratio to an unfinished number.
+            trustworthy=all(x.converged for x in results),
+        ))
+    return quantities
+
+
 def sweep_quantities(report) -> List[Quantity]:
     """Quantities from a `sim.sweep.SweepResult`."""
     return [

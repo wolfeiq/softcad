@@ -7857,3 +7857,53 @@ clears progress on `cancelled` so nothing visible breaks, but the ordering is
 not guaranteed and I would rather say that than let it look deliberate.
 
 4 new tests; suite 621 passed, 87 deselected. Frontend: tsc -b --force, vite build, oxlint clean.
+
+
+## Session 131 — the material table, and a claim that turned out to be true
+
+Phase D.2. Mary's argument for it is a single sentence — "a ratio on a fixed
+mesh, so the systematic tier error cancels almost exactly" — and the whole
+feature is worthless if that is wrong, so I measured it before building the
+renderer.
+
+One shared mesh, one Poisson ratio, two silicones 2.206x apart in modulus:
+Ecoflex deflects 6.9964 mm, Dragon Skin 3.2278 mm. Ratio **2.168x** against
+**2.206x**, which is **0.983 of exact 1/E** — on a beam whose absolute
+deflections are 0.36-0.56 of closed form. The systematic error divides out
+almost completely, and the figure reproduces the 0.98 the README records for a
+2.2x gap.
+
+That is the rare case in this project where a suspiciously good number
+survives scrutiny, and the reason is structural rather than lucky: both solves
+share a mesh and a Poisson ratio, so whatever the tier gets wrong it gets
+wrong identically twice.
+
+`material_table` is a second entry in `ANALYSIS_KINDS`, inheriting the
+transport, cancellation and envelope contract from Phase C without a new
+message type — which is what two message types instead of ten was for.
+
+**The split in `comparison_quantities` is the result, not decoration.**
+Absolute deflections are marked `trustworthy=False`; ratios are marked True.
+Hiding the millimetres would leave a reader unable to see whether both parts
+barely moved — a ratio between two things that hardly deformed is weaker
+evidence than one between two that visibly did — but showing them unmarked
+invites the reading the tier cannot support. A ratio is also untrustworthy if
+*any* solve in the comparison did not converge, since a ranking against an
+unfinished number looks exactly like a ranking against a finished one.
+
+**The preview refusal is now pinned end to end.** `compare_materials` raises
+on preview with more than one material because preview reaches
+self-inconsistent fractions of closed form (0.55 and 0.88 where accurate gives
+0.50 and 0.56). The transport passes `"accurate"` literally rather than
+forwarding a client's quality, so the guard cannot be argued past from the UI,
+and the test checks both the raise and the pinning.
+
+**Not done:** the table ranks by peak deflection, and `Comparison` itself
+warns when that peak is not a coherent feature of the field.
+`tip_displacement` is the honest alternative — a mean over the loaded region —
+but it is a vector and needs a projection choice I did not make here, so the
+table currently inherits a limitation the library already knows about. The
+comparison always runs the three default silicones; there is no material
+picker. D.3 and D.4 remain.
+
+5 new tests; suite 626 passed, 87 deselected. Frontend: tsc -b --force, vite build, oxlint clean.

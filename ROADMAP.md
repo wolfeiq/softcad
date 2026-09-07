@@ -920,6 +920,54 @@ more `analysis_progress` frames after its `cancelled`. Harmless — the store
 clears progress on `cancelled` — but the ordering is not guaranteed. No CSS
 for the panel classes. Phase D items 2-4 remain.
 
+
+### 2.29 Phase D.2, the material comparison table — a ratio that cancels the tier error
+
+Mary's D.2 rests on one claim: *"a ratio on a fixed mesh, so the systematic
+tier error cancels almost exactly."* That is testable, and it holds.
+
+One shared mesh at one Poisson ratio, two silicones 2.206x apart in modulus:
+
+| | E | peak deflection | converged |
+|---|---|---|---|
+| Ecoflex 00-30 | 68 900 | 6.9964 mm | yes |
+| Dragon Skin 10 | 152 000 | 3.2278 mm | yes |
+
+Deflection ratio **2.168x** against a modulus ratio of **2.206x** — **0.983 of
+exact 1/E**, on a beam whose *absolute* deflections are 0.36-0.56 of closed
+form. The systematic error really does divide out, which is what makes this
+table quantitative where a millimetre figure is not. It also reproduces the
+0.98 recorded in the README for a 2.2x gap.
+
+`material_table` is a second `ANALYSIS_KINDS` entry, so it inherits C2's
+transport, C3's cancellation and the envelope/`certifiable` contract without
+new message types — which is what that design was for.
+
+**Written into the code:** `report.comparison_quantities` marks absolute
+deflections `trustworthy=False` and the ratios `True`. That split *is* the
+result: the millimetres are the numbers the ratio is built from, and hiding
+them would leave a reader unable to see whether both parts barely moved, but
+presenting them unmarked would invite exactly the reading the tier cannot
+support. A ratio is also marked untrustworthy when **any** solve in the
+comparison failed to converge — a ranking against an unfinished number looks
+identical to one against a finished one.
+
+**The preview guard is pinned end to end.** `compare_materials` refuses
+`quality="preview"` with more than one material, because preview reaches
+*self-inconsistent* fractions of closed form (0.55 and 0.88 for two silicones
+where accurate gives 0.50 and 0.56) and an error that varies with stiffness is
+precisely what a ranking cannot have. The transport passes `"accurate"`
+literally rather than forwarding a client's choice, so the refusal cannot be
+argued past from the UI, and a test asserts both halves.
+
+**Not done:** the table shows peak deflection, which `Comparison` itself warns
+about when the peak is not a coherent feature of the field —
+`tip_displacement` is the mean over the loaded region and is the honest
+alternative, but it is a vector and needs a projection choice this fire did
+not make. The comparison always runs the three default silicones; the UI
+offers no material picker. Phase D items 3 (strain margin) and 4 (report
+export) remain.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

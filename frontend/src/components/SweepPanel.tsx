@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import Slider from './Slider'
 import { useDocStore } from '../store'
+import type { AnalysisQuantity } from '../types'
 
 /**
  * Sweep a design parameter and read how the response scales.
@@ -72,6 +73,28 @@ function Trace({ series }: { series: { name: string; xs: number[]; ys: number[] 
   )
 }
 
+function QuantityTable({ quantities }: { quantities: AnalysisQuantity[] }) {
+  if (!quantities.length) return null
+  return (
+    <table className="quantity-table">
+      <tbody>
+        {quantities.map((q, i) => (
+          <tr key={i} className={q.qualified ? undefined : 'unqualified'}>
+            <td>{q.name}</td>
+            {/* the server's own rendering, including its uncertainty:
+                reformatting here would drop what it already attached */}
+            <td className="quantity-value">
+              {q.mark}
+              {q.rendered}
+            </td>
+            <td className="quantity-unit">{q.unit}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
 export default function SweepPanel() {
   const nodes = useDocStore((s) => s.nodes)
   const order = useDocStore((s) => s.order)
@@ -81,6 +104,7 @@ export default function SweepPanel() {
   const progress = useDocStore((s) => s.analysisProgress)
   const runSweep = useDocStore((s) => s.runSweep)
   const cancelAnalysis = useDocStore((s) => s.cancelAnalysis)
+  const runMaterialTable = useDocStore((s) => s.runMaterialTable)
 
   const [parameter, setParameter] = useState('')
   const [component, setComponent] = useState(0)
@@ -193,9 +217,26 @@ export default function SweepPanel() {
         </>
       )}
 
+      <div className="param-group-label">materials</div>
+      <button
+        disabled={running || !order.length}
+        onClick={() => runMaterialTable()}
+        title="The same part in three silicones on one shared mesh, so the tier's systematic error cancels in the ratio"
+      >
+        {running ? 'Comparing…' : 'Compare materials (table)'}
+      </button>
+      <p className="param-note">
+        Quantitative because it is a ratio on a fixed mesh: one mesh and one Poisson ratio across every
+        material, so the tier's systematic error is common to all of them and divides out. Runs at
+        `accurate` only — preview reaches self-inconsistent fractions of closed form and an error that
+        varies with stiffness is exactly what a ranking cannot have.
+      </p>
+
       {analysis && (
         <div className="sweep-result">
-          {analysis.certifiable ? (
+          {analysis.kind !== 'parameter_sweep' ? (
+            <QuantityTable quantities={analysis.quantities} />
+          ) : analysis.certifiable ? (
             <>
               <div className="param-group-label">{exponent?.name}</div>
               <div className="sweep-exponent">{exponent?.rendered}</div>

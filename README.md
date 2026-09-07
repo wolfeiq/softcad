@@ -1,6 +1,6 @@
 # softcad — a general-purpose CAD tool for soft robotics
 
-Status: **M0–M5 complete.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, both solver tiers, rod mode, mold/volume export, and the soft-robotics feature library all work and are verified — 708 tests (621 fast, 87 marked `slow`/`solve`), with every physics claim checked against a closed-form load case rather than against looking plausible.
+Status: **M0–M5 complete.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, both solver tiers, rod mode, mold/volume export, and the soft-robotics feature library all work and are verified — 713 tests (626 fast, 87 marked `slow`/`solve`), with every physics claim checked against a closed-form load case rather than against looking plausible.
 
 Two things named in the architecture below are **not built**, and are listed here so the status line above is not read as covering them:
 
@@ -29,7 +29,7 @@ python -m uvicorn softcad.api.app:app --reload --port 8000
 cd frontend && npm install && npm run dev   # http://localhost:5173
 
 # tests + the M0 scripted demo
-python -m pytest tests/                      # fast tier; add --override-ini "addopts=" for all 708
+python -m pytest tests/                      # fast tier; add --override-ini "addopts=" for all 713
 python examples/gripper_finger.py            # writes a watertight gripper_finger.stl
 ```
 
