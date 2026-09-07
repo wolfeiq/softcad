@@ -1960,6 +1960,63 @@ construction — building the joint geometry rather than unioning prisms —
 which is a different piece of work from bounding this one. The path itself is
 still not editable in the panel.
 
+
+### 2.47 P5: USD export, and the 41% of a seed part this project cannot solve
+
+Mary's P5 — *author, materialize and validate here; hand off for
+manipulation*. `GET /export/{project_id}/usd` writes a `.usda` stage carrying
+the mesh, the material field as a per-vertex `youngsModulus` primvar in
+pascals, and which configuration the points are in.
+
+**It was built only because it could be verified.** `pxr` was absent, which is
+the same position as the Dockerfile in 2.42 — and there the answer was to
+refuse, because an artefact nobody can run is not a deliverable. The
+difference is that `usd-core` installs (26.8, a 13MB wheel) and the Dockerfile
+still has no Docker. Added as an optional `usd` extra; CI installs it through
+`uv sync --all-extras`, and a test asserts that flag is still there, because
+without it these tests would skip in CI while appearing to pass.
+
+**Units are the whole risk and they are now asserted.** USD defaults
+`metersPerUnit` to 1.0 and this kernel works in millimetres. A stage that
+leaves it unset delivers a 30mm finger as a **30m** one — it loads, renders,
+meshes and simulates perfectly, just a thousand times too large, and nothing
+downstream would flag it. `metersPerUnit` is set to 0.001, the up axis to Z
+(USD defaults to Y, which lays every part on its side), and both are checked
+against the stage's own human-readable metadata so the two cannot drift.
+
+**Verified by round trip, against a closed form.** A 10x6 rectangle extruded
+8mm is 480 mm^3; read back out of the stage it measures within **0.5%** of
+that, and within **1e-6** of the source mesh's own volume — the residual being
+float32 point storage, and stated as such rather than absorbed into a loose
+tolerance. Faces come back bit-identical and the material primvar exactly.
+
+**The finding.** Exporting the seed `loaded_finger` gives a modulus range of
+**68.9 kPa to 3.5 GPa**. That looked like a boundary-sampling artefact and is
+not: the part is a PLA spine in Ecoflex 00-30, the weights sum to 1.0
+everywhere, and the median is the soft phase. So the number is right — and
+**41.3% of its surface vertices sit above `TIER1_STIFFNESS_CEILING`, at up to
+3500x a limit this project's own interactive solver refuses outright**. Any
+solved configuration in such a stage came from a solver that cannot represent
+every phase of the part it describes.
+
+**Written into the code:** the stage records `softcad:youngsModulusRange`,
+`softcad:beyondTier1Ceiling` and `softcad:tier1StiffnessCeiling`, and
+`STIFFNESS_RATIO_WARN = 1e3` warns when one part spans more than three decades
+of stiffness — a conditioning limit rather than a limit of this project, since
+an FEM over that range is badly conditioned whatever solves it. `loaded_finger`
+spans 5.1e4, so the floor sits well below a part this project actually ships.
+`configuration` is a required argument with no default, because a solved mesh
+used as a reference shape starts pre-stressed and the two files are
+indistinguishable by inspection.
+
+**Not done:** binary `.usdc` (needs a filesystem path; `.usda` round-trips
+through a string, which is what let the export be tested for what it contains
+rather than for whether a file appeared). No UsdPhysics or PhysX deformable
+schema — the stage carries the material field as data, not as a solver setup.
+Isaac Sim's current deformables documentation was not consulted; Mary asks for
+that before committing to the split, and it needs a network round trip rather
+than a measurement. The route is not linked from the UI.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

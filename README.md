@@ -1,6 +1,6 @@
 # softcad — a general-purpose CAD tool for soft robotics
 
-Status: **M0–M5 complete.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, both solver tiers, rod mode, mold/volume export, and the soft-robotics feature library all work and are verified — 916 tests (813 fast, 103 marked `slow`/`solve`), with every physics claim checked against a closed-form load case rather than against looking plausible.
+Status: **M0–M5 complete.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, both solver tiers, rod mode, mold/volume export, and the soft-robotics feature library all work and are verified — 949 tests (842 fast, 107 marked `slow`/`solve`), with every physics claim checked against a closed-form load case rather than against looking plausible.
 
 Two things named in the architecture below are **not built**, and are listed here so the status line above is not read as covering them:
 
@@ -269,6 +269,29 @@ That is a mesh limitation, not a solver bug. Curl comes from the thin chamber wa
 - **STL**: mesh + Trimesh repair + export (M0 deliverable).
 - **Mold cavity/core generation** (silicone casting — the most soft-robotics-specific fab feature): pure SDF-space ops — `cavity = subtract(mold_block, offset(part, +shrink))`, split into halves via a user-authored parting-surface field (default a plane, can be arbitrary), auto-generated registration pins via `smooth_union`'d cylinder pairs along the parting surface, user-placed sprue/vent cuts. **Undercut detection** (sample `dot(gradient(part_field), parting_normal)` sign changes) flags unmoldable regions to the user rather than silently failing — an honest, shippable scope for a hard sub-problem.
 - **Multi-material/grayscale export**: sample the material field on the print's voxel grid, export either a labeled multi-material volume or a grayscale-DLP dose-calibration texture (E → grayscale via calibration curve) — directly operationalizes the arXiv:2509.15562 approach, uniquely enabled by material being a first-class field.
+
+### USD, for hand-off to a contact simulator
+
+`GET /export/{project_id}/usd` writes a `.usda` stage carrying the mesh, the
+material field as a per-vertex `youngsModulus` primvar in pascals, and which
+configuration the points are in — `nominal`, or `solved` when a retained solve
+supplies the settled mesh. It carries **no feature tree, no boundary
+conditions and no accuracy envelope**, and says so in its own metadata.
+
+Two things about it are load-bearing and both are asserted by tests, because
+each failure produces a file that loads and simulates perfectly:
+
+- `metersPerUnit` is **0.001**. USD defaults to metres and this kernel works
+  in millimetres, so an unset stage delivers a 30 mm finger as a 30 m one.
+- The stage records `softcad:beyondTier1Ceiling`, the fraction of vertices
+  whose modulus exceeds `TIER1_STIFFNESS_CEILING`. The seed `loaded_finger` is
+  a PLA spine in Ecoflex 00-30: **41%** of its surface is past a limit this
+  project's own interactive solver refuses, and the part spans 5.1e4 in
+  stiffness, which is a conditioning problem for any FEM downstream.
+
+Needs the optional `usd-core` extra (`uv sync --all-extras`, or
+`uv pip install usd-core`). Without it the route returns 503 and names the
+extra rather than failing on an import.
 
 ## Roadmap
 

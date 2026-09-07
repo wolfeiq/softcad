@@ -8945,3 +8945,70 @@ unioning prisms, which is a change to the construction rather than a bound on
 it. The path itself is still not editable in the panel.
 
 21 new tests; suite 813 passed, 103 deselected (fast tier); the 5 new slow closed-form tests run explicitly, 5 passed.
+
+
+## Session 149 — USD export, and a seed part 3500x past its own solver's ceiling
+
+Five fires in `fields/sweep.py` was enough. Phase A is complete, and Mary's
+ordering puts P5 next: author here, hand off to Isaac Sim for manipulation.
+
+**The first question was whether it could be verified at all.** `pxr` was
+absent, which is exactly where I stood with the Dockerfile in 2.42 — and there
+I refused, on the grounds that an artefact nobody on this machine can run is
+not a deliverable. The difference turned out to be one command: `usd-core`
+installs, Docker does not. So the same reasoning that blocked one unblocked
+the other, which is a better outcome than a rule about which features are
+allowed.
+
+**Units are the entire risk in a hand-off format.** USD defaults
+`metersPerUnit` to 1.0; this kernel is millimetres. A stage that omits it
+hands over a 30mm finger as a 30m one — loads, renders, meshes, simulates,
+and PhysX will happily settle a building-sized piece of silicone. Nothing this
+project runs would ever see it, because the consumer is a different program.
+So it is set explicitly, the up axis with it (USD defaults to Y-up and this
+kernel is Z-up), and both are cross-checked against the stage's own
+human-readable metadata so the two records cannot drift apart.
+
+**Verified by reading it back.** "A file appeared" is not evidence that it
+carries anything, so the module ships its own reader and the tests round-trip
+through it: faces bit-identical, material primvar exact, and a 10x6 rectangle
+extruded 8mm — 480 mm^3 in closed form — measuring within 0.5% of that after
+the trip and within 1e-6 of the source mesh. The 1e-6 is float32 point storage
+and is stated as that rather than hidden in a loose tolerance.
+
+**Then the export told me something about the project.** The seed
+`loaded_finger` came out spanning **68.9 kPa to 3.5 GPa**. My first read was a
+boundary artefact — surface vertices sampling a degenerate material weight —
+and I went to fix it. It is not an artefact. The palette is PLA and Ecoflex
+00-30, the weights sum to 1.0 everywhere, the median is the soft phase: it is
+a rigid spine in silicone and the numbers are correct.
+
+What is interesting is what follows. **41.3% of that part's surface sits above
+`TIER1_STIFFNESS_CEILING`, by up to 3500x** — above a limit this project's own
+interactive solver refuses outright. A stage exported after a solve would
+carry a settled configuration produced by a solver that cannot represent every
+phase of the part. That is worth a consumer knowing, and there is nowhere else
+they could learn it, so the stage records the fraction, the ceiling, and the
+full modulus range.
+
+Being wrong about the cause and checking anyway is the reason this is in the
+log as a fact rather than as a fix I quietly made to a number that was already
+right.
+
+**One limit is not about this project at all.** A part spanning 5.1e4 in
+stiffness is badly conditioned in any FEM, whatever solves it. That belongs to
+the consumer, not to Tier 1, so `STIFFNESS_RATIO_WARN = 1e3` sits in the
+exporter and the range goes into the stage where an importer can find it
+without re-reading every vertex.
+
+**Not done:** binary `.usdc` — it needs a filesystem path, and `.usda`
+round-trips through a string, which is precisely what let these tests check
+contents rather than existence. No UsdPhysics deformable schema; the stage
+carries the material as data, not as a solver setup, and guessing at PhysX's
+authoring conventions without running Isaac Sim would be the unverifiable
+artefact I avoided at the start. Mary asks for a check of Isaac Sim's current
+deformables documentation before committing to the split — that is a network
+round trip rather than a measurement, and it is not done. The route has no UI
+link.
+
+33 new tests; suite 842 passed, 107 deselected (fast tier); the 4 new slow round-trip tests run explicitly, 4 passed.

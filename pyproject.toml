@@ -28,6 +28,14 @@ dev = [
     "pyvista",
     "httpx",
 ]
+# USD export (P5: author here, hand off to Isaac Sim). Optional because the
+# wheel is 13MB and nothing else in the project needs it; CI installs it via
+# `uv sync --all-extras`, so the round-trip tests do run there. Without it the
+# export route returns 503 and says how to enable it, rather than 500ing on an
+# ImportError or silently falling back to a format that carries less.
+usd = [
+    "usd-core",
+]
 
 [tool.pytest.ini_options]
 # Three tiers, sized from measured durations rather than from intent.

@@ -87,6 +87,99 @@ def export_stl(project_id: str):
     )
 
 
+@router.get("/{project_id}/usd")
+def export_usd(project_id: str):
+    """The part as a USD stage, for hand-off to a contact simulator.
+
+    Mary's P5: author, materialize and validate here; hand off for
+    manipulation. So this carries geometry, the material field sampled at the
+    vertices, and which configuration the points are in — and nothing else.
+    It is not a project format and cannot round-trip a design: no feature
+    tree, no boundary conditions, no accuracy envelope. The stage says so in
+    its own `customLayerData` rather than leaving a consumer to discover it.
+
+    **Points are the nominal shape unless a solve is retained**, in which case
+    they are the settled one and the stage is labelled `solved`. The
+    distinction is not cosmetic: a deformed mesh used as a simulation's
+    reference starts pre-stressed and settles somewhere else again, and the
+    two files are indistinguishable by inspection.
+
+    503 rather than 500 when `usd-core` is absent, because that is a
+    deployment fact and not a bad request — the message names the extra.
+    """
+    from ..fab.usd import usd_stage_text
+
+    try:
+        record = store.get(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "project not found")
+    if record.document.is_empty:
+        raise HTTPException(400, "project has no geometry")
+
+    # Compiled either way: the material lives on the field, not on the
+    # document, so the solved branch needs it too. Compiling is cheap next to
+    # meshing, and reusing the retained mesh is what makes the solved export
+    # the settled shape rather than a re-mesh of the nominal one.
+    field = record.document.compile()
+
+    snapshot = getattr(record, "last_solve", None)
+    if snapshot is not None and getattr(snapshot, "mesh", None) is not None:
+        mesh = snapshot.mesh
+        configuration = "solved"
+    else:
+        try:
+            mesh = marching_cubes(field, resolution=EXPORT_RESOLUTION)
+        except ValueError as exc:
+            raise HTTPException(400, f"nothing to mesh: {exc}")
+        mesh = repair.clean(mesh)
+        configuration = "nominal"
+
+    vertices = np.asarray(mesh.vertices, dtype=np.float64)
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+
+    # `field.material` is the same handle the solver samples at `ws.py`'s
+    # strain-margin path, so the exported modulus is the one the solve used
+    # rather than a second reading of the palette.
+    modulus = None
+    material = getattr(field, "material", None)
+    if material is not None:
+        modulus = np.asarray(
+            material.youngs_modulus(vertices.astype(np.float32)),
+            dtype=np.float32)
+
+    metadata = {"softcad:project": project_id}
+    if modulus is not None:
+        # Stated because it is the sharpest thing a consumer can be told about
+        # this hand-off: the part carries material that *this* project's
+        # interactive tier refuses outright, so any solved configuration in
+        # the stage came from a solver that could not represent every phase of
+        # it. The seed `loaded_finger` is a PLA spine at 3500x the ceiling.
+        from ..sim.xpbd import TIER1_STIFFNESS_CEILING
+
+        beyond = float((np.asarray(modulus) > TIER1_STIFFNESS_CEILING).mean())
+        if beyond > 0.0:
+            metadata["softcad:beyondTier1Ceiling"] = beyond
+            metadata["softcad:tier1StiffnessCeiling"] = float(
+                TIER1_STIFFNESS_CEILING)
+
+    try:
+        text = usd_stage_text(
+            vertices, faces,
+            configuration=configuration,
+            youngs_modulus=modulus,
+            extra_metadata=metadata,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc))
+
+    return Response(
+        content=text,
+        media_type="model/vnd.usda",
+        headers={"Content-Disposition":
+                 f'attachment; filename="{project_id}.usda"'},
+    )
+
+
 @router.post("/{project_id}/undercuts")
 def check_undercuts(project_id: str, body: MoldRequest):
     field = _compile(project_id)
