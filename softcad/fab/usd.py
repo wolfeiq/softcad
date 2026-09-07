@@ -21,6 +21,31 @@ rest state, or the reverse. A deformed configuration used as the reference
 shape gives a simulation that starts pre-stressed and settles somewhere else
 again. `configuration` is written into the stage as custom data and is
 required rather than defaulted.
+
+**What the consumer's schema actually wants**, from Omni Physics 107.3's
+deformables documentation (checked because Mary's P5 asks for it before
+committing to the split, and it changed the design):
+
+* A volume deformable needs a **`UsdGeom.TetMesh` prim as its simulation
+  mesh** — not a triangle mesh. A stage carrying only the surface hands over
+  a *render* mesh, and the consumer tetrahedralises it itself, simulating a
+  discretisation this project never validated. So the tet mesh this project
+  already builds is exported alongside the surface.
+* Stiffness binds through a `UsdShade.Material` with
+  `OmniPhysicsDeformableMaterialAPI`, whose `youngsModulus` is **one scalar
+  for the whole material**. The per-vertex primvar here cannot be consumed
+  that way, and a graded part flattens to a single number on import. That is
+  a real loss and it is recorded in the stage rather than papered over.
+* The API names have moved: current examples use `PhysxBaseDeformableBodyAPI`
+  and `OmniPhysicsVolumeDeformableSimAPI`, not the older
+  `PhysxDeformableBodyAPI`. Deformables are still marked Beta.
+* Their schema documents **no units** for stiffness or density, which is why
+  `softcad:youngsModulusUnit` is written explicitly here.
+
+This module does not apply those PhysX APIs. It writes the geometry and the
+data in USD's own types; applying a beta, vendor-specific schema that cannot
+be exercised on this machine would be the unverifiable artefact the rest of
+this project refuses.
 """
 
 from __future__ import annotations
@@ -48,6 +73,22 @@ MILLIMETRE = 0.001
 #: hypothetical shape of part for this project.
 STIFFNESS_RATIO_WARN = 1.0e3
 
+#: How far the tet mesh's volume may sit from the surface mesh's before the
+#: export warns that the two describe different solids.
+#:
+#: 8% because the tet mesh is a stair-stepped sampling of the field and its
+#: own volume error is neither small nor monotone. Measured against closed
+#: forms: a sphere of radius 7.3 lands at 1.0107, 0.9961, 0.9962 and 1.0029 of
+#: `4/3 pi R^3` at resolutions 12, 16, 24 and 32, and a box of 7.3 x 4.1 x 5.7
+#: — deliberately off the grid — at **1.0551**, 0.9750 and 0.9780. It
+#: oscillates rather than converging, so a tight bound here would fire on
+#: correct meshes.
+#:
+#: An earlier version of this measurement used a 10 x 6 x 8 box on a unit
+#: grid and reported the volume as *exactly* 480.0000. That was the grid
+#: aligning with the part, not accuracy.
+SIM_MESH_VOLUME_TOLERANCE = 0.08
+
 #: Configurations a stage may be in. Required at the call site — a stage that
 #: does not say whether its points are the nominal shape or a settled one is
 #: ambiguous in a way that silently changes what a simulation means.
@@ -72,10 +113,17 @@ def usd_stage_text(
     *,
     configuration: str,
     youngs_modulus: Optional[Sequence[float]] = None,
+    sim_points=None,
+    sim_tets=None,
     prim_name: str = "part",
     extra_metadata: Optional[dict] = None,
 ) -> str:
-    """A `.usda` stage carrying one mesh, in millimetres.
+    """A `.usda` stage carrying the part, in millimetres.
+
+    `sim_points`/`sim_tets` add a `UsdGeom.TetMesh` prim — the simulation
+    mesh a volume deformable actually needs. Without it a consumer
+    tetrahedralises the surface itself and simulates a discretisation this
+    project never validated.
 
     ASCII rather than binary `.usdc`: it round-trips through
     `ExportToString`/`Open` without touching the filesystem, which is what
@@ -133,6 +181,53 @@ def usd_stage_text(
     # Left at the default, a consumer is entitled to smooth the corners away.
     mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
 
+    sim_volume = None
+    if (sim_points is None) != (sim_tets is None):
+        raise ValueError(
+            "a simulation mesh needs both `sim_points` and `sim_tets`; one "
+            "without the other is not a mesh"
+        )
+    if sim_points is not None:
+        sim_pts = np.asarray(sim_points, dtype=np.float64)
+        sim_idx = np.asarray(sim_tets, dtype=np.int64)
+        if sim_pts.ndim != 2 or sim_pts.shape[1] != 3:
+            raise ValueError(f"sim_points must be (N, 3), got {sim_pts.shape}")
+        if sim_idx.ndim != 2 or sim_idx.shape[1] != 4:
+            raise ValueError(f"sim_tets must be (M, 4), got {sim_idx.shape}")
+        if len(sim_idx) == 0:
+            raise ValueError("the simulation mesh has no tetrahedra")
+        if sim_idx.max() >= len(sim_pts) or sim_idx.min() < 0:
+            raise ValueError(
+                f"tet indices run outside the simulation vertex array "
+                f"({sim_idx.min()}..{sim_idx.max()} against {len(sim_pts)})"
+            )
+
+        # Signed volume per tet. An inverted element is not a rounding
+        # problem: PhysX will take it, and a negative-volume element has a
+        # negative Jacobian, so the first step drives it further inside out.
+        # Refused rather than warned about, because there is no reading of the
+        # stage under which it is what the author meant.
+        corner = sim_pts[sim_idx]
+        signed = np.einsum(
+            "ij,ij->i", corner[:, 1] - corner[:, 0],
+            np.cross(corner[:, 2] - corner[:, 0],
+                     corner[:, 3] - corner[:, 0])) / 6.0
+        inverted = int((signed <= 0.0).sum())
+        if inverted:
+            raise ValueError(
+                f"{inverted} of {len(signed)} tetrahedra have non-positive "
+                "volume. An inverted element has a negative Jacobian, so a "
+                "solver does not reject it — it drives it further inside out "
+                "from the first step. The mesh is wrong, not imprecise."
+            )
+        sim_volume = float(signed.sum())
+
+        sim_mesh = UsdGeom.TetMesh.Define(stage, f"/root/{prim_name}_sim")
+        sim_mesh.CreatePointsAttr(
+            Vt.Vec3fArray.FromNumpy(sim_pts.astype(np.float32)))
+        sim_mesh.CreateTetVertexIndicesAttr(
+            Vt.Vec4iArray.FromNumpy(sim_idx.astype(np.int32)))
+
     modulus_range = None
     if youngs_modulus is not None:
         values = np.asarray(youngs_modulus, dtype=np.float32)
@@ -183,6 +278,28 @@ def usd_stage_text(
         "softcad:carries": "geometry and material field only — no feature "
                            "tree, no boundary conditions, no accuracy envelope",
     }
+    if sim_volume is not None:
+        surface = np.asarray(vertices)[np.asarray(faces)]
+        surface_volume = float(np.einsum(
+            "ij,ij->i", surface[:, 0],
+            np.cross(surface[:, 1], surface[:, 2])).sum() / 6.0)
+        custom["softcad:simulationMeshVolume"] = sim_volume
+        custom["softcad:surfaceMeshVolume"] = surface_volume
+        custom["softcad:simulationTetCount"] = len(np.asarray(sim_tets))
+        if surface_volume > 0.0:
+            ratio = sim_volume / surface_volume
+            custom["softcad:simulationVolumeRatio"] = ratio
+            if abs(ratio - 1.0) > SIM_MESH_VOLUME_TOLERANCE:
+                warnings.warn(
+                    f"the simulation mesh encloses {ratio:.4f} of the surface "
+                    "mesh's volume. They are meant to be the same solid at "
+                    "two discretisations, so a gap this size means the "
+                    "consumer will simulate a part that is not the one shown. "
+                    "Both volumes are recorded in the stage.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+
     if modulus_range is not None:
         custom["softcad:youngsModulusRange"] = list(modulus_range)
         custom["softcad:youngsModulusUnit"] = "pascal"
@@ -225,6 +342,13 @@ def read_stage_text(text: str):
         raise ValueError(f"expected exactly one mesh prim, found {len(meshes)}")
     mesh = UsdGeom.Mesh(meshes[0])
 
+    tet_prims = [p for p in stage.Traverse() if p.IsA(UsdGeom.TetMesh)]
+    if len(tet_prims) > 1:
+        raise ValueError(
+            f"expected at most one simulation mesh, found {len(tet_prims)}; "
+            "the deformable schema binds to a single mesh"
+        )
+
     points = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
     counts = np.asarray(mesh.GetFaceVertexCountsAttr().Get(), dtype=np.int64)
     flat = np.asarray(mesh.GetFaceVertexIndicesAttr().Get(), dtype=np.int64)
@@ -241,4 +365,12 @@ def read_stage_text(text: str):
     metadata = dict(stage.GetMetadata("customLayerData") or {})
     metadata["metersPerUnit"] = UsdGeom.GetStageMetersPerUnit(stage)
     metadata["upAxis"] = UsdGeom.GetStageUpAxis(stage)
+
+    if tet_prims:
+        tet = UsdGeom.TetMesh(tet_prims[0])
+        metadata["simulationPoints"] = np.asarray(
+            tet.GetPointsAttr().Get(), dtype=np.float64)
+        metadata["simulationTets"] = np.asarray(
+            tet.GetTetVertexIndicesAttr().Get(), dtype=np.int64)
+
     return points, faces, primvars, metadata

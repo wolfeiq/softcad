@@ -57,6 +57,15 @@ class VolumeRequest(BaseModel):
     calibration_levels: Optional[list] = None
 
 
+#: Tet resolution for the exported simulation mesh.
+#:
+#: 8, matching `ws.SOLVE_RESOLUTION`, so the mesh handed off is the
+#: discretisation this project's own solver runs on rather than a finer one it
+#: has never validated. A test pins the two together; they drifting apart
+#: would mean exporting a mesh nothing here has solved.
+SOLVE_TET_RESOLUTION = 8
+
+
 def _compile(project_id: str):
     try:
         record = store.get(project_id)
@@ -147,7 +156,24 @@ def export_usd(project_id: str):
             material.youngs_modulus(vertices.astype(np.float32)),
             dtype=np.float32)
 
+    # The simulation mesh, at the resolution the interactive solver uses. A
+    # volume deformable needs a tet mesh; without one the consumer
+    # tetrahedralises the surface itself and simulates a discretisation this
+    # project never validated. Built rather than retained because
+    # `SolveSnapshot` keeps the surface mesh and the result, not the tets.
+    from ..sim.tetmesh import tetrahedralize
+
+    sim_points = sim_tets = None
+    try:
+        tet_mesh = tetrahedralize(field, resolution=SOLVE_TET_RESOLUTION)
+        sim_points = np.asarray(tet_mesh.vertices, dtype=np.float64)
+        sim_tets = np.asarray(tet_mesh.tets, dtype=np.int64)
+    except Exception:  # noqa: BLE001 — the surface is still worth exporting
+        sim_points = sim_tets = None
+
     metadata = {"softcad:project": project_id}
+    if sim_points is not None:
+        metadata["softcad:simulationResolution"] = SOLVE_TET_RESOLUTION
     if modulus is not None:
         # Stated because it is the sharpest thing a consumer can be told about
         # this hand-off: the part carries material that *this* project's
@@ -167,6 +193,8 @@ def export_usd(project_id: str):
             vertices, faces,
             configuration=configuration,
             youngs_modulus=modulus,
+            sim_points=sim_points,
+            sim_tets=sim_tets,
             extra_metadata=metadata,
         )
     except RuntimeError as exc:

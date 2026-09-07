@@ -27,6 +27,7 @@ pytest.importorskip("pxr", reason="USD export needs the optional `usd-core` extr
 from softcad.fab.usd import (  # noqa: E402
     CONFIGURATIONS,
     MILLIMETRE,
+    SIM_MESH_VOLUME_TOLERANCE,
     STIFFNESS_RATIO_WARN,
     read_stage_text,
     usd_stage_text,
@@ -380,3 +381,213 @@ class TestTheOptionalDependencyIsDeclared:
         assert "--all-extras" in workflow, (
             "CI no longer installs extras, so these tests would skip there "
             "while appearing to pass")
+
+
+class TestTheSimulationMesh:
+    """A volume deformable needs a `UsdGeom.TetMesh`, not a triangle mesh.
+
+    Checked against Omni Physics 107.3's deformables documentation, which
+    Mary's P5 asks for before committing to the split. Without the tet prim a
+    consumer tetrahedralises the surface itself and simulates a discretisation
+    this project never validated — a stage that imports and renders correctly
+    while being the wrong mesh.
+    """
+
+    def _cube_tets(self):
+        """A unit cube as five tetrahedra, all positively oriented."""
+        points = np.array([[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.],
+                           [0., 0., 1.], [1., 0., 1.], [1., 1., 1.], [0., 1., 1.]])
+        tets = np.array([[0, 1, 3, 4], [1, 2, 3, 6], [1, 3, 4, 6],
+                         [1, 4, 5, 6], [3, 4, 6, 7]])
+        return points, tets
+
+    def _oriented(self, points, tets):
+        corner = np.asarray(points)[np.asarray(tets)]
+        return np.einsum("ij,ij->i", corner[:, 1] - corner[:, 0],
+                         np.cross(corner[:, 2] - corner[:, 0],
+                                  corner[:, 3] - corner[:, 0])) / 6.0
+
+    def test_the_test_geometry_is_actually_a_cube(self):
+        """Five tets of total volume 1. If this is wrong, every assertion
+        below measures the fixture rather than the exporter."""
+        points, tets = self._cube_tets()
+        signed = self._oriented(points, tets)
+        assert (signed > 0).all()
+        assert signed.sum() == pytest.approx(1.0, abs=1e-12)
+
+    def test_it_round_trips_exactly(self):
+        vertices, faces = _tetrahedron()
+        points, tets = self._cube_tets()
+        _, _, _, metadata = read_stage_text(
+            _quiet(vertices, faces, configuration="nominal",
+                   sim_points=points, sim_tets=tets))
+        assert np.array_equal(metadata["simulationTets"], tets)
+        assert np.abs(metadata["simulationPoints"] - points).max() < 1e-6
+        assert metadata["softcad:simulationTetCount"] == len(tets)
+
+    def test_both_volumes_are_recorded(self):
+        vertices, faces = _tetrahedron()
+        points, tets = self._cube_tets()
+        _, _, _, metadata = read_stage_text(
+            _quiet(vertices, faces, configuration="nominal",
+                   sim_points=points, sim_tets=tets))
+        assert metadata["softcad:simulationMeshVolume"] == pytest.approx(1.0, abs=1e-9)
+        assert metadata["softcad:surfaceMeshVolume"] == pytest.approx(
+            _volume(vertices, faces), rel=1e-9)
+
+    def test_an_inverted_tetrahedron_is_refused(self):
+        """Refused, not warned about. A negative Jacobian is not rejected by a
+        solver — it is driven further inside out from the first step, so there
+        is no reading of the stage under which it is what the author meant."""
+        vertices, faces = _tetrahedron()
+        points, tets = self._cube_tets()
+        broken = tets.copy()
+        broken[0] = broken[0][[1, 0, 2, 3]]
+        assert (self._oriented(points, broken) <= 0).any(), "fixture not inverted"
+        with pytest.raises(ValueError, match="non-positive"):
+            usd_stage_text(vertices, faces, configuration="nominal",
+                           sim_points=points, sim_tets=broken)
+
+    def test_a_degenerate_tetrahedron_is_refused(self):
+        vertices, faces = _tetrahedron()
+        points, _ = self._cube_tets()
+        flat = np.vstack([points, [[0.5, 0.5, 0.0]]])
+        with pytest.raises(ValueError, match="non-positive"):
+            usd_stage_text(vertices, faces, configuration="nominal",
+                           sim_points=flat, sim_tets=np.array([[0, 1, 2, 8]]))
+
+    def test_half_a_simulation_mesh_is_refused(self):
+        vertices, faces = _tetrahedron()
+        points, tets = self._cube_tets()
+        for kwargs in ({"sim_points": points}, {"sim_tets": tets}):
+            with pytest.raises(ValueError, match="needs both"):
+                usd_stage_text(vertices, faces, configuration="nominal", **kwargs)
+
+    def test_tet_indices_outside_the_vertex_array(self):
+        vertices, faces = _tetrahedron()
+        points, _ = self._cube_tets()
+        with pytest.raises(ValueError, match="outside the simulation vertex"):
+            usd_stage_text(vertices, faces, configuration="nominal",
+                           sim_points=points, sim_tets=np.array([[0, 1, 2, 99]]))
+
+    def test_a_disagreeing_simulation_volume_warns(self):
+        """The two meshes are one solid at two discretisations. A gap means
+        the consumer simulates a part that is not the one shown."""
+        vertices, faces = _tetrahedron()
+        points, tets = self._cube_tets()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            usd_stage_text(vertices, faces, configuration="nominal",
+                           sim_points=points, sim_tets=tets)
+        assert any("encloses" in str(w.message) for w in caught), (
+            "a unit cube against an 80 mm^3 tetrahedron should not agree")
+
+    def test_a_stage_without_a_simulation_mesh_records_none(self):
+        vertices, faces = _tetrahedron()
+        _, _, _, metadata = read_stage_text(
+            _quiet(vertices, faces, configuration="nominal"))
+        assert "simulationTets" not in metadata
+        assert "softcad:simulationMeshVolume" not in metadata
+
+
+@pytest.mark.slow
+class TestTheSimulationMeshVolumeFidelity:
+    """What the tet mesh's own volume is worth, against closed forms.
+
+    The measurement behind `SIM_MESH_VOLUME_TOLERANCE`. A first attempt used a
+    10 x 6 x 8 box on a unit grid and read *exactly* 480.0000 — which was the
+    grid aligning with the part, not accuracy. Shapes that cannot align tell a
+    different story.
+    """
+
+    def _tet_volume(self, field, resolution, bounds):
+        from softcad.sim.tetmesh import tetrahedralize
+
+        mesh = tetrahedralize(field, resolution=resolution, bounds=bounds)
+        points = np.asarray(mesh.vertices, dtype=float)
+        tets = np.asarray(mesh.tets)
+        corner = points[tets]
+        signed = np.einsum("ij,ij->i", corner[:, 1] - corner[:, 0],
+                           np.cross(corner[:, 2] - corner[:, 0],
+                                    corner[:, 3] - corner[:, 0])) / 6.0
+        return float(signed.sum()), int((signed <= 0).sum())
+
+    def test_no_element_is_ever_inverted(self):
+        """The property that matters for stability, and the one the exporter
+        refuses on. Checked across shapes and resolutions."""
+        from softcad.fields import primitives as prim
+
+        cases = [(prim.sphere(7.3), ((-9.0,) * 3, (9.0,) * 3)),
+                 (prim.box((7.3, 4.1, 5.7)), ((-6.0,) * 3, (6.0,) * 3))]
+        for field, bounds in cases:
+            for resolution in (12, 16, 24):
+                _, inverted = self._tet_volume(field, resolution, bounds)
+                assert inverted == 0
+
+    def test_a_sphere_lands_within_a_couple_of_percent(self):
+        from softcad.fields import primitives as prim
+
+        exact = 4.0 / 3.0 * math.pi * 7.3 ** 3
+        ratios = [self._tet_volume(prim.sphere(7.3), r,
+                                   ((-9.0,) * 3, (9.0,) * 3))[0] / exact
+                  for r in (12, 16, 24)]
+        assert all(0.98 < r < 1.02 for r in ratios), ratios
+
+    def test_an_off_grid_box_is_worse_and_does_not_settle(self):
+        """Why the tolerance is 8% and not 1%: this is a flat-faced solid,
+        where a grid mesher might be expected to do best, and it is the worst
+        case measured — because the faces fall between grid planes.
+        """
+        from softcad.fields import primitives as prim
+
+        exact = 7.3 * 4.1 * 5.7
+        ratios = [self._tet_volume(prim.box((7.3, 4.1, 5.7)), r,
+                                   ((-6.0,) * 3, (6.0,) * 3))[0] / exact
+                  for r in (16, 24, 32)]
+        assert max(abs(r - 1.0) for r in ratios) > 0.02, (
+            f"the off-grid box now tracks its closed form closely ({ratios}); "
+            "SIM_MESH_VOLUME_TOLERANCE was set for a coarser mesher and "
+            "should be re-derived")
+        assert all(abs(r - 1.0) < SIM_MESH_VOLUME_TOLERANCE for r in ratios), (
+            f"beyond the tolerance the exporter allows: {ratios}")
+
+
+class TestTheRouteCarriesTheSimulationMesh:
+    def test_the_export_resolution_matches_the_solver(self):
+        """Drifting apart would mean handing off a mesh nothing here solved."""
+        from softcad.api.export import SOLVE_TET_RESOLUTION
+        from softcad.api.ws import SOLVE_RESOLUTION
+
+        assert SOLVE_TET_RESOLUTION == SOLVE_RESOLUTION
+
+    @pytest.mark.slow
+    def test_a_seed_project_exports_tets_beside_its_surface(self, tmp_path,
+                                                            monkeypatch):
+        from fastapi.testclient import TestClient
+
+        from softcad.api import export as export_module
+        from softcad.api import routes as routes_module
+        from softcad.api import store as store_module
+        from softcad.api import ws as ws_module
+        from softcad.api.app import app
+
+        fresh = store_module.ProjectStore(tmp_path)
+        for module in (store_module, ws_module, routes_module, export_module):
+            monkeypatch.setattr(module, "store", fresh)
+        client = TestClient(app)
+        project_id = client.post(
+            "/projects", json={"name": "usd", "seed": "loaded_finger"}
+        ).json()["id"]
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            response = client.get(f"/export/{project_id}/usd")
+        assert response.status_code == 200
+        _, _, _, metadata = read_stage_text(response.text)
+
+        tets = metadata["simulationTets"]
+        assert tets.ndim == 2 and tets.shape[1] == 4 and len(tets) > 10
+        assert metadata["softcad:simulationResolution"] == 8
+        ratio = metadata["softcad:simulationVolumeRatio"]
+        assert abs(ratio - 1.0) < SIM_MESH_VOLUME_TOLERANCE, (
+            f"the seed part's two meshes disagree by {abs(ratio - 1) * 100:.1f}%")

@@ -1,6 +1,6 @@
 # softcad — a general-purpose CAD tool for soft robotics
 
-Status: **M0–M5 complete.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, both solver tiers, rod mode, mold/volume export, and the soft-robotics feature library all work and are verified — 949 tests (842 fast, 107 marked `slow`/`solve`), with every physics claim checked against a closed-form load case rather than against looking plausible.
+Status: **M0–M5 complete.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, both solver tiers, rod mode, mold/volume export, and the soft-robotics feature library all work and are verified — 963 tests (852 fast, 111 marked `slow`/`solve`), with every physics claim checked against a closed-form load case rather than against looking plausible.
 
 Two things named in the architecture below are **not built**, and are listed here so the status line above is not read as covering them:
 
@@ -288,6 +288,27 @@ each failure produces a file that loads and simulates perfectly:
   a PLA spine in Ecoflex 00-30: **41%** of its surface is past a limit this
   project's own interactive solver refuses, and the part spans 5.1e4 in
   stiffness, which is a conditioning problem for any FEM downstream.
+
+The stage also carries a **`UsdGeom.TetMesh` simulation mesh** at the
+resolution the interactive solver uses, because a volume deformable needs
+tetrahedra — without it a consumer tetrahedralises the surface itself and
+simulates a discretisation this project never validated. Every element is
+checked for positive orientation and an inverted one is **refused**: a
+negative Jacobian is not rejected by a solver, it is driven further inside out
+from the first step.
+
+Its own volume fidelity is modest and is recorded per export
+(`softcad:simulationVolumeRatio`): measured against closed forms, a sphere
+lands within 1% and a deliberately off-grid box reaches **5.5%** at resolution
+16, oscillating rather than converging.
+
+**Checked against the consumer's schema** (Omni Physics 107.3 deformables,
+which is Beta): a volume deformable wants `UsdGeom.TetMesh` plus
+`OmniPhysicsVolumeDeformableSimAPI`, and binds stiffness through a
+`UsdShade.Material` as a **single scalar** — so the per-vertex gradient this
+project exports flattens to one number on import, which is a real loss and is
+stated in the stage. Those PhysX APIs are deliberately **not** applied here:
+they are vendor-specific, Beta, and cannot be exercised on this machine.
 
 Needs the optional `usd-core` extra (`uv sync --all-extras`, or
 `uv pip install usd-core`). Without it the route returns 503 and names the

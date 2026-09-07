@@ -9012,3 +9012,65 @@ round trip rather than a measurement, and it is not done. The route has no UI
 link.
 
 33 new tests; suite 842 passed, 107 deselected (fast tier); the 4 new slow round-trip tests run explicitly, 4 passed.
+
+
+## Session 150 — reading the consumer's documentation, which was not a formality
+
+Mary's P5 asks for one thing before committing to the split: check Isaac Sim's
+current deformables documentation. Last fire I built the export and wrote that
+check down as not done. Doing it changed the design, which is the argument for
+the gate.
+
+**The finding that mattered.** A volume deformable in Omni Physics needs a
+**`UsdGeom.TetMesh` prim** as its simulation mesh. What I had exported was a
+triangle surface — a *render* mesh. A consumer importing it gets correct
+geometry and tetrahedralises it themselves, and then simulates a
+discretisation this project has never validated. The stage would load, render
+and run; the mesh under the simulation would just not be the one any number in
+this repo was measured on.
+
+This project already builds tet meshes. So the export now carries one, at
+`SOLVE_TET_RESOLUTION = 8` — the same constant the interactive solver uses,
+pinned by a test, because a finer mesh would be handing off something nothing
+here has solved.
+
+**A second finding I acted on differently.** Their material API binds
+stiffness through `UsdShade.Material` as **a single scalar per material**. The
+per-vertex `youngsModulus` primvar I exported cannot be consumed that way: a
+graded part flattens to one number on import. There is no fix available from
+this side — it is their schema — so the stage records the range and the module
+says plainly that the gradient is lost. Their documentation also specifies no
+units for stiffness at all, which retroactively justifies writing
+`softcad:youngsModulusUnit` explicitly last fire.
+
+**Then I measured the tet mesh, and the first measurement was worthless.** A
+10 x 6 x 8 box gave a summed tet volume of *exactly* 480.0000 against the
+analytic 480 — every tet exactly 1/6, zero inverted. I nearly wrote that down
+as accuracy. It is the grid aligning with the part: bounds of +/-8 over 16
+cells give unit cells, and a part with integer dimensions falls exactly on
+them. The rule about being more suspicious when a result looks unexpectedly
+good earned its place again.
+
+Shapes that cannot align: a sphere of radius 7.3 lands at 1.0107, 0.9961,
+0.9962 and 1.0029 of `4/3 pi R^3` across resolutions 12 to 32, and a box of
+7.3 x 4.1 x 5.7 — deliberately off the grid — at **1.0551**, 0.9750, 0.9780.
+It oscillates rather than converging, and the worst case is the *flat-faced*
+solid, which is the opposite of what I would have guessed: a grid mesher does
+worst on flat faces that fall between its planes.
+
+**What is robust is orientation.** Zero inverted elements across every shape
+and resolution tried. That is the property that decides whether a simulation
+runs at all, so the exporter refuses a non-positive tet rather than warning:
+a negative Jacobian is not rejected by a solver, it is driven further inside
+out from the first step, and there is no reading of the stage under which an
+inverted element is what the author meant.
+
+**Not done, and deliberately.** The PhysX APIs are not applied. They are
+vendor-specific, Beta, and cannot be exercised on this machine — applying a
+schema whose behaviour I cannot check is exactly the unverifiable artefact I
+refused when the Dockerfile came up, and the reasoning does not change because
+this one would be more impressive. The stage writes USD's own types and leaves
+the binding to whoever imports it. Still no binary `.usdc`, and still no UI
+link to the route.
+
+18 new tests; suite 852 passed, 111 deselected (fast tier); the 8 slow closed-form tests run explicitly, 8 passed.

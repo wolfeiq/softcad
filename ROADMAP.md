@@ -2017,6 +2017,75 @@ Isaac Sim's current deformables documentation was not consulted; Mary asks for
 that before committing to the split, and it needs a network round trip rather
 than a measurement. The route is not linked from the UI.
 
+
+### 2.48 P5's gate: checking the consumer's schema, which changed the design
+
+Mary's P5 says to *check Isaac Sim's current deformables documentation before
+committing to the split*. 2.47 shipped the export and recorded that check as
+not done. It is done now, and it was not a formality — it changed what the
+export writes.
+
+**What Omni Physics 107.3's deformables documentation says** (still Beta):
+
+| | |
+|---|---|
+| simulation mesh | a **`UsdGeom.TetMesh` prim**, not a triangle mesh |
+| attributes | `omniphysics:restShapePoints`, `omniphysics:restTetVtxIndices` |
+| stiffness | bound via `UsdShade.Material`, `OmniPhysicsDeformableMaterialAPI` — **one scalar** `youngsModulus` per material |
+| API names | current examples use `PhysxBaseDeformableBodyAPI`, not the older `PhysxDeformableBodyAPI` |
+| topology | "only identical topologies", matching point counts |
+| units | **none documented** for stiffness or density |
+
+Two consequences, both acted on.
+
+**The export was a render mesh.** A stage carrying only the surface hands the
+consumer a triangle mesh it must tetrahedralise itself — so it simulates a
+discretisation this project never validated, while importing and rendering
+perfectly. This project already builds the tet mesh; it is now exported beside
+the surface as a `UsdGeom.TetMesh` at `SOLVE_TET_RESOLUTION = 8`, matching
+`ws.SOLVE_RESOLUTION` so the mesh handed off is the one the interactive solver
+runs on. A test pins the two constants together.
+
+**A per-vertex modulus cannot be consumed.** Their material API takes a single
+scalar, so a graded part flattens to one number on import. That is a real loss
+rather than a formatting difference, and the stage records the range so it is
+at least discoverable. The last fire's decision to write
+`softcad:youngsModulusUnit` explicitly is also vindicated: their schema
+documents no units at all.
+
+**What the tet mesh is worth, measured against closed forms.** Every element
+positively oriented at every resolution and shape tried — zero inverted, which
+is the property that matters for stability, and the exporter now **refuses** a
+non-positive tet outright. A negative Jacobian is not rejected by a solver; it
+is driven further inside out from the first step.
+
+Volume is a weaker story:
+
+| shape | res 12 | res 16 | res 24 | res 32 |
+|---|---|---|---|---|
+| sphere r=7.3 vs `4/3 pi R^3` | 1.0107 | 0.9961 | 0.9962 | 1.0029 |
+| box 7.3 x 4.1 x 5.7, off-grid | — | **1.0551** | 0.9750 | 0.9780 |
+
+It oscillates rather than converging, and the worst case is a *flat-faced*
+solid, where a grid mesher might be expected to do best — because its faces
+fall between grid planes. Hence `SIM_MESH_VOLUME_TOLERANCE = 0.08`, and a
+warning when the two meshes' volumes disagree by more than that, since they
+are meant to be one solid at two discretisations.
+
+**A measurement that was an artefact.** The first version of this used a
+10 x 6 x 8 box on a unit grid and reported the tet volume as *exactly*
+480.0000 against the analytic 480. That is the grid aligning with the part,
+not accuracy — bounds of +/-8 over 16 cells give unit cells and the part has
+integer dimensions. Shapes that cannot align were what produced the table
+above. The docstring records the trap so the number is not re-derived from the
+flattering case.
+
+**Not done:** the PhysX APIs themselves are deliberately not applied. They are
+vendor-specific, Beta, and cannot be exercised on this machine — applying a
+schema whose behaviour cannot be checked is the unverifiable artefact this
+project refuses elsewhere. The stage writes USD's own types and leaves the
+binding to the importer. No binary `.usdc`. No UI link to the route.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*
