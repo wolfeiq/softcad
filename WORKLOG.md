@@ -8414,3 +8414,124 @@ from here; that needs `gh auth login`, which is the user's to do. No
 Dockerfile. P4.7 is still a decision rather than a task.
 
 2 new tests; suite 676 passed, 87 deselected.
+
+
+## Session 143 — the export nobody could reach, and a chart that could have lied
+
+Session 135 built the report export and wrote down what it had left: *"there
+is no button for it — the endpoint exists and the panel does not link to it, so
+the feature is reachable by URL and not by hand"*, and *"no figures are
+attached, though `Report.figures` and `line_chart` both exist and the sweep's
+two traces are the obvious first use."* Eight sessions later both were still
+true. This fire closed them.
+
+**The chart was the interesting part, and not because it is hard to draw.**
+`line_chart` took a single series. The sweep has two: the response at the
+primary mesh resolution and at an alternate one. The gap between them is not
+decoration — it *is* the sweep's noise floor, the thing `trustworthy` is a
+boolean summary of, and the reason a geometry sweep costs 2N solves instead of
+N. The obvious implementation is two charts side by side. That normalises each
+trace to its own range, which maps them onto each other whatever their
+disagreement: two curves in perfect agreement, drawn from data that does not
+agree at all. Not a crash. A beautiful, confidently wrong picture — this
+project's characteristic failure, in the one artefact meant to carry the
+evidence out of the building.
+
+`compare_animated` already avoids exactly this by giving every material one
+deflection scale. So `line_chart(overlay=...)` shares one range across both
+series, and I tested it as a measurement rather than by looking at it: **a
+constant +1 offset must draw as a constant, non-zero pixel gap.** It draws as
+15.82 px at every point (spread ≤ 0.02, which is the 2dp rounding in the
+coordinates). The paired check is that identical series coincide exactly —
+without it, a chart that simply shifted the second trace by a fixed amount
+would pass the first test while lying in the other direction.
+
+**Then I checked whether the gap is visible, and found the second half of the
+same problem.** A shared scale is necessary and not sufficient. On an
+`x**-2.5` sweep over 8..22, a uniform **2%** disagreement between the two
+resolutions draws on linear axes as **0.30 px at the small end and 3.70 px at
+the large one**. The disagreement is constant; the picture says it grows with
+the response, and at the small end it is a third of a pixel — invisible in
+exactly the region where a designer is most likely to be told a small part is
+fine. Log-log gives 1.35 px and 1.36 px: flat, because it is flat. And log-log
+is not a presentation choice here — it is the space the exponent is *fitted*
+in, so it is the space the reported number lives in. Ticks stay in the original
+units, the axis names say "(log)", and non-positive data falls back to linear
+rather than losing the picture.
+
+I kept the linear measurement as a test — it asserts that linear axes *do*
+distort by more than 5x — so if that ever stops being true, the justification
+written into the docstring gets re-derived rather than quietly outliving its
+reason.
+
+**The screen had the same defect.** `SweepPanel`'s live trace was already
+taking its range from both series, which is the first property and the harder
+one to get right. But it was linear, under a caption saying "the gap between
+them is this sweep's noise floor". So the exported report and the thing on
+screen would have drawn one measurement two different shapes. It is log-log
+now, with the reasoning in the component and a test that holds the two sides
+together.
+
+**A guard that lived only in prose.** While reading the function I checked its
+docstring's claim that "the series is clipped to the plot box, so a stray point
+cannot draw over the labels and hide them". `grep clip softcad/report.py`
+returned one line: the docstring. There was no clipping. That sentence has
+been in the file since the module was written, in a module whose opening
+paragraph is about limits that exist only in text getting used past anyway. It
+is now a real `<clipPath>`, with an id derived from the plotted data so two
+charts in one exported page cannot collide — a shared id would silently apply
+the first chart's box to the second.
+
+**And a bug that arrived disguised as a refusal.** Wiring the figure in, I
+passed `response` to the figure builder; there was no such local, only a
+`params.get("response", ...)` inline in a call. `_start_job` catches every
+exception and sends `{"type": "error", "message": str(exc)}`, so a NameError
+in my code reached the client in precisely the shape of a deliberate refusal —
+`compare_materials` refusing `preview`, the harness refusing equal
+resolutions. Five transport tests failed and every one of them could see only
+`type == "error"`; the traceback was gone. Both handlers now log with the
+traceback before relaying. The message to the user is unchanged, because it is
+the right message; what changed is that the server keeps a record of which
+kind of thing happened.
+
+**The button.** `SweepPanel` now links to `/export/{id}/report.html` and
+`.md`, inside the analysis block rather than always-on — only the last
+analysis is retained server-side, so a live-at-all-times button would
+sometimes export a run other than the one on screen. The link is an `<a>`
+rather than a fetch-and-render: the browser saves the report's own HTML, marks
+and envelope included, instead of this panel re-rendering the numbers and
+getting a second chance to drop a caveat.
+
+Two cross-boundary tests hold the sides together — the UI's URL against
+`app.openapi()["paths"]`, and the formats it offers against the route's own
+`fmt not in (...)` guard. Session 135 got this URL wrong in its *own* tests, so
+neither side is checked against a literal I typed twice. Writing them turned up
+one thing worth leaving for whoever is next: on this FastAPI, walking
+`app.routes` finds no paths at all — included routers are wrapped in
+`_IncludedRouter` objects with no `.path` — so a route test written the
+obvious way passes by comparing an empty set against nothing.
+
+**One thing that looked like a bug and was not.** The clip id is a hash of
+drawn geometry, and `line_chart([1,2,3],[1,2,3])` collided with
+`line_chart([1,2,3],[5,6,7])`. My first instinct was to hash the raw data
+instead. But the y axis autoscales: those two datasets *draw the same line*.
+Only the labels differ, and labels are outside the clip — so the two charts
+need the same clip box and sharing one is correct. The test now pins the
+collision with the reason, which is also a small reminder of what a chart
+without its axis labels does not tell you.
+
+**Not done:** the material table and strain margin still export without a
+figure. A bar chart per material needs a second chart type, and the lesson of
+this fire is that a chart which flatters is worse than no chart, so it is not a
+thing to add in the last ten minutes. `indices` editor still read-only. Still
+only one retained analysis. No Dockerfile.
+
+31 new tests; suite 706 passed, 87 deselected.
+
+**Instructions check this fire.** `git fetch origin` showed `origin/main`
+identical to local HEAD — nothing to pull, so `git pull --rebase` was a no-op
+and no conflict was possible. `instructions_mary.md` is blob
+`2a27d4a542cea53ff95fac23ae9bcff50a86f9ad`, byte-identical upstream, at HEAD
+and in the worktree, and that is the blob already actioned in ROADMAP section
+"Mary's instructions updated — blob `2a27d4a`, commit `8ce82ea`". No new
+direction; this fire ran against the existing backlog.

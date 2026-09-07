@@ -111,3 +111,41 @@ def test_the_panel_reports_real_per_solve_progress():
         "the panel still admits a limitation that has been fixed"
     )
     assert "progress.done" in text and "progress.total" in text
+
+
+class TestScreenAndReportDrawTheSameThing:
+    """The panel's on-screen trace and the exported figure show one
+    measurement. If they disagree about how to draw it, one of them is lying
+    to whoever read the other — and the caption under the on-screen trace
+    makes the same claim the report's figure does.
+    """
+
+    def _panel(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        return (root / "frontend" / "src" / "components"
+                / "SweepPanel.tsx").read_text(encoding="utf-8")
+
+    def test_the_on_screen_trace_shares_one_scale_across_both_series(self):
+        """Per-series normalisation draws the noise floor as zero."""
+        source = self._panel()
+        assert "series.flatMap((s) => s.ys)" in source, (
+            "the trace no longer takes its range from both series; each would "
+            "be scaled to its own and the two would coincide whatever their "
+            "disagreement"
+        )
+
+    def test_the_on_screen_trace_is_log_log(self):
+        source = self._panel()
+        assert "Math.log10" in source, (
+            "the on-screen trace is linear while the exported figure is "
+            "log-log; the same 2% disagreement would be drawn two different "
+            "shapes in the two places"
+        )
+        assert "logged" in source and "v > 0" in source, (
+            "a log axis needs a non-positive fallback"
+        )
+
+    def test_the_caption_says_which_space_it_is_drawn_in(self):
+        assert "log-log" in self._panel()

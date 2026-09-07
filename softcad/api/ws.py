@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 
 import numpy as np
 from fastapi import WebSocket, WebSocketDisconnect
@@ -20,6 +21,8 @@ from ..sim.tetmesh import outer_surface_faces, tetrahedralize
 from ..sim.xpbd import DEFAULT_QUALITY, XPBDSolver
 from ..tree.nodes import NODE_TYPES
 from .store import ProjectRecord, SolveSnapshot, store
+
+_log = logging.getLogger(__name__)
 
 LIVE_RESOLUTION = (48, 48, 48)
 SOLVE_RESOLUTION = 8
@@ -145,6 +148,14 @@ async def _start_job(websocket: WebSocket, record: ProjectRecord, msg: dict, job
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # nothing awaits this task, so it reports itself
+            # Logged with the traceback, not only relayed. Everything this
+            # path can raise arrives at the client as the same shape, so a
+            # refusal the code makes on purpose ("nothing to compare",
+            # "resolution must differ") is indistinguishable from a fault in
+            # the code. A NameError in the sweep's report-building read as an
+            # ordinary error message for exactly one test run before this was
+            # added, and `str(exc)` alone does not say where.
+            _log.exception("job %s failed", msg.get("type"))
             await websocket.send_json({"type": "error", "message": str(exc)})
 
     job["kind"] = msg.get("type")
@@ -211,6 +222,7 @@ async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict
             await websocket.send_json({"type": "error", "message": f"unknown message type {mtype!r}"})
 
     except Exception as exc:  # a bad message or an unmeshable field shouldn't kill the socket
+        _log.exception("message %s failed", mtype)
         await websocket.send_json({"type": "error", "message": str(exc)})
 
 
@@ -647,9 +659,10 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
     # sweep this project checks against beam theory was unreachable from the
     # app.
     component = params.get("component")
+    response = params.get("response", "peak_displacement")
     sweep = await asyncio.to_thread(
         sweep_document, record.document, node_id, parameter, values,
-        response=params.get("response", "peak_displacement"),
+        response=response,
         quality=params.get("quality", DEFAULT_QUALITY),
         component=None if component is None else int(component),
         on_progress=report,
@@ -675,7 +688,8 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
 
     _retain_report(record, f"Parameter sweep: {parameter}",
                    "tier1" if params.get("quality", DEFAULT_QUALITY)
-                   in ("preview", "accurate") else "tier2", built, notes)
+                   in ("preview", "accurate") else "tier2", built, notes,
+                   figures=_sweep_figures(parameter, response, sweep))
     await websocket.send_json({
         "type": "analysis",
         "request_id": request_id,
@@ -698,7 +712,54 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
     })
 
 
-def _retain_report(record: ProjectRecord, title: str, tier: str, quantities, notes) -> None:
+def _sweep_figures(parameter: str, response: str, sweep) -> list:
+    """The sweep's traces as one chart, both resolutions on one scale.
+
+    Drawn as a single figure rather than two, and that is the whole reason
+    this exists. The alternate trace is the same response at a different mesh
+    resolution, so the vertical gap between the curves *is* the sweep's noise
+    floor — the quantity `trustworthy` is a boolean summary of. Two charts,
+    each scaled to its own data, would draw that gap as zero: the pair would
+    agree beautifully and the disagreement would be gone from the page that
+    exists to carry it. `line_chart(overlay=...)` shares one range across both
+    series for exactly this.
+
+    Returns `[]` rather than raising when there is nothing plottable — a
+    one-point sweep, or a single-resolution one. A missing figure is a report
+    without a picture; an exception here would be a report that cannot be
+    exported at all, and the numbers are the part that must survive.
+    """
+    from ..report import line_chart
+
+    values = [float(v) for v in sweep.values]
+    if len(values) < 2:
+        return []
+    alternate = (None if sweep.alternate is None
+                 else [float(v) for v in sweep.alternate])
+    caption = f"{response} against {parameter}"
+    if alternate is not None:
+        caption += " (dashed: alternate mesh resolution; the gap is the noise floor)"
+    try:
+        svg = line_chart(
+            values, [float(v) for v in sweep.responses],
+            caption=caption, x_label=parameter, y_label=response,
+            overlay=alternate, overlay_label="alternate resolution",
+            # Log-log, because the number this analysis reports is a log-log
+            # slope. On linear axes the two resolutions' constant *relative*
+            # disagreement is drawn proportional to the response — measured on
+            # an x**-2.5 sweep, a flat 2% renders as 0.30 px at one end and
+            # 3.70 px at the other, so the picture says the noise floor grows
+            # with the response. It does not. Falls back to linear if any
+            # value is non-positive.
+            log_axes=True,
+        )
+    except ValueError:
+        return []
+    return [(caption, svg)]
+
+
+def _retain_report(record: ProjectRecord, title: str, tier: str, quantities, notes,
+                   figures=None) -> None:
     """Keep the analysis as a `Report`, so it can leave the screen intact.
 
     Built from the live `Quantity` objects rather than from the JSON that was
@@ -714,7 +775,8 @@ def _retain_report(record: ProjectRecord, title: str, tier: str, quantities, not
     from ..report import Report
 
     record.last_report = Report(title=title, tier=tier,
-                                quantities=list(quantities), notes=list(notes))
+                                quantities=list(quantities), notes=list(notes),
+                                figures=list(figures or []))
 
 
 async def _run_material_table(websocket, record, params: dict, request_id) -> None:

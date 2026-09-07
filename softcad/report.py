@@ -29,6 +29,7 @@ has no entry.
 
 from __future__ import annotations
 
+import hashlib
 import html as _html
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -468,16 +469,47 @@ class Report:
 
 
 def line_chart(xs, ys, caption: str = "", width: int = 480, height: int = 220,
-               x_label: str = "", y_label: str = "") -> str:
+               x_label: str = "", y_label: str = "", overlay=None,
+               overlay_label: str = "", log_axes: bool = False) -> str:
     """A minimal inline SVG line chart, with no plotting dependency.
 
     Deliberately small. A report needs to show that a sweep settled or that
     a fit follows its data; it does not need a plotting library, and adding
     one to draw four lines would be the largest dependency in the project.
 
-    Returns an `<svg>` fragment for `Report.figures`. **Axis values are
-    escaped and the series is clipped to the plot box**, so a stray point
-    cannot draw over the labels and hide them.
+    `overlay` draws a second series on the **same axes and the same scale**,
+    dashed. Shared scale is the whole point and not a detail: a sweep's second
+    trace is the same quantity at a different mesh resolution, and the gap
+    between the two *is* its noise floor. Normalising each to its own range
+    would draw two curves that agree beautifully whatever the disagreement
+    was — the identical mistake `compare_animated` avoids by giving every
+    material one deflection scale.
+
+    Returns an `<svg>` fragment for `Report.figures`. Axis values are escaped
+    and **the series is clipped to the plot box**, so a stray point cannot
+    draw over the labels and hide them. The clip is a real `<clipPath>`: this
+    docstring claimed it for eight sessions while the SVG contained no such
+    element, which is the shape of failure this module was written against —
+    a guard that exists in prose and not in the output.
+
+    The clip id is derived from the data, so two charts in one exported page
+    cannot collide on it. A shared id would silently apply the first chart's
+    box to the second.
+
+    `log_axes` plots log10 of both axes, with the ticks still labelled in the
+    original units. Use it whenever the reported quantity is a **log-log
+    slope**, which is the only thing a parameter sweep reports. On a linear
+    axis a *constant relative* disagreement between the two resolutions is
+    drawn proportional to the response: measured on a `x**-2.5` sweep over
+    8..22, a flat 2% offset renders as a 0.30 px gap at the small end and 3.70
+    px at the large one — the picture says the noise floor grows with the
+    response, and it does not. Under `log_axes` the same 2% is one constant
+    gap everywhere, because that is what it is, and it is the space the
+    exponent was fitted in.
+
+    Ignored, rather than raising, when any value is non-positive: a log axis
+    cannot show a zero or a sign change, and refusing the chart outright would
+    lose a picture that is merely imperfect.
     """
     import numpy as np
 
@@ -490,12 +522,45 @@ def line_chart(xs, ys, caption: str = "", width: int = 480, height: int = 220,
     if not (np.all(np.isfinite(xs)) and np.all(np.isfinite(ys))):
         raise ValueError("a chart cannot plot non-finite values")
 
+    second = None
+    if overlay is not None:
+        second = np.asarray(list(overlay), dtype=float)
+        if second.shape != xs.shape:
+            raise ValueError(
+                f"overlay must match xs in length, got {second.shape} and "
+                f"{xs.shape}. A second trace sampled at different points is "
+                "not the same measurement and cannot share these axes."
+            )
+        if not np.all(np.isfinite(second)):
+            raise ValueError("a chart cannot plot non-finite values")
+
+    # Applied after validation and before any scaling, so every range, gap
+    # and clip below is computed in the space actually drawn.
+    positive = bool(np.all(xs > 0) and np.all(ys > 0)
+                    and (second is None or np.all(second > 0)))
+    logged = bool(log_axes and positive)
+    if logged:
+        xs = np.log10(xs)
+        ys = np.log10(ys)
+        if second is not None:
+            second = np.log10(second)
+
     pad_l, pad_b, pad_t, pad_r = 52, 34, 12, 12
     plot_w = width - pad_l - pad_r
     plot_h = height - pad_t - pad_b
 
     x_lo, x_hi = float(xs.min()), float(xs.max())
-    y_lo, y_hi = float(ys.min()), float(ys.max())
+    # Range over BOTH series, so the vertical distance between them is the
+    # real difference rather than an artefact of two independent normalisations.
+    all_y = ys if second is None else np.concatenate([ys, second])
+    y_lo, y_hi = float(all_y.min()), float(all_y.max())
+    # Ticks carry the original units whatever space the drawing happened in;
+    # a reader should never have to exponentiate an axis label by hand.
+    def axis_name(label):
+        return f"{label} (log)" if (logged and label) else label
+
+    def tick(value):
+        return f"{10 ** value:.4g}" if logged else f"{value:.4g}"
     x_span = (x_hi - x_lo) or 1.0
     y_span = (y_hi - y_lo) or abs(y_hi) or 1.0
 
@@ -505,6 +570,8 @@ def line_chart(xs, ys, caption: str = "", width: int = 480, height: int = 220,
         return f"{px:.2f},{py:.2f}"
 
     points = " ".join(place(x, y) for x, y in zip(xs, ys))
+    overlay_points = ("" if second is None
+                      else " ".join(place(x, y) for x, y in zip(xs, second)))
     dots = "".join(
         f'<circle cx="{pad_l + (x - x_lo) / x_span * plot_w:.2f}" '
         f'cy="{pad_t + plot_h - (y - y_lo) / y_span * plot_h:.2f}" r="2.5" '
@@ -515,27 +582,65 @@ def line_chart(xs, ys, caption: str = "", width: int = 480, height: int = 220,
     def esc(text):
         return _html.escape(str(text), quote=True)
 
+    overlay_line = ("" if second is None else
+                    f'<polyline points="{overlay_points}" fill="none" '
+                    'stroke="#c60" stroke-width="1.5" stroke-dasharray="5 3"/>')
+    legend = ""
+    if second is not None and overlay_label:
+        legend = (
+            f'<line x1="{pad_l + 8}" y1="{pad_t + 10}" x2="{pad_l + 28}" '
+            f'y2="{pad_t + 10}" stroke="#c60" stroke-width="1.5" '
+            'stroke-dasharray="5 3"/>'
+            f'<text x="{pad_l + 33}" y="{pad_t + 13}" font-size="10" '
+            f'fill="#c60">{esc(overlay_label)}</text>'
+        )
+
+    # Keyed on the drawn geometry, which is what the clip box depends on.
+    # Two charts collide here exactly when they plot to identical coordinates
+    # at identical dimensions — and then their clip boxes are identical too,
+    # so sharing one is correct rather than merely tolerable. Note that this
+    # happens for genuinely different data: the y axis autoscales, so
+    # `[1,2,3]` and `[5,6,7]` draw the same line. The axis labels are what
+    # distinguish them, and those sit outside the clip.
+    clip_id = "plot-" + hashlib.sha1(
+        f"{width}x{height}|{points}|{overlay_points}".encode("utf-8")
+    ).hexdigest()[:10]
+    # Inflated by the marker radius plus the stroke, not clipped to the box
+    # itself. A point at x_lo lands exactly on the left edge, so an exact clip
+    # would slice every endpoint dot and the outer half of the line in half —
+    # a clip added to prevent one cosmetic defect introducing another. Three
+    # pixels still leaves the y-axis labels clear: they end at pad_l - 6.
+    clip_pad = 3.0
+
     return (
         f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
         f'role="img" aria-label="{esc(caption)}" '
         'xmlns="http://www.w3.org/2000/svg">'
+        f'<defs><clipPath id="{clip_id}">'
+        f'<rect x="{pad_l - clip_pad}" y="{pad_t - clip_pad}" '
+        f'width="{plot_w + 2 * clip_pad}" height="{plot_h + 2 * clip_pad}"/>'
+        '</clipPath></defs>'
         f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" '
         'fill="#fff" stroke="#ccc"/>'
+        f'<g clip-path="url(#{clip_id})">'
         f'<polyline points="{points}" fill="none" stroke="#0b6" '
         'stroke-width="2"/>'
+        f'{overlay_line}'
         f'{dots}'
-        f'<text x="{pad_l}" y="{height - 10}" font-size="11">{esc(f"{x_lo:.4g}")}</text>'
+        '</g>'
+        f'{legend}'
+        f'<text x="{pad_l}" y="{height - 10}" font-size="11">{esc(tick(x_lo))}</text>'
         f'<text x="{pad_l + plot_w}" y="{height - 10}" font-size="11" '
-        f'text-anchor="end">{esc(f"{x_hi:.4g}")}</text>'
+        f'text-anchor="end">{esc(tick(x_hi))}</text>'
         f'<text x="{pad_l - 6}" y="{pad_t + 10}" font-size="11" '
-        f'text-anchor="end">{esc(f"{y_hi:.4g}")}</text>'
+        f'text-anchor="end">{esc(tick(y_hi))}</text>'
         f'<text x="{pad_l - 6}" y="{pad_t + plot_h}" font-size="11" '
-        f'text-anchor="end">{esc(f"{y_lo:.4g}")}</text>'
+        f'text-anchor="end">{esc(tick(y_lo))}</text>'
         f'<text x="{pad_l + plot_w / 2}" y="{height - 10}" font-size="11" '
-        f'text-anchor="middle">{esc(x_label)}</text>'
+        f'text-anchor="middle">{esc(axis_name(x_label))}</text>'
         f'<text x="14" y="{pad_t + plot_h / 2}" font-size="11" '
         f'text-anchor="middle" transform="rotate(-90 14 {pad_t + plot_h / 2:.1f})">'
-        f'{esc(y_label)}</text>'
+        f'{esc(axis_name(y_label))}</text>'
         "</svg>"
     )
 

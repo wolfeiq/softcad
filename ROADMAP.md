@@ -1494,6 +1494,106 @@ same install path. Whether the workflow *has* run on GitHub is still unknown
 from this machine. No Dockerfile, the remaining half of P4.6. P4.7, the
 single-tenant backend, remains a decision rather than a task.
 
+
+### 2.41 The report export, reachable — and the noise floor drawn to scale
+
+2.35's own entry listed what it had not done: *"there is no button for it —
+the endpoint exists and the panel does not link to it, so the feature is
+reachable by URL and not by hand"*, and *"no figures are attached, though
+`Report.figures` and `line_chart` both exist and the sweep's two traces are
+the obvious first use."* Both are closed.
+
+**The chart had to be built carefully, and the reason is not cosmetic.**
+`line_chart` took one series. A sweep has two — the response at the primary
+mesh resolution and at an alternate one — and the vertical gap between them
+*is* the sweep's noise floor, the quantity `trustworthy` reduces to a boolean.
+Drawing them as two charts, each scaled to its own data, maps both to the same
+range: the curves land on top of each other whatever their disagreement, and
+the reader sees perfect convergence exactly when there is none. That is this
+project's failure mode in picture form, and it is the same mistake
+`compare_animated` avoids by giving every material one deflection scale.
+
+So `line_chart(overlay=...)` computes one range across both series, and the
+shared scale is tested by construction rather than by looking at it:
+
+| check | result |
+|---|---|
+| a constant +1 offset, in drawn pixels | constant 15.82 px gap, spread <= 0.02 (2dp rounding) |
+| identical series | coincide exactly |
+| overlay of different length | refused |
+| non-finite overlay | refused |
+
+The first two are a matched pair: the offset test alone would pass for a chart
+that shifted the second trace by a fixed amount regardless of the data, and
+the coincidence test alone would pass for the collapsed-scale bug.
+
+**And then a second distortion, in the axes.** With the shared scale working,
+I checked whether the gap is actually *visible* at realistic magnitudes. On an
+`x**-2.5` sweep over 8..22 with a uniform **2%** difference between the two
+resolutions:
+
+| axes | pixel gap, small end | large end |
+|---|---|---|
+| linear | 0.30 | 3.70 |
+| log-log | 1.35 | 1.36 |
+
+The disagreement is 2% *everywhere*. On linear axes it is drawn proportional
+to the response, so the picture says the noise floor grows with the value — and
+at the small end it is a third of a pixel, i.e. invisible. Log-log is also the
+space the exponent is fitted in, so it is the space the answer lives in. Ticks
+stay in the original units and the axis names gain "(log)"; non-positive data
+falls back to linear rather than losing the figure.
+
+**The same fix on screen.** `SweepPanel`'s live trace already shared one range
+across both series — correct — but was linear, so it carried this second
+distortion under a caption reading "the gap between them is this sweep's noise
+floor". It is now log-log too. Screen and exported document must not draw one
+measurement two different shapes.
+
+**A guard that existed only in the docstring.** `line_chart` has claimed since
+it was written that "the series is clipped to the plot box, so a stray point
+cannot draw over the labels and hide them". There was no `<clipPath>` in the
+output and no clipping of any kind. It is now a real `clipPath`, with an id
+derived from the data so two charts on one exported page cannot collide on it
+— a shared id would silently apply the first chart's box to the second.
+
+**A NameError that read as an ordinary refusal.** Wiring the figure in passed
+`response`, which was not a local — the name only existed inside a
+`params.get(...)` call. `_start_job` catches everything and sends
+`{"type": "error", "message": str(exc)}`, so a bug in the server arrived at
+the client in exactly the shape of a deliberate refusal ("nothing to compare",
+"resolution must differ"), with the traceback discarded. Five transport tests
+failed and all five could see only `type == "error"`. Both handlers now
+`logging.exception` before relaying, so the traceback survives.
+
+**Reachable by hand:** `SweepPanel` links to `/export/{id}/report.html` and
+`.md`, inside the block that renders the analysis — only the last analysis is
+retained server-side, so an always-live button could export a different run
+than the one on screen. A cross-boundary test pins the UI's URL against the
+registered OpenAPI path and the offered formats against the route's own guard.
+Session 135 got this URL wrong in its own tests (`/projects/` for `/export/`),
+which is why the two sides are checked against each other rather than each
+against a literal.
+
+*Note for a later fire:* walking `app.routes` finds nothing on this FastAPI —
+included routers are wrapped in `_IncludedRouter` objects with no `.path`, so
+a route test built that way passes by comparing an empty set against nothing.
+Read `app.openapi()["paths"]`.
+
+**A collision that turned out to be correct.** The clip id is a hash of the
+drawn geometry, and `[1,2,3]` and `[5,6,7]` produced the same id. That is not a
+bug: the y axis autoscales, so those two datasets draw *the same line* — only
+the axis labels differ, and labels sit outside the clip. Identical geometry
+needs an identical clip box, so sharing one is right. Pinned as a test with
+the reasoning, so nobody "fixes" it by hashing raw data. Dimensions are in the
+hash, so charts of different sizes do differ.
+
+**Not done:** the material-table and strain-margin reports still carry no
+figure — a bar chart per material would need a second chart type, and this
+fire's whole point was that a chart which flatters is worse than none. The
+`indices` selector editor is still read-only. Only the last analysis is
+retained, so a sweep-then-strain sequence loses the first. No Dockerfile.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

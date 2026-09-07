@@ -590,3 +590,37 @@ def test_a_blended_peak_is_reported_as_blended_rather_than_resolved():
     # and the dominance threshold is a named constant, not an inline number
     from softcad.materials.field import DOMINANT_MATERIAL_WEIGHT
     assert 0.5 < DOMINANT_MATERIAL_WEIGHT < 1.0
+
+
+def test_the_analysis_handler_retains_a_report_carrying_both_traces(
+        tmp_path, monkeypatch):
+    """The last link: `_run_analysis` -> retained report -> exported page.
+
+    The other tests here check the wire and `tests/test_report_figures.py`
+    checks the chart. Neither notices if the handler builds a correct figure
+    and retains a report without it — which would export the exponent with its
+    evidence missing and look like a working export.
+    """
+    from softcad.api import export as export_module
+    from softcad.api import routes as routes_module
+    from softcad.api import store as store_module
+
+    fresh = store_module.ProjectStore(tmp_path)
+    for module in (store_module, ws_module, routes_module, export_module):
+        monkeypatch.setattr(module, "store", fresh)
+    client = TestClient(app)
+    pid = client.post("/projects",
+                      json={"name": "fig", "seed": "loaded_finger"}).json()["id"]
+
+    msg, _ = _run(client, pid, monkeypatch, _strong_trend())
+    assert msg["type"] == "analysis", msg.get("message")
+
+    page = client.get(f"/export/{pid}/report.html")
+    assert page.status_code == 200
+    assert "<svg" in page.text and "&lt;svg" not in page.text
+    assert page.text.count("<polyline") == 2, (
+        "the exported sweep is missing a trace: the primary and the alternate "
+        "resolution are the measurement, and one of them alone is a number "
+        "with no evidence"
+    )
+    assert "(log)" in page.text, "the exported chart is not in log-log space"

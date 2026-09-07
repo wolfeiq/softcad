@@ -35,22 +35,51 @@ const RESPONSES = [
   { key: 'peak_displacement_z', label: 'peak displacement (z)' },
 ]
 
+//: Matches the inset the trace paths use, so the mode label lines up with
+//: the plotted data rather than with the SVG edge.
+const W_PAD = 8
+
+/**
+ * Both resolutions, on one scale, in log-log.
+ *
+ * Two properties, and getting either wrong turns this into a picture that
+ * flatters:
+ *
+ * 1. **One shared range across both series.** Scaling each to its own range
+ *    maps them onto each other whatever their disagreement, so the noise
+ *    floor renders as perfect agreement precisely when there is none.
+ * 2. **Log-log, because a sweep reports a log-log slope.** On linear axes the
+ *    two resolutions' constant *relative* disagreement is drawn proportional
+ *    to the response: on an `x**-2.5` sweep a flat 2% offset renders as 0.30px
+ *    at the small end and 3.70px at the large one, so the gap appears to grow
+ *    with the value when it is flat. The exported report draws it the same
+ *    way; screen and document must not disagree about one measurement.
+ *
+ * Falls back to linear when any value is non-positive — a log axis cannot
+ * show a zero, and losing the picture is worse than an imperfect one.
+ */
 function Trace({ series }: { series: { name: string; xs: number[]; ys: number[] }[] }) {
   const { paths, box } = useMemo(() => {
-    const all = series.flatMap((s) => s.ys)
-    const xs = series[0]?.xs ?? []
-    if (!all.length || xs.length < 2) return { paths: [], box: null }
+    const rawY = series.flatMap((s) => s.ys)
+    const rawX = series[0]?.xs ?? []
+    if (!rawY.length || rawX.length < 2) return { paths: [], box: null }
+
+    const logged = rawY.every((v) => v > 0) && rawX.every((v) => v > 0)
+    const t = (v: number) => (logged ? Math.log10(v) : v)
+    const all = rawY.map(t)
+    const xs = rawX.map(t)
+
     const lo = Math.min(...all)
     const hi = Math.max(...all)
     const x0 = Math.min(...xs)
     const x1 = Math.max(...xs)
     const W = 260
     const H = 120
-    const px = (x: number) => 8 + ((x - x0) / (x1 - x0 || 1)) * (W - 16)
-    const py = (y: number) => H - 8 - ((y - lo) / (hi - lo || 1)) * (H - 16)
+    const px = (x: number) => 8 + ((t(x) - x0) / (x1 - x0 || 1)) * (W - 16)
+    const py = (y: number) => H - 8 - ((t(y) - lo) / (hi - lo || 1)) * (H - 16)
     return {
       paths: series.map((s) => s.xs.map((x, i) => `${px(x)},${py(s.ys[i])}`).join(' ')),
-      box: { W, H, lo, hi },
+      box: { W, H, lo, hi, logged },
     }
   }, [series])
 
@@ -70,6 +99,11 @@ function Trace({ series }: { series: { name: string; xs: number[]; ys: number[] 
           strokeDasharray={i === 0 ? undefined : '4 3'}
         />
       ))}
+      {box.logged && (
+        <text x={W_PAD} y={12} fontSize={9} fill="#6c7581">
+          log-log
+        </text>
+      )}
     </svg>
   )
 }
@@ -111,6 +145,7 @@ export default function SweepPanel() {
   const cancelAnalysis = useDocStore((s) => s.cancelAnalysis)
   const runMaterialTable = useDocStore((s) => s.runMaterialTable)
   const runStrainMargin = useDocStore((s) => s.runStrainMargin)
+  const projectId = useDocStore((s) => s.projectId)
 
   const [parameter, setParameter] = useState('')
   const [component, setComponent] = useState(0)
@@ -307,7 +342,9 @@ export default function SweepPanel() {
           <Trace series={analysis.series} />
           <p className="param-note">
             Solid: primary resolution. Dashed: a second, coarser one. The gap between them is this sweep's
-            noise floor.
+            noise floor. Drawn log-log on one shared scale — the same space the exponent is fitted in, so a
+            constant relative disagreement shows as a constant gap rather than one that grows with the
+            response.
           </p>
 
           <details>
@@ -322,6 +359,41 @@ export default function SweepPanel() {
           {analysis.notes.map((n, i) => (
             <p className="param-note" key={i}>{n}</p>
           ))}
+
+          {/* The export existed as a route with nothing pointing at it, which
+              is the same as not existing for anyone who does not read the
+              server. Rendered as a link rather than a fetch-and-blob on
+              purpose: the browser saves the report's own HTML, marks and
+              envelope included, instead of this panel re-rendering the numbers
+              and getting a second chance to drop a caveat.
+
+              Only the LAST analysis is retained server-side, so this exports
+              whatever is displayed above and nothing older. Tied to `analysis`
+              being present for that reason — a button that is always live
+              would sometimes export a different run than the one on screen. */}
+          {projectId && (
+            <p className="param-note">
+              <a
+                className="export-link"
+                href={`/export/${projectId}/report.html`}
+                target="_blank"
+                rel="noreferrer"
+                title="The report above as a standalone page, with its marks, envelope and traces"
+              >
+                Export this report (HTML)
+              </a>
+              {' · '}
+              <a
+                className="export-link"
+                href={`/export/${projectId}/report.md`}
+                target="_blank"
+                rel="noreferrer"
+                title="Markdown carries the numbers and marks but not the chart"
+              >
+                Markdown
+              </a>
+            </p>
+          )}
         </div>
       )}
     </div>

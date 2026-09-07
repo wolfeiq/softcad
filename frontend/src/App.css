@@ -556,3 +556,14 @@
   color: #dfe4ec;
   font-weight: 600;
 }
+
+/* The report export. Styled as a link and not as a primary button: it takes
+   what is already on screen elsewhere, so it should not compete with the
+   buttons that actually run a solve. */
+.export-link {
+  color: #5aa9e6;
+  text-decoration: underline;
+}
+.export-link:hover {
+  color: #8cc7f5;
+}
