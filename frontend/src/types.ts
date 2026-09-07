@@ -131,6 +131,9 @@ export interface SolveStartedMessage {
 
 export type ServerMessage =
   | DocumentMessage
+  | AnalysisMessage
+  | CancelledMessage
+  | AnalysisProgressMessage
   | MeshMessage
   | ErrorMessage
   | SolveMessage
@@ -144,4 +147,71 @@ export type ServerMessage =
 export interface ProjectSummary {
   id: string
   name: string
+}
+
+
+/** One reported number and the thing that makes it reportable.
+ *
+ *  Built server-side by `Quantity.to_dict()`; the frontend must never
+ *  construct one. Constructing it is what enforces "no number without a
+ *  basis", and a client free to build its own could pick the flattering
+ *  `trustworthy` flag. */
+export interface AnalysisQuantity {
+  name: string
+  value: number
+  unit: string
+  basis: string
+  trustworthy: boolean | null
+  uncertainty: number | null
+  location: number[] | null
+  qualified: boolean
+  mark: string
+  rendered: string
+}
+
+export interface AnalysisSeries {
+  name: string
+  xs: number[]
+  ys: number[]
+}
+
+export interface AnalysisEnvelope {
+  name: string
+  summary: string
+  low: number
+  high: number
+  basis: string
+  caveats: string[]
+}
+
+export interface AnalysisMessage {
+  type: 'analysis'
+  request_id: string | null
+  kind: string
+  quantities: AnalysisQuantity[]
+  series: AnalysisSeries[]
+  overlays: unknown[]
+  envelope: AnalysisEnvelope
+  /** Whether the result may be presented as an answer. NOT the same as
+   *  "the job finished": a sweep whose trend does not clear its own
+   *  discretisation noise ran perfectly and means nothing. */
+  certifiable: boolean
+  notes: string[]
+}
+
+export interface AnalysisProgressMessage {
+  type: 'analysis_progress'
+  request_id: string | null
+  done: number
+  total: number
+}
+
+
+/** Reply to a `cancel`. `was_running` distinguishes "stopped a job" from
+ *  "there was nothing to stop", which the UI needs in order to avoid
+ *  reporting a cancellation that did not happen. */
+export interface CancelledMessage {
+  type: 'cancelled'
+  kind: string | null
+  was_running: boolean
 }

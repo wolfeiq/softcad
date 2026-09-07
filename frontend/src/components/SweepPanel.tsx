@@ -1,0 +1,216 @@
+import { useMemo, useState } from 'react'
+import Slider from './Slider'
+import { useDocStore } from '../store'
+
+/**
+ * Sweep a design parameter and read how the response scales.
+ *
+ * This is the question the tool can actually answer. "What dimensions should
+ * this be?" needs an absolute deflection, which Tier 1 is 0.36-0.56 of and
+ * Tier 2 is 0.71-0.75 of. "How does the response scale with thickness?" is an
+ * exponent, and an exponent is falsifiable against beam theory *independently
+ * of how far off the absolute numbers are* — a systematic factor cancels out
+ * of a log-log slope.
+ *
+ * Two things this panel must not do, both of which would undo that:
+ *
+ * 1. **Never present an uncertifiable exponent as an answer.** `certifiable`
+ *    is false when the trend does not clear the sweep's own discretisation
+ *    noise. That sweep ran, returned numbers, and means nothing. It is shown
+ *    as a rejected measurement, not as a result with a caveat attached.
+ * 2. **Never let the client decide what is trustworthy.** Every number here
+ *    comes from a server-built `Quantity` carrying its own basis and mark.
+ */
+
+//: Responses offered, matching `sim.harness.RESPONSES`. A name not in that
+//: registry is refused server-side; `tests/test_sweep_ui.py` keeps the two
+//: lists in step so the UI cannot offer one that does not exist.
+const RESPONSES = [
+  { key: 'peak_displacement', label: 'peak displacement' },
+  { key: 'mean_displacement', label: 'mean displacement' },
+  { key: 'peak_displacement_x', label: 'peak displacement (x)' },
+  { key: 'peak_displacement_y', label: 'peak displacement (y)' },
+  { key: 'peak_displacement_z', label: 'peak displacement (z)' },
+]
+
+function Trace({ series }: { series: { name: string; xs: number[]; ys: number[] }[] }) {
+  const { paths, box } = useMemo(() => {
+    const all = series.flatMap((s) => s.ys)
+    const xs = series[0]?.xs ?? []
+    if (!all.length || xs.length < 2) return { paths: [], box: null }
+    const lo = Math.min(...all)
+    const hi = Math.max(...all)
+    const x0 = Math.min(...xs)
+    const x1 = Math.max(...xs)
+    const W = 260
+    const H = 120
+    const px = (x: number) => 8 + ((x - x0) / (x1 - x0 || 1)) * (W - 16)
+    const py = (y: number) => H - 8 - ((y - lo) / (hi - lo || 1)) * (H - 16)
+    return {
+      paths: series.map((s) => s.xs.map((x, i) => `${px(x)},${py(s.ys[i])}`).join(' ')),
+      box: { W, H, lo, hi },
+    }
+  }, [series])
+
+  if (!box) return null
+  return (
+    <svg width={box.W} height={box.H} style={{ background: '#181b21', borderRadius: 4 }}>
+      {paths.map((p, i) => (
+        <polyline
+          key={i}
+          points={p}
+          fill="none"
+          // The second trace is the alternate resolution. The gap between the
+          // two IS the noise floor, so it is drawn rather than reduced to a
+          // flag — a trend that hugs its own noise should look like one.
+          stroke={i === 0 ? '#7fa8c9' : '#c98f5a'}
+          strokeWidth={i === 0 ? 2 : 1.5}
+          strokeDasharray={i === 0 ? undefined : '4 3'}
+        />
+      ))}
+    </svg>
+  )
+}
+
+export default function SweepPanel() {
+  const nodes = useDocStore((s) => s.nodes)
+  const order = useDocStore((s) => s.order)
+  const selectedNodeId = useDocStore((s) => s.selectedNodeId)
+  const analysis = useDocStore((s) => s.analysis)
+  const running = useDocStore((s) => s.analysisRunning)
+  const progress = useDocStore((s) => s.analysisProgress)
+  const runSweep = useDocStore((s) => s.runSweep)
+  const cancelAnalysis = useDocStore((s) => s.cancelAnalysis)
+
+  const [parameter, setParameter] = useState('')
+  const [response, setResponse] = useState(RESPONSES[0].key)
+  const [from, setFrom] = useState(8)
+  const [to, setTo] = useState(22)
+  const [steps, setSteps] = useState(4)
+
+  const node = selectedNodeId ? nodes[selectedNodeId] : null
+  // Only scalar params can be swept without an `apply` hook; a vector needs
+  // one, and offering it here would send a request the server refuses.
+  const numericParams = node
+    ? Object.entries(node.params).filter(([, v]) => typeof v === 'number').map(([k]) => k)
+    : []
+  const chosen = parameter && numericParams.includes(parameter) ? parameter : numericParams[0]
+
+  const values = useMemo(() => {
+    const n = Math.max(2, Math.round(steps))
+    return Array.from({ length: n }, (_, i) => from + ((to - from) * i) / (n - 1))
+  }, [from, to, steps])
+
+  const exponent = analysis?.quantities?.[0]
+
+  return (
+    <div className="panel sweep-panel">
+      <h2>Parameter sweep</h2>
+
+      {!order.length && <p className="empty">add a feature first</p>}
+
+      {!!order.length && (
+        <>
+          {!node && <p className="empty">select a feature to sweep</p>}
+          {node && !numericParams.length && (
+            <p className="param-note">
+              {node.type} has no scalar parameter to sweep. Vector parameters such as a box size need an
+              explicit hook, which the API takes but this panel does not yet offer.
+            </p>
+          )}
+          {node && !!numericParams.length && (
+            <>
+              <label className="select-row">
+                <span>parameter</span>
+                <select value={chosen} onChange={(e) => setParameter(e.target.value)}>
+                  {numericParams.map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="select-row">
+                <span>response</span>
+                <select value={response} onChange={(e) => setResponse(e.target.value)}>
+                  {RESPONSES.map((r) => (
+                    <option key={r.key} value={r.key}>{r.label}</option>
+                  ))}
+                </select>
+              </label>
+              <Slider label="from" value={from} min={0.5} max={100} step={0.5} onChange={(v) => setFrom(v)} />
+              <Slider label="to" value={to} min={0.5} max={100} step={0.5} onChange={(v) => setTo(v)} />
+              <Slider label="points" value={steps} min={2} max={8} step={1} onChange={(v) => setSteps(v)} />
+
+              <button
+                disabled={running || !chosen || from === to}
+                onClick={() =>
+                  selectedNodeId &&
+                  runSweep({ node_id: selectedNodeId, parameter: chosen, values, response })
+                }
+                title="Solves at each value, twice, at two mesh resolutions"
+              >
+                {running ? 'Sweeping…' : `Sweep (${2 * values.length} solves)`}
+              </button>
+              {running && (
+                <button onClick={cancelAnalysis} title="Stop the sweep">
+                  Cancel
+                </button>
+              )}
+              {progress && (
+                <p className="param-note">
+                  {progress.done} / {progress.total} solves
+                  {progress.done === 0 && ' — no per-solve progress yet, so this sits at 0 until it finishes'}
+                </p>
+              )}
+            </>
+          )}
+        </>
+      )}
+
+      {analysis && (
+        <div className="sweep-result">
+          {analysis.certifiable ? (
+            <>
+              <div className="param-group-label">{exponent?.name}</div>
+              <div className="sweep-exponent">{exponent?.rendered}</div>
+              <p className="param-note">{exponent?.basis}</p>
+            </>
+          ) : (
+            /* Deliberately not a headline number with a warning beside it. An
+               uncertifiable sweep is a rejected measurement: the value is
+               shown small, marked, and described as what it is. */
+            <>
+              <div className="param-group-label warn">not a result</div>
+              <p className="param-note warn">
+                The trend does not clear this sweep's own discretisation noise, so the exponent is not
+                reportable. The solve did not fail — it ran and returned numbers; they just do not separate
+                a design trend from a meshing one. Widen the range, or refine the mesh.
+              </p>
+              <p className="param-note">
+                measured {exponent?.mark} {exponent?.rendered} {exponent?.unit}
+              </p>
+            </>
+          )}
+
+          <Trace series={analysis.series} />
+          <p className="param-note">
+            Solid: primary resolution. Dashed: a second, coarser one. The gap between them is this sweep's
+            noise floor.
+          </p>
+
+          <details>
+            <summary>{analysis.envelope.summary}</summary>
+            <ul>
+              {analysis.envelope.caveats.map((c, i) => (
+                <li key={i}>{c}</li>
+              ))}
+            </ul>
+          </details>
+
+          {analysis.notes.map((n, i) => (
+            <p className="param-note" key={i}>{n}</p>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

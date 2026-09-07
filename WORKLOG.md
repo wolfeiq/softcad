@@ -7719,3 +7719,55 @@ process, unbounded in the number of projects. The no-op `undo` silence is
 unfixed.
 
 6 new tests; suite 610 passed, 86 deselected.
+
+
+## Session 128 — the sweep UI, and what it does when the answer is not one
+
+Phase D item 1, which Mary calls the highest-value item in the repo. The
+reasoning is the part worth keeping: "what dimensions should this be?" needs
+an absolute deflection, and this tool is 0.36-0.75 of closed form depending on
+tier. "How does the response scale?" is an exponent, and a systematic factor
+cancels out of a log-log slope — so it is checkable against beam theory
+*regardless* of how far off the absolute numbers are. It converts the question
+the tool cannot answer into one it can.
+
+`SweepPanel.tsx` picks a scalar parameter, a response from the registry, and a
+range. Everything beneath it existed already: harness, transport,
+cancellation.
+
+**Most of the care went into what happens when the sweep is not an answer.**
+`certifiable` is false when the trend does not clear its own discretisation
+noise. The tempting design is one exponent with a warning beside it, and that
+is the presentation this whole reporting layer exists to prevent — a caveat is
+read once and the number is what gets screenshotted. So the panel has two arms
+rather than one arm plus a caveat: the headline element exists only in the
+certifiable branch, and the other says "not a result", explains that the solve
+did not fail, and shows the value small and marked. A test asserts the
+headline class is absent from the rejected arm, because that is the property
+that would rot first.
+
+Both resolution traces are drawn, solid and dashed — the gap between them is
+the noise floor, and it is the part a user can act on.
+
+**Verified across the language boundary** the way node types already are:
+every response the panel offers exists in `harness.RESPONSES`, and the kind
+the store sends is in `ANALYSIS_KINDS`. I checked the parses discriminate
+before trusting them — 5 of 5 matching, and a fabricated `peak_stress` is
+caught by the negative control.
+
+**The typecheck found a real gap on the way.** `cancelled`, added to the
+protocol when C3 landed, had never been added to the `ServerMessage` union —
+so the store's handler for it was unreachable by type and `tsc` flagged the
+comparison as impossible. Two fires later, caught by adding an unrelated
+message type.
+
+**Not done, and one of these is worse than it sounds:** the progress bar sits
+at 0 until the sweep finishes, because `parameter_sweep` takes no callback.
+The panel now *says* that rather than showing a bar that looks stuck, which is
+uglier and more honest, but the fix is a real callback. Only scalar parameters
+are sweepable from the UI — a vector like a box size needs the `apply` hook
+the API takes and the panel does not offer, which means the thickness sweep
+this project uses as its own benchmark is not reachable from the app. And no
+CSS exists yet for the new class names.
+
+6 new tests; suite 616 passed, 86 deselected. Frontend: tsc -b --force, vite build, oxlint clean.

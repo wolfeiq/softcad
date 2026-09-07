@@ -6,6 +6,7 @@ import type { ProjectSummary } from './types'
 import Toolbar from './components/Toolbar'
 import FeatureTreePanel from './components/FeatureTreePanel'
 import ParamPanel from './components/ParamPanel'
+import SweepPanel from './components/SweepPanel'
 import Viewport from './components/Viewport'
 import StiffnessLegend from './components/StiffnessLegend'
 import Transport from './components/Transport'
@@ -75,7 +76,10 @@ export default function App() {
           <StiffnessLegend />
           <Transport />
         </div>
-        <ParamPanel />
+        <div className="right-rail">
+          <ParamPanel />
+          <SweepPanel />
+        </div>
       </div>
     </div>
   )

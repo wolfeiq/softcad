@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { wsUrl } from './api'
-import type { FeatureNodeData, ParamValue, ServerMessage } from './types'
+import type {
+  AnalysisMessage, FeatureNodeData, ParamValue, ServerMessage } from './types'
 
 interface MeshData {
   vertices: Float32Array
@@ -81,6 +82,18 @@ interface DocState {
   clearAnimation: () => void
 
   comparison: ComparisonData | null
+  /** Last completed analysis, and whether one is in flight. */
+  analysis: AnalysisMessage | null
+  analysisRunning: boolean
+  analysisProgress: { done: number; total: number } | null
+  runSweep: (params: {
+    node_id: string
+    parameter: string
+    values: number[]
+    response: string
+  }) => void
+  cancelAnalysis: () => void
+  clearAnalysis: () => void
   requestComparison: (materials?: string[]) => void
   clearComparison: () => void
 
@@ -111,6 +124,9 @@ export const useDocStore = create<DocState>((set, get) => ({
   nodes: {},
   order: [],
   nodeNotes: {},
+  analysis: null,
+  analysisRunning: false,
+  analysisProgress: null,
   rootId: null,
   selectedNodeId: null,
   mesh: null,
@@ -227,6 +243,12 @@ export const useDocStore = create<DocState>((set, get) => ({
             })),
           },
         })
+      } else if (msg.type === 'analysis_progress') {
+        set({ analysisProgress: { done: msg.done, total: msg.total } })
+      } else if (msg.type === 'analysis') {
+        set({ analysis: msg, analysisRunning: false, analysisProgress: null })
+      } else if (msg.type === 'cancelled') {
+        set({ analysisRunning: false, analysisProgress: null })
       } else if (msg.type === 'error') {
         set({ errorMessage: msg.message, solving: false, animating: false, animationProgress: null })
       }
@@ -256,6 +278,20 @@ export const useDocStore = create<DocState>((set, get) => ({
     send(materials ? { type: 'compare_materials', materials } : { type: 'compare_materials' })
   },
   clearComparison: () => set({ comparison: null, playing: false, frameIndex: 0 }),
+
+  runSweep: (params) => {
+    // A sweep is 2N solves. It clears the previous result rather than
+    // leaving it on screen under a spinner, because a stale exponent beside
+    // a running job reads as the answer to the job that is running.
+    set({ analysis: null, analysisRunning: true, errorMessage: null,
+          analysisProgress: { done: 0, total: 2 * params.values.length } })
+    send({ type: 'run_analysis', kind: 'parameter_sweep', request_id: 'sweep', params })
+  },
+  cancelAnalysis: () => {
+    send({ type: 'cancel' })
+    set({ analysisRunning: false, analysisProgress: null })
+  },
+  clearAnalysis: () => set({ analysis: null, analysisProgress: null }),
 
   requestSolve: (quality) => {
     set({ solving: true, errorMessage: null })

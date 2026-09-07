@@ -788,6 +788,59 @@ to it, which is Phase D item 3. Memory is one solve per project held for the
 life of the process, unbounded in project count. And the no-op `undo` silence
 above is unfixed.
 
+
+### 2.26 Phase D.1, the sweep UI — the question this tool can actually answer
+
+Mary calls this the highest-value item in the repo, and the reason is worth
+restating: *"what dimensions should this be?"* needs an absolute deflection,
+which Tier 1 is 0.36-0.56 of and Tier 2 is 0.71-0.75 of. *"How does the
+response scale with thickness?"* is an **exponent**, and a systematic factor
+cancels out of a log-log slope — so it is falsifiable against beam theory
+independently of how far off the absolute numbers are.
+
+`SweepPanel.tsx` picks a scalar parameter on the selected node, a response
+from `harness.RESPONSES`, and a range; `runSweep` sends `run_analysis` and the
+panel renders the result. Everything under it was built in Phase C: the
+harness (C1), the transport (C2), cancellation (C3).
+
+**The load-bearing behaviour is what it does when the answer is not one.**
+`certifiable` is false when the trend does not clear the sweep's own
+discretisation noise. That sweep ran and returned numbers, and rendering them
+as an exponent with a caveat beside it is exactly the presentation `report.py`
+exists to prevent — the caveat gets read once and the number is what gets
+screenshotted. The panel therefore has **two arms, not one arm plus a
+warning**: the headline element lives only in the certifiable branch, and the
+rejected branch says "not a result" and shows the value small and marked.
+A test asserts the headline class does not appear in the rejected arm.
+
+**Both resolution traces are drawn**, solid and dashed. The gap between them
+*is* the noise floor, so collapsing it into the boolean would hide the part a
+user can act on — widen the range, or refine the mesh.
+
+**Verified across the language boundary**, the same way node types are: every
+response the panel offers exists in `harness.RESPONSES` (5 of 5 matching) and
+the analysis kind the store requests is in `ws.ANALYSIS_KINDS`. Confirmed
+discriminating with a negative control — a fabricated `peak_stress` is caught.
+Also pinned: the panel renders the server's `rendered` string and never
+recomputes a displayed value from `value`, because formatting locally would
+drop the uncertainty the server already attached, and it never constructs a
+`Quantity` — constructing one is what enforces "no number without a basis".
+
+Frontend `tsc -b --force`, `vite build` and `oxlint src` all clean. The
+typecheck caught a real gap while doing it: `cancelled`, added to the protocol
+by C3, had never been added to the `ServerMessage` union, so the store's
+handler for it was unreachable by type.
+
+**Not done:** the progress bar sits at 0 until the sweep finishes, because
+`parameter_sweep` takes no callback. The panel **says so** rather than showing
+a bar that looks stuck — worse-looking and more honest — but the real fix is a
+callback through `parameter_sweep` into `analysis_progress`. Only scalar
+parameters are sweepable from the UI; a vector such as a box size needs the
+`apply` hook the API takes and the panel does not offer, which means the
+thickness sweep this project keeps using as its own benchmark is not
+reachable from the app. No CSS was written for `.sweep-panel`, `.right-rail`
+or `.sweep-exponent`.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*
