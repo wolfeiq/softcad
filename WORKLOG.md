@@ -8887,3 +8887,61 @@ rather than a limit on it, and it is not a thing to start in the last twenty
 minutes of a fire.
 
 20 new tests; suite 797 passed, 98 deselected (fast tier); the 4 new slow closed-form tests run explicitly, 4 passed.
+
+
+## Session 148 — putting a number on "and it overshoots"
+
+Last fire ended with a parenthesis: `k > 0` fills the notch at a corner "and
+overshoots". That is exactly the shape of sentence this project keeps
+discovering in its own docstrings — true, unquantified, and load-bearing for
+whoever reads it. The panel was meanwhile offering a blend slider up to 20
+described as rounding the joints, with nothing anywhere saying that past a
+point it stops helping.
+
+**So I measured the crossing.** Lost channel length in profile radii, negative
+meaning the corner now carries more material than a mitered joint would:
+
+    k/R      45deg     90deg    120deg
+    0.00     0.226     0.481     0.786
+    0.50     0.095     0.358     0.623
+    0.75    -0.076     0.194     0.392
+    1.00    -0.327    -0.057     0.050
+    1.25    -0.662    -0.417    -0.395
+
+Monotone in `k` at every angle, and it crosses zero — at about 0.65 R for a 45
+degree turn, 0.95 R at 90, 1.05 R at 120. **The crossing moves with the
+angle**, so there is no value of `k` that is simply correct, and a clamp would
+be a worse lie than the slider. It warns instead.
+
+**The variable had to be checked before the limit could be stated.** A warning
+in terms of `k/R` is only meaningful if the response actually depends on the
+ratio rather than on `k` itself — otherwise it would be right for the one
+profile size it was calibrated on and wrong for every other. At `k/R` of 0.5
+and 1.0 the measured loss agrees to three decimals across profile radii 2, 3
+and 5. That is the check that earns the units.
+
+**`sqrt(A/pi)`, not a bounding box.** The profile's scale for this purpose is
+how much material it has at the corner. A 0.5 x 6 rectangle and a 6 x 6 square
+reach the same height and behave nothing alike, and the area-equivalent radius
+separates them by more than a factor of three. Pinned as a test, because
+"radius of the profile" is the sort of phrase that invites a bounding-box
+implementation later.
+
+**And the roll is finally editable.** I recorded the missing `up` control as
+not done in 2.44, then again in 2.45, which made it the oldest open item I
+owned — two fires of writing it down instead of doing it. It is a select and
+three sliders. The lesson I take is that "not done" in a log is only honest if
+it eventually becomes done; otherwise it is a way of feeling rigorous about a
+gap while leaving it there.
+
+The panel's blend note now names the 0.47 radii lost at a right-angle bend and
+says where blend stops helping, so the measurement is where the person setting
+the slider can see it rather than only in a node warning after the fact.
+
+**Not done:** nothing mitres the joint. Blend trades a notch for a bulge, and
+because the crossing depends on the turn angle there is no setting that
+removes the error — a real fix means building the joint geometry instead of
+unioning prisms, which is a change to the construction rather than a bound on
+it. The path itself is still not editable in the panel.
+
+21 new tests; suite 813 passed, 103 deselected (fast tier); the 5 new slow closed-form tests run explicitly, 5 passed.

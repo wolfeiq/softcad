@@ -927,10 +927,85 @@ function LoftParams({ node, setParam }: { node: FeatureNodeData; setParam: SetPa
   )
 }
 
-const SweepParams = numericForm(
-  [{ key: 'blend', label: 'corner blend', min: 0, max: 20, step: 0.5, fallback: 2 }],
-  'Rounds the joints between path segments. At zero the sweep is a chain of prisms with hard internal corners, which concentrate stress in a cast part.',
-)
+/**
+ * Corner blend and the profile's roll about the path.
+ *
+ * Two things this panel has to say that the old one did not.
+ *
+ * The blend is not a repair. A swept path is a union of straight prisms, so
+ * the *outside* of every corner is left empty rather than mitered, and `k`
+ * fills that notch and then keeps going: at about one profile radius the
+ * corner carries more material than a miter would. The slider still reaches
+ * 20 because clamping it would change stored documents, but the note says
+ * where the useful range ends and the node warns when it is passed.
+ *
+ * And the roll had no control at all. `up` fixes the profile's orientation
+ * about the first segment; without it the historical convention applies,
+ * which is ill-conditioned when the path starts near vertical — the pole flip
+ * measured in session 146.
+ */
+function SweepParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  const blend = (node.params.blend as number) ?? 2
+  const up = node.params.up as number[] | null | undefined
+
+  return (
+    <>
+      <Slider
+        label="corner blend"
+        value={blend}
+        min={0}
+        max={20}
+        step={0.5}
+        onChange={(v, c) => setParam('blend', v, c)}
+      />
+      <p className="param-note">
+        Rounds the joints between path segments. At zero the sweep is a chain of prisms with hard internal
+        corners, which concentrate stress in a cast part — and the outside of each corner is left empty
+        rather than mitered, costing about 0.47 profile radii of channel length at a right-angle bend.
+        Blend fills that, then overfills: past roughly one profile radius the corner is bulged instead,
+        larger than the path describes. The node says so when it happens.
+      </p>
+
+      <div className="param-group-label">profile roll</div>
+      <label className="select-row">
+        <span>up</span>
+        <select
+          value={up ? 'custom' : 'default'}
+          onChange={(e) => setParam('up', e.target.value === 'custom' ? [0, 0, 1] : [], true)}
+        >
+          <option value="default">default (from world Z)</option>
+          <option value="custom">fixed direction…</option>
+        </select>
+      </label>
+      {up && (
+        <>
+          {['x', 'y', 'z'].map((ax, i) => (
+            <Slider
+              key={ax}
+              label={ax}
+              value={up[i] ?? 0}
+              min={-1}
+              max={1}
+              step={0.05}
+              onChange={(v, c) => {
+                const next = [up[0] ?? 0, up[1] ?? 0, up[2] ?? 0]
+                next[i] = v
+                setParam('up', next, c)
+              }}
+            />
+          ))}
+          <p className="param-note">
+            Fixes which way the profile faces along the path, projected perpendicular to the first segment.
+            It only matters for a profile that is not rotationally symmetric. Without it the roll comes from
+            the world Z axis, which is an arbitrary convention when the path starts vertical — a path a
+            millionth of a degree off vertical was measured rolling 180° against one exactly vertical.
+            A direction parallel to the first segment is refused rather than producing empty geometry.
+          </p>
+        </>
+      )}
+    </>
+  )
+}
 
 /**
  * Median edge length of the display surface, as a stand-in for solve-mesh

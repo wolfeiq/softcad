@@ -1913,6 +1913,53 @@ notes. It reaches the node in the UI through `node_notes`.
 hand. Nothing mitres the joint; that would be a real change to the sweep
 construction rather than a limit on it.
 
+
+### 2.46 The corner blend is a trade, not a repair — and the roll is editable
+
+2.45 measured that a swept path leaves the outside of every corner empty, and
+noted in passing that `k > 0` fills the notch and overshoots. "Overshoots" was
+the same kind of unquantified aside this project keeps finding, so this fire
+put a number on it and stopped the panel describing `k` as a fix.
+
+**Measured.** Lost channel length in profile radii; negative is overfill:
+
+| k/R | 45 deg | 90 deg | 120 deg |
+|---|---|---|---|
+| 0.00 | 0.226 | 0.481 | 0.786 |
+| 0.25 | 0.194 | 0.450 | 0.748 |
+| 0.50 | 0.095 | 0.358 | 0.623 |
+| 0.75 | -0.076 | 0.194 | 0.392 |
+| 1.00 | **-0.327** | **-0.057** | 0.050 |
+| 1.25 | -0.662 | -0.417 | -0.395 |
+
+Monotone in `k` at every angle, and it crosses. The zero moves with the turn —
+about **0.65 R at 45 degrees, 0.95 R at 90, 1.05 R at 120** — so there is no
+single correct blend, which is why this warns rather than clamps.
+
+**Verified scale-invariant**, which is what makes `k/R` the right variable to
+state a limit in: at `k/R` of 0.5 and 1.0 the figures agree to three decimals
+across profile radii 2, 3 and 5. A ratio-based warning calibrated on one
+profile size would otherwise be wrong for every other.
+
+**Written into the code:** `BLEND_OVERFILL_RATIO = 1.0`, against the profile's
+area-equivalent radius `sqrt(A/pi)`. Area rather than bounding box, because a
+thin tall rectangle and a square of the same height have very different
+material at a corner and the response follows the material. The warning is
+silent on a straight path — `k` has no joint to act on there, so no amount of
+it is wrong — and silent when the profile exposes no loops, which disables the
+ratio rather than inventing a scale for it.
+
+**The `Sweep` panel now has an `up` control.** Recorded as not done in 2.44
+and again in 2.45; it was the oldest open item in this backlog. The panel also
+no longer describes the blend as only rounding a joint: it names the 0.47
+radii lost at a right-angle bend and says where blend stops helping.
+
+**Not done:** nothing mitres the joint. Blend trades a notch for a bulge and
+the crossing is angle-dependent, so a real fix means changing the sweep
+construction — building the joint geometry rather than unioning prisms —
+which is a different piece of work from bounding this one. The path itself is
+still not editable in the panel.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

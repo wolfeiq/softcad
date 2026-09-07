@@ -610,6 +610,88 @@ BEND_BLEND_RESPONSE = (
 )
 
 
+#: `k / R` at or above which the blend **overfills** a corner, where `R` is
+#: the profile's area-equivalent radius `sqrt(A/pi)`.
+#:
+#: `k` fills the notch and then keeps going. At `k/R = 1` the corner already
+#: carries more material than a mitered joint would at 45 and 90 degrees, so
+#: the blend has stopped repairing the joint and started bulging it.
+BLEND_OVERFILL_RATIO = 1.0
+
+#: `(k/R, lost length in radii at 45, 90 and 120 degrees)`. Negative is
+#: overfill. **Verified scale-invariant**: at `k/R` of 0.5 and 1.0 the figures
+#: agree to three decimals across profile radii 2, 3 and 5, which is what
+#: makes `k/R` the right variable to state a limit in rather than `k`.
+#:
+#: The zero crossing moves with the turn — about 0.65 R at 45 degrees, 0.95 R
+#: at 90 and 1.05 R at 120 — so there is no single correct blend, and this is
+#: a warning rather than a clamp.
+BLEND_RESPONSE = (
+    (0.00, 0.226, 0.481, 0.786),
+    (0.25, 0.194, 0.450, 0.748),
+    (0.50, 0.095, 0.358, 0.623),
+    (0.75, -0.076, 0.194, 0.392),
+    (1.00, -0.327, -0.057, 0.050),
+    (1.25, -0.662, -0.417, -0.395),
+)
+
+
+def profile_radius(sketch) -> float:
+    """The profile's area-equivalent radius, `sqrt(A/pi)`.
+
+    Area rather than bounding box: the blend response scales with how much
+    material the profile has at the corner, and a thin tall rectangle and a
+    square of the same diagonal behave nothing alike. Returns 0.0 when there
+    is nothing to measure, which disables the ratio guard rather than
+    inventing a scale for it.
+    """
+    loops = getattr(sketch, "loops", None)
+    if not loops:
+        return 0.0
+    area = 0.0
+    for loop in loops:
+        pts = np.asarray(loop, dtype=float)
+        if len(pts) < 3:
+            continue
+        x, y = pts[:, 0], pts[:, 1]
+        area += 0.5 * abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
+    if area <= 0.0:
+        return 0.0
+    return math.sqrt(area / math.pi)
+
+
+def _warn_on_overfilled_blend(sketch, k: float, directions) -> None:
+    """Warn when `k` is large enough to bulge the corner instead of filling it.
+
+    Only when the path actually bends: on a straight path `k` has no joint to
+    act on and no amount of it is wrong.
+    """
+    if k <= 0.0 or len(directions) < 2:
+        return
+    if all(float(jnp.dot(a, b)) > 0.999999
+           for a, b in zip(directions[:-1], directions[1:])):
+        return
+    radius = profile_radius(sketch)
+    if radius <= 0.0:
+        return
+    ratio = k / radius
+    if ratio < BLEND_OVERFILL_RATIO:
+        return
+    warnings.warn(
+        f"the corner blend is {ratio:.2f} times the profile's "
+        f"area-equivalent radius ({radius:.3g}), at or above the "
+        f"{BLEND_OVERFILL_RATIO} where it overfills. `k` fills the notch at a "
+        "bend and then keeps going: measured, a 45-degree corner already "
+        "carries 0.327 radii of *excess* channel length at k/R = 1, and a "
+        "90-degree one 0.057. The joint is no longer under-filled, it is "
+        "bulged, and the part is larger there than the path describes. The "
+        "crossing moves with the turn angle (about 0.65 R at 45 degrees, "
+        "0.95 R at 90), so there is no single correct value.",
+        RuntimeWarning,
+        stacklevel=3,
+    )
+
+
 def _warn_on_sharp_bends(directions) -> None:
     """Warn about the sharpest corner in a path.
 
@@ -664,7 +746,7 @@ def sweep_along_path(sketch, path_points, k: float = 0.0, up=None) -> Field:
     **The outside of every corner is left empty**, because the result is a
     union of straight prisms rather than a mitered joint — see
     `BEND_LOSS_IN_RADII`. `k > 0` blends the joint and fills the notch, and
-    past about one radius it overfills it (`BEND_BLEND_RESPONSE`).
+    at about one profile radius it overfills it (`BLEND_RESPONSE`).
 
     `up` fixes the roll of the **first** segment, projected perpendicular to
     it. It is the only remaining choice, and it has to be a choice: no rule
@@ -690,6 +772,7 @@ def sweep_along_path(sketch, path_points, k: float = 0.0, up=None) -> Field:
         lengths.append(length)
 
     _warn_on_sharp_bends(directions)
+    _warn_on_overfilled_blend(sketch, k, directions)
 
     if up is None:
         tilt = float(jnp.linalg.norm(jnp.cross(
