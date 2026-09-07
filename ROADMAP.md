@@ -841,6 +841,47 @@ thickness sweep this project keeps using as its own benchmark is not
 reachable from the app. No CSS was written for `.sweep-panel`, `.right-rail`
 or `.sweep-exponent`.
 
+
+### 2.27 Finishing D.1: the benchmark sweep is now reachable from the app
+
+2.26 shipped the sweep UI with a hole I recorded at the time: only *scalar*
+parameters were sweepable, because a vector needs the harness's `apply` hook
+and a callable cannot cross a WebSocket. The consequence was specific and
+bad — **the one sweep this project checks against beam theory, deflection
+against section thickness, is `size[0]` on a `Box`**, so the canonical
+demonstration of the feature could not be run from the feature.
+
+`component: Optional[int]` is the wire-safe form of the hook: an index the UI
+can send. `response_probe` and `sweep_document` take it, `run_analysis`
+forwards it, and the panel offers a component selector whenever the chosen
+parameter is a numeric vector.
+
+**Verified as exact agreement with the hook**, not as proximity to theory —
+a subtly different sample sequence could still land near -2.5:
+
+| route | exponent | time |
+|---|---|---|
+| `apply` hook | **-2.5296** | 286s |
+| `component=0` | **-2.5296** | 285s |
+| difference | **0.000000** | |
+
+Responses identical at every value, and matching the -2.5296 recorded in 2.22
+for this beam with no material assigned.
+
+**Written into the code:** passing both `component` and `apply` is refused.
+Silently preferring one would make the other a no-op — a sweep that varied
+nothing, whose flat response reads as "this parameter does not matter" rather
+than as a mistake, which is the failure shape this project keeps finding. Also
+pinned without solving: sweeping `size[0]` leaves `size[1]` and `size[2]`
+alone, since rebuilding the whole vector from one value would change the
+cross-section at every sample and still draw a smooth curve.
+
+**Not done:** the progress bar still sits at 0 until the sweep completes —
+`parameter_sweep` takes no callback, and threading one through is the real
+fix; the panel says so meanwhile. No CSS for the new panel classes. Phase D
+items 2 (material comparison table), 3 (strain margin) and 4 (report export)
+are untouched, and item 3 is what `last_solve` was retained for in C4.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

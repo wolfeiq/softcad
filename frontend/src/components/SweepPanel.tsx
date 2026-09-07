@@ -83,18 +83,30 @@ export default function SweepPanel() {
   const cancelAnalysis = useDocStore((s) => s.cancelAnalysis)
 
   const [parameter, setParameter] = useState('')
+  const [component, setComponent] = useState(0)
   const [response, setResponse] = useState(RESPONSES[0].key)
   const [from, setFrom] = useState(8)
   const [to, setTo] = useState(22)
   const [steps, setSteps] = useState(4)
 
   const node = selectedNodeId ? nodes[selectedNodeId] : null
-  // Only scalar params can be swept without an `apply` hook; a vector needs
-  // one, and offering it here would send a request the server refuses.
+  // Scalars, plus numeric vectors swept one component at a time. The
+  // component index is what makes a Box `size` sweepable — section thickness
+  // is `size[0]`, which is the sweep this project checks against beam theory
+  // and which was reachable only from Python until it existed.
+  const isNumericVector = (v: unknown): v is number[] =>
+    Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'number')
   const numericParams = node
-    ? Object.entries(node.params).filter(([, v]) => typeof v === 'number').map(([k]) => k)
+    ? Object.entries(node.params)
+        .filter(([, v]) => typeof v === 'number' || isNumericVector(v))
+        .map(([k]) => k)
     : []
   const chosen = parameter && numericParams.includes(parameter) ? parameter : numericParams[0]
+  const chosenValue = node && chosen ? node.params[chosen] : undefined
+  const chosenIsVector = isNumericVector(chosenValue)
+  const componentIndex = chosenIsVector
+    ? Math.min(component, (chosenValue as number[]).length - 1)
+    : undefined
 
   const values = useMemo(() => {
     const n = Math.max(2, Math.round(steps))
@@ -113,10 +125,7 @@ export default function SweepPanel() {
         <>
           {!node && <p className="empty">select a feature to sweep</p>}
           {node && !numericParams.length && (
-            <p className="param-note">
-              {node.type} has no scalar parameter to sweep. Vector parameters such as a box size need an
-              explicit hook, which the API takes but this panel does not yet offer.
-            </p>
+            <p className="param-note">{node.type} has no numeric parameter to sweep.</p>
           )}
           {node && !!numericParams.length && (
             <>
@@ -128,6 +137,18 @@ export default function SweepPanel() {
                   ))}
                 </select>
               </label>
+              {chosenIsVector && (
+                <label className="select-row">
+                  <span>component</span>
+                  <select value={componentIndex} onChange={(e) => setComponent(Number(e.target.value))}>
+                    {(chosenValue as number[]).map((_, i) => (
+                      <option key={i} value={i}>
+                        {['x', 'y', 'z'][i] ?? `[${i}]`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label className="select-row">
                 <span>response</span>
                 <select value={response} onChange={(e) => setResponse(e.target.value)}>
@@ -144,7 +165,13 @@ export default function SweepPanel() {
                 disabled={running || !chosen || from === to}
                 onClick={() =>
                   selectedNodeId &&
-                  runSweep({ node_id: selectedNodeId, parameter: chosen, values, response })
+                  runSweep({
+                    node_id: selectedNodeId,
+                    parameter: chosen,
+                    values,
+                    response,
+                    ...(componentIndex !== undefined ? { component: componentIndex } : {}),
+                  })
                 }
                 title="Solves at each value, twice, at two mesh resolutions"
               >

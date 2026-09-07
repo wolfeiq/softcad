@@ -91,6 +91,8 @@ interface DocState {
     parameter: string
     values: number[]
     response: string
+    /** Index into a vector parameter, e.g. 0 for a Box `size` thickness. */
+    component?: number
   }) => void
   cancelAnalysis: () => void
   clearAnalysis: () => void

@@ -112,14 +112,23 @@ def response_probe(
     resolution: int = DEFAULT_RESOLUTION,
     quality: str = "preview",
     max_steps: int = 80,
+    component: Optional[int] = None,
     apply: Optional[Callable[[Document, str, float], None]] = None,
 ) -> Callable[[float], float]:
     """`solve_at(value) -> scalar`, built from a feature tree.
 
-    `apply` overrides how the value reaches the document, for parameters that
-    are not plain scalars — a `Box` size is a 3-vector, so sweeping one
-    dimension of it needs a hook rather than a bare `set_param`.
+    `component` sweeps one entry of a vector parameter — `size` on a `Box` is
+    a 3-vector, and section thickness is `size[0]`. It exists because the
+    hook below cannot cross a wire: a UI can send an integer, not a callable,
+    and without it the single most useful sweep in this project (deflection
+    against section thickness, the one checked against beam theory) was
+    reachable from Python and not from the app.
+
+    `apply` still overrides everything, for the cases an index cannot express.
     """
+    if component is not None and apply is not None:
+        raise ValueError("pass component or apply, not both — they would fight "
+                         "over how the value reaches the document")
     if response not in RESPONSES:
         raise ValueError(
             f"unknown response {response!r}; choose one of {sorted(RESPONSES)}"
@@ -133,6 +142,10 @@ def response_probe(
         doc = Document.from_json(source)
         if apply is not None:
             apply(doc, node_id, float(value))
+        elif component is not None:
+            current = list(doc.get_node(node_id).params[parameter])
+            current[component] = float(value)
+            doc.set_param(node_id, parameter, current)
         else:
             doc.set_param(node_id, parameter, float(value))
 
@@ -156,6 +169,7 @@ def sweep_document(
     alternate_resolution: int = ALTERNATE_RESOLUTION,
     quality: str = "preview",
     max_steps: int = 80,
+    component: Optional[int] = None,
     apply: Optional[Callable[[Document, str, float], None]] = None,
 ) -> SweepResult:
     """Sweep a feature-tree parameter, with the second resolution **on**.
@@ -168,7 +182,8 @@ def sweep_document(
     2N solves instead of N, which is the price of the answer meaning anything.
     """
     _require_distinct_resolutions(resolution, alternate_resolution)
-    common = dict(response=response, quality=quality, max_steps=max_steps, apply=apply)
+    common = dict(response=response, quality=quality, max_steps=max_steps,
+                  component=component, apply=apply)
     return parameter_sweep(
         response_probe(document, node_id, parameter, resolution=resolution, **common),
         values,

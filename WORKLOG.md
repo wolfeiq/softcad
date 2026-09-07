@@ -7771,3 +7771,48 @@ this project uses as its own benchmark is not reachable from the app. And no
 CSS exists yet for the new class names.
 
 6 new tests; suite 616 passed, 86 deselected. Frontend: tsc -b --force, vite build, oxlint clean.
+
+
+## Session 129 — closing the hole I shipped last fire
+
+2.26 delivered the sweep UI and I recorded a gap in the same entry: only
+scalar parameters were sweepable. That sounded like a rough edge and was
+worse than that. The sweep this project uses as its own benchmark — deflection
+against section thickness, the one checked against beam theory in three
+separate sessions — is `size[0]` on a `Box`. So the feature could not run the
+demonstration of the feature.
+
+The cause was structural rather than an oversight: sweeping a vector entry
+needs the harness's `apply` callable, and a callable cannot cross a
+WebSocket. `component: Optional[int]` is the wire-safe form — an index the UI
+can send, forwarded through `run_analysis`, with a component selector in the
+panel whenever the parameter is a numeric vector.
+
+**Verified as exact agreement with the hook rather than as proximity to
+theory**, because landing near -2.5 proves little when three routes to this
+beam already do:
+
+| route | exponent | time |
+|---|---|---|
+| `apply` hook | **-2.5296** | 286s |
+| `component=0` | **-2.5296** | 285s |
+| difference | **0.000000** | |
+
+Responses identical at every value, and matching the figure recorded in 2.22.
+
+**Written into the code:** passing both `component` and `apply` is refused
+rather than resolved by precedence. Silently preferring one makes the other a
+no-op, and a sweep that varies nothing produces a flat response that reads as
+"this parameter does not matter" — a confident wrong answer rather than an
+error, which is this project's whole failure mode. Separately pinned without
+solving: sweeping `size[0]` must leave `size[1]` and `size[2]` alone, because
+rebuilding the vector from one value would change the cross-section at every
+sample and still draw a perfectly smooth curve.
+
+**Not done:** the progress bar still reads 0 until the sweep finishes. The
+panel admits it, which is uglier and more honest, but the fix is a callback
+through `parameter_sweep` and I have deferred it twice now. No CSS for the new
+panel classes. Phase D items 2-4 are untouched; item 3, the strain margin, is
+what `last_solve` was retained for in C4.
+
+3 new tests; suite 618 passed, 87 deselected. Frontend: tsc -b --force, vite build, oxlint clean.

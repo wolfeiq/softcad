@@ -624,10 +624,17 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
     await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
                                "done": 0, "total": total})
 
+    # `component` sweeps one entry of a vector parameter — section thickness
+    # is `size[0]` on a Box. An integer rather than the harness's `apply`
+    # callable, because a callable cannot cross a wire, and without it the
+    # sweep this project checks against beam theory was unreachable from the
+    # app.
+    component = params.get("component")
     sweep = await asyncio.to_thread(
         sweep_document, record.document, node_id, parameter, values,
         response=params.get("response", "peak_displacement"),
         quality=params.get("quality", DEFAULT_QUALITY),
+        component=None if component is None else int(component),
     )
 
     envelope = TIER_ENVELOPES["tier1" if params.get("quality", DEFAULT_QUALITY)

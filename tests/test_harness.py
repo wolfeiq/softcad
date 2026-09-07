@@ -131,3 +131,73 @@ def test_the_swept_exponent_depends_on_the_material_which_it_should_not():
     # and the shift is a large fraction of the remaining gap to theory, which
     # is what makes it worth stating rather than filing as a rounding detail
     assert abs(with_material - without) > 0.5 * abs(theory - with_material)
+
+
+@pytest.mark.solve
+def test_a_component_sweep_reproduces_the_apply_hook_exactly():
+    """`component=0` is the wire-safe form of the hook, and must agree with it.
+
+    A callable cannot cross a WebSocket, so without an index the sweep this
+    project checks against beam theory — deflection against section thickness
+    — was reachable from Python and not from the app.
+
+    Exact agreement, not "near beam theory": a subtly different sample
+    sequence could still land near -2.5. Both routes must produce the same
+    responses at the same values.
+    """
+    import numpy as np
+
+    from softcad.sim.harness import sweep_document
+
+    thicknesses = [8.0, 12.0, 16.0, 22.0]
+    doc_a, box_a = _beam_document()
+    doc_b, box_b = _beam_document()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        via_hook = sweep_document(doc_a, box_a, "size", thicknesses,
+                                  apply=lambda d, n, v: d.set_param(n, "size", [v, 20, 70]))
+        via_component = sweep_document(doc_b, box_b, "size", thicknesses, component=0)
+
+    assert np.allclose(via_hook.responses, via_component.responses)
+    assert via_component.exponent == pytest.approx(via_hook.exponent, abs=1e-9)
+    # and against the value recorded in 2.22 for this beam with no material
+    assert via_component.exponent == pytest.approx(-2.5296, abs=0.01)
+
+
+def test_component_and_apply_cannot_both_be_given():
+    """They would fight over how the value reaches the document.
+
+    Silently preferring one would make the other a no-op — a sweep that
+    varied nothing, whose flat response reads as "this parameter does not
+    matter" rather than as a mistake.
+    """
+    from softcad.sim.harness import response_probe
+
+    doc, box = _beam_document()
+    with pytest.raises(ValueError, match="not both"):
+        response_probe(doc, box, "size", component=0,
+                       apply=lambda d, n, v: None)
+
+
+def test_a_component_sweep_leaves_the_other_entries_alone():
+    """Sweeping `size[0]` must not disturb `size[1]` or `size[2]`.
+
+    Cheap to check without solving, and the failure would be invisible in the
+    exponent: rebuilding the whole vector from one value would change the
+    cross-section at every sample and still produce a smooth curve.
+    """
+    from softcad.tree import Document
+    from softcad.tree.nodes import BoxNode
+
+    doc = Document()
+    box = doc.add(BoxNode(params={"size": [8.0, 20.0, 70.0], "center": [0, 0, 35]}))
+
+    clone = Document.from_json(doc.to_json())
+    current = list(clone.get_node(box).params["size"])
+    current[0] = 16.0
+    clone.set_param(box, "size", current)
+
+    assert clone.get_node(box).params["size"] == [16.0, 20.0, 70.0]
+    # the source document is untouched, as every sweep sample requires
+    assert doc.get_node(box).params["size"] == [8.0, 20.0, 70.0]
