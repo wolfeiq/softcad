@@ -968,6 +968,54 @@ not make. The comparison always runs the three default silicones; the UI
 offers no material picker. Phase D items 3 (strain margin) and 4 (report
 export) remain.
 
+
+### 2.30 Phase D.3, strain margin — the location/magnitude split, measured
+
+Mary's D.3: *"the honest form of 'will it work' — not force magnitude, but
+`margin_to(elongation_at_break)`. Surface peak **location** (trustworthy) and
+peak **magnitude** (usually not) separately; that split teaches more than
+either number."*
+
+The split is now the UI's central claim, so it was measured rather than
+repeated. One cantilever, two resolutions:
+
+| | tets | peak | location |
+|---|---|---|---|
+| resolution 8 | 768 | 0.01678 | (-5.33, 8.89, **13.96**) |
+| resolution 12 | 1152 | 0.01859 | (-5.33, 8.89, **15.66**) |
+
+**Location moved 1.70 mm — a sixth of a coarse cell, with x and y identical —
+while the magnitude moved 10.8%.** The claim holds, and the asymmetry is
+large enough to justify reporting the two with different marks rather than
+averaging them into one confidence.
+
+`strain_margin` is a third `ANALYSIS_KINDS` entry. It reads
+`record.last_solve`, which is what C4 retained it for — `strain_report` needs
+`mesh.tets`, which never goes on the wire — and runs **one** further solve at
+a second resolution, because `magnitude_trustworthy` is False without one and
+refuses to be talked round.
+
+**`Quantity.location` is finally used for what it was added for.**
+`strain_quantities` had been formatting coordinates into `basis` prose, and
+the scalar it reported was a *distance from the origin*, which is not a
+position: a viewport that wants to draw a marker cannot parse a sentence. The
+coordinates now travel as data and a test asserts `basis` no longer contains
+them.
+
+**Written into the code:** `MIN_REPORTABLE_STRAIN = 1e-4`. Below it a margin
+is ~100% of whatever elongation-at-break is passed — a reassuring number that
+says only "this part barely moved". A synthetic 1e-7 stretch is pinned as
+producing exactly that reassuring `margin_to(9.0) > 0.999`, and the transport
+marks such a result not certifiable and says why. A strain margin requested
+with no solve retained is refused rather than silently re-solving, since the
+last edit may have changed the part.
+
+**Not done:** the margin needs `elongation_at_break` passed by the caller and
+the UI has no field for it, so the panel currently shows peak and location
+without a margin. The datasheet figure lives on `Material` for some presets
+and not others, and picking it up automatically would quote a margin against a
+number the user did not choose. D.4 (report export) is the last Phase D item.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

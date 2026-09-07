@@ -95,6 +95,7 @@ interface DocState {
     component?: number
   }) => void
   runMaterialTable: (materials?: string[]) => void
+  runStrainMargin: (elongationAtBreak?: number) => void
   cancelAnalysis: () => void
   clearAnalysis: () => void
   requestComparison: (materials?: string[]) => void
@@ -297,6 +298,14 @@ export const useDocStore = create<DocState>((set, get) => ({
           analysisProgress: { done: 0, total: count } })
     send({ type: 'run_analysis', kind: 'material_table', request_id: 'materials',
            params: materials ? { materials } : {} })
+  },
+  runStrainMargin: (elongationAtBreak) => {
+    // One extra solve, at a second resolution: the peak magnitude cannot be
+    // quoted from a single mesh, and the server refuses to mark it otherwise.
+    set({ analysis: null, analysisRunning: true, errorMessage: null,
+          analysisProgress: { done: 0, total: 1 } })
+    send({ type: 'run_analysis', kind: 'strain_margin', request_id: 'strain',
+           params: elongationAtBreak ? { elongation_at_break: elongationAtBreak } : {} })
   },
   cancelAnalysis: () => {
     send({ type: 'cancel' })

@@ -565,12 +565,19 @@ def strain_quantities(report, unit: str = "strain") -> List[Quantity]:
             trustworthy=bool(report.magnitude_trustworthy),
         ),
         Quantity(
-            name="peak strain location (x, y, z)",
+            name="peak strain location",
             value=float(np.linalg.norm(report.location)),
             unit="mm from origin",
-            basis=(f"rest-configuration centroid ({x:.2f}, {y:.2f}, {z:.2f}) of "
-                   "the peak element; location verified against bending theory"),
+            basis=("rest-configuration centroid of the peak element; the "
+                   "location holds across mesh resolutions where the "
+                   "magnitude does not"),
             trustworthy=True,
+            # The coordinates as data rather than as prose in `basis`. That
+            # is what this field was added for: a consumer that wants to draw
+            # a marker in the viewport cannot parse a sentence, and the
+            # scalar above is a distance from the origin, which is not a
+            # position.
+            location=(float(x), float(y), float(z)),
         ),
         Quantity(
             name="strain concentration factor",

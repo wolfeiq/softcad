@@ -361,3 +361,90 @@ def test_a_ranking_at_preview_quality_is_refused_end_to_end():
     source = inspect.getsource(ws_module._run_material_table)
     assert '"accurate"' in source, "the transport does not pin the quality"
     assert 'params.get("quality"' not in source, "quality is taken from the client"
+
+
+# --- strain margin (Phase D.3) ---
+
+def _strain_report(alternate=None):
+    """A real `StrainReport` from a synthetic uniaxial stretch.
+
+    Built by stretching a known mesh rather than fabricating the dataclass,
+    so `deformation_gradients` and `principal_stretches` are genuinely
+    exercised: a 10% stretch must read as ~0.10 engineering strain.
+    """
+    from softcad.sim.strain import strain_report
+    from softcad.sim.tetmesh import tetrahedralize
+
+    import softcad as sc
+
+    mesh = tetrahedralize(sc.box((20, 20, 40), center=(0, 0, 20)), resolution=8)
+    stretched = mesh.vertices.copy()
+    stretched[:, 2] *= 1.10                    # 10% along z
+    return strain_report(mesh.vertices, mesh.tets, stretched,
+                         alternate_peak=alternate)
+
+
+def test_a_known_stretch_reads_as_the_strain_it_is():
+    """The adapter is only worth wiring if the number underneath is right."""
+    report = _strain_report()
+    assert report.peak == pytest.approx(0.10, abs=0.01)
+    assert report.mean == pytest.approx(0.10, abs=0.01)
+
+
+def test_location_and_magnitude_carry_different_marks():
+    """Measured, not assumed: across resolutions 8 and 12 on one cantilever
+    the peak location moved 1.70 mm — a sixth of a coarse cell, with x and y
+    identical — while the peak magnitude moved 10.8%.
+    """
+    from softcad.report import strain_quantities
+
+    quantities = {q.name: q for q in strain_quantities(_strain_report())}
+    location = quantities["peak strain location"]
+    magnitude = quantities["peak principal strain"]
+
+    assert location.trustworthy is True
+    # no alternate resolution was supplied, so the magnitude may not be quoted
+    assert magnitude.trustworthy is False
+
+    # the coordinates travel as data, not as prose in `basis`
+    assert location.location is not None and len(location.location) == 3
+    assert "(" not in location.basis, "coordinates are still encoded in prose"
+
+    # and with a second resolution the magnitude becomes quotable
+    with_alt = {q.name: q for q in strain_quantities(_strain_report(alternate=0.101))}
+    assert with_alt["peak principal strain"].trustworthy is True
+
+
+def test_a_strain_margin_without_a_solve_is_refused(project):
+    """It reads a retained solve; there is nothing honest to do without one."""
+    client, pid = project
+    with client.websocket_connect(f"/ws/{pid}") as sock:
+        sock.receive_json()
+        sock.receive_json()
+        sock.send_json({"type": "run_analysis", "kind": "strain_margin",
+                        "request_id": "s", "params": {}})
+        for _ in range(10):
+            msg = sock.receive_json()
+            if msg["type"] == "error":
+                assert "solve first" in msg["message"]
+                return
+    raise AssertionError("a strain margin without a solve was not refused")
+
+
+def test_a_barely_deformed_part_does_not_report_a_reassuring_margin():
+    """A margin from a near-zero peak is ~100% of whatever break strain is
+    passed, and says only that the part did not move."""
+    from softcad.api.ws import MIN_REPORTABLE_STRAIN
+    from softcad.sim.strain import strain_report
+    from softcad.sim.tetmesh import tetrahedralize
+
+    import softcad as sc
+
+    mesh = tetrahedralize(sc.box((20, 20, 40), center=(0, 0, 20)), resolution=8)
+    barely = mesh.vertices.copy()
+    barely[:, 2] *= 1.0000001
+    report = strain_report(mesh.vertices, mesh.tets, barely)
+
+    assert report.peak < MIN_REPORTABLE_STRAIN
+    # the margin it would produce is exactly the reassuring number
+    assert report.margin_to(9.0) > 0.999

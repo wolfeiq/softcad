@@ -7907,3 +7907,45 @@ comparison always runs the three default silicones; there is no material
 picker. D.3 and D.4 remain.
 
 5 new tests; suite 626 passed, 87 deselected. Frontend: tsc -b --force, vite build, oxlint clean.
+
+
+## Session 132 — strain margin, and measuring the claim the UI makes
+
+D.3 surfaces peak strain with location and magnitude marked differently, on
+the grounds that location survives remeshing and magnitude does not. That is
+the assertion the panel makes to a user, so I measured it before shipping it.
+
+One cantilever at two resolutions: peak location moved **1.70 mm**, with x and
+y bit-identical and only z shifting — a sixth of a coarse cell. Peak magnitude
+moved **10.8%** over the same refinement. The asymmetry is real and large
+enough that reporting one number with a single confidence would throw away the
+useful half.
+
+`strain_margin` is a third analysis kind, reading `record.last_solve` — which
+is exactly what C4 retained it for, since `strain_report` needs `mesh.tets`
+and that never goes on the wire — plus one further solve at a second
+resolution, because `magnitude_trustworthy` is False without one.
+
+**`Quantity.location` is used for the first time, for the reason it was
+added.** `strain_quantities` had been formatting the coordinates into `basis`
+prose while its `value` was a *distance from the origin* — which is not a
+position, and a viewport wanting to draw a marker cannot parse a sentence. I
+added that field in C2 and then left the prose in place; this fire closes the
+loop, with a test asserting the coordinates are gone from `basis`.
+
+**Written into the code:** `MIN_REPORTABLE_STRAIN = 1e-4`. Below it, a margin
+is ~100% of whatever break strain you pass, which reads as "safe" and means
+"this part barely moved". A synthetic 1e-7 stretch is pinned as producing
+`margin_to(9.0) > 0.999`, so the reassuring failure is a test rather than a
+worry. Requesting a margin with nothing solved is refused rather than
+silently re-solving, because the last edit may have changed the part.
+
+**Not done, and it is the obvious next step:** the margin needs
+`elongation_at_break` and the UI has no field for it, so the panel shows peak
+and location without the margin that gives the feature its name. The datasheet
+figure is on `Material` for some presets and not others, and picking it up
+automatically would quote a margin against a number the user never chose —
+which is the kind of silent substitution this project keeps finding. It needs
+a deliberate input, not a default.
+
+4 new tests; suite 630 passed, 87 deselected. Frontend: tsc -b --force, vite build, oxlint clean.

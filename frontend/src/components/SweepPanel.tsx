@@ -87,7 +87,11 @@ function QuantityTable({ quantities }: { quantities: AnalysisQuantity[] }) {
               {q.mark}
               {q.rendered}
             </td>
-            <td className="quantity-unit">{q.unit}</td>
+            <td className="quantity-unit">
+              {q.location
+                ? `(${q.location.map((v) => v.toFixed(1)).join(', ')}) mm`
+                : q.unit}
+            </td>
           </tr>
         ))}
       </tbody>
@@ -105,6 +109,7 @@ export default function SweepPanel() {
   const runSweep = useDocStore((s) => s.runSweep)
   const cancelAnalysis = useDocStore((s) => s.cancelAnalysis)
   const runMaterialTable = useDocStore((s) => s.runMaterialTable)
+  const runStrainMargin = useDocStore((s) => s.runStrainMargin)
 
   const [parameter, setParameter] = useState('')
   const [component, setComponent] = useState(0)
@@ -230,6 +235,20 @@ export default function SweepPanel() {
         material, so the tier's systematic error is common to all of them and divides out. Runs at
         `accurate` only — preview reaches self-inconsistent fractions of closed form and an error that
         varies with stiffness is exactly what a ranking cannot have.
+      </p>
+
+      <div className="param-group-label">strain</div>
+      <button
+        disabled={running || !order.length}
+        onClick={() => runStrainMargin()}
+        title="Peak strain and where it is, from the last solve plus one more at a second resolution"
+      >
+        {running ? 'Working…' : 'Strain margin'}
+      </button>
+      <p className="param-note">
+        Needs a solve first. Peak location and peak magnitude are reported separately: the location holds
+        across mesh resolutions (measured moving 1.7 mm, a sixth of a cell) where the magnitude moves 10.8%
+        over the same refinement.
       </p>
 
       {analysis && (

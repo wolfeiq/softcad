@@ -592,7 +592,7 @@ def _stiffness_per_vertex(field, mesh) -> list:
 #: never constructs one, because constructing it is what enforces "no number
 #: without a basis", and a client free to build its own could pick the
 #: flattering `trustworthy` flag.
-ANALYSIS_KINDS = ("parameter_sweep", "material_table")
+ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin")
 
 
 async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
@@ -615,6 +615,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
     params = msg.get("params") or {}
     if kind == "material_table":
         await _run_material_table(websocket, record, params, request_id)
+        return
+    if kind == "strain_margin":
+        await _run_strain_margin(websocket, record, params, request_id)
         return
 
     node_id = params["node_id"]
@@ -750,5 +753,97 @@ async def _run_material_table(websocket, record, params: dict, request_id) -> No
         "overlays": [],
         "envelope": TIER_ENVELOPES["tier1"].to_dict(),
         "certifiable": not unconverged,
+        "notes": notes,
+    })
+
+
+#: Strain a solve must reach before a margin means anything, as a fraction.
+#:
+#: Below this the peak is a handful of near-rigid elements and the margin is
+#: ~100% of whatever elongation-at-break is passed — a reassuring number that
+#: says only "this part barely moved". Set well under any real design case:
+#: the seed cantilever reaches ~0.02 and a bending finger far more.
+MIN_REPORTABLE_STRAIN = 1e-4
+
+
+async def _run_strain_margin(websocket, record, params: dict, request_id) -> None:
+    """How close the part is to tearing, and where.
+
+    Uses the retained solve rather than re-solving — that is what C4 kept it
+    for; `strain_report` needs `mesh.tets`, which never goes on the wire.
+
+    A *second* solve at a different resolution is still run, because
+    `magnitude_trustworthy` is False without one and rightly so: the peak is a
+    single-element extremum sitting wherever the geometry is sharpest, and it
+    is the statistic least entitled to be believed on one mesh. The location
+    and the load-scaling hold up without it; the magnitude does not.
+    """
+    from ..report import TIER_ENVELOPES, strain_quantities
+    from ..sim.strain import strain_report
+
+    snapshot = record.last_solve
+    if snapshot is None:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "solve first — a strain margin is computed from a solved "
+                       "configuration, and nothing has been solved since the last edit",
+        })
+        return
+
+    total = 1
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": total})
+
+    def alternate_peak() -> float:
+        field = record.document.compile()
+        mesh = tetrahedralize(field, resolution=int(params.get("alternate_resolution", 10)))
+        solver = XPBDSolver(mesh, record.document.boundary_conditions(),
+                            quality=snapshot.quality)
+        solver.field = field
+        result = solver.solve_to_rest(max_steps=int(params.get("max_steps", 60)))
+        return float(strain_report(mesh.vertices, mesh.tets, result.positions).peak)
+
+    other = await asyncio.to_thread(alternate_peak)
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": total, "total": total})
+
+    report = strain_report(snapshot.mesh.vertices, snapshot.mesh.tets,
+                           snapshot.result.positions, alternate_peak=other)
+    quantities = [q.to_dict() for q in strain_quantities(report)]
+
+    notes = [
+        "Peak location and peak magnitude are reported separately and carry "
+        "different marks. The location holds across mesh resolutions; the "
+        "magnitude is one element's value and needs the second resolution "
+        "that was run here before it may be quoted at all.",
+    ]
+    break_strain = params.get("elongation_at_break")
+    if break_strain:
+        margin = report.margin_to(float(break_strain))
+        notes.append(
+            f"Margin to break: {margin:.1%} of the way from the measured peak "
+            f"to an elongation at break of {float(break_strain):.1%}. That "
+            "margin inherits the peak's own trust: it is the peak divided by a "
+            "datasheet figure, not an independent measurement."
+        )
+    if report.peak < MIN_REPORTABLE_STRAIN:
+        notes.append(
+            f"Peak strain is {report.peak:.2e}, below MIN_REPORTABLE_STRAIN "
+            f"({MIN_REPORTABLE_STRAIN:.0e}). A margin computed from it would "
+            "read as near-100% safe while saying only that the part barely moved."
+        )
+
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "strain_margin",
+        "quantities": quantities,
+        "series": [],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["tier1"].to_dict(),
+        # The magnitude gates certifiability; the location is always sound and
+        # is marked so on its own quantity.
+        "certifiable": bool(report.magnitude_trustworthy)
+                       and report.peak >= MIN_REPORTABLE_STRAIN,
         "notes": notes,
     })
