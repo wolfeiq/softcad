@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 import json
+from typing import List
 
+import numpy as np
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
 from ..materials.model import PRESETS
 from .schemas import ProjectCreate, ProjectSummary
@@ -55,6 +58,49 @@ def list_envelopes():
 @router.get("", response_model=list[ProjectSummary])
 def list_projects():
     return store.list()
+
+
+class PickRequest(BaseModel):
+    """A point in the part, from a viewport click."""
+
+    point: List[float]
+
+
+@router.post("/{project_id}/pick")
+def pick_feature(project_id: str, body: PickRequest):
+    """Which feature-tree node a picked point belongs to.
+
+    The resolution is kernel-side — it compares the leaf geometry fields —
+    so the viewport cannot do it locally without shipping the whole feature
+    tree's SDFs to the browser. One point in, one node id out.
+
+    Returns `inside` as well, because a raycast that misses the part still
+    produces a point and the nearest-surface fallback would answer confidently
+    about it. The caller is expected to ignore a pick that is not on the part
+    rather than have this invent a refusal for a legitimate query.
+    """
+    from ..tree.provenance import geometry_nodes, nearest_source
+
+    record = store.get(project_id)
+    if record.document.is_empty:
+        raise HTTPException(409, "nothing to pick: the document has no features")
+    if len(body.point) != 3:
+        raise HTTPException(400, f"a pick needs an (x, y, z) point, got {body.point!r}")
+
+    known = geometry_nodes(record.document)
+    if not known:
+        raise HTTPException(
+            409,
+            "no leaf feature to pick. Only nodes that contribute geometry "
+            "qualify — a boolean or blend restates the whole shape, so "
+            "selecting it would select everything.",
+        )
+
+    point = np.asarray([body.point], dtype=float)
+    node_id = str(nearest_source(record.document, point)[0])
+    node = record.document.get_node(node_id)
+    inside = bool(np.asarray(record.document.compile()(point))[0] <= 0.0)
+    return {"node_id": node_id, "name": node.name or node.node_type, "inside": inside}
 
 
 @router.post("", response_model=ProjectSummary)

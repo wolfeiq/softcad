@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { wsUrl } from './api'
+import { pickFeature, wsUrl } from './api'
 import type {
   AnalysisMessage, FeatureNodeData, ParamValue, ServerMessage } from './types'
 
@@ -96,6 +96,8 @@ interface DocState {
   }) => void
   runMaterialTable: (materials?: string[]) => void
   runStrainMargin: (elongationAtBreak?: number) => void
+  /** Set a provenance selector from a viewport click. */
+  pickFeatureInto: (bcNodeId: string, point: [number, number, number]) => void
   cancelAnalysis: () => void
   clearAnalysis: () => void
   requestComparison: (materials?: string[]) => void
@@ -306,6 +308,19 @@ export const useDocStore = create<DocState>((set, get) => ({
           analysisProgress: { done: 0, total: 1 } })
     send({ type: 'run_analysis', kind: 'strain_margin', request_id: 'strain',
            params: elongationAtBreak ? { elongation_at_break: elongationAtBreak } : {} })
+  },
+  pickFeatureInto: (bcNodeId, point) => {
+    const pid = get().projectId
+    if (!pid) return
+    pickFeature(pid, point)
+      .then((hit) => {
+        // A miss still resolves to the nearest feature, so ignoring it here
+        // is what stops a click on empty space silently re-anchoring a
+        // boundary condition to whichever feature happened to be closest.
+        if (!hit.inside) return
+        get().setParam(bcNodeId, 'selector_params', { node_id: hit.node_id }, true)
+      })
+      .catch((err) => set({ errorMessage: String(err) }))
   },
   cancelAnalysis: () => {
     send({ type: 'cancel' })

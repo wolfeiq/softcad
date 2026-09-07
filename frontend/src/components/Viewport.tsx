@@ -83,6 +83,17 @@ function SolvedView() {
 
 function MeshView() {
   const mesh = useDocStore((s) => s.mesh)
+  const nodes = useDocStore((s) => s.nodes)
+  const selectedNodeId = useDocStore((s) => s.selectedNodeId)
+  const pickFeatureInto = useDocStore((s) => s.pickFeatureInto)
+
+  // Click-to-pick is armed only while a provenance selector is selected.
+  // Otherwise a stray click on the model would silently re-anchor whatever
+  // boundary condition happened to be highlighted, which is an edit the user
+  // did not ask for and cannot see they made.
+  const selected = selectedNodeId ? nodes[selectedNodeId] : null
+  const picking =
+    !!selected && (selected.params.selector_kind as string) === 'provenance'
   const viewMode = useDocStore((s) => s.viewMode)
   const showStiffness = viewMode === 'stiffness' && !!mesh?.stiffness
 
@@ -115,7 +126,19 @@ function MeshView() {
   if (!geometry) return null
 
   return (
-    <mesh geometry={geometry}>
+    <mesh
+      geometry={geometry}
+      // Picking is on the REST mesh on purpose. A solved view is displaced,
+      // so a click on it names a point the geometry no longer occupies —
+      // the kernel would resolve it against the undeformed field and answer
+      // about the wrong place.
+      onClick={(event) => {
+        if (!picking || !selectedNodeId) return
+        event.stopPropagation()
+        const p = event.point
+        pickFeatureInto(selectedNodeId, [p.x, p.y, p.z])
+      }}
+    >
       {/* `vertexColors` is compiled into the shader, so flipping it on an
           existing material needs a recompile. Keying the material forces a
           fresh instance instead, which is what actually makes the toggle

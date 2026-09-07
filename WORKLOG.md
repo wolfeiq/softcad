@@ -8227,3 +8227,55 @@ documentation steers away from, and it is not an editor in the full sense, so
 I am not claiming the row is finished.
 
 6 new tests; suite 661 passed, 87 deselected. Frontend: tsc -b --force, vite build, oxlint clean.
+
+
+## Session 139 — click-to-select, and P3 closes
+
+`POST /projects/{id}/pick` answers "which feature is this point?", and the
+viewport writes the answer into a provenance selector on click. Resolution
+stays server-side because it compares the leaf geometry fields; shipping every
+feature's SDF to the browser to save a round trip would be the wrong trade
+twice.
+
+**I tested it as agreement rather than as a working route.** If the HTTP path
+and `nearest_source` ever disagreed, the boundary condition the user sees
+selected and the one the solver applies would be different features — and
+nothing downstream would notice, because both are valid selections. Sampled
+across the mesh: 15/15 points agree, and the two box centres resolve to their
+own boxes.
+
+**Three decisions, each of which is a guard rather than a preference.**
+
+Picking is on the *rest* mesh. A solved view is displaced, so a click on it
+names a point the geometry no longer occupies, and the kernel would resolve it
+against the undeformed field and answer confidently about the wrong place. I
+noticed this because my first edit put the handler on `SolvedView` by
+accident — the string I matched appeared there first — and fixing the
+misplacement turned out to be the correct design rather than just a repair.
+
+A miss is reported, not refused. A ray that misses still produces a point and
+the nearest-surface fallback answers about it, so the endpoint returns
+`inside: false` and the client drops it. Refusing server-side would be wrong:
+the query is legitimate and only the caller knows whether it was a hit.
+
+Picking is armed only while a provenance selector is selected. Otherwise a
+stray click would re-anchor whatever node happened to be highlighted — an edit
+the user did not ask for and cannot see, since the part looks identical and
+only the support has moved.
+
+**A test of mine proved nothing and said so.** The store check sliced on
+`pickFeatureInto:`, which matches the interface declaration first — and that
+declaration is immediately followed by `cancelAnalysis`, so the slice was one
+line long and the assertion was searching an empty region. It failed, which is
+how I found it; it now anchors on the implementation and asserts the slice
+contains what it should before checking the guard.
+
+**P3 is complete**: mechanism, selector kind, editors, click-to-select.
+
+**Not done:** the pick names a *feature*, not a face. Clicking two different
+faces of the same box gives the same answer — right for "fix this feature",
+wrong for "fix this face", and face-level identity would need the geometry
+split finer than the feature tree does. There is also no hover highlight, so
+there is no feedback before committing the click.
+
+7 new tests; suite 668 passed, 87 deselected. Frontend: tsc -b --force, vite build, oxlint clean.

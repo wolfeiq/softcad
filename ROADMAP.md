@@ -1300,6 +1300,51 @@ the count and the hazard but offers no way to build a list, which is
 defensible for a kind the docs steer away from and is not an editor in the
 full sense.
 
+
+### 2.37 P3 complete: click-to-select
+
+The last third. `POST /projects/{id}/pick` takes a point and returns the
+feature-tree node it belongs to; the viewport raycasts a click on the rest
+mesh and writes the result into a provenance selector.
+
+Resolution stays kernel-side because it compares the leaf geometry fields,
+which the browser does not have — shipping every feature's SDF to the client
+to avoid one round trip would be the wrong trade twice over.
+
+**Verified as agreement, not as "a route responds."** The HTTP path and
+`nearest_source` must never disagree: if they did, the boundary condition the
+user sees selected and the one the solver applies would be different
+features, and nothing downstream would notice. Sampled across the mesh,
+**15/15 points agree**, plus the two box centres resolving to their own boxes.
+
+**Three decisions that are each a guard:**
+
+*Picking is on the rest mesh, not the solved one.* A solved view is
+displaced, so a click on it names a point the geometry no longer occupies —
+the kernel would resolve it against the undeformed field and answer about the
+wrong place, confidently.
+
+*A miss is reported, not refused.* A ray that misses still produces a point,
+and the nearest-surface fallback answers about it. The endpoint returns
+`inside: false` and the client ignores it, which is what stops a click on
+empty space silently re-anchoring a boundary condition to whichever feature
+happened to be closest. Refusing server-side would be wrong: the query is
+legitimate and only the caller knows whether it was a hit.
+
+*Picking is armed only while a provenance selector is selected.* Otherwise a
+stray click on the model would re-anchor whatever node was highlighted — an
+edit the user did not ask for and cannot see they made, since the part looks
+identical and only the support has moved.
+
+**P3 is complete**: the provenance mechanism (2.34), the selector kind
+(2.35), editors for every kind (2.36), and click-to-select.
+
+**Not done:** the pick returns a *feature*, not a face. Clicking two different
+faces of the same box gives the same answer, which is right for "fix this
+feature" and not for "fix this face" — face-level identity would need the
+geometry split further than the feature tree does. No hover highlight, so
+there is no feedback before the click.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

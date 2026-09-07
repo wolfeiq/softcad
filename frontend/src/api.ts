@@ -88,3 +88,27 @@ async function errorDetail(resp: Response): Promise<string> {
     return `request failed: ${resp.status}`
   }
 }
+
+
+export interface PickResult {
+  node_id: string
+  name: string
+  /** False when the ray missed the part. The nearest-surface fallback still
+   *  answers confidently for such a point, so the caller ignores it rather
+   *  than the server inventing a refusal for a legitimate query. */
+  inside: boolean
+}
+
+/** Which feature-tree node a picked point belongs to.
+ *
+ *  Resolved server-side: it compares the leaf geometry fields, which the
+ *  browser does not have. */
+export async function pickFeature(projectId: string, point: [number, number, number]): Promise<PickResult> {
+  const resp = await fetch(`/projects/${projectId}/pick`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ point }),
+  })
+  if (!resp.ok) throw new Error(`POST /projects/${projectId}/pick: ${resp.status}`)
+  return resp.json()
+}
