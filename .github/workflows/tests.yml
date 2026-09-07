@@ -1,0 +1,87 @@
+# CI for softcad.
+#
+# The suite is deliberately tiered in `pyproject.toml` — `addopts` excludes
+# `slow` and `solve` by default — and that tiering had no runner until this
+# file existed. The two tiers partition the suite exactly: every test is in
+# one of them and none is in both, which `tests/test_ci_workflow.py` asserts
+# by collecting each and comparing against the whole. A CI split that quietly
+# drops a test would leave the solve-based validations unrun while every run
+# reported green, and those validations are the only thing standing between
+# this project and a confidently wrong number.
+#
+# The fast tier runs on every push. The solve tier runs nightly because it
+# takes roughly a hundred minutes, which is its design point rather than a
+# defect: each of those tests runs a real solve.
+
+name: tests
+
+on:
+  push:
+  pull_request:
+  schedule:
+    # 03:17 UTC — an odd minute on purpose, to sit off the hour where every
+    # scheduled job on the platform lands at once.
+    - cron: "17 3 * * *"
+
+jobs:
+  fast:
+    name: fast tier
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v5
+      - name: install
+        # No lockfile yet, so this resolves fresh each run and a dependency
+        # release can turn CI red without a commit. Recorded in ROADMAP as
+        # P4.6 rather than pinned here, since pinning belongs in the project
+        # rather than in its runner.
+        run: |
+          uv venv
+          uv pip install -e ".[dev]"
+      - name: fast tier
+        run: uv run pytest tests/ -q
+
+  frontend:
+    name: frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      # `--force` on purpose: `tsc -b` is incremental and will report success
+      # from a cached build without checking anything, which happened in
+      # session 117 and read as a 406ms pass.
+      - run: npx tsc -b --force
+        working-directory: frontend
+      - run: npx vite build
+        working-directory: frontend
+      - run: npx oxlint src
+        working-directory: frontend
+
+  solve:
+    name: solve tier
+    # Nightly and on demand only: ~100 minutes, because every test in it runs
+    # a real solve against a closed form.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v5
+      - name: install
+        run: |
+          uv venv
+          uv pip install -e ".[dev]"
+      - name: solve tier
+        run: uv run pytest tests/ -q --override-ini "addopts=" -m "slow or solve"

@@ -1,0 +1,119 @@
+"""The CI workflow, checked against the suite it claims to run.
+
+A YAML file that looks right is exactly the plausible-wrong-thing this
+project keeps finding. The risk here is specific: if the two tiers do not
+partition the suite, tests fall between them and every run reports green
+while the solve-based validations — the only thing standing between this
+project and a confidently wrong number — never execute.
+
+So these tests extract the pytest invocations from the workflow and run them,
+rather than reading the file and agreeing with it.
+"""
+
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github" / "workflows" / "tests.yml"
+
+
+def _workflow() -> dict:
+    yaml = pytest.importorskip("yaml")
+    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+
+
+def _pytest_args(job: dict) -> list[str]:
+    """The pytest arguments this job actually runs.
+
+    `shlex.split`, not `str.split`: the solve tier passes
+    `-m "slow or solve"`, and splitting on whitespace turns that into four
+    tokens — which collects nothing and looks like an empty tier rather than
+    a mangled command.
+    """
+    for step in job["steps"]:
+        run = step.get("run", "")
+        if "pytest" in run:
+            return shlex.split(run.split("pytest", 1)[1])
+    raise AssertionError("job runs no pytest")
+
+
+def _collected(args: list[str]) -> set[str]:
+    """Node ids collected by exactly these arguments.
+
+    Note the absence of an added `-q`: the workflow's own command already
+    carries one, and a second collapses pytest's output to per-file counts
+    with no node ids at all — which reads as "collected nothing" rather than
+    as a formatting change.
+    """
+    out = subprocess.run(
+        [sys.executable, "-m", "pytest", *args, "--collect-only"],
+        cwd=ROOT, capture_output=True, text=True, timeout=900,
+    ).stdout
+    return {line.strip() for line in out.splitlines()
+            if "::" in line and not line.startswith(" ")}
+
+
+def test_the_two_tiers_partition_the_suite_exactly():
+    """Nothing falls between them, and nothing is run twice.
+
+    This is the whole reason to test a YAML file. A marker expression that
+    misses a test leaves it permanently unrun while CI stays green — and the
+    tests it would miss are the slow ones, which are the ones that check the
+    physics.
+    """
+    jobs = _workflow()["jobs"]
+    fast = _collected(_pytest_args(jobs["fast"]))
+    slow = _collected(_pytest_args(jobs["solve"]))
+    everything = _collected(["tests/", "-q", "--override-ini", "addopts="])
+
+    assert fast and slow, "a tier collected nothing"
+    assert not (fast & slow), f"{len(fast & slow)} tests run in both tiers"
+    missed = everything - (fast | slow)
+    assert not missed, f"{len(missed)} tests are in neither tier: {sorted(missed)[:5]}"
+    assert fast | slow == everything
+
+
+def test_the_slow_tier_is_not_run_on_every_push():
+    """It is ~100 minutes. On every push it would be ignored within a week,
+    which is the same as not having it."""
+    solve = _workflow()["jobs"]["solve"]
+    condition = solve.get("if", "")
+    assert "schedule" in condition
+    assert "push" not in condition
+
+
+def test_the_fast_tier_runs_on_push():
+    triggers = _workflow()
+    triggers = triggers[True] if True in triggers else triggers["on"]
+    assert "push" in triggers
+    assert "schedule" in triggers, "the slow tier has no nightly trigger"
+
+
+def test_the_frontend_typecheck_is_forced():
+    """`tsc -b` is incremental and reports success from cache.
+
+    Session 117 saw it pass in 406ms against a 6.13s baseline without
+    checking the code that had just been written. In CI a fresh checkout has
+    no cache, so this is belt-and-braces — but the flag is free and the
+    failure it prevents is a green tick over an unchecked build.
+    """
+    frontend = _workflow()["jobs"]["frontend"]
+    runs = " ".join(step.get("run", "") for step in frontend["steps"])
+    assert "tsc -b --force" in runs
+    assert "vite build" in runs and "oxlint" in runs
+
+
+def test_the_workflow_installs_the_same_way_the_readme_documents():
+    """CI that installs differently from the documented path tests a
+    configuration nobody uses."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert 'uv pip install -e ".[dev]"' in readme
+
+    runs = " ".join(step.get("run", "")
+                    for job in _workflow()["jobs"].values()
+                    for step in job["steps"])
+    assert 'uv pip install -e ".[dev]"' in runs

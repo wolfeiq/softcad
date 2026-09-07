@@ -1345,6 +1345,61 @@ feature" and not for "fix this face" — face-level identity would need the
 geometry split further than the feature tree does. No hover highlight, so
 there is no feedback before the click.
 
+
+### 2.38 P4.5: CI, and the tier partition it has to preserve
+
+*"A 100-minute suite with nothing running it. The tiering in `pyproject.toml`
+was designed for exactly this and is currently unused."*
+
+`.github/workflows/tests.yml` runs the fast tier on every push and pull
+request, the frontend checks alongside it, and the solve tier nightly on a
+cron. The solve job is gated to `schedule` and `workflow_dispatch` only —
+~100 minutes on every push would be ignored within a week, which is the same
+as not having it.
+
+**The risk in a CI file is not that it fails, it is that it passes.** If the
+two tiers do not partition the suite, tests fall between them and never run
+while every push reports green — and the tests that would fall are the slow
+ones, which are the only thing standing between this project and a
+confidently wrong number.
+
+So the test extracts the pytest invocations *from the workflow* and runs
+them, rather than reading the file and agreeing with it:
+
+| | collected |
+|---|---|
+| fast tier | 673 |
+| solve tier | 87 |
+| union | **760** |
+| whole suite | **760** |
+| overlap | **0** |
+| gaps | **0** |
+
+**Two parsing bugs in that test, both of which read as an empty tier rather
+than as a broken parse.** Appending `-q` to a command that already had one
+gave `-qq`, which collapses pytest's output to per-file counts with no node
+ids — "collected nothing". And `str.split` on `-m "slow or solve"` produces
+four tokens, so the solve tier collected nothing for a second, different
+reason. `shlex.split` and a single `-q` fix them; both are recorded in the
+helper's docstring, because the symptom is indistinguishable from a genuinely
+empty tier.
+
+**Also pinned:** the frontend job uses `tsc -b --force`, because `tsc -b` is
+incremental and reported success in 406ms from cache in session 117 without
+checking the code just written; CI installs the same way the README documents,
+since CI that installs differently tests a configuration nobody uses.
+
+**Note on what this does when pushed:** the workflow runs on GitHub on every
+push to this repository and nightly at 03:17 UTC, consuming Actions minutes.
+That is the requested behaviour, stated here because it is the first thing in
+this repo that runs automatically.
+
+**Not done:** P4.6, no lockfile — CI resolves dependencies fresh each run, so
+a dependency release can turn it red without a commit. The workflow says so
+in a comment rather than pinning versions there, since pinning belongs in the
+project rather than in its runner. P4.7, the single-tenant backend decision,
+is untouched.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

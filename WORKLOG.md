@@ -8279,3 +8279,51 @@ split finer than the feature tree does. There is also no hover highlight, so
 there is no feedback before committing the click.
 
 7 new tests; suite 668 passed, 87 deselected. Frontend: tsc -b --force, vite build, oxlint clean.
+
+
+## Session 140 — CI, and testing the YAML rather than reading it
+
+Mary's P4.5: a 100-minute suite with nothing running it, and tiering in
+`pyproject.toml` built for exactly this and unused. The workflow runs the fast
+tier on every push, the frontend checks beside it, and the solve tier nightly.
+
+**The interesting part is what a CI file can get wrong.** It is not failing —
+a failure is visible. It is passing while running less than it claims. If the
+two tiers do not partition the suite, tests fall between them and never
+execute while every push shows green, and the ones that would fall are the
+slow ones: the closed-form validations that are the whole reason this project
+trusts any number it prints.
+
+So the test pulls the pytest invocations out of the workflow and runs them:
+fast 673, solve 87, union 760 against a whole suite of 760, zero overlap and
+zero gaps. Reading the YAML and agreeing with it would have proved nothing.
+
+**Two bugs in that test, and both looked like the same thing.** First I
+appended `-q` to a command that already carried one — `-qq` collapses pytest
+to per-file counts with no node ids, so the tier "collected nothing". Then,
+with that fixed, the solve tier still collected nothing, for an unrelated
+reason: `str.split` turns `-m "slow or solve"` into four tokens and the marker
+expression is destroyed. Two different faults presenting one symptom, and the
+symptom is indistinguishable from a tier that genuinely selects no tests —
+which is exactly the failure the test exists to catch. Both are written into
+the helper's docstring.
+
+**Also pinned:** the frontend job forces `tsc -b --force`, because session 117
+caught `tsc -b` reporting success in 406ms from an incremental cache without
+checking new code. On a fresh CI checkout there is no cache, so the flag is
+belt-and-braces — but it is free, and the failure it prevents is a green tick
+over an unchecked build.
+
+**One thing worth stating plainly:** this is the first thing in the repository
+that runs by itself. On push it will execute on GitHub, and nightly at 03:17
+UTC, consuming Actions minutes. That is what was asked for, and it is a change
+in kind rather than degree, so it belongs in the record rather than only in a
+YAML comment.
+
+**Not done:** no lockfile (P4.6), so CI resolves dependencies fresh every run
+and a release upstream can turn it red with no commit here. The workflow says
+so in a comment rather than pinning versions in the runner, because pinning
+belongs in the project. P4.7 — the single-tenant backend decision — is
+untouched, and it is a decision rather than a task.
+
+5 new tests; suite 673 passed, 87 deselected.
