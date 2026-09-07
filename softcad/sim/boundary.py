@@ -29,10 +29,22 @@ class Selector:
     - `box`: inside an axis-aligned box — `lo`, `hi`.
     - `sphere`: within `radius` of `center`.
     - `all`: everything (uniform body loads like gravity).
+    - `provenance`: every point belonging to a given feature-tree node —
+      `node_id`. Needs `context` (the `Document`) to resolve against, which
+      the boundary-condition node attaches when it builds the condition.
     """
 
     kind: str
     params: Dict[str, Any] = dataclass_field(default_factory=dict)
+    #: Runtime-only resolution context, never serialised.
+    #:
+    #: A `provenance` selection names a *feature*, so it has to be
+    #: re-evaluated against the document rather than frozen into coordinates
+    #: or indices — that is the whole reason to prefer it. The node params
+    #: still round-trip as `selector_kind`/`selector_params`; this is
+    #: attached afterwards, at the moment the boundary condition is built,
+    #: and is deliberately not part of the serialised form.
+    context: Any = None
 
     def mask(self, points: np.ndarray) -> np.ndarray:
         points = np.asarray(points, dtype=np.float64)
@@ -47,6 +59,23 @@ class Selector:
             lo = np.asarray(self.params["lo"], dtype=np.float64)
             hi = np.asarray(self.params["hi"], dtype=np.float64)
             return np.all((points >= lo) & (points <= hi), axis=1)
+        if self.kind == "provenance":
+            # Refuses rather than returning an all-False mask. A boundary
+            # condition that selects nothing does not fail — it leaves the
+            # body unconstrained, and the solve then reports rigid-body drift
+            # as deflection. An unresolvable selector must be loud.
+            if self.context is None:
+                raise ValueError(
+                    "a provenance selector needs the document to resolve "
+                    "against, and none was attached. It names a feature "
+                    "rather than a region, so it cannot be evaluated from "
+                    "points alone; build it through "
+                    "`Document.boundary_conditions()`, which attaches the "
+                    "context."
+                )
+            from ..tree.provenance import provenance_mask
+
+            return provenance_mask(self.context, self.params["node_id"], points)
         if self.kind == "sphere":
             center = np.asarray(self.params["center"], dtype=np.float64)
             radius = float(self.params["radius"])

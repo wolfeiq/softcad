@@ -8140,3 +8140,46 @@ click-to-select, and `ParamPanel` still says "region: {kind} (edit via the
 API)" for every non-half-space selector. That is the rest of P3.
 
 5 new tests; suite 650 passed, 87 deselected.
+
+
+## Session 137 — answering the question I deferred
+
+2.34 ended on a design question rather than a finished feature: a selector
+that names a feature needs a document to resolve against, and
+`Selector.mask(points)` has only points. I said I did not want to decide that
+in the last twenty minutes of a fire, which was right, and then it would have
+been wrong to leave it a second time.
+
+The answer is a runtime-only `context` field on `Selector`, attached at the
+moment the boundary condition is built. `Document.boundary_conditions()`
+already holds the document; it now passes it down through
+`node.boundary_condition(document)` to `selector(document)`. Everything else
+about serialisation is unchanged — the node params still persist as
+`selector_kind`/`selector_params`, and a test asserts `"context"` never
+appears in the saved JSON and that a reload re-attaches it to the *new*
+document object. That last part is the whole point: the selection resolves
+against whatever the tree looks like now, not against what it looked like when
+it was saved.
+
+**Verified through the boundary-condition path rather than the mask alone:**
+as built, 648 of 1215 vertices anchored at mean x = -9.21, with box A centred
+at -8. After widening the *other* box and remeshing — 960 vertices, 396
+anchored — the support still holds box A. Neither the vertex count nor the
+selected count matches, which is exactly the situation an `indices` selection
+cannot survive.
+
+**Written into the code:** an unresolved provenance selector raises. The
+failure it prevents is the quiet one — a boundary condition that selects
+nothing does not error, it leaves the body unconstrained, and the solve
+reports rigid-body drift as deflection. I also pinned that every other
+selector kind still works from points alone, because adding a context
+parameter is exactly the kind of change that could quietly make `half_space`
+require one.
+
+**Not done:** the kind exists and cannot be chosen by hand. There is no
+click-to-select, and `ParamPanel` still prints "region: {kind} (edit via the
+API)" for anything that is not a half-space — which is the UI admitting it has
+no editor, and has been in the codebase long enough that Mary's audit called
+it out by line number. That is the remaining two thirds of P3.
+
+5 new tests; suite 655 passed, 87 deselected.

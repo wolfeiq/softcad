@@ -1214,6 +1214,50 @@ decision about where the document reference comes from. No click-to-select in
 the viewport, and `ParamPanel` still renders "region: {kind} (edit via the
 API)" for every selector that is not a half-space. Those are the rest of P3.
 
+
+### 2.35 P3: `Selector("provenance")`, and where the document reference comes from
+
+2.34 built the mechanism and stopped at a design question I did not want to
+answer in the last twenty minutes of a fire: `Selector.mask(points)` takes
+only points, so a selector naming a *feature* has nothing to resolve against.
+
+**The answer: a runtime-only `context` on `Selector`, attached when the
+boundary condition is built.** `Document.boundary_conditions()` already has
+the document in hand and now passes it to `node.boundary_condition(document)`,
+which forwards it to `selector(document)`. The node params still serialise as
+`selector_kind`/`selector_params` exactly as before; the context is attached
+afterwards and never reaches the saved file — a test asserts `"context"` does
+not appear in the JSON and that reloading re-attaches it to the *new*
+document.
+
+That is what lets a saved project resolve against whatever the tree looks like
+on reload, which a frozen coordinate or index list cannot.
+
+**Verified through the whole boundary-condition path**, not just the mask:
+
+| | vertices | fixed | mean x of the anchored set |
+|---|---|---|---|
+| as built | 1215 | 648 | **-9.21** |
+| after widening the other box and remeshing | 960 | 396 | **-10.10** |
+
+Box A is centred at -8. The anchor follows the feature across a change in
+both vertex count and selected count. The mean shifts because the blend
+boundary moves with the other box's width — which the rule's docstring
+already records as a property of the question rather than a defect.
+
+**Written into the code:** a `provenance` selector with no context **raises**
+rather than returning an all-False mask. That failure is otherwise silent: a
+boundary condition selecting nothing does not error, it leaves the body
+unconstrained, and the solve then reports rigid-body drift as deflection.
+Every other selector kind still works from points alone, and a test pins that
+too — `context` is optional, not a new requirement on `half_space`.
+
+**Not done:** no click-to-select in the viewport, and `ParamPanel` still
+renders "region: {kind} (edit via the API)" for every selector that is not a
+half-space — so the kind exists and cannot be chosen by hand. Those are the
+remaining two thirds of P3. The blend-band boundary moving with an unrelated
+parameter is recorded rather than solved.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

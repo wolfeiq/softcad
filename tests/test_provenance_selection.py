@@ -120,3 +120,94 @@ def test_nearest_source_labels_every_point():
     points = np.array([[-8.0, 0, 0], [8.0, 0, 0], [-17.0, 0, 0], [17.0, 0, 0]])
     labels = nearest_source(doc, points)
     assert list(labels) == [a, b, a, b]
+
+
+# --- the selector kind, reached through a boundary condition ---
+
+def _anchored_by_provenance(b_width=20.0):
+    from softcad.tree.nodes import FixedSupportNode
+
+    doc, a, b = _two_box_document(b_width)
+    fix = FixedSupportNode(params={"selector_kind": "provenance",
+                                   "selector_params": {"node_id": a}})
+    fix.inputs = [doc.get_node(doc.root_id)]
+    doc.add(fix)
+    return doc, a
+
+
+def test_a_provenance_support_anchors_the_feature_it_names():
+    from softcad.sim.boundary import fixed_vertices
+
+    doc, a = _anchored_by_provenance()
+    mesh = tetrahedralize(doc.compile(), resolution=14)
+    fixed = fixed_vertices(doc.boundary_conditions(), mesh.vertices)
+
+    assert 0 < fixed.sum() < len(mesh.vertices), "all or nothing is not a region"
+    assert mesh.vertices[fixed][:, 0].mean() < -5, "the support is not on box A"
+
+
+def test_the_anchor_follows_the_feature_across_a_remesh():
+    """The point of the kind, through the whole boundary-condition path.
+
+    An `indices` support would name vertices of the old mesh; this one names
+    a feature and is re-resolved, so it still holds the same box after the
+    part is edited and rebuilt.
+    """
+    from softcad.sim.boundary import fixed_vertices
+
+    doc, _ = _anchored_by_provenance()
+    before = tetrahedralize(doc.compile(), resolution=14).vertices
+    held_before = fixed_vertices(doc.boundary_conditions(), before)
+
+    wider, _ = _anchored_by_provenance(b_width=34.0)
+    after = tetrahedralize(wider.compile(), resolution=14).vertices
+    assert len(after) != len(before)
+
+    held_after = fixed_vertices(wider.boundary_conditions(), after)
+    assert held_after.sum() > 0
+    assert after[held_after][:, 0].mean() < -5
+    # both anchor the same feature even though neither the vertex count nor
+    # the selected count matches
+    assert held_before.sum() != held_after.sum()
+
+
+def test_an_unresolved_provenance_selector_raises_rather_than_selecting_nothing():
+    """The failure it prevents is silent.
+
+    A boundary condition that selects nothing does not error — the body is
+    simply unconstrained, and the solve then reports rigid-body drift as
+    deflection. So a selector that cannot be resolved has to say so.
+    """
+    from softcad.sim.boundary import Selector
+
+    bare = Selector("provenance", {"node_id": "whatever"})
+    with pytest.raises(ValueError, match="needs the document"):
+        bare.mask(np.zeros((3, 3)))
+
+
+def test_the_selector_round_trips_without_its_context():
+    """`context` is runtime-only and must not reach the saved document.
+
+    The node params are what persist; the document reference is re-attached
+    when the boundary condition is rebuilt, which is what lets a saved
+    project resolve against whatever the tree looks like on reload.
+    """
+    doc, a = _anchored_by_provenance()
+    text = doc.to_json()
+    assert "context" not in text
+
+    reloaded = Document.from_json(text)
+    condition = reloaded.boundary_conditions()[0]
+    assert condition.selector.kind == "provenance"
+    assert condition.selector.params["node_id"] == a
+    assert condition.selector.context is reloaded, "the context was not re-attached"
+
+
+def test_other_selector_kinds_still_work_without_a_document():
+    """Only provenance needs the context; everything else is points-only."""
+    from softcad.sim.boundary import Selector
+
+    points = np.array([[0.0, 0, 0], [0.0, 0, 10.0]])
+    assert Selector("all").mask(points).all()
+    assert list(Selector("half_space", {"axis": "z", "value": 5.0,
+                                        "side": "below"}).mask(points)) == [True, False]

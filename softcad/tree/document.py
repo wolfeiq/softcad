@@ -138,7 +138,9 @@ class Document:
             seen.add(nid)
             node = self._nodes[nid]
             if isinstance(node, _BoundaryConditionNode):
-                collected.append(node.boundary_condition())
+                # `self` so a provenance selector can resolve the feature it
+                # names; every other selector kind ignores it.
+                collected.append(node.boundary_condition(self))
             stack.extend(inp.id for inp in node.inputs)
         return collected
 

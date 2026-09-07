@@ -331,41 +331,50 @@ class _BoundaryConditionNode(FeatureNode):
         (geometry,) = input_fields
         return tag(geometry, self.id)
 
-    def selector(self) -> Selector:
+    def selector(self, document=None) -> Selector:
+        """The region this condition applies to.
+
+        `document` is only needed by a `provenance` selector, which names a
+        feature rather than a region and so must be re-evaluated against the
+        tree. It is optional so every other kind keeps working from points
+        alone, and `Selector.mask` raises rather than selecting nothing when
+        a provenance selector is used without it.
+        """
         return Selector(
             kind=self.params.get("selector_kind", "half_space"),
             params=self.params.get("selector_params", {}),
+            context=document,
         )
 
-    def boundary_condition(self):
+    def boundary_condition(self, document=None):
         raise NotImplementedError
 
 
 class FixedSupportNode(_BoundaryConditionNode):
     node_type = "FixedSupport"
 
-    def boundary_condition(self):
-        return FixedSupport(self.selector(), name=self.name)
+    def boundary_condition(self, document=None):
+        return FixedSupport(self.selector(document), name=self.name)
 
 
 class AppliedLoadNode(_BoundaryConditionNode):
     node_type = "AppliedLoad"
 
-    def boundary_condition(self):
-        return AppliedLoad(self.selector(), force=tuple(self.params.get("force", (0.0, 0.0, -1.0))), name=self.name)
+    def boundary_condition(self, document=None):
+        return AppliedLoad(self.selector(document), force=tuple(self.params.get("force", (0.0, 0.0, -1.0))), name=self.name)
 
 
 class AppliedPressureNode(_BoundaryConditionNode):
     node_type = "AppliedPressure"
 
-    def boundary_condition(self):
-        return AppliedPressure(self.selector(), kilopascals=self.params.get("kilopascals", 10.0), name=self.name)
+    def boundary_condition(self, document=None):
+        return AppliedPressure(self.selector(document), kilopascals=self.params.get("kilopascals", 10.0), name=self.name)
 
 
 class GravityNode(_BoundaryConditionNode):
     node_type = "Gravity"
 
-    def boundary_condition(self):
+    def boundary_condition(self, document=None):
         return Gravity(
             magnitude=self.params.get("magnitude", 9.81),
             direction=tuple(self.params.get("direction", (0.0, 0.0, -1.0))),
@@ -392,7 +401,7 @@ class ObstacleContactNode(_BoundaryConditionNode):
 
     node_type = "ObstacleContact"
 
-    def boundary_condition(self):
+    def boundary_condition(self, document=None):
         return Contact(
             obstacle=_obstacle_from_params(self.params["obstacle"]),
             friction=self.params.get("friction", 0.5),
@@ -414,7 +423,7 @@ class SelfContactNode(_BoundaryConditionNode):
 
     node_type = "SelfContact"
 
-    def boundary_condition(self):
+    def boundary_condition(self, document=None):
         return SelfContact(
             thickness=self.params.get("thickness", 1.0),
             exclude_rings=self.params.get("exclude_rings", 2),
