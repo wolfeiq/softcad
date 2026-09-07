@@ -657,7 +657,8 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
 
     envelope = TIER_ENVELOPES["tier1" if params.get("quality", DEFAULT_QUALITY)
                               in ("preview", "accurate") else "tier2"]
-    quantities = [q.to_dict() for q in sweep_quantities(sweep)]
+    built = sweep_quantities(sweep)
+    quantities = [q.to_dict() for q in built]
 
     notes = list(sweep.notes) if hasattr(sweep, "notes") else []
     if not sweep.trustworthy:
@@ -672,6 +673,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         "which it should not — quote it against the material it was measured on."
     )
 
+    _retain_report(record, f"Parameter sweep: {parameter}",
+                   "tier1" if params.get("quality", DEFAULT_QUALITY)
+                   in ("preview", "accurate") else "tier2", built, notes)
     await websocket.send_json({
         "type": "analysis",
         "request_id": request_id,
@@ -692,6 +696,25 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         "certifiable": bool(sweep.trustworthy),
         "notes": notes,
     })
+
+
+def _retain_report(record: ProjectRecord, title: str, tier: str, quantities, notes) -> None:
+    """Keep the analysis as a `Report`, so it can leave the screen intact.
+
+    Built from the live `Quantity` objects rather than from the JSON that was
+    sent. Rebuilding them from a wire payload would skip
+    `Quantity.__post_init__` — the thing that enforces "no number without a
+    basis" — and the export would become the one path where that guarantee
+    did not hold.
+
+    `Report.__post_init__` refuses a tier that is not in `TIER_ENVELOPES`, so
+    an analysis cannot be exported without stating the accuracy band it sits
+    in. That is the guard, and it is why `tier` is passed rather than defaulted.
+    """
+    from ..report import Report
+
+    record.last_report = Report(title=title, tier=tier,
+                                quantities=list(quantities), notes=list(notes))
 
 
 async def _run_material_table(websocket, record, params: dict, request_id) -> None:
@@ -729,7 +752,8 @@ async def _run_material_table(websocket, record, params: dict, request_id) -> No
         int(params.get("max_steps", 60)),
     )
 
-    quantities = [q.to_dict() for q in comparison_quantities(comparison)]
+    built = comparison_quantities(comparison)
+    quantities = [q.to_dict() for q in built]
     unconverged = [r.material.name for r in comparison.results if not r.converged]
     notes = [
         "One shared mesh and one Poisson ratio across every material, so the "
@@ -744,6 +768,7 @@ async def _run_material_table(websocket, record, params: dict, request_id) -> No
             "unfinished number is not a ranking."
         )
 
+    _retain_report(record, "Material comparison", "tier1", built, notes)
     await websocket.send_json({
         "type": "analysis",
         "request_id": request_id,
@@ -809,7 +834,8 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
 
     report = strain_report(snapshot.mesh.vertices, snapshot.mesh.tets,
                            snapshot.result.positions, alternate_peak=other)
-    quantities = [q.to_dict() for q in strain_quantities(report)]
+    built = strain_quantities(report)
+    quantities = [q.to_dict() for q in built]
 
     notes = [
         "Peak location and peak magnitude are reported separately and carry "
@@ -882,6 +908,7 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
             "read as near-100% safe while saying only that the part barely moved."
         )
 
+    _retain_report(record, "Strain margin", "tier1", built, notes)
     await websocket.send_json({
         "type": "analysis",
         "request_id": request_id,

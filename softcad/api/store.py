@@ -52,6 +52,12 @@ class ProjectRecord:
         #: `strain_report` needs exactly `mesh.vertices`, `mesh.tets` and
         #: `result.positions`, so every downstream analysis had to re-solve.
         self.last_solve: Optional["SolveSnapshot"] = None
+        #: The most recent analysis, as a built `report.Report` rather than
+        #: the JSON that was sent. Rebuilding `Quantity` objects from a wire
+        #: payload would skip `__post_init__`, which is the thing that
+        #: enforces "no number without a basis" — so the export would be the
+        #: one path in the system where that guarantee did not hold.
+        self.last_report: Optional[object] = None
 
     def invalidate_solve(self) -> None:
         """Drop the retained solve because the document no longer matches it.
@@ -68,6 +74,7 @@ class ProjectRecord:
         scheme can.
         """
         self.last_solve = None
+        self.last_report = None
 
     def snapshot(self) -> None:
         self._history = self._history[: self._index + 1]

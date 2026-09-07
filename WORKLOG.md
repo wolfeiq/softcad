@@ -8041,3 +8041,52 @@ loud rather than picking for them, which is a judgement call and not an
 oversight.
 
 3 new tests; suite 637 passed, 87 deselected.
+
+
+## Session 135 — report export, and Phase D closes
+
+D.4 is the item that makes the previous three worth having: without it a user
+screenshots an exponent and every caveat this project spent sessions attaching
+evaporates on the way into a message.
+
+The renderers already existed and were already careful, so the work was
+plumbing. Every analysis now builds a `Report` server-side; `last_report`
+retains it; `GET /export/{id}/report.html` and `.md` render it.
+
+**The one design decision worth stating: the export is built from the live
+`Quantity` objects, never from the JSON that was sent.** Rebuilding them from
+a wire payload would skip `Quantity.__post_init__`, which is the check that
+refuses a number without a basis — and the export would then be the single
+path in the system where that guarantee did not hold. A test asserts the route
+reads `last_report` and parses nothing from a request body.
+
+**I tested it as an invariance rather than as "a file came back."** For both
+formats: every quantity name, every basis, the tier envelope, the note, and
+the mark on the unverified number must all appear. Losing any one of them
+turns a qualified result back into a bare figure, which is exactly what a
+screenshot does for free — so a partial export would be no better than the
+thing it replaces.
+
+**The `<` case gets its own test**, because HTML has a failure markdown does
+not: an unescaped `<` opens a tag and the browser eats everything to the next
+`>`, so a basis reading "strain < 0.05" would leave the rest of that row
+*absent* rather than corrupt. The renderer's own docstring warns about it; I
+confirmed `&lt; 0.05` survives along with the text after it, rather than
+trusting the warning.
+
+**My own mistake, worth a line:** the first run of these tests failed six ways
+because I wrote the URLs as `/projects/{id}/report.html` when the export
+router is mounted at `/export`. Six failures, one cause, and the code was
+right — a reminder that a wall of red is not evidence of a large problem.
+
+**Phase D is complete:** sweep UI, material comparison table, strain margin,
+report export.
+
+**Not done:** there is no button for it — the endpoint exists and the panel
+does not link to it, so the feature is reachable by URL and not by hand. Only
+the last analysis is retained, so running a sweep then a strain margin leaves
+only the second exportable. And no figures are attached, though
+`Report.figures` and `line_chart` both exist and the sweep's two traces are
+the obvious first use.
+
+8 new tests; suite 645 passed, 87 deselected.

@@ -1111,6 +1111,57 @@ would be defensible and would also block a user who knows their own blend.
 D.4 (report export) is the last Phase D item and is now the only one
 outstanding.
 
+
+### 2.33 Phase D.4, report export — Phase D closes
+
+Mary's D.4: *"what makes 1-3 survive leaving the screen. Without it a user
+screenshots a number and every caveat evaporates at the moment it gets
+shared."*
+
+`Report.to_html` and `to_markdown` already existed and were already careful,
+so this fire is plumbing rather than rendering: every analysis now builds a
+`Report` server-side and `ProjectRecord.last_report` retains it, with
+`GET /export/{id}/report.html` and `.md` rendering it.
+
+**Built from the live `Quantity` objects, never from the JSON that was sent.**
+Rebuilding them from a wire payload would skip `Quantity.__post_init__` — the
+check that refuses a number with no basis — and the export would become the
+one path in the system where that guarantee did not hold. A test asserts the
+route reads `last_report` and parses nothing out of a request body.
+
+**Verified as an invariance rather than "a file came back":** for both
+formats, every quantity name, every basis, the tier envelope, the note and
+the **mark on the unverified number** must all appear in the output. Losing
+any one of them turns a qualified result back into a bare figure, which is
+what a screenshot already does for free.
+
+**The `<` case has its own test, because HTML can make a row vanish.** An
+unescaped `<` opens a tag and the browser swallows everything to the next
+`>`, so a basis reading "strain < 0.05" would leave the rest of that row
+*absent* rather than corrupt — the same laundering `report.py` exists to
+prevent, arriving through the renderer instead of through a caller.
+`&lt; 0.05` is asserted present along with the text after it.
+
+**Written into the code:** exporting with no analysis returns 409 and says
+why, including that an edit drops the retained result; an unknown format is
+refused rather than defaulting to HTML; and `invalidate_solve` clears
+`last_report` alongside `last_solve`, on the same reasoning — a report of a
+shape that has since changed is worse than no report, because its numbers are
+real and describe a part that no longer exists.
+
+`Report.__post_init__` refusing an unknown tier is what stops an export
+becoming a way for a number to escape without its accuracy band, and
+`_retain_report` passes the tier explicitly rather than defaulting it.
+
+**Phase D is complete** — sweep UI, material table, strain margin, report
+export.
+
+**Not done:** no UI button for the export; the endpoint exists and the panel
+does not link to it. Only the *last* analysis is retained, so a user who runs
+a sweep and then a strain margin can export only the second. Figures are not
+attached — `Report.figures` and `line_chart` exist and the sweep's two traces
+would be the obvious first use.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

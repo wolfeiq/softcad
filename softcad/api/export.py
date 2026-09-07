@@ -184,3 +184,41 @@ def export_volume(project_id: str, body: VolumeRequest):
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{project_id}_{body.mode}.zip"'},
     )
+
+
+@router.get("/{project_id}/report.{fmt}")
+def export_report(project_id: str, fmt: str):
+    """The last analysis as a self-contained document.
+
+    This is what stops a caveat evaporating the moment a number is shared. A
+    screenshot of an exponent carries no envelope, no mark and no note about
+    why it might not be an answer; the exported page carries all three, and
+    `Report.to_html` escapes every field so a basis mentioning "strain < 0.05"
+    cannot silently swallow the rest of a row.
+
+    Rendered from the `Report` the analysis built server-side, not from the
+    JSON the client received — the client cannot edit a number into the
+    export, and every `Quantity` in it went through the validation that
+    refuses a missing basis.
+    """
+    if fmt not in ("html", "md"):
+        raise HTTPException(400, f"unknown report format {fmt!r}; expected html or md")
+
+    record = store.get(project_id)
+    report = getattr(record, "last_report", None)
+    if report is None:
+        raise HTTPException(
+            409,
+            "no analysis to export. Run a sweep, a material comparison or a "
+            "strain margin first — and note that any document edit drops the "
+            "retained result, because a report of a shape that has since "
+            "changed is worse than no report.",
+        )
+
+    if fmt == "html":
+        return Response(content=report.to_html(), media_type="text/html",
+                        headers={"Content-Disposition":
+                                 f'attachment; filename="{project_id}-report.html"'})
+    return Response(content=report.to_markdown(), media_type="text/markdown",
+                    headers={"Content-Disposition":
+                             f'attachment; filename="{project_id}-report.md"'})
