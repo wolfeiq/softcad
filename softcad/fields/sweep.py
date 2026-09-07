@@ -496,23 +496,152 @@ def loft(sketch_a, sketch_b, distance: float, axis: str = "z", plane=None) -> Fi
     return Field(fn)
 
 
-def sweep_along_path(sketch, path_points, k: float = 0.0) -> Field:
-    """Sweep a profile along a polyline path by unioning (or
-    smooth-unioning, with `k > 0`) per-segment straight extrusions. Simple
-    and robust; not a continuous-Frenet-frame sweep, so it's not exact at
-    sharp path bends — an acceptable bounded scope for M0."""
+#: Below this, `cross(a, b)` is too short to define a rotation axis. The old
+#: code fell back to a fixed 180-degree turn at this threshold, which is where
+#: the pole flip described in `sweep_along_path` came from.
+_POLE_TOLERANCE = 1e-8
+
+
+def _skew(v):
+    return jnp.array([[0.0, -v[2], v[1]],
+                      [v[2], 0.0, -v[0]],
+                      [-v[1], v[0], 0.0]])
+
+
+def _minimal_rotation(a, b):
+    """The smallest rotation taking unit vector `a` to unit vector `b`.
+
+    Used to carry one segment's profile frame onto the next, which is what
+    makes the frame a property of the *path* rather than of each direction
+    considered on its own.
+    """
+    axis = jnp.cross(a, b)
+    sin_t = float(jnp.linalg.norm(axis))
+    cos_t = float(jnp.dot(a, b))
+    if sin_t < _POLE_TOLERANCE:
+        if cos_t > 0.0:
+            return jnp.eye(3)                     # same direction, no turn
+        # A hairpin: the path doubles back on itself exactly. Every rotation
+        # by pi about an axis perpendicular to `a` is equally correct, so this
+        # picks one deterministically rather than pretending there is a right
+        # answer to be had.
+        helper = (jnp.array([1.0, 0.0, 0.0]) if abs(float(a[0])) < 0.9
+                  else jnp.array([0.0, 1.0, 0.0]))
+        axis = jnp.cross(a, helper)
+        K = _skew(axis / jnp.linalg.norm(axis))
+        return jnp.eye(3) + 2.0 * (K @ K)         # Rodrigues at theta = pi
+    K = _skew(axis / sin_t)
+    return jnp.eye(3) + sin_t * K + (1.0 - cos_t) * (K @ K)
+
+
+def _initial_frame(direction, up):
+    """The first segment's rotation.
+
+    With no `up` this is the same minimal-rotation-from-`+z` the function used
+    throughout, so a path whose first segment is not near vertical produces
+    exactly the geometry it always did. With an `up`, the profile's local `+x`
+    is placed along `up` projected perpendicular to the path.
+    """
+    if up is None:
+        return _rotation_aligning_z_to(direction)
+    u = jnp.asarray(up, dtype=jnp.float32)
+    u = u - jnp.dot(u, direction) * direction
+    norm = float(jnp.linalg.norm(u))
+    if norm < 1e-6:
+        raise ValueError(
+            "`up` is parallel to the first path segment, so it fixes no "
+            "rotation about it. The projection is the zero vector and "
+            "normalising it gives NaN, which propagates into the field as "
+            "absent geometry rather than as an error."
+        )
+    u = u / norm
+    return jnp.stack([u, jnp.cross(direction, u), direction], axis=-1)
+
+
+def sweep_along_path(sketch, path_points, k: float = 0.0, up=None) -> Field:
+    """Sweep a profile along a polyline path by unioning (or smooth-unioning,
+    with `k > 0`) per-segment straight extrusions. Simple and robust; not a
+    continuous-Frenet-frame sweep, so it is not exact at sharp path bends.
+
+    **The profile frame is carried along the path rather than recomputed per
+    segment**, and that is a fix rather than a refinement. Each direction used
+    to take the minimal rotation from `+z`, which is discontinuous at `-z`:
+    approaching straight-down from different sides gives different rolls, and
+    no choice at the pole is the limit of all of them. Measured on an
+    asymmetric L-profile, a path tilted **1e-6** off vertical produced a solid
+    **4.000** away in signed distance from the exactly-vertical one — and the
+    gap did not shrink with the tilt, holding at 4.000 down to 1e-7 before
+    snapping to 0 at 1e-8. A downward channel was silently rolled 180 degrees
+    relative to any neighbouring non-vertical one. It meshed and exported
+    perfectly, and a rotationally symmetric profile hides it completely.
+
+    Segments after the first are carried by the smallest rotation from the
+    previous direction, so adjacent segments of one path cannot twist relative
+    to each other wherever the path points.
+
+    `up` fixes the roll of the **first** segment, projected perpendicular to
+    it. It is the only remaining choice, and it has to be a choice: no rule
+    assigns a frame continuously to every direction in space. With `up` unset
+    the first segment keeps the historical convention, and this warns when
+    that convention is the ill-conditioned one.
+    """
     pts = [jnp.asarray(p, dtype=jnp.float32) for p in path_points]
-    result = None
+    if len(pts) < 2:
+        raise ValueError("a swept path needs at least two points")
+
+    directions, lengths = [], []
     for start, end in zip(pts[:-1], pts[1:]):
         seg_vec = end - start
         length = float(jnp.linalg.norm(seg_vec))
-        direction = seg_vec / length
-        seg_field = _extrude_prism(sketch, length)
-        seg_field = _align_and_place(seg_field, direction, start)
+        if length < 1e-9:
+            raise ValueError(
+                "two consecutive path points coincide, so that segment has no "
+                "direction. Remove the duplicate rather than letting it "
+                "contribute a zero-length prism with an undefined frame."
+            )
+        directions.append(seg_vec / length)
+        lengths.append(length)
+
+    if up is None:
+        tilt = float(jnp.linalg.norm(jnp.cross(
+            jnp.array([0.0, 0.0, 1.0]), directions[0])))
+        if tilt < 1e-3:
+            warnings.warn(
+                "the first path segment is within 0.06 degrees of the world z "
+                "axis, where the default profile roll is an arbitrary "
+                "convention rather than a limit — no rule assigns a frame "
+                "continuously to every direction in space. The sweep is well "
+                "defined and its roll about the path is not. Pass `up=` to "
+                "fix it. A rotationally symmetric profile is unaffected.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
+    rotation = _initial_frame(directions[0], up)
+    result = None
+    for i, (start, direction, length) in enumerate(zip(pts[:-1], directions, lengths)):
+        if i > 0:
+            rotation = _minimal_rotation(directions[i - 1], direction) @ rotation
+        seg_field = _place_with_frame(_extrude_prism(sketch, length), rotation, start)
         result = seg_field if result is None else (
             smooth_union(result, seg_field, k) if k > 0 else union(result, seg_field)
         )
     return result
+
+
+def _place_with_frame(field: Field, rotation, translation) -> Field:
+    """Place a z-aligned prism using an explicit rotation.
+
+    Separate from `_align_and_place`, which derives the rotation from the
+    direction alone — precisely what a swept path no longer does.
+    """
+    translation = jnp.asarray(translation, dtype=jnp.float32)
+    r_t = rotation.T
+
+    def fn(p):
+        return field((p - translation) @ r_t.T)
+
+    return Field(fn)
 
 
 def _extrude_prism(sketch, length: float) -> Field:

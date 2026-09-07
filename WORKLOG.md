@@ -8741,3 +8741,81 @@ profiles still are not editable in the panel, so the node is only half
 reachable even with the axis control added.
 
 29 new tests; suite 753 passed, 93 deselected (fast tier); the 3 new slow closed-form tests run explicitly.
+
+
+## Session 146 — the roll of a swept profile, and a flip that rendered perfectly
+
+Last of the four sweep nodes, and the odd one: `sweep_along_path` has no
+`axis=` to replace, because a path carries its own directions. So A3's literal
+instruction does not apply, and the question became what a caller *can* still
+choose. The answer is the profile's roll about the path — and looking at how
+that was decided turned up a bug.
+
+**Each segment took the minimal rotation from `+z` to its own direction.** I
+checked the degenerate branch first, on the general principle that a fallback
+nobody exercises is a fallback nobody has checked. It returns
+`diag([1, -1, -1])` when the direction is within 1e-8 of `-z`. That is a
+legitimate rotation taking `+z` to `-z`. The problem is that it is not the
+limit of the neighbouring ones.
+
+Measured against the exactly-vertical sweep on an asymmetric L-profile: a tilt
+of 1e-2 gives 4.0103, 1e-4 gives 4.0001, 1e-6 gives 4.0000, 1e-7 gives 4.0000
+— and 1e-8 snaps to 0.0000. **The gap does not shrink.** That is what makes it
+a discontinuity rather than an inaccuracy, and it is the tell I looked for:
+a real approximation error gets smaller as you approach the case it
+approximates.
+
+So a straight-down channel was rolled 180 degrees relative to any neighbouring
+non-vertical one. It meshed, solved and exported perfectly. And the only
+caller in this repo, `pneumatic_channel`, sweeps a *circle*, which hides the
+defect completely — the project's characteristic failure, sitting in a code
+path that has been exercised for dozens of sessions without ever being able to
+show the symptom.
+
+**The pole cannot be patched.** Approaching `-z` along `+x` gives one roll,
+along `+y` another; no single value is the limit of all of them. This is the
+hairy-ball theorem, not an implementation slip, so I stopped trying to choose
+better and changed what the frame depends on.
+
+**Frames are now carried along the path** — each segment rotated from the
+previous direction rather than from world `+z` — which removes twist *between*
+segments. And `up` fixes the first segment's roll, which is the only choice
+left. With `up` given, the tilt error becomes 0.120, 0.0012, 0.00001, 0 across
+the same four decades: `O(tilt)`, which is what continuity means.
+
+**The strongest check was equivariance.** Rotating the path and its `up`
+together must rotate the solid: `S'(p)` against `S(R^-1 p)` is **0.00000** at
+30, 90 and 155 degrees. Then I checked it could fail — without `up` the same
+comparison gives 4.00000. Three exact zeros are only worth something once you
+have shown the test can produce a non-zero.
+
+**I got the blast radius wrong first.** My initial reading of the measurements
+was "planar paths are unchanged", which is tidy and false: a horizontal path
+is planar and moves by 4.000. The real criterion is which *great circle* the
+directions lie on. The old frame was the rotation from `+z`, and transport
+along a great circle through the pole coincides with it — so a path is
+unchanged exactly when it lies in a plane containing the z axis. xz, yz and
+the diagonal x=y plane all give 0.0000; horizontal gives 4.0000. Both
+`pneumatic_channel` paths are xz-planar and came out bit-for-bit identical,
+which is a fact I can now state for a reason rather than from a lucky sample.
+
+The suite keeps a reference implementation of the old per-direction rule, so
+the size of the change stays measurable instead of being asserted from memory.
+
+**Two test corrections worth recording, both the same shape as before.**
+Asserting that subdividing a straight path leaves the field unchanged fails:
+`union` is `min`, and at a seam both prisms' axial terms are exactly zero, so
+the field reports 0 for a point that is *inside*. And the grid I first used
+put an entire plane of 225 points on that seam, where `-0.0 < 0` is False, so
+even a sign comparison disagreed. Offsetting the grid off the seam and
+splitting the claim into three — exterior exact to 0.000000, interior
+shallower by up to 0.857, and never deeper — is both correct and a better
+description of what the construction actually does.
+
+**Not done:** the `Sweep` panel has no `up` control, so the parameter is
+reachable through the document and the API but not by hand — the same gap
+session 135 recorded for the report export, noted here so it is not
+rediscovered. And the docstring's "not exact at sharp path bends" is still
+unmeasured prose; it is a separate limit from the framing fixed here.
+
+29 new tests; suite 781 passed, 94 deselected (fast tier); the new slow closed-form test run explicitly.

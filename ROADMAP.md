@@ -1775,6 +1775,84 @@ and a different shape of problem, since a path already carries its own
 directions. Loft profiles still cannot be edited in the panel ("edit the
 profiles in the document for now"), so the node is only half reachable.
 
+
+### 2.44 A3 complete: the swept path's frame, and a pole flip nobody could see
+
+The last of the four sweep nodes, and the only one with no `axis=` to replace
+— a path carries its own directions. What it never let a caller choose was the
+profile's **roll** about the path, and the rule used instead had a hole in it.
+
+**The bug.** Each segment took the minimal rotation from `+z` to its own
+direction. That is discontinuous at `-z`, and not fixably so: approaching
+straight-down from different sides gives different rolls, so no value at the
+pole is the limit of all of them. Measured on an asymmetric L-profile, against
+the exactly-vertical sweep:
+
+| tilt off vertical | max abs SDF difference |
+|---|---|
+| 1e-2 | 4.0103 |
+| 1e-4 | 4.0001 |
+| 1e-6 | 4.0000 |
+| 1e-7 | 4.0000 |
+| 1e-8 | **0.0000** |
+
+A discontinuity is not a large error, it is an error that **does not shrink**.
+A downward channel was silently rolled 180 degrees relative to any
+neighbouring non-vertical one. It meshed, solved and exported perfectly, and a
+rotationally symmetric profile hides it completely — which is why nothing had
+noticed. `pneumatic_channel`, the only caller in the repo, sweeps a circle.
+
+**Two fixes, verified separately because they fix different things.**
+
+*Frames are carried along the path.* Segments after the first are rotated from
+the previous direction, so adjacent segments of one path cannot twist relative
+to each other.
+
+*`up` fixes the first segment's roll.* With it, the error is `O(tilt)` as
+continuity requires — 0.120, 0.0012, 0.00001, 0 across the same four decades —
+and the construction becomes **exactly equivariant under rigid rotation**:
+rotating the path and its `up` together and comparing `S'(p)` against
+`S(R^-1 p)` gives max abs residual **0.00000** at 30, 90 and 155 degrees.
+Without `up` the same check gives 4.00000, which is what makes those zeros
+evidence rather than a check that cannot fail.
+
+**What moved, stated exactly.** Not "planar paths are unchanged" — that was
+the first guess and it is wrong; a horizontal path is planar and moves by
+4.000. Unchanged **iff the path lies in a plane containing the world z axis**,
+because the old frame was the rotation from `+z` and transport along a great
+circle *through the pole* coincides with it:
+
+| path | max abs difference |
+|---|---|
+| xz plane | 0.0000 |
+| yz plane | 0.0000 |
+| the diagonal vertical plane x = y | 0.0000 |
+| xy plane (horizontal, still planar) | 4.0000 |
+| a tilted non-vertical plane | 3.9013 |
+| fully 3D | 4.0138 |
+
+Both `pneumatic_channel` paths are xz-planar, and were confirmed bit-for-bit
+unchanged (max abs difference **0.000000**) against a reference implementation
+of the old rule, which the test suite keeps rather than deleting.
+
+**Also written in:** coincident consecutive path points are refused (a
+zero-length segment has no direction, so it would contribute a prism with an
+undefined frame); an `up` parallel to the first segment is refused rather than
+normalising a zero vector into NaN; a hairpin picks its arbitrary roll
+deterministically instead of pretending there is a right answer.
+
+**A property of the construction, found while testing it.** `union` is `min`,
+so at the seam between two abutting prisms both axial terms are exactly zero
+and the field reports **0 for a point interior to the solid**. Subdividing a
+straight path therefore leaves the solid identical and the exterior field
+exact to 0.000000, while under-reporting interior depth by up to 0.857 — a
+one-sided error, since `min` can only make a point look shallower.
+
+**Not done:** the `Sweep` panel has no `up` control, so the parameter is
+reachable through the document and the API but not by hand. The sharp-bend
+approximation named in the docstring ("not exact at sharp path bends") is
+still unmeasured — a separate item from the framing fixed here.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

@@ -239,8 +239,16 @@ class SweepNode(FeatureNode):
 
     def compile(self, input_fields: List[Field]) -> Field:
         sketch = _sketch_from_params(self.params["sketch"])
+        # `up` fixes the profile's roll about the first segment. Absent —
+        # which every stored document is — the historical convention applies
+        # and `sweep_along_path` warns when that convention is the
+        # ill-conditioned one, near vertical. This is the A3 analogue for a
+        # swept path: a path already carries its own directions, so what a
+        # caller can still choose is the roll, not the plane.
         return tag(
-            sweep.sweep_along_path(sketch, self.params["path"], k=self.params.get("blend", 0.0)),
+            sweep.sweep_along_path(sketch, self.params["path"],
+                                   k=self.params.get("blend", 0.0),
+                                   up=self.params.get("up") or None),
             self.id,
         )
 
