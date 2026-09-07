@@ -417,19 +417,196 @@ const PneumaticCavityParams = numericForm([
 
 /** Half-space selector editor, shared by every boundary-condition node. */
 function SelectorFields({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  const nodes = useDocStore((s) => s.nodes)
+  const order = useDocStore((s) => s.order)
   const kind = (node.params.selector_kind as string) ?? 'half_space'
   const sel = (node.params.selector_params as Record<string, ParamValue>) ?? {}
 
   const setSel = (key: string, value: ParamValue, commit: boolean) =>
     setParam('selector_params', { ...sel, [key]: value }, commit)
 
-  if (kind !== 'half_space') {
-    return <p className="param-note">region: {kind} (edit via the API)</p>
+  // Every kind the kernel evaluates gets an editor. The panel used to fall
+  // back to a line telling the reader to use the API for anything but a
+  // half-space, which was the UI admitting it had no editor — and it is how
+  // `provenance` stayed unreachable by hand after the tags were built in at
+  // M0.
+  const kinds = [
+    { key: 'half_space', label: 'half-space (a side of a plane)' },
+    { key: 'box', label: 'box' },
+    { key: 'sphere', label: 'sphere' },
+    { key: 'provenance', label: 'a feature' },
+    { key: 'all', label: 'everything' },
+    { key: 'indices', label: 'explicit node indices' },
+  ]
+  // Leaf geometry nodes, matching `tree.provenance.geometry_nodes`: no inputs
+  // that are themselves nodes, and not a boundary condition. A composite
+  // restates the whole shape and would be meaningless to select.
+  const bcTypes = new Set([
+    'FixedSupport', 'AppliedLoad', 'AppliedPressure', 'Gravity',
+    'ObstacleContact', 'SelfContact',
+  ])
+  const leaves = order
+    .map((id) => nodes[id])
+    .filter((n) => n && !bcTypes.has(n.type) && n.inputs.length === 0)
+
+  const vector = (key: string, fallback: number[]) =>
+    ((sel[key] as number[]) ?? fallback)
+
+  const kindSelect = (
+    <label className="select-row">
+      <span>region</span>
+      <select
+        value={kind}
+        onChange={(e) => {
+          const next = e.target.value
+          const seed: Record<string, Record<string, ParamValue>> = {
+            half_space: { axis: 'z', value: 2.0, side: 'below' },
+            box: { lo: [-20, -20, -20], hi: [20, 20, 20] },
+            sphere: { center: [0, 0, 0], radius: 10, outside: false },
+            provenance: { node_id: leaves[0]?.id ?? '' },
+            all: {},
+            indices: { indices: [] },
+          }
+          setParam('selector_kind', next, true)
+          setParam('selector_params', seed[next] ?? {}, true)
+        }}
+      >
+        {kinds.map((k) => (
+          <option key={k.key} value={k.key}>{k.label}</option>
+        ))}
+      </select>
+    </label>
+  )
+
+  if (kind === 'all') {
+    return (
+      <>
+        {kindSelect}
+        <p className="param-note">Every node in the part — what a body load like gravity wants.</p>
+      </>
+    )
+  }
+
+  if (kind === 'provenance') {
+    return (
+      <>
+        {kindSelect}
+        <label className="select-row">
+          <span>feature</span>
+          <select
+            value={(sel.node_id as string) ?? ''}
+            onChange={(e) => setSel('node_id', e.target.value, true)}
+          >
+            {leaves.map((n) => (
+              <option key={n.id} value={n.id}>{n.name || n.type}</option>
+            ))}
+          </select>
+        </label>
+        {!leaves.length && (
+          <p className="param-note warn">
+            No leaf feature to select. Only nodes that contribute geometry qualify — a boolean or blend
+            restates the whole shape, so selecting it would select everything.
+          </p>
+        )}
+        <p className="param-note">
+          Names a feature rather than a region, so it is re-resolved after every edit. A box or half-space
+          selection is coordinates and drifts off the part when the part moves; this follows it.
+        </p>
+      </>
+    )
+  }
+
+  if (kind === 'indices') {
+    const indices = (sel.indices as number[]) ?? []
+    return (
+      <>
+        {kindSelect}
+        <p className="param-note">{indices.length} node indices</p>
+        <p className="param-note warn">
+          Indices name vertices in one particular tet mesh. The mesh is rebuilt from scratch whenever any
+          parameter changes, so these will silently name different parts of the part — or nothing. Prefer a
+          feature or a predicate; this kind exists for selections geometry cannot express.
+        </p>
+      </>
+    )
+  }
+
+  if (kind === 'box') {
+    return (
+      <>
+        {kindSelect}
+        {(['lo', 'hi'] as const).map((field) => (
+          <div key={field}>
+            <div className="param-group-label">{field}</div>
+            {['x', 'y', 'z'].map((ax, i) => (
+              <Slider
+                key={ax}
+                label={ax}
+                value={vector(field, field === 'lo' ? [-20, -20, -20] : [20, 20, 20])[i]}
+                min={-60}
+                max={60}
+                step={0.5}
+                onChange={(v, c) => {
+                  const next = vector(field, field === 'lo' ? [-20, -20, -20] : [20, 20, 20]).slice()
+                  next[i] = v
+                  setSel(field, next, c)
+                }}
+              />
+            ))}
+          </div>
+        ))}
+      </>
+    )
+  }
+
+  if (kind === 'sphere') {
+    return (
+      <>
+        {kindSelect}
+        <div className="param-group-label">center</div>
+        {['x', 'y', 'z'].map((ax, i) => (
+          <Slider
+            key={ax}
+            label={ax}
+            value={vector('center', [0, 0, 0])[i]}
+            min={-60}
+            max={60}
+            step={0.5}
+            onChange={(v, c) => {
+              const next = vector('center', [0, 0, 0]).slice()
+              next[i] = v
+              setSel('center', next, c)
+            }}
+          />
+        ))}
+        <Slider
+          label="radius"
+          value={(sel.radius as number) ?? 10}
+          min={0.5}
+          max={80}
+          step={0.5}
+          onChange={(v, c) => setSel('radius', v, c)}
+        />
+        <label className="select-row">
+          <span>side</span>
+          <select
+            value={sel.outside ? 'outside' : 'inside'}
+            onChange={(e) => setSel('outside', e.target.value === 'outside', true)}
+          >
+            <option value="inside">inside the sphere</option>
+            <option value="outside">outside it</option>
+          </select>
+        </label>
+        <p className="param-note">
+          "Outside" is what anchors an outer surface — a hollow part cannot be held anywhere without it.
+        </p>
+      </>
+    )
   }
 
   return (
     <>
-      <div className="param-group-label">region</div>
+      {kindSelect}
       <label className="select-row">
         <span>axis</span>
         <select value={(sel.axis as string) ?? 'z'} onChange={(e) => setSel('axis', e.target.value, true)}>

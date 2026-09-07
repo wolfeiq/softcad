@@ -8183,3 +8183,47 @@ no editor, and has been in the codebase long enough that Mary's audit called
 it out by line number. That is the remaining two thirds of P3.
 
 5 new tests; suite 655 passed, 87 deselected.
+
+
+## Session 138 — deleting the line where the UI admitted it had no editor
+
+`ParamPanel` printed "region: {kind} (edit via the API)" for any selector that
+was not a half-space. Mary's audit called that out by line number, and it is
+precisely why the provenance kind I made work last fire could not be chosen:
+the panel had no way to express it.
+
+All six kinds now have editors. The two worth describing are the ones that
+carry a warning rather than just fields.
+
+`indices` reports its count and then says that the tet mesh is rebuilt from
+scratch whenever any parameter changes, so a stored index list will silently
+name different parts of the part. The kernel already raises about this — but
+it raises after the user has chosen, and a warning that arrives at that point
+is a report, not a guard.
+
+`provenance` gets a picker over the document's leaf features, and says what
+the kind buys: it names a feature and is re-resolved after every edit, where a
+box or half-space is coordinates and drifts when the part moves. With no leaf
+to select it says so rather than showing an empty dropdown, because an empty
+dropdown reads as a broken panel.
+
+**The panel's leaf rule had to match the kernel's**, and the test records why
+they agree rather than just that they do: `geometry_nodes` excludes nodes
+whose inputs are nodes in the document, the panel excludes boundary-condition
+types and nodes with inputs, and those are the same set because a boundary
+condition always has an input — it is chained onto the shape it applies to.
+The panel needs the explicit type list because it cannot call `isinstance`.
+
+**`SELECTOR_KINDS` is now the source of truth**, with a test that it does not
+drift from what `Selector.mask` implements. That check is not decoration: the
+constant is a list I wrote by reading a function, and a list written by
+reading a function is exactly the kind of thing that goes stale silently.
+
+**Not done:** click-to-select in the viewport — the last third of P3, needing
+picking, raycasting and resolving a picked triangle to a provenance tag over
+the wire. And the `indices` editor is read-only: it reports the count and the
+hazard and offers no way to build a list. That is defensible for a kind the
+documentation steers away from, and it is not an editor in the full sense, so
+I am not claiming the row is finished.
+
+6 new tests; suite 661 passed, 87 deselected. Frontend: tsc -b --force, vite build, oxlint clean.

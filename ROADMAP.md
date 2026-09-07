@@ -1258,6 +1258,48 @@ half-space — so the kind exists and cannot be chosen by hand. Those are the
 remaining two thirds of P3. The blend-band boundary moving with an unrelated
 parameter is recorded rather than solved.
 
+
+### 2.36 P3: every selector kind is editable, and the API fallback is gone
+
+`ParamPanel` printed *"region: {kind} (edit via the API)"* for any selector
+that was not a half-space — the UI admitting it had no editor, called out by
+line number in Mary's audit. It is the reason `provenance` stayed unreachable
+by hand after 2.35 made it work: the kind existed and could not be chosen.
+
+All six kinds now have editors: `half_space` (unchanged), `box` (lo/hi
+vectors), `sphere` (centre, radius, and the inside/outside choice that anchors
+a hollow part's outer surface), `all`, `indices`, and `provenance` — a picker
+over the document's leaf features.
+
+**`SELECTOR_KINDS` is now the single source of truth**, and a test asserts it
+does not drift from what `Selector.mask` actually implements — declared and
+handled agree at six each. A second test keeps the panel in step: a kind the
+kernel evaluates and the panel cannot edit is reachable only from Python,
+which is the whole failure being closed. Confirmed discriminating with a
+negative control.
+
+**The panel's leaf rule matches the kernel's, and the test says why they
+agree.** `geometry_nodes` excludes any node with inputs that are nodes in the
+document; the panel excludes boundary-condition types and nodes with inputs.
+Those are the same set because a boundary condition always has an input — it
+is chained onto the shape it applies to — and the panel needs the explicit
+type list because it cannot call `isinstance`.
+
+**Two editors carry warnings rather than just fields.** `indices` says that
+the mesh is rebuilt on every parameter change, so the indices will silently
+name different parts of the part — the kernel already raises about this, but
+by then the user has chosen. `provenance` says what it buys: it names a
+feature and is re-resolved after every edit, where a box or half-space is
+coordinates and drifts when the part moves. And with no leaf feature to
+select it says so instead of offering an empty dropdown.
+
+**Not done:** click-to-select in the viewport, which is the last third of P3
+and needs picking, raycasting, and resolving a picked triangle to a
+provenance tag over the wire. The `indices` editor is read-only — it reports
+the count and the hazard but offers no way to build a list, which is
+defensible for a kind the docs steer away from and is not an editor in the
+full sense.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

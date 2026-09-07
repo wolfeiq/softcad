@@ -18,6 +18,16 @@ import numpy as np
 
 _AXES = {"x": 0, "y": 1, "z": 2}
 
+#: Every region rule `Selector.mask` implements.
+#:
+#: A single source of truth, because the set has to agree across a language
+#: boundary: the kernel evaluates these and `ParamPanel` has to offer an
+#: editor for each. A kind the kernel accepts and the UI cannot edit is
+#: reachable only from Python — which is how `provenance` sat unused from M0,
+#: and how the panel came to print "edit via the API" as an admission that it
+#: had no editor. `tests/test_selector_editors.py` keeps the two in step.
+SELECTOR_KINDS = ("all", "half_space", "box", "sphere", "provenance", "indices")
+
 
 @dataclass
 class Selector:
