@@ -188,7 +188,15 @@ class RevolveNode(FeatureNode):
 
     def compile(self, input_fields: List[Field]) -> Field:
         sketch = _sketch_from_params(self.params["sketch"])
-        return tag(sweep.revolve(sketch, axis=self.params.get("axis", "z")), self.id)
+        # `plane` supersedes `axis`, exactly as on `SketchExtrude`. The one
+        # difference is that a revolve has an exact plane equivalent for all
+        # three legacy axes including "y" — the radius is a norm, so the
+        # left-handed (x, z) frame that has no right-handed equivalent for an
+        # extrusion cannot be observed in a solid of revolution. See
+        # `sweep.REVOLVE_AXES` for the measurement.
+        plane = self.params.get("plane") or None
+        return tag(sweep.revolve(sketch, axis=self.params.get("axis", "z"),
+                                 plane=plane), self.id)
 
 
 class LoftNode(FeatureNode):

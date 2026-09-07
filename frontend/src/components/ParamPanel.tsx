@@ -744,6 +744,8 @@ const TorusParams = numericForm(
 function RevolveParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
   const sketch = (node.params.sketch ?? {}) as Record<string, number | number[]>
   const centre = (sketch.center as number[]) ?? [12, 0]
+  const plane = node.params.plane as Record<string, ParamValue> | null | undefined
+  const axis = node.params.axis as string | undefined
   const set = (key: string, value: number | number[], commit: boolean) =>
     setParam('sketch', { ...sketch, [key]: value } as Record<string, unknown>, commit)
 
@@ -774,10 +776,69 @@ function RevolveParams({ node, setParam }: { node: FeatureNodeData; setParam: Se
         onChange={(v, c) => set('center', [v, centre[1] ?? 0], c)}
       />
       <p className="param-note">
-        Offset is the profile's distance from the axis of revolution. At zero the profile
-        touches the axis and you get a solid of revolution; above half the width it clears
-        the axis and you get a tube — which is what most bladders and bellows are.
+        Offset is the profile's distance from the axis of revolution. Above half the width it
+        clears the axis and you get a tube — which is what most bladders and bellows are.
+        Below that the profile <em>crosses</em> the axis, and the part on the far side is
+        discarded rather than folded back: u is a radius and is never negative. The node
+        says so when it happens.
       </p>
+
+      <div className="param-group-label">axis of revolution</div>
+      <label className="select-row">
+        <span>about</span>
+        <select
+          value={plane ? 'custom' : (axis ?? 'z')}
+          onChange={(e) => {
+            const next = e.target.value
+            if (next === 'custom') {
+              setParam('plane', { origin: [0, 0, 0], normal: [0, 0, 1] }, true)
+            } else {
+              setParam('plane', {}, true)
+              setParam('axis', next, true)
+            }
+          }}
+        >
+          {/* All three world axes are offered, unlike the extrude panel, which
+              cannot offer a custom plane for y. A revolve takes the radius as
+              a norm, so it cannot see the left-handed frame that makes y
+              inexpressible for an extrusion. */}
+          <option value="x">world X</option>
+          <option value="y">world Y</option>
+          <option value="z">world Z</option>
+          <option value="custom">custom axis…</option>
+        </select>
+      </label>
+      {plane && (
+        <>
+          {(['normal', 'origin'] as const).map((field) => (
+            <div key={field}>
+              <div className="param-group-label">{field === 'normal' ? 'direction' : 'through point'}</div>
+              {['x', 'y', 'z'].map((ax, i) => (
+                <Slider
+                  key={ax}
+                  label={ax}
+                  value={((plane[field] as number[]) ?? [0, 0, field === 'normal' ? 1 : 0])[i]}
+                  min={field === 'normal' ? -1 : -60}
+                  max={field === 'normal' ? 1 : 60}
+                  step={field === 'normal' ? 0.05 : 0.5}
+                  onChange={(v, c) => {
+                    const cur = ((plane[field] as number[]) ?? [0, 0, field === 'normal' ? 1 : 0]).slice()
+                    cur[i] = v
+                    setParam('plane', { ...plane, [field]: cur }, c)
+                  }}
+                />
+              ))}
+            </div>
+          ))}
+          <p className="param-note">
+            The axis is a line, not just a direction, so moving the point moves the solid. There is no
+            in-plane reference here and that is not an omission: the radius is a norm, so rotating the
+            frame about the axis cannot change the result — measured as an exact zero across five
+            reference directions. Flipping the direction <em>does</em> change it, because it sets which
+            way the profile's height runs.
+          </p>
+        </>
+      )}
     </>
   )
 }

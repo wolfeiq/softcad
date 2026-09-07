@@ -1594,6 +1594,92 @@ fire's whole point was that a chart which flatters is worse than none. The
 `indices` selector editor is still read-only. Only the last analysis is
 retained, so a sweep-then-strain sequence loses the first. No Dockerfile.
 
+
+### 2.42 A3, second half: `revolve` on a real axis, and what "u < 0 folds" cost
+
+Session 128 gave `extrude` a sketch plane and left `revolve`, `loft` and
+`sweep_along_path` on `axis=`. Phase A is Mary's top priority and A3 is the
+item that "makes the workflow feel like CAD rather than posing primitives", so
+this closes `revolve` — the one that matters most here, since bellows,
+diaphragms, bladders and tubes are all solids of revolution.
+
+**A revolve is less constrained than an extrude, and that was measured rather
+than assumed.** `WORLD_PLANES` has no `"y"` because the legacy y-extrusion uses
+a left-handed (x, z) frame, so every right-handed plane mirrors the profile.
+That trap cannot exist for a revolve: the radius is `norm(perpendicular
+component)`, and a norm cannot see which way the in-plane frame turns.
+
+| | measured |
+|---|---|
+| plane vs legacy `axis`, for x, y **and** z | max abs diff **0.000** |
+| across five in-plane reference directions | spread **0.000** |
+| same probe against a wrong axis | 6.325 |
+| against a shifted origin | 2.000 |
+| against a flipped normal | 7.000 |
+
+The last three are what make the first two agreement rather than a comparison
+that cannot fail. The flipped-normal figure is its own finding: a revolve is
+indifferent to the frame's *rotation* and not to its *direction*, because the
+normal sets which way the profile's height runs.
+
+**Verified against a closed form, not only against itself.** The two paths
+agreeing to 0.000 would be satisfied by two identical mistakes. Pappus's
+theorem gives the volume of any solid of revolution exactly: `V = 2 pi Rbar A`.
+A 3x3 section at radius 4..7 is 311.018 mm^3.
+
+| resolution | meshed | ratio |
+|---|---|---|
+| 48 | 307.887 | 0.9899 |
+| 64 | 307.989 | 0.9903 |
+| 96 | 310.289 | 0.9977 |
+| 128 | 310.579 | 0.9986 |
+
+Approaching from below and rising, which is what marching cubes must do on a
+curved surface. And **tilting the axis is a rigid motion**, so the volume must
+not move: across normals at 0, 30, 45, 60 degrees and (1,1,1) the ratio stays
+in 0.9978-0.9985, a spread of 0.07%. That invariance is what actually
+exercises the plane path — the world axes could pass through index arithmetic
+that never touches the frame.
+
+**The volume probe was wrong first, and the divergence caught it.** Written
+the obvious way, with `abs` per triangle, it read 1.5973 of the closed form —
+a torus's inward-facing inner surface adds instead of subtracting. The tell
+was not the value but its direction: it got *worse* with refinement, 1.5973 ->
+1.6369. A wrong number that improves under refinement is much harder to catch.
+
+**"`u < 0` folds onto `u >= 0`" was false, and it cost two silent failures.**
+The docstring had said "fold" since M0. Folding would map `u = -2` onto
+`r = 2` and contribute geometry. It does not — the profile is simply never
+evaluated at negative `u`, so it is *clipped*:
+
+* A profile drawn **entirely** at `u < 0` revolves to **nothing**. A 3x3
+  rectangle at `u in [-7, -4]` produces a field that never crosses zero, and
+  the first symptom is `marching_cubes` raising "field does not cross zero
+  within bounds" much later, naming neither the profile nor the axis. Now
+  **refused** at construction.
+* A profile **straddling** the axis loses its negative half silently. A
+  rectangle over `u in [-2, 6]` meshes to 338.878 mm^3 — identical to the same
+  rectangle over `[0, 6]`, and to a solid disc of radius 6 (339.292 closed
+  form), where the annulus someone drawing -2..6 may have meant is 301.593.
+  Now **warns**, and the warning reaches the node in the UI through the
+  existing `node_notes` path rather than only the server log.
+
+This is reachable from the panel: `RevolveParams`' offset slider runs down to
+0, and at the default width of 6 that puts the profile at `u in [-3, 3]`.
+
+**The axis was not editable at all.** `RevolveParams` had width, height and
+offset and no axis control, so every revolve placed in the app spun about
+world Z whatever the document said. It now has the same world/custom selector
+the extrude panel has, offering all three world axes — including `"y"`, which
+the extrude panel cannot offer — plus a custom direction and through-point. No
+in-plane reference control, deliberately: a control that provably cannot
+change the output teaches the user that the plane is being ignored.
+
+**Not done:** `loft` and `sweep_along_path` still take `axis=` only, so A3 is
+two-thirds outstanding. `loft` needs more thought than `revolve` did — it
+interpolates two profiles along an axis and a plane version has to decide
+whether the second profile sits on a parallel plane or its own.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

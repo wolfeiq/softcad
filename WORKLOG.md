@@ -8542,3 +8542,105 @@ and no conflict was possible. `instructions_mary.md` is blob
 and in the worktree, and that is the blob already actioned in ROADMAP section
 "Mary's instructions updated — blob `2a27d4a`, commit `8ce82ea`". No new
 direction; this fire ran against the existing backlog.
+
+
+## Session 144 — a revolve about a real axis, and a docstring that had been wrong since M0
+
+Phase A is Mary's stated priority and A3 — real sketch planes — was half done:
+session 128 gave `extrude` a plane and left `revolve`, `loft` and
+`sweep_along_path` posing primitives at the world axes. I took `revolve`,
+which is the one this project actually needs, since every bellows, diaphragm,
+bladder and tube is a solid of revolution.
+
+**The first thing worth writing down is that a revolve is *less* constrained
+than an extrude, and I measured it rather than assuming it.** `WORLD_PLANES`
+deliberately has no `"y"`: the legacy y-extrusion uses a left-handed (x, z)
+frame, so any right-handed plane mirrors the profile — 6.000 of SDF
+difference, recorded in 128. My first instinct was that the same hole would
+appear here. It cannot. A revolve takes the radius as `norm(perpendicular
+component)`, and a norm is blind to which way the in-plane frame turns. So the
+plane path reproduces `axis="x"`, `"y"` and `"z"` to **max |diff| 0.000**, and
+is identical across five different in-plane reference directions (spread
+0.000).
+
+Four zeros in a row is exactly when this project has been wrong before, so I
+checked the probe could fail: the same comparison separates a wrong axis by
+6.325, a shifted origin by 2.000, and a flipped normal by 7.000. The last one
+is its own small finding — a revolve is indifferent to the frame's *rotation*
+but not to its *direction*, because the normal sets which way the profile's
+height runs.
+
+**Then the check that self-consistency cannot give.** Legacy and plane
+agreeing to 0.000 says only that they make the same mistake. Pappus's theorem
+gives the volume of any solid of revolution in closed form, `V = 2 pi Rbar A`;
+for a 3x3 section at radius 4..7 that is 311.018 mm^3. Meshed: 0.9899, 0.9903,
+0.9977, 0.9986 at resolutions 48, 64, 96, 128 — from below and rising, which
+is the only direction marching cubes is allowed to approach a curved surface
+from. And since rotating the axis is a rigid motion, the volume must not move:
+across five tilts it stays within 0.9978-0.9985, a spread of 0.07%. That
+invariance is the one that actually proves the plane path does 3D geometry;
+the world-axis cases could be passing through index arithmetic that never
+touches the frame at all.
+
+**My volume probe was wrong before any of that, and the direction is what
+caught it.** Written the obvious way — `abs` of each triangle's signed
+contribution — it gave 1.5973 of the closed form. Plausible-looking numbers, a
+consistent ratio across two code paths, no crash. What gave it away was not
+the value but that refinement made it *worse*: 1.5973, 1.6017, 1.6257, 1.6369.
+A torus has an inward-facing inner surface, and `abs` turns its subtraction
+into an addition. A wrong number that improves under refinement would have
+been much harder to see, and I would have had a beautiful convergence table
+for a quantity that was not the volume.
+
+**A docstring that had been wrong since M0.** `revolve` said `u < 0` regions
+"fold onto `u >= 0` since radius is never negative". Folding would map `u = -2`
+to `r = 2` and contribute geometry. It does not. The profile is never
+*evaluated* at negative u — it is clipped, and two things follow that nobody
+could see:
+
+A profile drawn entirely at `u < 0` revolves to **nothing at all**. I found
+this by accident: the measurement script died with `marching_cubes` reporting
+"field does not cross zero within bounds", which mentions neither the profile
+nor the axis, and arrives long after the mistake. And a profile straddling the
+axis loses its negative half silently — a rectangle over `u in [-2, 6]` meshes
+to 338.878 mm^3, identical to the same rectangle over `[0, 6]` and to a solid
+disc of radius 6 (339.292 closed form). Someone drawing -2..6 and expecting the
+2..6 tube (301.593) gets a disc that meshes, solves and exports perfectly.
+
+The first is now refused at construction, the second warns, and the warning
+reaches the node in the UI through the `node_notes` path that already exists —
+so the limit is where the user is, not in the server log. This is not
+hypothetical: the panel's offset slider runs to 0, and at the default width of
+6 that puts the profile at `u in [-3, 3]`.
+
+**And the axis was not editable at all.** `RevolveParams` had width, height and
+offset and no axis control, so every revolve placed in the app spun about
+world Z regardless of what the document said. It now carries the same
+world/custom selector the extrude panel has — offering `"y"`, which the
+extrude panel cannot — with a custom direction and through-point, and
+deliberately *no* in-plane reference control. A control that provably cannot
+change the output would teach someone that the plane is being ignored.
+
+**One test was wrong twice, both times for the same reason.** Asserting that
+the straddling and clipped profiles give identical fields fails: the extra
+edge at `u = -2` changes distances where it does not change signs. Comparing
+signs instead also fails — 149 of 35937 grid points sit exactly on the flat
+faces at `|z| = 1.5`, where the value is -0.0 against -4.8e-07 and the sign is
+float noise. The grid was aligned to the geometry it was measuring. Offsetting
+it by 0.037 removes the degeneracy, which is better than widening a tolerance
+around it.
+
+**Scope of the test run, stated precisely.** The fast tier is green. The slow
+tier was not re-run in full, and here is why that is not a hole: `grep` finds
+exactly two `revolve` call sites in the whole package and one existing test
+using the `Revolve` node, whose profile sits at `u in [8, 16]`, clear of the
+axis. No library part and no example revolves anything, so no closed-form
+solver check can reach this code. My own Pappus and tilt tests are marked
+`slow` and were run explicitly with `--override-ini "addopts="`.
+
+**Not done:** `loft` and `sweep_along_path` still take `axis=` only, so A3 is
+two-thirds outstanding. `loft` is the harder one — it interpolates between two
+profiles along an axis, and a plane version has to decide whether the second
+profile sits on a parallel plane or gets its own.
+
+23 new tests; suite 727 passed, 90 deselected (fast tier); the 3 new slow tests run explicitly.
