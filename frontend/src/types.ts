@@ -51,6 +51,11 @@ export interface MaterialPreset {
   nu: number
   rho: number
   model: string
+  /** Datasheet elongation at break as a FRACTION (9.0 = 900%), or null where
+   *  this project has no figure it can cite — which is most presets. Null
+   *  must render as "unknown", never as a substituted value: a margin
+   *  against a guessed break strain is confident, plausible and made up. */
+  elongation_at_break: number | null
 }
 
 export interface ErrorMessage {

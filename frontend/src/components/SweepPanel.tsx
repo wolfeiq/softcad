@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Slider from './Slider'
+import { listMaterials } from '../api'
 import { useDocStore } from '../store'
-import type { AnalysisQuantity } from '../types'
+import type { AnalysisQuantity, MaterialPreset } from '../types'
 
 /**
  * Sweep a design parameter and read how the response scales.
@@ -117,6 +118,14 @@ export default function SweepPanel() {
   const [from, setFrom] = useState(8)
   const [to, setTo] = useState(22)
   const [steps, setSteps] = useState(4)
+  // Break strain is a deliberate choice, not a default. It starts empty, and
+  // the offered figures are only the ones this project can cite.
+  const [breakStrain, setBreakStrain] = useState('')
+  const [materials, setMaterials] = useState<MaterialPreset[]>([])
+  useEffect(() => {
+    listMaterials().then(setMaterials).catch(() => setMaterials([]))
+  }, [])
+  const citable = materials.filter((m) => m.elongation_at_break != null)
 
   const node = selectedNodeId ? nodes[selectedNodeId] : null
   // Scalars, plus numeric vectors swept one component at a time. The
@@ -238,9 +247,26 @@ export default function SweepPanel() {
       </p>
 
       <div className="param-group-label">strain</div>
+      <label className="select-row">
+        <span>break strain</span>
+        <select value={breakStrain} onChange={(e) => setBreakStrain(e.target.value)}>
+          <option value="">none — report peak only</option>
+          {citable.map((m) => (
+            <option key={m.key} value={String(m.elongation_at_break)}>
+              {m.name} — {((m.elongation_at_break as number) * 100).toFixed(0)}%
+            </option>
+          ))}
+        </select>
+      </label>
+      {materials.length > 0 && citable.length < materials.length && (
+        <p className="param-note">
+          {materials.length - citable.length} of {materials.length} presets have no citable elongation at
+          break, so they are not offered. A margin against a guessed figure would be confident and made up.
+        </p>
+      )}
       <button
         disabled={running || !order.length}
-        onClick={() => runStrainMargin()}
+        onClick={() => runStrainMargin(breakStrain ? Number(breakStrain) : undefined)}
         title="Peak strain and where it is, from the last solve plus one more at a second resolution"
       >
         {running ? 'Working…' : 'Strain margin'}

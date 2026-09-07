@@ -818,6 +818,12 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
         "that was run here before it may be quoted at all.",
     ]
     break_strain = params.get("elongation_at_break")
+    if break_strain is not None and float(break_strain) <= 0:
+        raise ValueError(
+            "elongation_at_break must be positive and a fraction — 9.0 for "
+            "900%, not 900. A percentage here divides the peak by 100x too "
+            "much and reports every part as ~100% safe."
+        )
     if break_strain:
         margin = report.margin_to(float(break_strain))
         notes.append(
@@ -825,6 +831,12 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
             f"to an elongation at break of {float(break_strain):.1%}. That "
             "margin inherits the peak's own trust: it is the peak divided by a "
             "datasheet figure, not an independent measurement."
+        )
+    else:
+        notes.append(
+            "No margin: none was requested. `elongation_at_break` is a "
+            "datasheet figure this project has for two materials only, and a "
+            "margin against a guessed one would be confident and made up."
         )
     if report.peak < MIN_REPORTABLE_STRAIN:
         notes.append(

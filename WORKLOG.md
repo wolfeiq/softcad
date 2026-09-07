@@ -7949,3 +7949,56 @@ which is the kind of silent substitution this project keeps finding. It needs
 a deliberate input, not a default.
 
 4 new tests; suite 630 passed, 87 deselected. Frontend: tsc -b --force, vite build, oxlint clean.
+
+
+## Session 133 — the margin, and a wrong claim in my own last entry
+
+2.30 shipped a strain margin that showed peak and location and no margin. I
+recorded the reason as deliberate — the break strain must be a deliberate
+input — and it was, but the feature was still not doing what it is named for,
+and I called the input "the obvious next step". Doing it now rather than a
+third time.
+
+**The first thing I found was that 2.30's entry was wrong.** I wrote that the
+datasheet figure "lives on `Material` for some presets and not others". It
+lived on *none* of them; `Material` had no such field at all. That mattered,
+because the sentence made the work sound like plumbing when it was a decision
+about what this project is willing to assert.
+
+`Material.elongation_at_break` is now an optional **fraction**, populated for
+exactly the two materials `sim/strain.py` already cites from datasheets —
+Ecoflex 00-30 at 9.0, Dragon Skin 30 at 3.64 — and `None` for the other
+eight. I could have filled the rest from memory. `margin_to` divides the
+measured peak by this number, so a remembered figure produces a margin that is
+confident, plausible and invented, which is the exact failure this project
+exists to catch. Eight of ten presets are simply not offered, and the panel
+says how many and why.
+
+**The units slip is the interesting hazard, because it reassures rather than
+alarms.** On a 50% stretch:
+
+| break strain used | margin |
+|---|---|
+| 9.0 (the fraction) | **94.4%** |
+| 900 (the percentage) | **99.9%** |
+
+Entering a percentage where a fraction belongs does not error. It divides the
+peak by 100x too much and reports the part as essentially safe — wrong in the
+direction that gets something built. So the figure lives on the preset as a
+fraction rather than being typed, the transport refuses non-positive values
+with "9.0 for 900%, not 900" in the message, and a test pins that the slip
+moves the margin *toward* certainty.
+
+**Written into the code:** `/materials` returns `null` where the figure is
+unknown, so the UI can tell "no figure" from "a small figure"; a test asserts
+`PRESETS` and `DEFAULT_MATERIAL` appear nowhere in `_run_strain_margin`, so
+nothing reaches for a default behind the caller; and a request with no break
+strain carries a note saying the margin was omitted rather than defaulted.
+
+**Not done:** the picker offers *a* material's break strain without checking
+it against the material assigned to the part, so an Ecoflex margin can be
+computed on a Dragon Skin finger. The material field is sampled per element
+already, so the peak element's own material is knowable — that is the right
+fix and I did not do it. D.4 is the last Phase D item.
+
+4 new tests; suite 634 passed, 87 deselected. Frontend: tsc -b --force, vite build, oxlint clean.

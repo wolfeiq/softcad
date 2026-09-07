@@ -1016,6 +1016,53 @@ without a margin. The datasheet figure lives on `Material` for some presets
 and not others, and picking it up automatically would quote a margin against a
 number the user did not choose. D.4 (report export) is the last Phase D item.
 
+
+### 2.31 Finishing D.3: the margin the feature is named for
+
+2.30 shipped a "strain margin" that reported peak and location and no margin,
+because `elongation_at_break` had to come from somewhere and I would not
+default it. That left the feature not doing the thing it is called.
+
+**A claim in 2.30's own entry was wrong.** I wrote that the datasheet figure
+"lives on `Material` for some presets and not others". It lived on none of
+them — `Material` had no such field. The correction is the fix:
+`elongation_at_break: Optional[float]`, as a **fraction**, populated for
+exactly the two materials this repo already cites in `sim/strain.py` (Ecoflex
+00-30 at 9.0, Dragon Skin 30 at 3.64) and `None` for the other eight.
+
+**None is the point, not an omission.** `margin_to` divides the measured peak
+by this number, so an estimated figure yields a margin that is confident,
+plausible and invented. Eight of ten presets are not offered in the picker,
+and the panel says how many and why.
+
+**The units slip is the failure worth guarding, because it reassures.**
+Measured on a 50% stretch:
+
+| break strain used | margin |
+|---|---|
+| 9.0, the fraction | **94.4%** |
+| 900, the percentage | **99.9%** |
+
+A percentage entered where a fraction belongs does not error — it divides the
+peak by 100x too much and reports the part as essentially safe, in the
+direction that gets something built. So the figure is stored as a fraction on
+the preset rather than typed by a user, the transport refuses non-positive
+values with the 9.0-not-900 explanation in the message, and a test pins that
+the slip moves the margin *toward* "certainly safe".
+
+**Written into the code:** `/materials` reports the figure as `null` where
+unknown so the UI can distinguish "no figure" from "a small figure"; the
+transport reaches for no preset behind the caller's back, and a test asserts
+`PRESETS` and `DEFAULT_MATERIAL` appear nowhere in `_run_strain_margin`; with
+no break strain requested the result carries a note saying a margin was
+omitted rather than defaulted.
+
+**Not done:** the picker offers a *material's* break strain but does not check
+it against the material actually assigned to the part — a user can compute an
+Ecoflex margin on a Dragon Skin finger. Reading the assigned material would
+need the material field sampled at the peak element, which is knowable and was
+not done here. D.4 (report export) is the last Phase D item.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

@@ -448,3 +448,79 @@ def test_a_barely_deformed_part_does_not_report_a_reassuring_margin():
     assert report.peak < MIN_REPORTABLE_STRAIN
     # the margin it would produce is exactly the reassuring number
     assert report.margin_to(9.0) > 0.999
+
+
+def test_break_strain_is_a_fraction_and_a_percentage_would_reassure_wrongly():
+    """9.0 means 900%. Entering 900 divides the peak by 100x too much.
+
+    The result is not an error but a margin of ~100% — the most reassuring
+    number the panel can show, produced by a units slip. That is why the
+    figure is stored as a fraction, the transport refuses non-positive
+    values, and the presets carry the number rather than the user typing it.
+    """
+    from softcad.materials.model import PRESETS
+    from softcad.sim.strain import strain_report
+    from softcad.sim.tetmesh import tetrahedralize
+
+    import softcad as sc
+
+    mesh = tetrahedralize(sc.box((20, 20, 40), center=(0, 0, 20)), resolution=8)
+    stretched = mesh.vertices.copy()
+    stretched[:, 2] *= 1.50                      # 50% strain, a real design case
+    report = strain_report(mesh.vertices, mesh.tets, stretched)
+    assert report.peak == pytest.approx(0.50, abs=0.02)
+
+    correct = report.margin_to(PRESETS["ecoflex_00_30"].elongation_at_break)
+    as_percentage = report.margin_to(900.0)
+
+    assert correct == pytest.approx(1 - 0.50 / 9.0, abs=0.01)   # ~94%
+    assert as_percentage > 0.999                                 # ~100%, wrong
+    # the slip moves the margin toward "certainly safe", which is the
+    # direction that gets a part built
+    assert as_percentage > correct
+
+
+def test_only_materials_with_a_citable_figure_carry_one():
+    """Most presets are None on purpose.
+
+    `margin_to` divides the measured peak by this number, so an estimate
+    produces a margin that is confident, plausible and invented. The two that
+    are populated are the two `sim.strain` already cites from datasheets.
+    """
+    from softcad.materials.model import PRESETS
+
+    known = {k: m.elongation_at_break for k, m in PRESETS.items()
+             if m.elongation_at_break is not None}
+    assert known == {"ecoflex_00_30": 9.0, "dragon_skin_30": 3.64}
+
+    # fractions, not percentages: an elastomer breaks well above 100% strain
+    # and a stored 900 would be the units slip above
+    for key, value in known.items():
+        assert 1.0 < value < 20.0, key
+
+    # and the rest are absent rather than zero, which would divide by zero
+    absent = [m for m in PRESETS.values() if m.elongation_at_break is None]
+    assert absent, "the unknown path is not exercised by any preset"
+
+
+def test_the_api_reports_an_unknown_break_strain_as_null():
+    """The UI must be able to tell "no figure" from "a small figure"."""
+    from fastapi.testclient import TestClient
+
+    from softcad.api.app import app
+
+    payload = {m["key"]: m["elongation_at_break"]
+               for m in TestClient(app).get("/materials").json()}
+    assert payload["ecoflex_00_30"] == 9.0
+    assert payload["pla"] is None
+
+
+def test_a_margin_is_omitted_rather_than_invented_when_none_is_asked_for():
+    """No break strain means no margin and a note saying so — not a default."""
+    import inspect
+
+    source = inspect.getsource(ws_module._run_strain_margin)
+    assert "No margin: none was requested" in source
+    assert "elongation_at_break" in source
+    # nothing reaches for a material's figure behind the caller's back
+    assert "PRESETS" not in source and "DEFAULT_MATERIAL" not in source

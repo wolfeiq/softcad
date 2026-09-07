@@ -9,7 +9,7 @@ scalars so it can be lerped continuously (see `blend`), which is what makes
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
 
 @dataclass(frozen=True)
@@ -30,6 +30,19 @@ class Material:
     rho: float
     model: str = "linear"
     coeffs: Dict[str, float] = field(default_factory=dict)
+    #: Datasheet elongation at break, as a **fraction** — 9.0 means 900%.
+    #:
+    #: `None` where this project does not have a figure it can cite, which is
+    #: most of them. That is deliberate: `strain.margin_to` divides the
+    #: measured peak by this number, so a guessed value produces a margin that
+    #: is confident, plausible and made up. A missing margin is a smaller
+    #: failure than a fabricated one.
+    #:
+    #: A fraction rather than a percentage because `margin_to` expects one,
+    #: and the two differ by 100x in a quantity that ends up in a "will it
+    #: survive" answer — entering 900 for Ecoflex would report every part as
+    #: ~100% safe.
+    elongation_at_break: Optional[float] = None
 
     def with_name(self, name: str) -> "Material":
         return replace(self, name=name)
@@ -76,6 +89,10 @@ PRESETS: Dict[str, Material] = {
         rho=1070.0,
         model="yeoh",
         coeffs={"C10": 12.5e3, "C20": -0.717e3, "C30": 0.0631e3},
+        # 900%, the figure `sim.strain` already cites. Populated here only
+        # for the two materials this repo has a citable number for; the rest
+        # stay None rather than being estimated.
+        elongation_at_break=9.0,
     ),
     "ecoflex_00_50": Material(
         name="Ecoflex 00-50",
@@ -100,6 +117,7 @@ PRESETS: Dict[str, Material] = {
         rho=1080.0,
         model="yeoh",
         coeffs={"C10": 119.0e3, "C20": -3.6e3, "C30": 0.45e3},
+        elongation_at_break=3.64,        # 364%
     ),
     "smooth_sil_950": Material(
         name="Smooth-Sil 950",

@@ -20,7 +20,12 @@ materials_router = APIRouter(prefix="/materials", tags=["materials"])
 def list_materials():
     """The preset library, for material-picker dropdowns in the UI."""
     return [
-        {"key": key, "name": m.name, "E": m.E, "nu": m.nu, "rho": m.rho, "model": m.model}
+        {"key": key, "name": m.name, "E": m.E, "nu": m.nu, "rho": m.rho,
+         "model": m.model,
+         # None for most presets, and the UI must show that as "unknown"
+         # rather than substituting anything: a margin against a guessed
+         # break strain is confident, plausible and made up.
+         "elongation_at_break": m.elongation_at_break}
         for key, m in sorted(PRESETS.items(), key=lambda kv: kv[1].E)
     ]
 
