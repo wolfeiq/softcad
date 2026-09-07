@@ -171,6 +171,7 @@ def sweep_document(
     max_steps: int = 80,
     component: Optional[int] = None,
     apply: Optional[Callable[[Document, str, float], None]] = None,
+    on_progress: Optional[Callable[[int, int], None]] = None,
 ) -> SweepResult:
     """Sweep a feature-tree parameter, with the second resolution **on**.
 
@@ -191,4 +192,5 @@ def sweep_document(
         alternate_solve=response_probe(
             document, node_id, parameter, resolution=alternate_resolution, **common
         ),
+        on_progress=on_progress,
     )

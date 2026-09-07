@@ -103,6 +103,7 @@ def parameter_sweep(
     values: Sequence[float],
     parameter: str = "parameter",
     alternate_solve: Optional[Callable[[float], float]] = None,
+    on_progress: Optional[Callable[[int, int], None]] = None,
 ) -> SweepResult:
     """Sweep a design parameter and report the response.
 
@@ -120,9 +121,25 @@ def parameter_sweep(
     if len(values) < 2:
         raise ValueError("a sweep needs at least two values")
 
-    responses = np.array([float(solve_at(float(v))) for v in values], dtype=float)
+    # `on_progress(done, total)` fires after each solve, counting both
+    # resolutions. A sweep is 2N solves and can run for minutes; without this
+    # a caller can only report 0 until it finishes, and a bar frozen at 0 is
+    # indistinguishable from a hang — which is indistinguishable, from the
+    # outside, from being broken.
+    total = len(values) * (2 if alternate_solve is not None else 1)
+    done = 0
+
+    def step(value: float, solve: Callable[[float], float]) -> float:
+        nonlocal done
+        out = float(solve(value))
+        done += 1
+        if on_progress is not None:
+            on_progress(done, total)
+        return out
+
+    responses = np.array([step(float(v), solve_at) for v in values], dtype=float)
     alternate = (
-        np.array([float(alternate_solve(float(v))) for v in values], dtype=float)
+        np.array([step(float(v), alternate_solve) for v in values], dtype=float)
         if alternate_solve is not None
         else None
     )

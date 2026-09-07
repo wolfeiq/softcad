@@ -7816,3 +7816,44 @@ panel classes. Phase D items 2-4 are untouched; item 3, the strain margin, is
 what `last_solve` was retained for in C4.
 
 3 new tests; suite 618 passed, 87 deselected. Frontend: tsc -b --force, vite build, oxlint clean.
+
+
+## Session 130 — doing the thing I had deferred twice
+
+Last fire I wrote that the progress callback had been deferred twice and that
+two deferrals is where "not done" stops being a record and becomes a habit. So
+this fire is that, rather than starting Phase D.2 with the same line carried
+forward a third time.
+
+`parameter_sweep` now takes `on_progress(done, total)`, fired after each
+solve. `sweep_document` forwards it, and `_run_analysis` schedules the message
+onto the event loop with `run_coroutine_threadsafe` — the sweep runs in a
+worker thread, so it cannot await a send itself. That pattern already existed
+for the animation; I reused it rather than inventing a second one.
+
+**The total counts both resolutions**, which is the part worth getting right.
+N values is 2N solves, and reporting N would make the bar finish at 50% and
+stop — broken-looking in a new way rather than the old one. `parameter_sweep`
+owns the count because it is what knows whether an alternate solve was asked
+for, and a sweep without one reports N.
+
+**Verified end to end with no solving.** Replacing `response_probe` with an
+instant fake lets the real `sweep_document` and `parameter_sweep` run and fire
+their callbacks, so the plumbing is exercised and the solver is not. Progress
+arrives as exactly `0, 1, 2, ... 2N` — monotonic, one per solve, no gaps,
+ending at the total, each message carrying its `request_id`. The direct check
+on `parameter_sweep` covers the other two cases: N without an alternate, and
+no callback at all, since every existing caller passes nothing.
+
+**I removed the panel's admission and wrote a test that the text is absent.**
+It said the bar has no per-solve progress, which was true and is not; an
+apology for a fixed problem is stale documentation of exactly the kind this
+project keeps finding in its own README.
+
+**Not done:** cancelling mid-sweep stops the job, but progress messages
+already scheduled onto the loop are not drained, so a cancelled sweep can emit
+one or two more `analysis_progress` frames *after* its `cancelled`. The store
+clears progress on `cancelled` so nothing visible breaks, but the ordering is
+not guaranteed and I would rather say that than let it look deliberate.
+
+4 new tests; suite 621 passed, 87 deselected. Frontend: tsc -b --force, vite build, oxlint clean.

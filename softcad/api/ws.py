@@ -624,6 +624,16 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
     await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
                                "done": 0, "total": total})
 
+    # Progress arrives from the worker thread, so it is scheduled onto this
+    # loop rather than awaited there — the same pattern the animation uses.
+    loop = asyncio.get_running_loop()
+
+    def report(done: int, count: int) -> None:
+        asyncio.run_coroutine_threadsafe(
+            websocket.send_json({"type": "analysis_progress",
+                                 "request_id": request_id,
+                                 "done": done, "total": count}), loop)
+
     # `component` sweeps one entry of a vector parameter — section thickness
     # is `size[0]` on a Box. An integer rather than the harness's `apply`
     # callable, because a callable cannot cross a wire, and without it the
@@ -635,6 +645,7 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         response=params.get("response", "peak_displacement"),
         quality=params.get("quality", DEFAULT_QUALITY),
         component=None if component is None else int(component),
+        on_progress=report,
     )
 
     envelope = TIER_ENVELOPES["tier1" if params.get("quality", DEFAULT_QUALITY)

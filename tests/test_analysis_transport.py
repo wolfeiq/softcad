@@ -176,3 +176,73 @@ def test_the_geometry_envelope_exists_so_tier_never_becomes_optional():
     assert geometry.fraction_of_closed_form == (1.0, 1.0)   # exact in the continuum
     assert geometry.caveats                                  # but not unqualified
     assert "no solver" in geometry.basis
+
+
+def test_progress_advances_once_per_solve_and_reaches_the_total(project, monkeypatch):
+    """A sweep is 2N solves and can run minutes; the bar has to move.
+
+    `response_probe` is replaced with an instant fake so the *real*
+    `sweep_document` and `parameter_sweep` run and fire their callbacks — the
+    plumbing under test is the callback path, not the solver.
+    """
+    client, pid = project
+    monkeypatch.setattr(harness_module, "response_probe",
+                        lambda *a, **k: (lambda v: float(v) ** -2.5))
+
+    with client.websocket_connect(f"/ws/{pid}") as sock:
+        sock.receive_json()
+        sock.receive_json()
+        sock.send_json({"type": "run_analysis", "kind": "parameter_sweep",
+                        "request_id": "p", "params": {
+                            "node_id": "n", "parameter": "size",
+                            "values": list(VALUES)}})
+        progress, result = [], None
+        for _ in range(40):
+            msg = sock.receive_json()
+            if msg["type"] == "analysis_progress":
+                progress.append(msg)
+            elif msg["type"] in {"analysis", "error"}:
+                result = msg
+                break
+
+    assert result is not None and result["type"] == "analysis", result
+    total = 2 * len(VALUES)
+
+    counts = [p["done"] for p in progress]
+    assert counts[0] == 0, "no initial zero, so the bar appears late"
+    # every solve reports, in order, ending at the total
+    assert counts == list(range(0, total + 1)), counts
+    assert all(p["total"] == total for p in progress)
+    assert all(p["request_id"] == "p" for p in progress)
+
+
+def test_the_progress_total_counts_both_resolutions():
+    """N values is 2N solves, and reporting N would finish at 50%.
+
+    Checked directly on `parameter_sweep` rather than over the wire, because
+    the count is its property: it is the function that knows whether an
+    alternate solve was requested.
+    """
+    from softcad.sim.sweep import parameter_sweep
+
+    seen = []
+    values = [1.0, 2.0, 4.0]
+
+    with_alternate = parameter_sweep(
+        lambda v: v ** -2.0, values, alternate_solve=lambda v: v ** -2.0,
+        on_progress=lambda done, total: seen.append((done, total)))
+    assert with_alternate.alternate is not None
+    assert seen[-1] == (2 * len(values), 2 * len(values))
+
+    seen.clear()
+    parameter_sweep(lambda v: v ** -2.0, values,
+                    on_progress=lambda done, total: seen.append((done, total)))
+    assert seen[-1] == (len(values), len(values)), "no alternate, so N not 2N"
+
+
+def test_a_sweep_without_a_progress_callback_still_runs():
+    """The callback is optional; every existing caller passes nothing."""
+    from softcad.sim.sweep import parameter_sweep
+
+    result = parameter_sweep(lambda v: v ** -2.0, [1.0, 2.0, 4.0])
+    assert result.exponent == pytest.approx(-2.0, abs=1e-6)

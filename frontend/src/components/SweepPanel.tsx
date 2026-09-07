@@ -185,7 +185,7 @@ export default function SweepPanel() {
               {progress && (
                 <p className="param-note">
                   {progress.done} / {progress.total} solves
-                  {progress.done === 0 && ' — no per-solve progress yet, so this sits at 0 until it finishes'}
+                  {progress.done === 0 && ' — starting'}
                 </p>
               )}
             </>

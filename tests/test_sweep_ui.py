@@ -98,13 +98,16 @@ def test_both_resolution_traces_are_drawn():
     assert "strokeDasharray" in text, "the two traces are not visually distinguished"
 
 
-def test_the_stalled_progress_bar_is_admitted_rather_than_hidden():
-    """`parameter_sweep` takes no callback, so progress sits at 0 until done.
+def test_the_panel_reports_real_per_solve_progress():
+    """`parameter_sweep` now takes a callback, so the bar advances.
 
-    A bar frozen at 0/8 for minutes reads as a hang. Until there is real
-    per-solve progress the panel says so, which is worse-looking and more
-    honest than a bar that appears to be stuck.
+    It previously sat at 0 until the sweep finished, and the panel said so —
+    honest, but a bar frozen for minutes is indistinguishable from a hang. The
+    admission is gone because the limitation is.
     """
     _requires_frontend()
     text = PANEL.read_text(encoding="utf-8")
-    assert "no per-solve progress" in text
+    assert "no per-solve progress" not in text, (
+        "the panel still admits a limitation that has been fixed"
+    )
+    assert "progress.done" in text and "progress.total" in text

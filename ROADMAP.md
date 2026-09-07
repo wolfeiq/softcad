@@ -882,6 +882,44 @@ fix; the panel says so meanwhile. No CSS for the new panel classes. Phase D
 items 2 (material comparison table), 3 (strain margin) and 4 (report export)
 are untouched, and item 3 is what `last_solve` was retained for in C4.
 
+
+### 2.28 Per-solve sweep progress — the item deferred twice
+
+2.26 recorded that the progress bar sat at 0 until a sweep finished, because
+`parameter_sweep` took no callback. 2.27 recorded it again. Two deferrals is
+the point at which "not done" stops being a record and becomes a habit, so it
+is this fire's item rather than another ROADMAP line.
+
+`parameter_sweep(..., on_progress=None)` fires `(done, total)` after each
+solve; `sweep_document` forwards it; `_run_analysis` schedules the message
+onto the loop with `run_coroutine_threadsafe`, which is the pattern the
+animation already used from its worker thread.
+
+**The total counts both resolutions.** N values is 2N solves, and reporting N
+would have the bar finish at 50% and then sit there — a different way of
+looking broken. `parameter_sweep` computes it, because it is the function that
+knows whether an alternate solve was requested; a sweep without one correctly
+reports N.
+
+**Verified end to end without solving.** `response_probe` is replaced with an
+instant fake so the *real* `sweep_document` and `parameter_sweep` run and fire
+their callbacks — what is under test is the callback path, not the solver.
+Progress arrives as exactly `0, 1, 2, ... 2N`: monotonic, one per solve, no
+gaps, ending at the total, every message carrying the originating
+`request_id`. Also checked directly on `parameter_sweep`: with an alternate it
+ends at 2N, without one at N, and omitting the callback still works, since
+every existing caller passes nothing.
+
+**The panel's admission is removed because the limitation is gone**, and a
+test now asserts the text is *absent* — an apology for a fixed problem is its
+own kind of stale documentation.
+
+**Not done:** cancelling mid-sweep stops the job but the already-scheduled
+progress messages are not drained, so a cancelled sweep can emit one or two
+more `analysis_progress` frames after its `cancelled`. Harmless — the store
+clears progress on `cancelled` — but the ordering is not guaranteed. No CSS
+for the panel classes. Phase D items 2-4 remain.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*
