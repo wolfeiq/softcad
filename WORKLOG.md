@@ -8002,3 +8002,42 @@ already, so the peak element's own material is knowable — that is the right
 fix and I did not do it. D.4 is the last Phase D item.
 
 4 new tests; suite 634 passed, 87 deselected. Frontend: tsc -b --force, vite build, oxlint clean.
+
+
+## Session 134 — teaching the margin what the part is made of
+
+2.31's own entry recorded the hole: the break-strain picker offered a list of
+materials while the transport had no idea what the part was. An Ecoflex margin
+on a Dragon Skin finger was one click away, and those break at 900% and 364% —
+a factor of 2.5 in a "will this survive" answer.
+
+`MaterialField.dominant_at(point)` returns the material at a point or `None`
+where it is a blend; `_run_strain_margin` samples it at the peak element's
+centroid and refuses a break strain that disagrees with what is actually
+there, naming both figures in the message.
+
+**The blend case is what made this worth more than a lookup.** Modulus and
+density interpolate, and the material field already mixes them — that is the
+whole design. Elongation at break does not. A 50/50 blend of a silicone that
+breaks at 900% and a plastic that breaks at 6% does not break at 453%, and
+producing that number would be exactly the failure this project keeps finding:
+a fabricated value with a computed value's confidence. So `dominant_at`
+returns `None` in a graded region and the result says so rather than rounding
+to the nearer end.
+
+Measured on a PLA-to-Ecoflex gradient over 40mm: 1.000 PLA at z=0, 0.950 PLA
+at z=2, **blend at z=20 with neither above 0.500**, 0.950 Ecoflex at z=38.
+`DOMINANT_MATERIAL_WEIGHT = 0.9` is a named constant rather than an inline
+number, at 0.9 rather than nearer 1.0 because a graded field never reaches
+exactly 1 at a sampled centroid — the question is whether the point is
+essentially one material, not purely one.
+
+**Not done, and I want to be precise about it:** the refusal compares against
+the *dominant* material. A peak sitting in a blend therefore accepts whatever
+break strain the caller passes, with only a note saying the blend has none.
+Refusing outright would be defensible, and would also block someone who has
+measured their own blend and knows the figure. I have left it permissive and
+loud rather than picking for them, which is a judgement call and not an
+oversight.
+
+3 new tests; suite 637 passed, 87 deselected.

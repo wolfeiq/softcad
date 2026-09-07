@@ -817,6 +817,33 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
         "magnitude is one element's value and needs the second resolution "
         "that was run here before it may be quoted at all.",
     ]
+    # Which material the peak actually sits in. A margin is the peak divided
+    # by *that* material's break strain, so quoting one material's figure
+    # against another's part is a confident wrong answer — and the panel
+    # offers a list of materials with no idea what the part is made of.
+    field = record.document.compile()
+    at_peak, weight = (None, 0.0)
+    if getattr(field, "material", None) is not None:
+        at_peak, weight = field.material.dominant_at(report.location)
+
+    if at_peak is not None:
+        notes.append(
+            f"The peak sits in {at_peak.name} ({weight:.0%} of the volume "
+            f"fraction there)."
+            + ("" if at_peak.elongation_at_break is not None else
+               " This project has no citable elongation at break for it, so a "
+               "margin against any figure is the caller's assertion, not a "
+               "datasheet's.")
+        )
+    elif getattr(field, "material", None) is not None:
+        notes.append(
+            f"The peak sits in a graded region, no single material holding "
+            f"more than {weight:.0%} of the volume fraction there. Elongation "
+            "at break does not interpolate — a 50/50 blend of a silicone that "
+            "breaks at 900% and a plastic that breaks at 6% does not break at "
+            "453% — so no margin is quoted against a blended figure."
+        )
+
     break_strain = params.get("elongation_at_break")
     if break_strain is not None and float(break_strain) <= 0:
         raise ValueError(
@@ -824,6 +851,16 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
             "900%, not 900. A percentage here divides the peak by 100x too "
             "much and reports every part as ~100% safe."
         )
+    if break_strain is not None and at_peak is not None:
+        own = at_peak.elongation_at_break
+        if own is not None and abs(float(break_strain) - own) > 1e-9:
+            raise ValueError(
+                f"the peak strain sits in {at_peak.name}, whose elongation at "
+                f"break is {own:.2f} ({own * 100:.0f}%), but {float(break_strain):.2f} "
+                "was requested. A margin is the peak divided by the break "
+                "strain of the material it is *in*; using another's is a "
+                "confident wrong answer about whether the part survives."
+            )
     if break_strain:
         margin = report.margin_to(float(break_strain))
         notes.append(

@@ -1063,6 +1063,54 @@ Ecoflex margin on a Dragon Skin finger. Reading the assigned material would
 need the material field sampled at the peak element, which is knowable and was
 not done here. D.4 (report export) is the last Phase D item.
 
+
+### 2.32 The margin now knows what the part is made of
+
+2.31 left a hole recorded in its own entry: the break-strain picker offered a
+list of materials while the transport had no idea what the part was made of,
+so an Ecoflex margin could be computed on a Dragon Skin finger. Those two
+break at 900% and 364% — a factor of 2.5 in a number that answers "will this
+survive", in whichever direction the user happened to click.
+
+`MaterialField.dominant_at(point)` returns the single material at a point, or
+`None` where it is a blend. `_run_strain_margin` samples it at the peak
+element's centroid and **refuses** a break strain that disagrees with the
+material actually there, naming both figures.
+
+**The blend case is the interesting half.** Modulus and density interpolate
+and the field already mixes them; elongation at break does not. A 50/50 blend
+of a silicone breaking at 900% and a plastic breaking at 6% does not break at
+453%, and reporting that would be a fabricated number wearing a computed one's
+clothes — so `dominant_at` returns `None` there and the result says the peak
+sits in a graded region rather than picking the nearer end.
+
+**Measured on a PLA-to-Ecoflex gradient over 40mm:**
+
+| z | resolved as | weight |
+|---|---|---|
+| 0 | PLA | 1.000 |
+| 2 | PLA | 0.950 |
+| 20 | **blend** | 0.500 |
+| 38 | Ecoflex 00-30 | 0.950 |
+| 40 | Ecoflex 00-30 | 1.000 |
+
+`DOMINANT_MATERIAL_WEIGHT = 0.9` is the threshold, named rather than inline:
+below it the point is a blend, and 0.9 rather than something nearer 1.0
+because a graded field never reaches exactly 1 at a sampled centroid — the
+question is "is this essentially one material", not "is it purely one".
+
+**Written into the code:** the mismatch refusal, the blend note, and a note
+naming the material the peak sits in along with its volume fraction — plus,
+where that material has no citable figure, a statement that any margin is the
+caller's assertion rather than a datasheet's.
+
+**Not done:** the refusal compares against the *dominant* material's figure,
+so a part whose peak sits in a blend accepts any break strain the caller
+passes, with only a note to say the blend has none. Refusing outright there
+would be defensible and would also block a user who knows their own blend.
+D.4 (report export) is the last Phase D item and is now the only one
+outstanding.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

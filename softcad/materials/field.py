@@ -55,6 +55,27 @@ class MaterialField:
         These are volume fractions of each palette entry."""
         return self.weights_fn(jnp.asarray(points, dtype=jnp.float32))
 
+    def dominant_at(self, point, threshold: float = None):
+        """The single material at `point`, or `None` where it is a blend.
+
+        Returns `(material, weight)`. `material` is `None` when no palette
+        entry holds at least `threshold` of the volume fraction — which is
+        the honest answer in a graded region rather than a nearest-neighbour
+        guess.
+
+        This matters for any *non-interpolable* property. Modulus and density
+        blend continuously and `youngs_modulus` mixes them; elongation at
+        break does not. A 50/50 blend of a silicone that breaks at 900% and a
+        plastic that breaks at 6% does not break at 453%, and quoting that
+        would be a fabricated number wearing a computed one's clothes.
+        """
+        if threshold is None:
+            threshold = DOMINANT_MATERIAL_WEIGHT
+        weights = np.asarray(self.weights(np.asarray([point], dtype=float))[0])
+        index = int(np.argmax(weights))
+        weight = float(weights[index])
+        return (self.palette[index] if weight >= threshold else None), weight
+
     def _weighted(self, points, attr: str) -> jnp.ndarray:
         values = jnp.asarray([getattr(m, attr) for m in self.palette], dtype=jnp.float32)
         return jnp.sum(self.weights(points) * values, axis=-1)
@@ -80,6 +101,17 @@ class MaterialField:
         source of the constitutive law for a Tier-2 solve."""
         idx = np.asarray(self.dominant_index(points)).reshape(-1)
         return [self.palette[i] for i in idx]
+
+
+#: Volume fraction one palette entry must hold for the point to count as
+#: "made of" that material.
+#:
+#: Below it the point is a blend, and properties that do not interpolate —
+#: elongation at break, the constitutive law itself — have no defined value
+#: there. 0.9 rather than something nearer 1.0 because a graded field never
+#: reaches exactly 1 at a sampled centroid, and the question being asked is
+#: "is this essentially one material", not "is it purely one".
+DOMINANT_MATERIAL_WEIGHT = 0.9
 
 
 def uniform(material: Material = DEFAULT_MATERIAL) -> MaterialField:

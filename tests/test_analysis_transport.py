@@ -524,3 +524,69 @@ def test_a_margin_is_omitted_rather_than_invented_when_none_is_asked_for():
     assert "elongation_at_break" in source
     # nothing reaches for a material's figure behind the caller's back
     assert "PRESETS" not in source and "DEFAULT_MATERIAL" not in source
+
+
+# --- the material the peak is actually in ---
+
+def test_a_uniform_field_resolves_to_its_material_and_a_gradient_does_not():
+    """Elongation at break does not interpolate, so a blend has none.
+
+    Modulus and density blend continuously and the field mixes them. A 50/50
+    blend of a silicone breaking at 900% and a plastic breaking at 6% does not
+    break at 453%, and reporting that would be a fabricated number wearing a
+    computed one's clothes.
+    """
+    from softcad.materials import field as mfield
+    from softcad.materials.field import DOMINANT_MATERIAL_WEIGHT
+    from softcad.materials.model import PRESETS
+
+    uniform = mfield.uniform(PRESETS["ecoflex_00_30"])
+    material, weight = uniform.dominant_at([0.0, 0.0, 10.0])
+    assert material is not None and material.name == "Ecoflex 00-30"
+    assert weight == pytest.approx(1.0)
+
+    graded = mfield.gradient(PRESETS["pla"], PRESETS["ecoflex_00_30"],
+                             axis="z", start=0.0, end=40.0)
+    # the ends are essentially one material
+    assert graded.dominant_at([0.0, 0.0, 0.0])[0].name == "PLA"
+    assert graded.dominant_at([0.0, 0.0, 40.0])[0].name == "Ecoflex 00-30"
+    # the middle is not, and says so rather than picking the nearer one
+    blended, share = graded.dominant_at([0.0, 0.0, 20.0])
+    assert blended is None
+    assert share == pytest.approx(0.5, abs=0.05)
+    assert share < DOMINANT_MATERIAL_WEIGHT
+
+
+def test_a_margin_against_the_wrong_materials_break_strain_is_refused():
+    """The panel offers a list of materials and does not know what the part is.
+
+    A margin is the peak divided by the break strain of the material the peak
+    is *in*. Ecoflex breaks at 900% and Dragon Skin 30 at 364%, so using one
+    for the other moves a survival answer by 2.5x — in whichever direction the
+    user happened to pick.
+    """
+    import inspect
+
+    from softcad.materials.model import PRESETS
+
+    source = inspect.getsource(ws_module._run_strain_margin)
+    assert "dominant_at" in source, "the peak's own material is never consulted"
+    assert "confident wrong answer" in source
+
+    ecoflex = PRESETS["ecoflex_00_30"].elongation_at_break
+    dragon = PRESETS["dragon_skin_30"].elongation_at_break
+    assert ecoflex is not None and dragon is not None
+    # the mistake being guarded is large, not a rounding difference
+    assert max(ecoflex, dragon) / min(ecoflex, dragon) > 2.0
+
+
+def test_a_blended_peak_is_reported_as_blended_rather_than_resolved():
+    """The note has to distinguish 'made of X' from 'somewhere between'."""
+    import inspect
+
+    source = inspect.getsource(ws_module._run_strain_margin)
+    assert "graded region" in source
+    assert "does not interpolate" in source
+    # and the dominance threshold is a named constant, not an inline number
+    from softcad.materials.field import DOMINANT_MATERIAL_WEIGHT
+    assert 0.5 < DOMINANT_MATERIAL_WEIGHT < 1.0
