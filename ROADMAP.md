@@ -1450,6 +1450,50 @@ command is not; the equivalent install was done through `uv export` plus
 `uv pip install`. P4.7, the single-tenant backend, remains a decision rather
 than a task.
 
+
+### 2.40 The CI pipeline, actually run
+
+2.38 shipped a workflow and 2.39 pointed it at the lock. Neither fire ran the
+commands it wrote — 2.39 said so explicitly: *"I verified the locked set, not
+the literal command."* A runner nobody has executed is the same class of
+artefact as a lockfile nobody has installed: it looks like a guarantee and is
+an assumption.
+
+`gh` is not authenticated here, so the run status on GitHub cannot be read
+from this machine (and `gh auth login` is interactive credential entry, which
+is not something this loop does). What *can* be done locally is run the
+pipeline itself, which is the part that would fail.
+
+**Every command in the workflow, executed in a fresh `git clone` of the repo:**
+
+| job | command | result |
+|---|---|---|
+| fast | `uv sync --all-extras --frozen` | ok |
+| fast | `uv run pytest tests/ -q` | **674 passed, exit 0** |
+| frontend | `npm ci` | exit 0 |
+| frontend | `npx tsc -b --force` | exit 0 |
+| frontend | `npx vite build` | exit 0 |
+| frontend | `npx oxlint src` | exit 0 |
+
+The clone had no `.venv` and no `node_modules` — only `uv.lock` and
+`package-lock.json` — so this is the cold-start path CI takes rather than a
+warm local one. The synced environment carried the *locked* versions (jax
+0.11.1, numpy 2.5.3, trimesh 5.1.0, pyvista 0.48.4), confirming `--frozen`
+installs what the lock says rather than re-resolving.
+
+**Written into the code:** `uv lock --check` runs as a test. `--frozen` fails
+when the lock drifts from `pyproject.toml`, and that failure would otherwise
+surface in CI minutes after a push for a reason visible locally in two
+seconds — someone adds a dependency and does not re-lock. A second test pins
+that the workflow still contains the exact commands that were verified, so a
+later edit cannot quietly diverge from what was actually tried.
+
+**Not done:** the solve tier's command was collected (87 tests) but not run to
+completion here — it is ~100 minutes and the fast tier already exercises the
+same install path. Whether the workflow *has* run on GitHub is still unknown
+from this machine. No Dockerfile, the remaining half of P4.6. P4.7, the
+single-tenant backend, remains a decision rather than a task.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

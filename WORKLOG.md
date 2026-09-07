@@ -8369,3 +8369,48 @@ Running it here would have replaced the venv this fire was using. No
 Dockerfile yet, which is the other half of P4.6.
 
 2 new tests; suite 674 passed, 87 deselected.
+
+
+## Session 142 — running the pipeline I had only written
+
+Two fires ago I added a CI workflow; last fire I pointed it at a lockfile. In
+neither did I run the commands, and 2.39's entry says so plainly: *"I verified
+the locked set, not the literal command."* Writing that down was right and
+leaving it there twice would not be — a runner nobody has executed is the same
+kind of artefact as a lockfile nobody has installed. It looks like a guarantee
+and it is an assumption.
+
+I cannot read the run status from GitHub: `gh` is unauthenticated here, and
+`gh auth login` is interactive credential entry, which is not something this
+loop should do. But the status is not the interesting part — the commands are,
+and those can be run locally.
+
+**In a fresh `git clone` with no `.venv` and no `node_modules`**, only the two
+lockfiles: `uv sync --all-extras --frozen` installed, `uv run pytest tests/
+-q` gave **674 passed, exit 0**, and the frontend job's four commands — `npm
+ci`, `tsc -b --force`, `vite build`, `oxlint src` — all exited 0. The synced
+environment carried the locked versions rather than the development ones (jax
+0.11.1 against 0.11.0, numpy 2.5.3 against 2.5.2), which is the evidence that
+`--frozen` installs what the lock says instead of re-resolving.
+
+That is the cold-start path CI takes. It works.
+
+**One guard came out of it.** `uv lock --check` is now a test. `--frozen`
+fails when the lock drifts from `pyproject.toml`, and that failure would
+otherwise appear in CI minutes after a push for a cause visible locally in two
+seconds: someone adds a dependency and does not re-lock. A red CI run for a
+reason the author could have seen instantly is how people learn to ignore CI.
+
+**A note on the shape of this fire.** It produced almost no new capability —
+two tests and no feature. But the alternative was carrying "the runner is
+unverified" forward while building on top of it, and this project has a long
+record of things that looked fine until someone ran them. The CI was the
+newest such thing and the only one nothing was checking.
+
+**Not done:** the solve tier's command collects 87 tests and was not run to
+completion — ~100 minutes, and the fast tier already exercises the same
+install path. Whether the workflow has actually run on GitHub is still unknown
+from here; that needs `gh auth login`, which is the user's to do. No
+Dockerfile. P4.7 is still a decision rather than a task.
+
+2 new tests; suite 676 passed, 87 deselected.

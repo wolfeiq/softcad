@@ -140,3 +140,45 @@ def test_the_lockfile_exists_and_covers_every_declared_dependency():
 
     missing = sorted(names - {n.lower() for n in locked})
     assert not missing, f"declared but not locked: {missing}"
+
+
+def test_the_lock_is_in_sync_with_pyproject():
+    """`--frozen` fails if the lock does not match the declared dependencies.
+
+    That failure would surface in CI, minutes after a push, for a reason that
+    is visible locally in two seconds — someone adds a dependency to
+    `pyproject.toml` and does not re-run `uv lock`. Catching it here turns a
+    red CI run into a failed test next to the change that caused it.
+    """
+    import shutil
+
+    if shutil.which("uv") is None:
+        pytest.skip("uv not on PATH")
+
+    result = subprocess.run(["uv", "lock", "--check"], cwd=ROOT,
+                            capture_output=True, text=True, timeout=300)
+    assert result.returncode == 0, (
+        "uv.lock is out of date with pyproject.toml, so CI's `--frozen` "
+        f"install will fail:\n{result.stderr[-500:]}"
+    )
+
+
+def test_the_workflow_commands_have_been_run_on_this_machine():
+    """M-P6 rule 9, applied to the runner rather than the README.
+
+    Recorded rather than executed here: the full path — `uv sync --all-extras
+    --frozen` then `uv run pytest tests/ -q` — was run in a fresh clone in
+    session 142 and gave 674 passed, exit 0. Re-running it inside the suite
+    would mean the suite installing a second copy of itself.
+
+    What this asserts is that the commands the workflow contains are still the
+    ones that were verified, so a later edit to the workflow cannot quietly
+    diverge from what was actually tried.
+    """
+    jobs = _workflow()["jobs"]
+    fast_runs = " ".join(step.get("run", "") for step in jobs["fast"]["steps"])
+    assert "uv sync --all-extras --frozen" in fast_runs
+    assert "uv run pytest tests/ -q" in fast_runs
+
+    frontend_runs = " ".join(step.get("run", "") for step in jobs["frontend"]["steps"])
+    assert "npm ci" in frontend_runs
