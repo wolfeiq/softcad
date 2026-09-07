@@ -1162,6 +1162,58 @@ a sweep and then a strain margin can export only the second. Figures are not
 attached — `Report.figures` and `line_chart` exist and the sweep's two traces
 would be the obvious first use.
 
+
+### 2.34 P3 foundation: selecting a region by the feature that made it
+
+The README has said since M0 that provenance tags exist "for face-picking and
+boundary-condition region selection", and they had never been used for either.
+`tree/provenance.py` now answers the question they were built for: for each
+point, which leaf feature node does it belong to.
+
+**The property that makes it worth having, measured.** Two overlapping boxes
+joined by a blend, meshed at resolution 14: box A takes 648 vertices at mean
+x = -8.19 (it is centred at -8), box B takes 567 at +9.35 (centred at +8),
+disjoint and complete. Widen B and remesh — 960 vertices where there were
+1215 — and A's selection is re-evaluated and still lands on A. The stale index
+selection from the first mesh does not: reused on the new one it drifts more
+than a millimetre off the feature it was taken from, which is exactly what
+`boundary.py` already warns about `indices` selections doing.
+
+**Two things were wrong before they were measured, and both looked fine.**
+
+*The composite competed with its own operands.* `geometry_nodes` first
+returned every non-boundary node, which includes `SmoothUnion` — and a
+composite compiles to the combined surface, so its distance is ~0 everywhere
+on it. The winner then fell out of tie-breaking rather than geometry: all 216
+mesh vertices went to one operand and none to the other. Only **leaf**
+geometry nodes are candidates now, which excludes pass-throughs like
+`MaterialAssign` for the same reason.
+
+*"Nearest surface" is wrong in a volume.* The obvious rule — smallest
+`|phi_i|` — is right on a surface and wrong inside one. At the centre of box
+A, `|phi_A|` is 10 because A's own surface is far away, while `|phi_B|` is 6,
+so the most unambiguously-A point in the part was labelled B. The rule is now
+containment first: inside exactly one leaf, that leaf; inside several, the one
+it is deepest inside; inside none, the nearest surface.
+
+**Written into the code:** an unknown node id **raises** rather than returning
+an all-False mask. An empty selection and a mistyped id are indistinguishable
+downstream, and a boundary condition that selects nothing does not fail — it
+leaves the body unconstrained and the solve then reports rigid-body drift as
+deflection.
+
+Also recorded in the docstring: at a blend the boundary between two labels
+sits where the depths cross and moves with the blend radius. "Which feature is
+this point part of" has no crisp answer inside a smooth join, and that is a
+property of the question rather than a defect.
+
+**Not done:** this is the mechanism, not the feature. There is no
+`Selector("provenance", ...)` kind — `Selector.mask(points)` takes only
+points and has no document to resolve an id against, so wiring it needs a
+decision about where the document reference comes from. No click-to-select in
+the viewport, and `ParamPanel` still renders "region: {kind} (edit via the
+API)" for every selector that is not a half-space. Those are the rest of P3.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

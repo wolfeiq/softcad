@@ -8090,3 +8090,53 @@ only the second exportable. And no figures are attached, though
 the obvious first use.
 
 8 new tests; suite 645 passed, 87 deselected.
+
+
+## Session 136 — using the tags that were built in at M0 and never used
+
+The README has claimed since M0 that provenance tagging exists "for
+face-picking and boundary-condition region selection", and 136 sessions later
+nothing had used it for either. This fire builds the mechanism: for each
+point, which leaf feature node does it belong to.
+
+**The measurement that justifies it.** Two overlapping boxes with a blend: box
+A takes 648 vertices at mean x = -8.19 (centred at -8), B takes 567 at +9.35
+(centred at +8), disjoint and complete. Widen B and remesh — 960 vertices
+where there were 1215 — and A's selection re-evaluates and still lands on A,
+while the stale index selection drifts off the feature it came from. That
+contrast is the entire argument for provenance over indices, and
+`boundary.py` has been warning about it for a long time without offering the
+alternative.
+
+**Two things were wrong before I measured them, and both looked fine.**
+
+The first: I let every non-boundary node be a candidate, which includes
+`SmoothUnion`. A composite compiles to the *combined* surface, so its distance
+is ~0 everywhere on it and it competes with its own operands — the winner fell
+out of tie-breaking. All 216 vertices went to one box and none to the other,
+and I nearly read that as a geometry quirk rather than a bug. Only leaf nodes
+are candidates now.
+
+The second was the rule itself. "Nearest surface" — smallest `|phi_i|` — is
+the obvious formulation and is right on a surface and wrong in a volume. At
+the centre of box A, `|phi_A|` is 10 because A's own surface is far away while
+`|phi_B|` is 6, so the deepest, most unambiguously-A point in the part gets
+labelled B. Containment now comes first: inside one leaf, that leaf; inside
+several, the deepest; inside none, nearest surface. My test caught it, which
+is the only reason I did not ship a rule that is correct exactly where I
+happened to look.
+
+**Written into the code:** an unknown node id raises rather than returning an
+all-False mask, because an empty selection and a mistyped id are
+indistinguishable downstream — and a boundary condition that selects nothing
+does not fail, it leaves the body unconstrained and the solve reports
+rigid-body drift as deflection.
+
+**Not done:** this is the mechanism, not the feature. `Selector.mask(points)`
+takes only points and has no document to resolve an id against, so a
+`provenance` selector kind needs a decision about where that reference comes
+from — I did not want to make it in the last twenty minutes of a fire. No
+click-to-select, and `ParamPanel` still says "region: {kind} (edit via the
+API)" for every non-half-space selector. That is the rest of P3.
+
+5 new tests; suite 650 passed, 87 deselected.
