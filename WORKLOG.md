@@ -9981,3 +9981,64 @@ tests, which is the precedent this repo already runs on rather than a new
 compromise.
 
 23 new tests; suite 1064 passed, 140 deselected.
+
+
+## Session 167 — I measured my own explanation and it was wrong
+
+2.62 noticed that refining Tier 2's surface made its answer worse, offered a
+reason, and was careful to label it "an explanation offered, not a
+measurement". 2.65 left it as the open question. This fire measured it, and the
+explanation did not survive.
+
+**The claim was that `surface_resolution` changes the decimated surface's
+shape**, so the coarse and fine meshes are different solids and the coarser one
+is simply a more compliant beam. That is falsifiable, which is the only good
+thing about it: a cantilever's deflection goes as `1/I` at fixed `E`, `L` and
+`F`, so geometry alone has to produce the measured ratio 0.6213/0.5828 = 1.0661.
+
+It produces **1.0059**. The bounding-box extents are identical to three
+decimals at every resolution, and both the meshed volume and the meshed second
+moment converge *toward* the exact box as the surface refines — 0.9843, 0.9901,
+0.9941 of exact `I`. So geometry says the finer mesh should be 0.6% **stiffer**,
+which is 9% of the observed effect with the sign of a correction rather than a
+cause. I integrated `I` exactly per tetrahedron rather than lumping at
+centroids, because a lumped estimate would have been wrong in the same
+direction as the hypothesis.
+
+**The other obvious candidate died too.** If the finer solve had hit its
+iteration cap it would be under-deformed and read stiff, which is exactly this
+signature. Both converged, both in 15 iterations.
+
+**What it actually is: where the elements go.** At a fixed `target_elements`, a
+finer surface buys a boundary skin and leaves the core coarse. Half the mesh
+volume sits in the largest 4.8% of elements at sr32, 2.5% at sr48 and 1.7% at
+sr64, with the p5-p95 size range widening from 7x to 37x. The element count
+nearly doubles while the interior — where a beam's bending energy is — gets no
+better resolved.
+
+**The cross-check that makes it a cause is already in the module and cost
+nothing.** `QUALITY_RATIO_ACCURACY[1.4]` is that same sr48 surface with a
+tighter radius-edge bound, so the extra elements land in the interior: 28557
+elements reading 0.619, recovering sr32's 0.6213. Refill the core and the
+accuracy returns. Refine only the skin and it does not. I went looking for that
+comparison expecting to have to run it and found 2.62 had already measured it
+without knowing what it was evidence for.
+
+**Written into the code**, because a rule this counter-intuitive will not
+survive in prose: `volume_concentration` returns the fraction of elements
+holding half the volume, and the mesher warns below 0.03 — placed between the
+two measured meshes — naming `quality_ratio` as the way out. The control
+matters as much as the threshold: a uniform grid mesh of the same beam scores
+0.5010, so the metric is not just returning a small number for everything.
+
+**The rule is the reverse of the intuitive one.** To improve a Tier 2 answer,
+tighten `quality_ratio`. Raising `surface_resolution` is the one refinement
+this project has measured to make the answer worse.
+
+**Not done:** *why* a skinned mesh is stiffer in bending — coarse-core locking,
+or badly-shaped elements at the skin/core transition — is not separated here. I
+have a mechanism that predicts the direction and a cross-check that confirms
+it, not a derivation. And the metric is characterised on one beam at one
+element budget, which is why it warns instead of refusing.
+
+14 new tests; suite 1072 passed, 146 deselected.

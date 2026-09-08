@@ -39,10 +39,23 @@ one; section aspect moves the answer as much as refinement does. "Roughly
 0.75" was the figure here for a long time, and it was the best single number
 from one beam rather than the tier's behaviour — see `PART_ACCURACY`.
 
-**Refinement approaches from the stiff side only at fixed geometry.**
-Tightening `quality_ratio` is monotone (0.475 to 0.619). Raising
-`surface_resolution` is not — it changes the decimated surface's shape as well
-as its density, and the finer mesh read *further* from the closed form. See
+**Refine the interior, not the surface.** Tightening `quality_ratio` is
+monotone (0.475 to 0.619). Raising `surface_resolution` is not: it nearly
+doubled the element count and moved the answer *away* from the closed form,
+0.6213 to 0.5828.
+
+An earlier version of this docstring blamed the decimated surface's shape.
+That was measured and refuted — the meshed volume and second moment both
+converge toward the exact box as the surface refines, predicting a 0.6%
+change against the 6.6% observed, with the wrong sign to be a cause. Both
+solves converged, in 15 iterations each.
+
+The cause is *where the elements go*. A finer surface at a fixed
+`target_elements` spends the budget on a boundary skin and leaves the core
+coarse, and the core is where a beam's bending energy is; half the mesh volume
+ends up in 1.7% of its elements at `surface_resolution=64`. Refilling the
+interior at that same surface recovers the accuracy — 28557 elements at
+`quality_ratio=1.4` read 0.619. See `volume_concentration` and
 `SURFACE_REFINEMENT_PAIR`.
 
 **Incompressibility.** Silicones run at `nu ~ 0.499`, which makes the bulk
@@ -203,14 +216,63 @@ PART_ACCURACY = (
 #: finer mesh is *further* from the closed form, against this module's claim
 #: that the tier approaches "from the stiff side as the mesh refines".
 #:
-#: The honest reading is that `surface_resolution` changes the decimated
-#: surface's *shape*, not only its density, so the two meshes are of subtly
-#: different solids and the coarser one may simply be more compliant. That is
-#: an explanation offered, not a measurement. Refining at fixed geometry —
-#: varying `quality_ratio` instead — is monotone: 0.475, 0.525, 0.533, 0.583,
-#: 0.619 as the ratio tightens. Treat convergence claims for this tier as
-#: holding at fixed surface only. `(surface_resolution, elements, fraction)`:
+#: **Measured, and the explanation this comment used to give was wrong.** It
+#: said `surface_resolution` changes the decimated surface's *shape*, so the
+#: two meshes were of different solids and the coarser one was simply more
+#: compliant. That was offered as an explanation, not a measurement, and it
+#: does not survive being measured:
+#:
+#:     surface_resolution   32        48        64
+#:     bbox extents         identical to 3 decimals in all three axes
+#:     meshed volume        0.9933    0.9952    0.9969   of exact
+#:     meshed I_yy/L        0.9843    0.9901    0.9941   of exact
+#:
+#: The geometry converges *toward* the exact box as the surface refines, so it
+#: predicts the finer mesh is 0.6% **stiffer** — `I(48)/I(32) = 1.0059` against
+#: a measured deflection ratio of `0.6213/0.5828 = 1.0661`. It accounts for 9%
+#: of the effect and has the sign of a correction, not a cause.
+#:
+#: Non-convergence is not it either: both solves converged, both in 15
+#: iterations.
+#:
+#: **What it is: where the elements go, not how many there are.** A finer
+#: surface at a fixed `target_elements` spends the budget on a boundary skin
+#: and leaves the core coarse, and the core is where a beam's bending energy
+#: is. Half the mesh volume sits in the largest 4.8% of elements at sr32, 2.5%
+#: at sr48 and 1.7% at sr64 — see `volume_concentration`.
+#:
+#: The confirming cross-check needs no new solve. `QUALITY_RATIO_ACCURACY[1.4]`
+#: is this same sr48 surface with the interior refilled: 28557 elements reading
+#: **0.619**, which recovers sr32's 0.6213. Refine the interior and the
+#: accuracy comes back; refine only the surface and it does not.
+#:
+#: So refinement is monotone in `quality_ratio` (0.475, 0.525, 0.533, 0.583,
+#: 0.619 as it tightens) and *not* in `surface_resolution`. Raising
+#: `surface_resolution` to get a better answer is the one refinement that
+#: measurably makes it worse. `(surface_resolution, elements, fraction)`:
 SURFACE_REFINEMENT_PAIR = ((32, 9521, 0.6213), (48, 17601, 0.5828))
+
+#: Meshed geometry against the exact 12x20x80 box, by `surface_resolution`.
+#: The evidence that geometry is not the cause above.
+#: `surface_resolution: (volume_fraction, second_moment_fraction)`.
+SURFACE_GEOMETRY_FIDELITY = {
+    32: (0.9933, 0.9843),
+    48: (0.9952, 0.9901),
+    64: (0.9969, 0.9941),
+}
+
+#: Fraction of elements holding half the mesh volume, by `surface_resolution`,
+#: at `target_elements=500`. Lower is more skewed — more of the part is carried
+#: by a few large interior elements that the surface budget never reaches.
+MEASURED_VOLUME_CONCENTRATION = {32: 0.048, 48: 0.025, 64: 0.017}
+
+#: Warn below this. sr32 sits at 0.048 and reads 0.6213; sr48 sits at 0.025 and
+#: reads 0.5828, outside the band's own low end. 0.03 is between them.
+#:
+#: **Characterised on the reference cantilever only.** It is a mesh statistic,
+#: not a physical law, and no other part has been measured against it — so it
+#: warns rather than refuses.
+MESH_GRADING_WARN = 0.03
 
 #: Warn when the mesher overshoots `target_elements` by more than this.
 #: `target_elements` reaches tetgen only through surface decimation and is a
@@ -249,6 +311,40 @@ MEASURED_SOLVE_COST = {7709: 50, 9596: 70, 12169: 86, 17601: 99, 28557: 373}
 #: accuracy profile is a product decision, not a fire's — but it no longer
 #: happens silently.
 SLOW_SOLVE_ELEMENTS = 25_000
+
+
+def volume_concentration(vertices, elements) -> float:
+    """Fraction of elements that hold half the mesh's volume.
+
+    A uniform mesh returns ~0.5. A boundary-refined mesh over a coarse core
+    returns a small number: at `surface_resolution=64` half this project's
+    reference cantilever sits in the largest 1.7% of its elements.
+
+    This is the statistic that explains why raising `surface_resolution`
+    lowers Tier 2's accuracy. Element *count* says the mesh got better —
+    9521 to 17601 — while the part's interior, which is where a beam's
+    bending energy is, got no more resolved. Refining `quality_ratio`
+    instead refills the core and the accuracy returns.
+
+    Returns 0.0 for an empty mesh rather than raising: callers use this to
+    decide whether to warn, and a warning path should not be the thing that
+    crashes a solve.
+    """
+    import numpy as _np
+
+    tets = _np.asarray(elements)
+    if tets.size == 0:
+        return 0.0
+    v = _np.asarray(vertices, dtype=float)
+    a, b, c, d = v[tets[:, 0]], v[tets[:, 1]], v[tets[:, 2]], v[tets[:, 3]]
+    vol = _np.abs(_np.einsum("ij,ij->i", b - a, _np.cross(c - a, d - a)) / 6.0)
+    total = vol.sum()
+    if total <= 0:
+        return 0.0
+    cumulative = _np.cumsum(_np.sort(vol)[::-1]) / total
+    # +1 because searchsorted gives the index of the first element reaching
+    # half, and we are counting elements rather than indexing them.
+    return float(_np.searchsorted(cumulative, 0.5) + 1) / len(vol)
 
 
 def conforming_tetmesh(
@@ -370,6 +466,24 @@ def conforming_tetmesh(
     remap[used] = np.arange(len(used))
     elements = remap[elements]
     nodes = nodes[used]
+
+    concentration = volume_concentration(nodes, elements)
+    if quality and concentration < MESH_GRADING_WARN:
+        warnings.warn(
+            f"half this mesh's volume is in its largest "
+            f"{100 * concentration:.1f}% of elements, below the "
+            f"{100 * MESH_GRADING_WARN:.0f}% this tier was characterised at. "
+            "The element budget has gone to a boundary skin over a coarse "
+            "core, and the core is where a bending part's energy is. On the "
+            "reference cantilever this reads 0.583 of closed form against "
+            "0.621 for a coarser but better-graded mesh with half the "
+            "elements — refining `surface_resolution` is the one refinement "
+            "measured to make the answer worse. Tighten `quality_ratio` to "
+            "refill the interior instead. Characterised on one part, so this "
+            "is a warning and not a refusal.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     if len(elements) > SLOW_SOLVE_ELEMENTS:
         anchor = max(MEASURED_SOLVE_COST)

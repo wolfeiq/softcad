@@ -117,9 +117,14 @@ class TestConvergenceHoldsOnlyAtFixedGeometry:
             assert BAND[0] <= fraction <= BAND[1]
 
     def test_the_module_no_longer_claims_unqualified_convergence(self):
+        """The phrasing changed when the *reason* was measured: 2.65 refuted
+        the "different solids" explanation this once cited and replaced it
+        with mesh grading. What must survive is the direction, not the wording
+        of the cause."""
         import softcad.sim.tier2 as tier2
 
-        assert "only at fixed geometry" in tier2.__doc__
+        assert "Refine the interior, not the surface" in tier2.__doc__
+        assert "away* from the closed form" in tier2.__doc__
 
 
 class TestRelaxingTheRatioLeavesTheBand:

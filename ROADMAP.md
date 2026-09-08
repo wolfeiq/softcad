@@ -3025,6 +3025,73 @@ not compiled: node is not installed on this machine, so the cross-boundary
 checks are the Python tests here, which is this project's existing precedent
 rather than a new one.
 
+
+### 2.66 The surface-refinement anomaly explained — and my own explanation refuted
+
+2.62 found that raising `surface_resolution` moved Tier 2 *away* from the
+closed form and offered a reason, explicitly labelled "an explanation offered,
+not a measurement": that `surface_resolution` changes the decimated surface's
+*shape*, so the two meshes were of different solids and the coarser one was
+simply more compliant. 2.65 recorded it as the open question. This fire
+measured it.
+
+**The explanation was wrong.** It makes a falsifiable prediction — a
+cantilever's deflection goes as `1/I`, same `E`, `L`, `F` — so geometry alone
+must account for the measured ratio `0.6213/0.5828 = 1.0661`:
+
+| surface_resolution | 32 | 48 | 64 |
+|---|---|---|---|
+| bbox extents (x/y/z) | 12.000/20.000/80.000 | identical | identical |
+| meshed volume / exact | 0.9933 | 0.9952 | 0.9969 |
+| meshed `I_yy/L` / exact | 0.9843 | 0.9901 | 0.9941 |
+
+The geometry converges *toward* the exact box as the surface refines. It
+predicts `I(48)/I(32) = 1.0059` — the finer mesh 0.6% **stiffer** — against
+6.6% measured. It explains **9%** of the gap and has the sign of a correction,
+not a cause. `I` is integrated exactly per tet, `V/10 (sum qi^2 + sum_{i<j} qi
+qj)`, not centroid-lumped.
+
+**Non-convergence was the other candidate and it is also refuted:** both
+solves converged, both in **15 iterations** (28s and 117s).
+
+**The cause is where the elements go, not how many there are.** A finer
+surface at a fixed `target_elements` spends the budget on a boundary skin and
+leaves the core coarse — and the core is where a beam's bending energy is:
+
+| surface_resolution | 32 | 48 | 64 |
+|---|---|---|---|
+| elements | 9521 | 17601 | 19187 |
+| half the volume sits in the largest | **4.8%** | **2.5%** | **1.7%** of elements |
+| element size p5..p95 | 0.30–2.17 | 0.09–1.78 | 0.05–1.68 mm |
+| fraction of closed form | **0.6213** | **0.5828** | — |
+
+**The confirming cross-check needed no new solve.**
+`QUALITY_RATIO_ACCURACY[1.4]` is the *same sr48 surface* with a tighter
+radius-edge bound, so its extra elements go into the interior: 28557 elements
+reading **0.619**, which recovers sr32's 0.6213. Refill the core and the
+accuracy comes back; refine only the skin and it does not. That is what makes
+grading a cause rather than a correlation.
+
+**Written into the code:** `volume_concentration(vertices, elements)` returns
+the fraction of elements holding half the mesh volume, and
+`conforming_tetmesh` warns below `MESH_GRADING_WARN = 0.03` — between the two
+measured meshes — naming `quality_ratio` as the way out. **Controlled:** a
+uniform grid mesh of the same beam scores **0.5010**, so the metric is not
+merely returning something small for every mesh.
+
+Characterised on one part, so it warns rather than refuses.
+
+**The actionable rule is the opposite of the intuitive one.** To make a Tier 2
+answer better, tighten `quality_ratio`. Raising `surface_resolution` is the one
+refinement measured to make it worse.
+
+**Not done:** why a boundary-skinned mesh is stiffer in bending specifically —
+whether the coarse core locks harder, or the skin/core transition produces
+badly-shaped elements — is not separated here. The grading metric predicts the
+direction on this part and is not yet checked against a second one, which is
+why it is a warning and not a refusal. `SURFACE_GEOMETRY_FIDELITY` and
+`MEASURED_VOLUME_CONCENTRATION` are one beam at one `target_elements`.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*
