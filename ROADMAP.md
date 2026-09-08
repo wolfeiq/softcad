@@ -2486,6 +2486,55 @@ resolution pair, or raising it, would change what every sweep in the app
 reports and needs its own fire with the cost measured. The material table
 still carries no elongation note; Tier 2 has never been swept for cell shape.
 
+
+### 2.56 The sweep's second mesh is 20, not 10 — and the default now says so
+
+2.55 found that `exponent_shift` under-reports: two resolutions close together
+agree with each other while both are wrong. It left the fix as its own fire,
+"with the cost measured". Measured.
+
+**The pair, against the composite bending+shear expectation of -2.9.** The
+exponent at resolution 8 is -2.347, which is **19.1%** from it:
+
+| pair | shift | bounds the 19.1% error? | sweep cost |
+|---|---|---|---|
+| 8 / 10 (was) | 7.2% | no | 688 s (1.00x) |
+| 8 / 12 | 12.0% | no | 814 s (1.18x) |
+| 8 / 16 | 17.2% | no | 964 s (1.40x) |
+| **8 / 20 (now)** | **21.3%** | **yes** | **979 s (1.42x)** |
+
+Only the widest pair produces a shift that brackets the error it exists to
+detect. It costs **1.42x**, and less than expected: resolution 20 solved in
+161.7 s against resolution 16's 158.1 s, for 25% more elements.
+
+**Confirmed end to end on a real sweep, not inferred from the pieces.** With
+the new defaults, `sweep_document` reports alternate `-2.848`, shift
+**21.32%** — the prediction from separately-measured exponents was 21.3% —
+`exponent_resolved` **False**, and span/noise 4.12 / 0.5072, so the span test
+still passes. That last one mattered: widening the pair raises the noise floor
+from 0.2342 to 0.5072, and had `5 x noise` crossed the span the change would
+have made every sweep untrustworthy for the wrong reason.
+
+**What this changes for the application.** The default sweep's exponent is now
+marked **unverified**. That is correct rather than a regression — the number
+*is* 19% from closed form — and it is the project's stated preference: reject
+a measurement rather than certify a wrong one. Before this fire it read
+trustworthy.
+
+**Why not raise the primary instead.** Resolution 12 gives -2.629, 9.3% from
+theory, which is a better answer. But the 12 / 20 shift is 8.3% against that
+9.3% error — still under-reporting — at 1.64x. Raising the primary improves
+the number and leaves the diagnostic lying; widening the alternate fixes the
+diagnostic and leaves the number honest about itself. The first is a separate
+change that moves every figure the application has reported.
+
+**Not done:** the strain margin's own second resolution is still 10, and
+deliberately untouched — it checks peak strain *magnitude*, a different
+quantity with its own convergence (6.8% at resolution 12), and whether a
+narrow pair under-reports there too is unmeasured. Widening it on the strength
+of the exponent result would be assuming exactly what has been wrong three
+fires running. A comment at the call site says so.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

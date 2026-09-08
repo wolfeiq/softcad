@@ -9458,3 +9458,64 @@ configurations is evidence of *smoothness*, not of *accuracy*, and this
 project has now paid for that lesson three times.
 
 18 new tests; suite 931 passed, 121 deselected (fast tier).
+
+
+## Session 158 — buying an honest error bar, and what it cost
+
+Last fire ended with a specific deferral: the application's default sweep
+reports an exponent 19% from closed form and passes every test, and fixing it
+"needs its own fire with the cost measured". This is that fire.
+
+**The question was which pair of mesh resolutions to solve on.** A sweep
+solves twice and reports the disagreement between the two fitted slopes as its
+uncertainty. With resolutions 8 and 10 that disagreement is 7.2% while the
+true error is 19.1% — the two meshes are close together, so they agree with
+each other and are both wrong.
+
+| pair | shift | bounds the error? | cost |
+|---|---|---|---|
+| 8 / 10 | 7.2% | no | 1.00x |
+| 8 / 12 | 12.0% | no | 1.18x |
+| 8 / 16 | 17.2% | no | 1.40x |
+| 8 / 20 | **21.3%** | **yes** | 1.42x |
+
+Only the widest pair sees more of the error than it hides. The price is 1.42x
+on a sweep's wall clock, and it is cheaper than the table suggests it should
+be: resolution 20 solved in 161.7 s against resolution 16's 158.1 s despite
+25% more elements, so the last step up was nearly free.
+
+**I ran it rather than assembling it.** The pair shifts above are arithmetic
+on exponents measured separately, which is exactly the sort of reasoning that
+has been wrong three fires running, so the new defaults were put through a
+real `sweep_document`: alternate **-2.848**, shift **21.32%** against a
+predicted 21.3%, `exponent_resolved` **False**.
+
+**One thing I checked because it could have quietly broken everything.**
+Widening the pair also widens the *response* disagreement, which feeds the
+span test — the older, unrelated check that a trend beats its own noise. The
+noise floor went from 0.2342 to 0.5072. Had `5 x noise` crossed the span of
+4.12, every sweep in the application would have started reading untrustworthy
+for a reason having nothing to do with the exponent. It did not: 2.536 against
+4.12. Reasoning said it would be fine and the measurement agreed, which is the
+only order those two belong in.
+
+**What the user sees now.** The default sweep marks its exponent unverified.
+That is the right answer — it is 19% from closed form — and it is what this
+project says it prefers: an uncertifiable sweep shown as a rejected
+measurement rather than a result with a footnote. It read trustworthy an hour
+ago.
+
+**Why I did not raise the primary resolution instead**, which would have made
+the number better rather than merely honest: resolution 12 sits 9.3% from
+theory, but its shift against 20 is 8.3% — still under-reporting, at 1.64x. It
+buys a better answer and leaves the error bar lying. Widening the alternate
+buys an error bar that tells the truth about an answer I have not changed.
+Those are different purchases and this fire could afford one.
+
+**Not done, and named:** the strain margin's second resolution is still 10. It
+measures peak strain magnitude, not a slope, and has its own convergence
+behaviour that I have not measured. Widening it because widening helped
+somewhere else is the assumption this project has now paid for three times, so
+there is a comment at the call site instead of a change.
+
+13 new tests; suite 944 passed, 121 deselected (fast tier).

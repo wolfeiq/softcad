@@ -905,6 +905,14 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
 
     def alternate_peak() -> float:
         field = record.document.compile()
+        # 10, and deliberately *not* `harness.ALTERNATE_RESOLUTION`, which was
+        # widened to 20 in 2.56 on a measurement of the swept **exponent**.
+        # This second resolution checks the peak strain *magnitude*, a
+        # different quantity with its own convergence — the project has it at
+        # 6.8% at resolution 12 — and whether a narrow pair under-reports here
+        # too is unmeasured. Widening it on the strength of the exponent
+        # result would be assuming exactly the kind of thing that has been
+        # wrong three fires running.
         mesh = tetrahedralize(field, resolution=int(params.get("alternate_resolution", 10)))
         solver = XPBDSolver(mesh, record.document.boundary_conditions(),
                             quality=snapshot.quality)

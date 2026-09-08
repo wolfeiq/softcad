@@ -36,7 +36,43 @@ from .xpbd import XPBDSolver
 #: `_require_distinct_resolutions` refuses that rather than producing a
 #: confident answer.
 DEFAULT_RESOLUTION = 8
-ALTERNATE_RESOLUTION = 10
+
+#: The second mesh a sweep solves on, used only to measure how far the answer
+#: moves with discretisation. **20, not 10**, and the gap is the whole point.
+#:
+#: A sweep reports a log-log slope and `SweepResult.exponent_shift` is the
+#: disagreement between the two meshes' slopes — the only thing standing
+#: between a reported exponent and an unexamined one. Two resolutions close
+#: together agree with each other while both are wrong, so a narrow pair makes
+#: that diagnostic under-report.
+#:
+#: Measured on a 60 x 10 x t cantilever, t = 6..12, against the composite
+#: bending+shear expectation of about -2.9. The exponent at resolution 8 is
+#: -2.347, which is **19.1%** from it:
+#:
+#:      pair      shift   bounds the 19.1% error?   sweep cost
+#:      8 / 10     7.2%   no                          688 s  (1.00x)
+#:      8 / 12    12.0%   no                          814 s  (1.18x)
+#:      8 / 16    17.2%   no                          964 s  (1.40x)
+#:      8 / 20    21.3%   **yes**                     979 s  (1.42x)
+#:
+#: Only the widest pair produces a shift that actually brackets the error it
+#: is meant to detect, and it costs 1.42x — the primary solves are unchanged,
+#: and resolution 20 turned out barely slower than 16 (161.7s against 158.1s
+#: for 25% more elements).
+#:
+#: **This changes what the application reports.** At 8 / 10 the default sweep
+#: read `trustworthy`; at 8 / 20 its 21.3% shift exceeds
+#: `EXPONENT_RESOLVED_SHIFT` and the exponent is marked unverified. That is
+#: the correct outcome — the number *is* 19% from closed form — and it is the
+#: project's stated preference: reject a measurement rather than certify a
+#: wrong one.
+#:
+#: Raising `DEFAULT_RESOLUTION` instead would improve the answer (resolution
+#: 12 sits 9.3% from theory) but not the diagnostic: the 12 / 20 shift is 8.3%
+#: against a 9.3% error, still under-reporting, at 1.64x. That is a separate
+#: change, and it moves every number the application has ever reported.
+ALTERNATE_RESOLUTION = 20
 
 #: How far a geometry sweep's exponent moves when only the *material* changes.
 #:
