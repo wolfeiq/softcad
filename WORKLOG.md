@@ -9722,3 +9722,51 @@ what it was for — but a capability with no producer is worth someone deciding
 about, and this fire only establishes that the UI is not where it comes from.
 
 17 new tests; suite 993 passed, 132 deselected (fast tier).
+
+
+## Session 163 — a revolve you can draw the profile of
+
+Three fires ago the loft's profiles became editable, then the sweep's path and
+profile. This is the last of the four: `RevolveParams` had width, height and
+offset sliders and never set the sketch `kind`, so every revolve in the
+application had a rectangular section.
+
+That restriction is worse here than anywhere else. `RevolveNode`'s docstring
+says a revolve "gives every bellows, diaphragm, bladder and tube, which is
+most of what a pneumatic soft robot is made of" — and a bellows is defined by
+the fold in its section. The one node whose shape space matters most to this
+project was restricted to the one profile that cannot express it.
+
+**Verified with Pappus's theorem**, which is the right tool because it holds
+for *any* solid of revolution and so covers all three profile kinds with one
+law. A rectangle at offset 10 comes out 0.9986 of `2 pi Rbar A`, a circle at
+offset 9 — a torus — 0.9982, and an eight-point folded section 0.9991. The
+last one's expected volume is built from the shoelace area and centroid of the
+points, 56.000 mm^2 at radius 8.7143, so nothing in the prediction comes from
+the mesher.
+
+I also checked the two *ratios* Pappus implies, on a coarse mesh where the
+absolute volume is poor but the ratio is not: doubling the offset doubles the
+volume, and doubling the width doubles it. Those confirm the controls are
+wired to the quantities they claim, which the absolute check alone would not
+distinguish from a lucky constant.
+
+**The offset control stays, and it needed thinking about.** For a revolve the
+sketch's first coordinate *is* a radius, so `center[0]` is not a position but
+the distance from the axis — the difference between a tube and a solid of
+revolution. It appears only for rectangle and circle: a drawn polygon carries
+its own coordinates, and an offset slider would be a second and conflicting
+way to say where the profile sits. Switching kind carries the existing offset
+over, because a rectangle seeded at the origin straddles the axis and
+everything past it is silently discarded. The node warns — 2.42 put that
+warning in — but defaulting someone into the warned case is not a good first
+move, and the two tests for that guard are now exercised from a profile a user
+can actually draw.
+
+**Not done:** the offset slider bottoms out at 0, so the parametric kinds
+cannot author a profile that crosses the axis at all, while a drawn one can.
+That asymmetry is deliberate — the crossing case is the one the node warns
+about — but I have not checked it against what someone would expect from the
+control.
+
+15 new tests; suite 1005 passed, 135 deselected (fast tier); the 3 slow Pappus tests run explicitly, 3 passed.

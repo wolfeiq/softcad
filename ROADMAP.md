@@ -2743,6 +2743,56 @@ kind has no producer at all — it is reachable only by a Python caller writing
 one by hand. Whether it should exist is a question for whoever needs it; this
 fire establishes that the UI is not where it can come from.
 
+
+### 2.61 A revolve's profile can be drawn — the last of the four sweep nodes
+
+`RevolveParams` had three sliders — width, height, offset — and never set the
+sketch `kind`. A revolve placed in the application could only ever have a
+rectangular section. For this project that is the wrong restriction to hold:
+`RevolveNode`'s own docstring says a revolve "gives every bellows, diaphragm,
+bladder and tube, which is most of what a pneumatic soft robot is made of",
+and none of those has a rectangular section.
+
+It now uses the `SketchEditor` extracted in 2.58, completing the set — extrude,
+loft, sweep-along-path and revolve all have a real profile editor.
+
+**Verified with Pappus's theorem**, `V = 2 pi Rbar A`, which holds for any
+solid of revolution and therefore covers every kind the panel offers:
+
+| profile | closed form | meshed | ratio |
+|---|---|---|---|
+| rectangle 4x6 at offset 10 | 1507.96 | 1505.92 | 0.9986 |
+| circle r=3 at offset 9 (a torus) | 1598.88 | 1596.07 | 0.9982 |
+| **drawn 8-point bellows section** | **3066.19** | **3063.44** | **0.9991** |
+
+The third is the capability. A folded profile has no parametric form, so it
+could not be authored from the panel at all before this. Its expected volume
+comes from the shoelace area (56.000 mm^2) and centroid radius (8.7143 mm)
+computed from the points, independently of anything the mesher did.
+
+Two cheaper checks of the same law confirm the controls rather than the
+geometry: doubling the offset doubles the volume, and doubling the profile
+width doubles it, both to within 4% on a coarse mesh — exact ratios in the
+continuum even where the absolute volume is not.
+
+**`offset` is kept, and it is not a position.** For a revolve the sketch's
+first coordinate *is* a radius, so `center[0]` is the profile's distance from
+the axis. The control appears only for the parametric kinds; a drawn polygon
+carries its own coordinates and an offset slider would be a second,
+conflicting way to say where it is. Switching kind carries the existing offset
+across, because a rectangle seeded at the origin straddles `u = 0` and
+everything past the axis is discarded — the node warns, but handing that to
+someone by default is a poor first move.
+
+**2.42's axis guards are re-tested here**, because a drawable profile makes
+them far easier to trip: a mirrored bellows (every point at `u < 0`) is
+refused, and one shifted to straddle the axis warns.
+
+**Not done:** the offset slider stops at 0, so the panel cannot author a
+profile that crosses the axis through the parametric kinds — only a drawn one
+can, which is where the warning matters. That asymmetry is deliberate but
+untested against a user's expectations.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

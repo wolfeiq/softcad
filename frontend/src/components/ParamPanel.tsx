@@ -776,46 +776,63 @@ const TorusParams = numericForm(
 )
 
 function RevolveParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
-  const sketch = (node.params.sketch ?? {}) as Record<string, number | number[]>
+  const sketch = (node.params.sketch as Record<string, ParamValue>) ??
+    { kind: 'rectangle', width: 6, height: 30, center: [12, 0] }
   const centre = (sketch.center as number[]) ?? [12, 0]
   const plane = node.params.plane as Record<string, ParamValue> | null | undefined
   const axis = node.params.axis as string | undefined
-  const set = (key: string, value: number | number[], commit: boolean) =>
-    setParam('sketch', { ...sketch, [key]: value } as Record<string, unknown>, commit)
+
+  // `offset` is `center[0]`, and for a revolve that is not a position — it is
+  // the profile's distance from the axis, because the sketch's first
+  // coordinate *is* a radius. A polygon carries its own coordinates, so the
+  // control only applies to the two parametric kinds.
+  const positioned = sketch.kind === 'rectangle' || sketch.kind === 'circle'
 
   return (
     <>
-      <Slider
-        label="width"
-        value={(sketch.width as number) ?? 6}
-        min={0.5}
-        max={60}
-        step={0.5}
-        onChange={(v, c) => set('width', v, c)}
+      <SketchEditor
+        label="profile"
+        sketch={sketch}
+        onChange={(next, commit) => {
+          // Keep the profile clear of the axis when switching kind. A
+          // rectangle seeded at the origin straddles u = 0, and everything at
+          // u < 0 is discarded rather than folded — the node warns, but
+          // handing someone that by default is a poor first move.
+          const seeded =
+            next.kind === 'polygon' || next.center
+              ? next
+              : { ...next, center: centre }
+          setParam('sketch', seeded, commit)
+        }}
       />
-      <Slider
-        label="height"
-        value={(sketch.height as number) ?? 30}
-        min={1}
-        max={200}
-        step={1}
-        onChange={(v, c) => set('height', v, c)}
-      />
-      <Slider
-        label="offset"
-        value={centre[0]}
-        min={0}
-        max={80}
-        step={0.5}
-        onChange={(v, c) => set('center', [v, centre[1] ?? 0], c)}
-      />
-      <p className="param-note">
-        Offset is the profile's distance from the axis of revolution. Above half the width it
-        clears the axis and you get a tube — which is what most bladders and bellows are.
-        Below that the profile <em>crosses</em> the axis, and the part on the far side is
-        discarded rather than folded back: u is a radius and is never negative. The node
-        says so when it happens.
-      </p>
+      {positioned && (
+        <>
+          <Slider
+            label="offset from axis"
+            value={centre[0]}
+            min={0}
+            max={80}
+            step={0.5}
+            onChange={(v, c) => setParam(
+              'sketch', { ...sketch, center: [v, centre[1] ?? 0] }, c)}
+          />
+          <p className="param-note">
+            Distance from the axis of revolution to the profile's centre. Above half the profile's
+            width it clears the axis and you get a tube — which is what most bladders and bellows are.
+            Below that the profile <em>crosses</em> the axis, and the part on the far side is discarded
+            rather than folded back: u is a radius and is never negative. The node says so when it
+            happens.
+          </p>
+        </>
+      )}
+      {!positioned && (
+        <p className="param-note">
+          A drawn profile carries its own coordinates, so there is no offset control: the first
+          coordinate of each point <em>is</em> its radius. Keep every point at u &gt;= 0 — anything on
+          the far side of the axis is discarded, and a profile entirely there revolves to nothing,
+          which the node refuses rather than meshing as empty.
+        </p>
+      )}
 
       <div className="param-group-label">axis of revolution</div>
       <label className="select-row">
