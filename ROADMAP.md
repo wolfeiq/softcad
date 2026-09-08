@@ -2145,6 +2145,58 @@ Beta, vendor-specific, unexercisable here. At what deformation elements begin
 to invert is unmeasured; zero inverted at 1.53 mm on this part is one point,
 not a limit.
 
+
+### 2.50 Where Tier 1 leaves its plateau, and the inversion that never happens
+
+2.49 left one thing open: *"the deformation at which elements invert is
+unmeasured — one clean point is not an envelope."* Swept, on a uniform
+60 x 10 x 8 Ecoflex cantilever at resolution 14, over a 400x load range.
+
+| load N | peak dz mm | dz/L | ratio to `FL^3/3EI + FL/kGA` | inverted tets | volume/rest |
+|---|---|---|---|---|---|
+| 0.002 | 1.65 | 0.028 | **0.332** | 0 | 1.000 |
+| 0.005 | 4.13 | 0.069 | **0.332** | 0 | 1.000 |
+| 0.010 | 8.22 | 0.137 | **0.331** | 0 | 1.000 |
+| 0.020 | 15.99 | 0.266 | 0.321 | 0 | — |
+| 0.050 | 33.09 | 0.552 | 0.266 | 0 | 1.000 |
+| 0.200 | 55.99 | 0.933 | 0.113 | 0 | 1.000 |
+| 0.800 | 72.74 | 1.212 | 0.037 | 0 | 1.006 |
+
+**Nothing inverts.** Across the whole range, including a tip displacement 21%
+larger than the beam itself, every tetrahedron keeps positive volume. So the
+export's inversion guard is a backstop that will not fire on a Tier 1 solve,
+and the hazard worth guarding is the opposite one — a saturated shape handed
+off as a settled one.
+
+**What the mesh does instead is stretch, locally.** Volume is conserved to
+1.000 through 0.2 N and 1.006 at 0.8 N, and *mean* edge stretch stays at
+0.9998-1.0226 — while the **maximum** edge reaches 1.006, 1.032, 1.145, 1.346
+and **1.852**. The deformation concentrates rather than the mesh degenerating.
+
+**The plateau is the finding.** Three loads agreeing at 0.332, 0.332, 0.331 is
+a real linear regime, and it is what makes that ratio a measurement rather
+than a number that happened to pass through something plausible. It holds to
+`dz/L = 0.137` and then falls: 0.321, 0.266, 0.113, 0.037.
+
+**And the fall is not the solver degrading.** `FL^3/3EI` is small-deflection
+theory; past a tenth or so of the span it stops applying, so the comparison
+loses its meaning before the solver does. That is worse than a known error:
+out there the tier is neither validated nor refuted, and an exported shape
+carries a confidence nobody established.
+
+**Written into the code:** `LINEAR_REGIME_DEFLECTION = 0.15`, of the part's
+largest dimension. A solved stage records `softcad:peakDeflectionFraction` and
+warns past it. Relative rather than absolute because 5 mm is nothing on a
+metre-long part and everything on a 10 mm one, which a test pins. A nominal
+stage records no fraction at all rather than a decorative zero.
+
+**Not done:** measured on **one** cantilever. Whether 0.14 travels to other
+geometries is unknown, which is why this warns rather than refuses. Tier 2 was
+not swept — it fails differently and its own plateau may sit elsewhere. The
+local edge stretch of 1.85 is recorded but has no guard; whether that is a
+material limit (Ecoflex breaks at 900%) or a discretisation one is not
+established.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

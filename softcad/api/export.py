@@ -228,6 +228,9 @@ def export_usd(project_id: str):
             youngs_modulus=modulus,
             sim_points=sim_points,
             sim_tets=sim_tets,
+            # Only for a solved stage: a nominal one has not moved, so a
+            # deflection fraction there would be a decorative zero.
+            rest_points=(rest if solved_tets is not None else None),
             extra_metadata=metadata,
         )
     except RuntimeError as exc:

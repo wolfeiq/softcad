@@ -26,6 +26,7 @@ pytest.importorskip("pxr", reason="USD export needs the optional `usd-core` extr
 
 from softcad.fab.usd import (  # noqa: E402
     CONFIGURATIONS,
+    LINEAR_REGIME_DEFLECTION,
     MILLIMETRE,
     SIM_MESH_VOLUME_TOLERANCE,
     STIFFNESS_RATIO_WARN,
@@ -779,3 +780,166 @@ class TestItIsReachableByHand:
         panel = self._panel()
         assert "millimetres" in panel
         assert "solved" in panel and "nominal" in panel
+
+
+class TestTheLinearRegimeLimit:
+    """Where a solved stage stops carrying a validated accuracy claim."""
+
+    def _pair(self, shift):
+        vertices, faces = _tetrahedron()
+        moved = vertices.copy()
+        moved[3, 2] += shift
+        return moved, faces, vertices
+
+    def test_a_small_deflection_is_recorded_and_silent(self):
+        moved, faces, rest = self._pair(0.2)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            text = usd_stage_text(moved, faces, configuration="solved",
+                                  rest_points=rest)
+        assert not [w for w in caught if "validated" in str(w.message)]
+        _, _, _, metadata = read_stage_text(text)
+        assert metadata["softcad:peakDeflectionFraction"] == pytest.approx(0.02,
+                                                                          abs=1e-6)
+        assert metadata["softcad:linearRegimeLimit"] == LINEAR_REGIME_DEFLECTION
+
+    def test_a_large_deflection_warns(self):
+        moved, faces, rest = self._pair(5.0)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            usd_stage_text(moved, faces, configuration="solved", rest_points=rest)
+        assert any("validated" in str(w.message) for w in caught)
+
+    def test_the_fraction_is_relative_to_the_part_not_absolute(self):
+        """5 mm is nothing on a metre-long part and everything on a 10 mm one.
+        A limit in millimetres would be wrong for every part but one."""
+        vertices, faces = _tetrahedron()
+        big = vertices * 100.0
+        moved = big.copy()
+        moved[3, 2] += 5.0
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            text = usd_stage_text(moved, faces, configuration="solved",
+                                  rest_points=big)
+        assert not [w for w in caught if "validated" in str(w.message)]
+        _, _, _, metadata = read_stage_text(text)
+        assert metadata["softcad:peakDeflectionFraction"] < 0.01
+
+    def test_a_nominal_stage_carries_no_deflection(self):
+        """A part that has not moved would otherwise record a decorative zero
+        and imply a solve happened."""
+        vertices, faces = _tetrahedron()
+        _, _, _, metadata = read_stage_text(
+            _quiet(vertices, faces, configuration="nominal"))
+        assert "softcad:peakDeflectionFraction" not in metadata
+
+    def test_mismatched_rest_points_are_refused(self):
+        vertices, faces = _tetrahedron()
+        with pytest.raises(ValueError, match="must match the exported points"):
+            usd_stage_text(vertices, faces, configuration="solved",
+                           rest_points=vertices[:3])
+
+
+@pytest.mark.slow
+class TestWhereTierOneLeavesItsPlateau:
+    """The measurement behind `LINEAR_REGIME_DEFLECTION`.
+
+    Run as a load sweep because that is the only way to tell a validated
+    ratio from two errors cancelling: a real linear regime shows a **plateau**,
+    and a ratio that merely passes through a plausible value as the load
+    varies is telling you nothing.
+
+    It also answers a question left open in 2.49 — at what deformation do
+    elements invert? Across a 400x load range taking the tip from 2.8% to
+    121% of the beam's length: **they do not**. The exporter's inversion guard
+    will not fire on a Tier 1 solve, and the real hazard is the opposite, a
+    saturated shape exported as a settled one.
+    """
+
+    def _sweep(self):
+        from softcad.fields import primitives as prim
+        from softcad.materials import field as material_field
+        from softcad.materials.model import preset
+        from softcad.sim.boundary import AppliedLoad, FixedSupport, Selector
+        from softcad.sim.tetmesh import tetrahedralize
+        from softcad.sim.xpbd import XPBDSolver
+
+        length, width, height = 60.0, 10.0, 8.0
+        material = preset("ecoflex_00_30")
+        field = prim.box((length, width, height)).with_material(
+            material_field.uniform(material))
+        mesh = tetrahedralize(field, resolution=14,
+                              bounds=((-34, -8, -8), (34, 8, 8)))
+        tets = np.asarray(mesh.tets)
+        fixed = FixedSupport(Selector("half_space",
+                                      {"axis": "x", "value": -length / 2 + 3,
+                                       "side": "below"}))
+
+        # E is stored in pascals and every length here is millimetres, so it
+        # has to be N/mm^2. The first run of this measurement did not convert
+        # and made the beam 1e6 times too stiff — every ratio came out in the
+        # tens of thousands, which is the only reason it was obvious.
+        modulus = material.E / 1.0e6
+        second_moment = width * height ** 3 / 12.0
+        shear = modulus / (2.0 * (1.0 + 0.45))
+
+        def closed_form(force):
+            return (force * length ** 3 / (3.0 * modulus * second_moment)
+                    + force * length / ((5.0 / 6.0) * shear * width * height))
+
+        def signed(points):
+            corner = np.asarray(points)[tets]
+            return np.einsum("ij,ij->i", corner[:, 1] - corner[:, 0],
+                             np.cross(corner[:, 2] - corner[:, 0],
+                                      corner[:, 3] - corner[:, 0])) / 6.0
+
+        rows = []
+        for force in (0.002, 0.005, 0.010, 0.050, 0.200):
+            load = AppliedLoad(
+                Selector("half_space", {"axis": "x", "value": length / 2 - 3,
+                                        "side": "above"}), (0.0, 0.0, -force))
+            solver = XPBDSolver(mesh, [fixed, load], quality="accurate")
+            solver.field = field
+            result = solver.solve_to_rest(120)
+            peak = float(np.abs(result.displacement[:, 2]).max())
+            rows.append({
+                "force": force,
+                "fraction": peak / length,
+                "ratio": peak / closed_form(force),
+                "inverted": int((signed(result.positions) <= 0).sum()),
+                "volume": float(signed(result.positions).sum()),
+            })
+        return rows, float(signed(mesh.vertices).sum())
+
+    def test_there_is_a_plateau_and_the_limit_sits_at_its_edge(self):
+        rows, _ = self._sweep()
+        plateau = [r for r in rows if r["fraction"] <= LINEAR_REGIME_DEFLECTION]
+        assert len(plateau) >= 3, (
+            f"only {len(plateau)} loads inside the limit; the sweep cannot "
+            "show a plateau")
+        ratios = [r["ratio"] for r in plateau]
+        assert max(ratios) - min(ratios) < 0.01, (
+            f"no plateau inside the stated linear regime: {ratios}")
+
+        beyond = [r["ratio"] for r in rows
+                  if r["fraction"] > LINEAR_REGIME_DEFLECTION]
+        assert beyond and min(beyond) < min(ratios) - 0.02, (
+            "the ratio does not fall away past the limit, so the limit is "
+            f"not where the regime ends: {rows}")
+
+    def test_nothing_inverts_at_any_load(self):
+        """The answer to 2.49's open question, and the reason the export's
+        inversion guard is a backstop rather than an active limit."""
+        rows, _ = self._sweep()
+        assert all(r["inverted"] == 0 for r in rows), rows
+        assert max(r["fraction"] for r in rows) > 0.5, (
+            "the sweep never deformed the part far enough for the claim to "
+            "mean anything")
+
+    def test_volume_is_conserved_through_the_sweep(self):
+        """An invariance the solver must hold whatever regime it is in, and
+        the evidence that the large-deflection results are a modelling limit
+        rather than the solve falling apart."""
+        rows, rest_volume = self._sweep()
+        for row in rows:
+            assert row["volume"] / rest_volume == pytest.approx(1.0, abs=0.01), row

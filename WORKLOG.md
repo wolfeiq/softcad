@@ -9132,3 +9132,59 @@ reason as last fire. And the deformation at which elements invert is
 unmeasured — one clean point is not an envelope.
 
 8 new tests; suite 855 passed, 116 deselected (fast tier); the 13 slow USD tests run explicitly, 13 passed.
+
+
+## Session 152 — sweeping the load to find an inversion that is not there
+
+2.49 ended with an open question of my own making: elements had not inverted
+in one solved export, and I wrote that one clean point is not an envelope. So
+this fire swept the load over 400x on a uniform Ecoflex cantilever and watched
+the tetrahedra.
+
+**They never invert.** Not at 0.002 N, not at 0.8 N, not at a tip displacement
+of 72.7 mm on a 60 mm beam — 121% of the part's own length, and every element
+still positive. The export's inversion guard is a backstop that a Tier 1 solve
+will not trip.
+
+**What happens instead is localised stretch.** Volume holds at 1.000 of rest
+through 0.2 N and 1.006 at 0.8 N, and the *mean* edge barely moves — 0.9998 to
+1.0226. The *maximum* edge goes 1.006, 1.032, 1.145, 1.346, **1.852**. The
+deformation concentrates in a few elements rather than the mesh coming apart,
+which is why volume and inversion both look healthy while the shape is well
+past anything that has been checked.
+
+**The measurement I actually wanted was the plateau.** Ratios to
+`FL^3/3EI + FL/kGA` came out 0.332, 0.332, 0.331 across the three lowest
+loads. Three loads agreeing to a thousandth is a linear regime, and it is the
+difference between a validated ratio and a number that passes through
+something plausible on its way past. Then it falls: 0.321, 0.266, 0.113,
+0.037.
+
+**And the fall is not the solver getting worse, which is the part worth being
+careful about.** `FL^3/3EI` is small-deflection theory. Past roughly a tenth
+of the span it stops describing a cantilever at all, so what degrades first is
+the *comparison*. That is a worse position than a known error: beyond
+`dz/L ~ 0.14` the tier is neither validated nor refuted, and a shape exported
+from out there carries a confidence nobody has established. So the limit
+written in is not "the solver is wrong here" but "nothing here has been
+checked".
+
+**My probe was wrong first, and the size of the error is what showed it.** I
+computed the closed form with `E` in pascals while every length was in
+millimetres — a factor of 1e6 in stiffness. Ratios came back as 31769 and
+559.394. Had the units been out by 10 rather than a million I might have gone
+looking for a solver bug; being absurd is what made it obviously mine.
+
+**Written into the code:** `LINEAR_REGIME_DEFLECTION = 0.15`, as a fraction of
+the part's largest dimension. Relative and not absolute, because 5 mm is
+nothing on a metre-long part and everything on a 10 mm one — pinned by a test
+that exports the same displacement on a part 100x larger and expects silence.
+
+**Not done, and it matters here:** this is **one** cantilever. Whether the
+0.14 boundary travels to other geometries is unknown, so the limit warns
+rather than refuses, and the docstring says which beam it came from. Tier 2
+was not swept; it fails differently and its plateau may end elsewhere. And the
+1.85x local edge stretch has no guard — whether that is a material limit
+(Ecoflex breaks near 900%) or a discretisation artefact is not established.
+
+10 new tests; suite 860 passed, 119 deselected (fast tier); the 16 slow USD tests run explicitly, 16 passed.

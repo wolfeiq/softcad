@@ -89,6 +89,34 @@ STIFFNESS_RATIO_WARN = 1.0e3
 #: aligning with the part, not accuracy.
 SIM_MESH_VOLUME_TOLERANCE = 0.08
 
+#: Peak displacement, as a fraction of the part's largest dimension, beyond
+#: which a solved stage carries no validated accuracy claim.
+#:
+#: Not a stability limit — Tier 1 does not fall over out here. It is the edge
+#: of the regime where the tier has been *checked against anything*. Measured
+#: on a 60 x 10 x 8 Ecoflex cantilever, resolution 14, sweeping the tip load
+#: over 400x:
+#:
+#:      load N   peak dz   dz/L   ratio to FL^3/3EI + FL/kGA
+#:      0.002      1.65   0.028   0.332
+#:      0.005      4.13   0.069   0.332
+#:      0.010      8.22   0.137   0.331
+#:      0.020     15.99   0.266   0.321
+#:      0.050     33.09   0.552   0.266
+#:      0.200     55.99   0.933   0.113
+#:      0.800     72.74   1.212   0.037
+#:
+#: The plateau — three loads agreeing to 0.001 — is the linear regime, and it
+#: is what makes 0.332 a measurement rather than a coincidence. Past `dz/L`
+#: of about 0.14 the ratio falls, and **that is not the solver getting worse**:
+#: `FL^3/3EI` is small-deflection theory and stops applying. Which is exactly
+#: the problem. Beyond here the tier is neither validated nor refuted, and an
+#: exported shape carries a confidence nobody has established.
+#:
+#: **Measured on one cantilever.** Whether 0.14 travels to other geometries is
+#: not known, so this warns rather than refuses.
+LINEAR_REGIME_DEFLECTION = 0.15
+
 #: Configurations a stage may be in. Required at the call site — a stage that
 #: does not say whether its points are the nominal shape or a settled one is
 #: ambiguous in a way that silently changes what a simulation means.
@@ -115,10 +143,16 @@ def usd_stage_text(
     youngs_modulus: Optional[Sequence[float]] = None,
     sim_points=None,
     sim_tets=None,
+    rest_points=None,
     prim_name: str = "part",
     extra_metadata: Optional[dict] = None,
 ) -> str:
     """A `.usda` stage carrying the part, in millimetres.
+
+    `rest_points` is the undeformed position of every exported point. Given,
+    the stage records how far the part moved relative to its own size and
+    warns past `LINEAR_REGIME_DEFLECTION` — the edge of the regime where this
+    project has checked its solver against a closed form at all.
 
     `sim_points`/`sim_tets` add a `UsdGeom.TetMesh` prim — the simulation
     mesh a volume deformable actually needs. Without it a consumer
@@ -180,6 +214,34 @@ def usd_stage_text(
     # A closed triangle mesh from marching cubes is not a subdivision cage.
     # Left at the default, a consumer is entitled to smooth the corners away.
     mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
+
+    deflection_fraction = None
+    if rest_points is not None:
+        rest = np.asarray(rest_points, dtype=np.float64)
+        if rest.shape != points.shape:
+            raise ValueError(
+                f"rest_points must match the exported points, got {rest.shape} "
+                f"against {points.shape}; they index the same mesh"
+            )
+        extent = float(np.ptp(rest, axis=0).max())
+        if extent > 0.0:
+            peak = float(np.linalg.norm(points - rest, axis=1).max())
+            deflection_fraction = peak / extent
+            if deflection_fraction > LINEAR_REGIME_DEFLECTION:
+                warnings.warn(
+                    f"peak displacement is {deflection_fraction:.2f} of the "
+                    "part's largest dimension, past the "
+                    f"{LINEAR_REGIME_DEFLECTION} where this project has "
+                    "checked its solver against anything. The measured "
+                    "cantilever held a ratio of 0.332 to closed form up to "
+                    "0.137 and then fell away — not because the solver "
+                    "degrades but because small-deflection theory stops "
+                    "applying, so out here the tier is neither validated nor "
+                    "refuted. The shape is exported; the confidence in it is "
+                    "not established.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
 
     sim_volume = None
     if (sim_points is None) != (sim_tets is None):
@@ -278,6 +340,10 @@ def usd_stage_text(
         "softcad:carries": "geometry and material field only — no feature "
                            "tree, no boundary conditions, no accuracy envelope",
     }
+    if deflection_fraction is not None:
+        custom["softcad:peakDeflectionFraction"] = deflection_fraction
+        custom["softcad:linearRegimeLimit"] = LINEAR_REGIME_DEFLECTION
+
     if sim_volume is not None:
         surface = np.asarray(vertices)[np.asarray(faces)]
         surface_volume = float(np.einsum(
