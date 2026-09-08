@@ -28,10 +28,22 @@ search cannot wander into the inverted-element states that killed the naive
 Neo-Hookean formulation in Tier 1.
 
 **Accuracy limit.** These are linear (P1) tetrahedra, which shear-lock in
-bending: the tier reaches roughly 0.75 of the closed-form cantilever
-deflection where Tier 1 reaches 0.5, both approaching from the stiff side as
-the mesh refines. Quadratic elements are the fix and are not implemented, so
-treat the numbers as good for ranking designs rather than certifying one.
+bending: the tier reaches **0.58 to 0.73** of the closed-form cantilever
+deflection where Tier 1 reaches 0.5. Quadratic elements are the fix and are
+not implemented, so treat the numbers as good for ranking designs rather than
+certifying one.
+
+That is a band across *parts*, not a tolerance on one. The same solver at the
+same settings reads 0.6929 on a slender 100mm beam and 0.6213 on a stubby 80mm
+one; section aspect moves the answer as much as refinement does. "Roughly
+0.75" was the figure here for a long time, and it was the best single number
+from one beam rather than the tier's behaviour — see `PART_ACCURACY`.
+
+**Refinement approaches from the stiff side only at fixed geometry.**
+Tightening `quality_ratio` is monotone (0.475 to 0.619). Raising
+`surface_resolution` is not — it changes the decimated surface's shape as well
+as its density, and the finer mesh read *further* from the closed form. See
+`SURFACE_REFINEMENT_PAIR`.
 
 **Incompressibility.** Silicones run at `nu ~ 0.499`, which makes the bulk
 modulus thousands of times the shear modulus and the energy badly scaled.
@@ -149,6 +161,57 @@ class Tier2Result:
 #: that reason, not because it is cheap.
 DEFAULT_QUALITY_RATIO = 1.8
 
+#: The table above as data, so `report.TIER_ENVELOPES` cannot drift away from
+#: what was actually measured here. Maps `quality_ratio` to
+#: `(elements, seconds, fraction_of_closed_form)`.
+#:
+#: **Which part these are of matters, and it is not the one the published
+#: envelope was measured on.** These are the 80mm cantilever — 12x20 section,
+#: 74mm free length — against its bending *and shear* closed form, 3.198 mm.
+#: `report.py`'s band came from a different and slenderer beam: 100mm, 10x10
+#: section, against a bending-only closed form of 3.373 mm. Two parts, two
+#: closed forms; the fractions are not interchangeable and were compared as
+#: though they were.
+QUALITY_RATIO_ACCURACY = {
+    1.4: (28557, 373, 0.619),
+    1.8: (17601, 99, 0.583),
+    2.2: (12169, 86, 0.533),
+    3.0: (9596, 70, 0.525),
+    5.0: (7709, 50, 0.475),
+}
+
+#: Fraction of closed form by *part and mesh*, at `quality_ratio` 1.8. The
+#: spread here is the tier's real envelope, and it is wider than the band that
+#: was published for it. `(label, elements, fraction)`:
+#:
+#: The first two are reproductions to seven figures of the numbers behind
+#: `report.py`'s band (2.336898 mm at sr32/te500). The third and fourth are
+#: the same solver on a stubbier beam at the same settings — the tier loses
+#: seven points to the part alone.
+#:
+#: `api/ws.py` runs `TIER2_ELEMENTS = 500`, so the *application* sits at the
+#: coarse end of this list, not the fine end the envelope was written from.
+PART_ACCURACY = (
+    ("slender 100mm 10x10, sr32/te500", 6521, 0.6929),
+    ("slender 100mm 10x10, sr40/te1500", 21688, 0.7250),
+    ("stubby 80mm 12x20, sr32/te500", 9521, 0.6213),
+    ("stubby 80mm 12x20, sr48/te500", 17601, 0.583),
+)
+
+#: **Refinement did not help here, and it is not yet known why.** The stubby
+#: beam reads 0.6213 at 9521 elements (sr32) and 0.5828 at 17601 (sr48) — the
+#: finer mesh is *further* from the closed form, against this module's claim
+#: that the tier approaches "from the stiff side as the mesh refines".
+#:
+#: The honest reading is that `surface_resolution` changes the decimated
+#: surface's *shape*, not only its density, so the two meshes are of subtly
+#: different solids and the coarser one may simply be more compliant. That is
+#: an explanation offered, not a measurement. Refining at fixed geometry —
+#: varying `quality_ratio` instead — is monotone: 0.475, 0.525, 0.533, 0.583,
+#: 0.619 as the ratio tightens. Treat convergence claims for this tier as
+#: holding at fixed surface only. `(surface_resolution, elements, fraction)`:
+SURFACE_REFINEMENT_PAIR = ((32, 9521, 0.6213), (48, 17601, 0.5828))
+
 #: Warn when the mesher overshoots `target_elements` by more than this.
 #: `target_elements` reaches tetgen only through surface decimation and is a
 #: weak, non-monotonic control: 200 requested gave 10476 elements, 500 gave
@@ -156,6 +219,14 @@ DEFAULT_QUALITY_RATIO = 1.8
 #: small mesh and silently receives a 50x larger one has no way to know why
 #: their solve took hours.
 ELEMENT_OVERSHOOT_WARN = 4.0
+
+#: The loosest `quality_ratio` that still leaves the tier inside the band
+#: `report.TIER_ENVELOPES["tier2"]` publishes for it. From
+#: `QUALITY_RATIO_ACCURACY`: 1.8 reads 0.583 and is the edge, 2.2 reads 0.533
+#: and is outside. Past this the solve still succeeds and still returns a
+#: plausible deflection — it is simply no longer the accuracy the report
+#: attached to it, which is the failure this project keeps finding.
+ENVELOPE_QUALITY_RATIO_LIMIT = 1.8
 
 
 def conforming_tetmesh(
@@ -277,6 +348,21 @@ def conforming_tetmesh(
     remap[used] = np.arange(len(used))
     elements = remap[elements]
     nodes = nodes[used]
+
+    if quality and quality_ratio > ENVELOPE_QUALITY_RATIO_LIMIT:
+        measured = QUALITY_RATIO_ACCURACY.get(quality_ratio)
+        reads = f" and reads {measured[2]:.3f} of closed form" if measured else ""
+        warnings.warn(
+            f"quality_ratio={quality_ratio} is looser than "
+            f"{ENVELOPE_QUALITY_RATIO_LIMIT}{reads}, which puts this mesh outside "
+            "the accuracy band report.TIER_ENVELOPES['tier2'] publishes "
+            "(0.58-0.73 of closed form). The solve will still succeed and still "
+            "return a plausible-looking deflection; it is simply no longer the "
+            "accuracy any report attached to it will claim. See "
+            "sim.tier2.QUALITY_RATIO_ACCURACY.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     if quality and len(elements) > ELEMENT_OVERSHOOT_WARN * max(target_elements, 1):
         warnings.warn(
@@ -1136,6 +1222,7 @@ def solve_accurate(
     surface_resolution: int = 64,
     target_elements: int = 6000,
     quality: bool = True,
+    quality_ratio: float = DEFAULT_QUALITY_RATIO,
     order: int = 1,
     **kwargs,
 ):
@@ -1172,6 +1259,7 @@ def solve_accurate(
         surface_resolution=surface_resolution,
         target_elements=target_elements,
         quality=quality,
+        quality_ratio=quality_ratio,
     )
     if order == 2:
         from .p2 import solve_static_p2

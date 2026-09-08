@@ -9770,3 +9770,84 @@ about — but I have not checked it against what someone would expect from the
 control.
 
 15 new tests; suite 1005 passed, 135 deselected (fast tier); the 3 slow Pappus tests run explicitly, 3 passed.
+
+
+## Session 164 — a published accuracy band that contained none of its measurements
+
+I set out to check whether Tier 2 had ever been swept for cell shape the way
+Tier 1 was. It has not and cannot be — Tier 2 meshes with tetgen rather than
+the grid mesher, so cell elongation is not a thing it has. What the search
+found instead was in the envelope.
+
+**The band was `(0.71, 0.75)` and the deflections behind it are 0.693 and
+0.725.** The floor sat above the lower measurement; the ceiling was never
+reached by anything. The rotations the entry also cites, 0.707 and 0.736, miss
+0.71 too. A band that excludes its own evidence is worse than no band, because
+`report.py` puts it on every analysis the tool emits.
+
+**The thing that made this hard to see was a comparison that was never valid.**
+`tier2.py`'s quality table reads 0.583 at the default ratio, which looks like a
+flat contradiction of 0.725 and was what drew me in. It is not a contradiction:
+0.583 is an 80mm beam with a 12x20 section against a bending+shear closed form
+of 3.198 mm; 0.725 is a 100mm beam with a 10x10 section against a bending-only
+one of 3.373 mm. I checked both closed forms arithmetically before believing
+either. My first hypothesis — that the band described a finer mesh than the
+default produces — was wrong, and the table's own top row said so: 28557
+elements reads 0.619, *below* the band's 21688-element 0.725. More elements,
+lower fraction, which is the signal that the parts differ rather than the
+meshes.
+
+**So I reproduced both before moving anything.** The slender beam at sr32/te500
+came back 6521 elements and 2.336898 mm — session 101's number to seven
+figures. The stubby beam at sr48/te500 came back 17601 elements and 0.5828 —
+the quality table's 0.583. Both historical numbers are real and were measured
+on different parts.
+
+**The new measurement is the one that matters.** The stubby beam at the
+slender beam's exact settings, sr32/te500, reads **0.6213** against the
+slender's 0.6929. Same solver, same settings, seven points apart on the part
+alone. Section aspect moves this tier as much as refinement does, so the
+envelope is a spread across parts and cannot be a tolerance on one. Corrected
+to (0.58, 0.73), with the part-dependence and `TIER2_ELEMENTS = 500` — where
+the application actually solves, which is the coarse end — both written into
+the caveats.
+
+**A convergence claim fell out of it.** The module said the tier approaches the
+closed form as the mesh refines. Tightening `quality_ratio` does, monotonically
+across all five measured values. Raising `surface_resolution` does not: 9521
+elements read 0.6213 and 17601 read 0.5828, in the wrong direction. The
+plausible reason is that `surface_resolution` changes the decimated surface's
+shape and not only its density, so the two solves are of slightly different
+solids — but I have not measured that, and it is labelled as an explanation
+offered. The docstring now scopes the claim to fixed geometry.
+
+**And the knob the module calls its only real control was unreachable.**
+`quality_ratio` is described as "the **only** knob that actually controls
+element count", and the overshoot warning tells callers to raise it.
+`solve_accurate` never forwarded it — passing it raised a `TypeError` out of
+`solve_static`. So the product ran every Tier 2 solve at 1.8 with no way off
+it, and the warning gave advice that could not be taken from where the caller
+stood. Forwarded now, and a test asserts that every knob the warning names is
+a parameter of the entry point, so the advice cannot go stale again.
+
+**The limit is in the code**: past `ENVELOPE_QUALITY_RATIO_LIMIT = 1.8` the
+mesher warns that the result is outside the published band. The solve still
+works and still returns a smooth plausible number — it is only no longer the
+accuracy the report attaches to it, which is the exact failure this project
+keeps finding in new clothes.
+
+**Something downstream got worse and I have left it visible.** The gripper
+shortfall was bracketed 10.7x-14.0x from a bending end of 0.725. The band's
+floor is now 0.583, so the bracket is 8.6x-14.0x and the claim that the part
+is short "by an order of magnitude at either end" is no longer literally true
+at the low end. The conclusion holds — nearly an order of magnitude at best,
+more than one at worst — but it holds by less than it was stated to, and the
+assertion now says 8.0 with the reason attached rather than quietly keeping 10.
+
+**Not done:** why surface refinement moves the wrong way. The test would be to
+hold the decimated surface fixed and refine only the interior. Also
+`solve_accurate`'s default `target_elements=6000` ran past 25 minutes without
+finishing a single solve, so the library default is a setting nothing uses and
+the application's 500 is the real one.
+
+24 new tests; suite 1029 passed, 136 deselected.

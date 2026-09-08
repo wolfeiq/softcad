@@ -2793,6 +2793,92 @@ profile that crosses the axis through the parametric kinds — only a drawn one
 can, which is where the warning matters. That asymmetry is deliberate but
 untested against a user's expectations.
 
+
+### 2.62 Tier 2's published accuracy band contained none of its own measurements
+
+I went looking for whether Tier 2 had ever been swept for cell shape the way
+Tier 1 was in 2.55. It has not and cannot be — Tier 2 meshes with tetgen, not
+the grid mesher, so `cell_elongation` does not apply. But the search turned up
+something worse in the envelope itself.
+
+**`report.TIER_ENVELOPES["tier2"]` published `(0.71, 0.75)`, and the two
+deflections it was drawn from are 0.693 and 0.725.** The low end sat *above*
+the lower measurement, and nothing measured ever reached the high end. The
+rotations the same entry cites, 0.707 and 0.736, do not reach 0.71 either. So
+the band excluded its own evidence at the bottom and overstated it at the top,
+and every report the tool emits quotes that band.
+
+**Two numbers were being compared that are not the same quantity.**
+`tier2.py`'s quality table reads 0.583 at the default ratio, which looks like a
+flat contradiction of 0.725. It is not: 0.583 is the **80mm** beam (12x20
+section) against a bending+shear closed form of 3.198 mm, and 0.725 is the
+**100mm** beam (10x10) against a bending-only one of 3.373 mm. Different parts,
+different closed forms. I confirmed the arithmetic of both before touching
+anything.
+
+**Reproduced before correcting**, because a band should not move on a re-read
+of an old note:
+
+| part | settings | elements | closed form | measured | fraction |
+|---|---|---|---|---|---|
+| slender 100mm 10x10 | sr32/te500 | 6521 | 3.372681 | 2.336898 | **0.6929** |
+| stubby 80mm 12x20 | sr32/te500 | 9521 | 3.198262 | 1.987102 | **0.6213** |
+| stubby 80mm 12x20 | sr48/te500 | 17601 | 3.198262 | — | **0.5828** |
+
+The first reproduces session 101's 6521-element point to seven figures, and the
+third reproduces the quality table's 0.583. The second is new and is the one
+that matters: **the same solver at identical settings loses seven points to the
+part alone.** Section aspect moves the answer as much as refinement does, so no
+single number describes this tier.
+
+**Band corrected to `(0.58, 0.73)`** — the measured spread, with a caveat
+naming the part-dependence and a second naming `TIER2_ELEMENTS = 500`, which is
+where the application actually solves: the coarse end of the band, not the
+refinement its top came from.
+
+**A convergence claim was refuted in passing.** The module said the tier
+approaches the closed form "as the mesh refines". Tightening `quality_ratio`
+is monotone (0.475, 0.525, 0.533, 0.583, 0.619). Raising `surface_resolution`
+is not — 9521 elements read 0.6213 and 17601 read 0.5828, further away. The
+likely reason is that `surface_resolution` changes the decimated surface's
+*shape*, not only its density, so the two meshes are of subtly different
+solids; that is an explanation offered, not measured. The docstring now says
+convergence holds at fixed geometry only.
+
+**And the knob the module calls its only real control could not be reached.**
+`DEFAULT_QUALITY_RATIO`'s comment calls `quality_ratio` "the **only** knob that
+actually controls element count", and the overshoot warning tells a caller to
+"raise `quality_ratio` to relax the refinement". `solve_accurate` — the public
+entry point, and the only path the application uses — did not forward it, so
+passing it raised `TypeError: solve_static() got an unexpected keyword
+argument`. Every Tier 2 solve in the product ran at 1.8 and could not be moved
+off it, while the warning advised a control that did not exist at that layer.
+Now forwarded, with a test asserting every knob the warning names is a
+parameter of the entry point.
+
+**Written into the code:** `ENVELOPE_QUALITY_RATIO_LIMIT = 1.8`, past which
+`conforming_tetmesh` warns that the mesh is outside the published band — 2.2
+reads 0.533 against a floor of 0.58. The solve still succeeds and still returns
+a plausible deflection; it is simply no longer the accuracy the report will
+claim, which is this project's standing failure mode.
+
+**One conclusion elsewhere weakened, and it is recorded rather than absorbed.**
+The gripper shortfall was bracketed 10.7x-14.0x using 0.725 as the bending end.
+With the band's floor at 0.583 the bracket becomes **8.6x-14.0x**, so the
+previous assertion that the part is short "by an order of magnitude at either
+end" is no longer literally true at the low end. The conclusion survives — very
+nearly an order of magnitude at its most favourable correction, more than one
+at its least — but by less than it was stated to. `test_report.py` now asserts
+8.0 rather than 10.0, with the reason in its docstring.
+
+**Not done:** why surface refinement moves the wrong way is unresolved, and the
+"different solids" explanation is untested — the check would be to hold the
+decimated surface fixed and refine only the interior. `solve_accurate`'s own
+default of `target_elements=6000` was left alone but appears impractical: a
+single solve at it ran past 25 minutes without finishing, which is likely why
+the application overrides it to 500 and means the library default is a setting
+nothing uses.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

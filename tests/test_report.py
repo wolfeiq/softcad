@@ -274,16 +274,27 @@ def test_the_tier2_fraction_is_mode_dependent_and_says_so():
 
     The consequence for the actuator work: no single factor corrects a
     pressurised bellows that bends. Applying the cantilever's 0.725 would put
-    its true rotation at 8.45 deg; applying Lame's 0.955 puts it at 6.41. The
-    gripper shortfall spans 10.7x to 14.0x across that bracket — so that
-    conclusion survives the ambiguity, and is worth stating as surviving it
-    rather than as resting on either end.
+    its true rotation at 8.45 deg; applying Lame's 0.955 puts it at 6.41.
+
+    **The bending end of that bracket moved, and it weakened the claim.** The
+    tier's published band was 0.71-0.75 and contained none of its own
+    measurements; widened to the measured spread (0.58-0.73), the lowest
+    bending fraction is 0.583 rather than 0.725, and the gripper shortfall
+    then spans **8.6x to 14.0x** instead of 10.7x to 14.0x. It was previously
+    asserted here that the part is short "by an order of magnitude at either
+    end", and at 8.6x that is no longer literally true at the low end.
+
+    The conclusion still survives — the gripper is short by very nearly an
+    order of magnitude at its most favourable correction and by more than one
+    at its least — but it survives by less than it was stated to, and the
+    assertion below now says 8.0 rather than 10.0 so that the weakening is
+    recorded rather than absorbed.
     """
     from softcad.report import TIER_ENVELOPES
 
     envelope = TIER_ENVELOPES["tier2"]
     low, high = envelope.fraction_of_closed_form
-    assert (low, high) == (0.71, 0.75)
+    assert (low, high) == (0.58, 0.73)
 
     # the basis names the mode and carries the pressurised figure, so a reader
     # cannot take the bending number for the whole story
@@ -293,7 +304,11 @@ def test_the_tier2_fraction_is_mode_dependent_and_says_so():
 
     # the bracket, and the conclusion that survives it
     measured_bend, length, needed = 6.124, 30.0, 3.0
-    gaps = sorted(needed / (measured_bend / f / length) for f in (0.725, 0.955))
-    assert gaps[0] == pytest.approx(10.7, abs=0.2)
+    gaps = sorted(needed / (measured_bend / f / length) for f in (0.583, 0.955))
+    assert gaps[0] == pytest.approx(8.6, abs=0.2)
     assert gaps[1] == pytest.approx(14.0, abs=0.2)
-    assert gaps[0] > 10.0        # an order of magnitude short at either end
+    assert gaps[0] > 8.0         # still very nearly an order of magnitude
+
+    # and the old bending end is inside the new bracket rather than replaced
+    old = needed / (measured_bend / 0.725 / length)
+    assert gaps[0] < old < gaps[1]

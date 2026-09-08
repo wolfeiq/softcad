@@ -107,9 +107,27 @@ TIER_ENVELOPES: Dict[str, TierEnvelope] = {
         # bend and fake it by shearing; under pressure that failure has no
         # purchase. So this fraction is mode-dependent and quoting it for a
         # pressurised part understates the tier by about 30%.
-        fraction_of_closed_form=(0.71, 0.75),
-        basis="the analytic cantilever (bending; 0.955 against Lame under pressure)",
+        #
+        # This band was 0.71-0.75 and contained none of its own measurements.
+        # The two deflections behind it are 0.693 and 0.725 — the low end sat
+        # *above* the lower one, and nothing measured ever reached 0.75. The
+        # cited rotations, 0.707 and 0.736, do not reach 0.71 either. Widened
+        # to the measured spread in `sim.tier2.PART_ACCURACY`: 0.583 on a
+        # stubby 80mm beam up to 0.725 on a slender 100mm one, both at the
+        # `quality_ratio` the tier cannot be run without. The application
+        # solves at `TIER2_ELEMENTS = 500`, which is the coarse end.
+        fraction_of_closed_form=(0.58, 0.73),
+        basis=(
+            "the analytic cantilever (bending), across parts: 0.583 stubby to "
+            "0.725 slender; 0.955 against Lame under pressure"
+        ),
         caveats=(
+            "part-dependent within the band: the same solver at the same "
+            "settings reads 0.693 on a slender 100mm beam and 0.621 on a "
+            "stubby 80mm one, so section aspect moves the answer as much as "
+            "mesh refinement does",
+            "the application solves at target_elements=500, the coarse end of "
+            "this band, not the refinement the band's top came from",
             "volumetric locking at nu -> 0.5; the fitted-material closed loop "
             "shuts to 18-28% here against 2.6% with quadratic elements",
             "linear tets cannot bend a thin wall: about two elements through "
