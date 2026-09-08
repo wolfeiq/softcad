@@ -604,6 +604,51 @@ def _stiffness_per_vertex(field, mesh) -> list:
 #: never constructs one, because constructing it is what enforces "no number
 #: without a basis", and a client free to build its own could pick the
 #: flattering `trustworthy` flag.
+#: The second mesh a strain margin solves on, to bound its peak-strain error.
+#:
+#: **16 — not 10, and not the 20 the sweep uses.** These are different
+#: quantities and they were measured separately, which is the whole point of
+#: this constant existing rather than reusing `harness.ALTERNATE_RESOLUTION`.
+#:
+#: Peak strain on a 60 x 10 x 8 Ecoflex cantilever, against the surface
+#: closed form `eps = F L (H/2) / (E I)` = 0.01470:
+#:
+#:      res   peak strain   / closed form
+#:        8      0.00701        0.477
+#:       10      0.00824        0.561
+#:       12      0.00918        0.625
+#:       16      0.01030        **0.701**
+#:       20      0.00984        0.670
+#:
+#: **The sequence turns around at 16.** `sim.strain` already documents that
+#: peak and p95 both fail to converge and reverse at the same refinement,
+#: because Tier 1 stair-steps its boundary and refining changes the part's
+#: shape; this reproduces it on a different part.
+#:
+#: `StrainReport.peak` is an element-**centroid** maximum and the closed form
+#: is a **surface** strain, so there is a geometric ceiling below 1.0. Measured
+#: rather than derived: the outermost tet centroid sits at 3.5278 mm against a
+#: half-thickness of 4.0, so the ceiling is **0.8819**, and it is the same at
+#: every resolution because `min_cells` floors the through-thickness count at
+#: 4. Against that ceiling the error at resolution 8 is **45.9%**.
+#:
+#: Which pair's disagreement actually bounds that error:
+#:
+#:      pair      shift   bounds 45.9%?   alternate solve
+#:      8 / 10    17.7%   no                 88.3 s
+#:      8 / 16    47.0%   **yes**           157.3 s
+#:      8 / 20    40.5%   no                160.9 s
+#:
+#: So the widest pair is **not** the best one here, which is the opposite of
+#: the sweep's answer and is only possible because this quantity is
+#: non-monotone: resolution 20 sits back down the far side of the turn and
+#: reports less spread than 16 while being no closer to the ceiling. Wider is
+#: better only for a quantity that converges.
+#:
+#: Costs 69 s more than resolution 10, once, per strain margin — a strain
+#: margin reuses the retained primary solve and adds only this one.
+STRAIN_ALTERNATE_RESOLUTION = 16
+
 #: The resolution `sweep_document` meshes at, mirrored here so the elongation
 #: check describes the mesh the sweep actually used. `harness.DEFAULT_RESOLUTION`
 #: is the source; a test pins the two equal.
@@ -905,15 +950,10 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
 
     def alternate_peak() -> float:
         field = record.document.compile()
-        # 10, and deliberately *not* `harness.ALTERNATE_RESOLUTION`, which was
-        # widened to 20 in 2.56 on a measurement of the swept **exponent**.
-        # This second resolution checks the peak strain *magnitude*, a
-        # different quantity with its own convergence — the project has it at
-        # 6.8% at resolution 12 — and whether a narrow pair under-reports here
-        # too is unmeasured. Widening it on the strength of the exponent
-        # result would be assuming exactly the kind of thing that has been
-        # wrong three fires running.
-        mesh = tetrahedralize(field, resolution=int(params.get("alternate_resolution", 10)))
+        mesh = tetrahedralize(
+            field,
+            resolution=int(params.get("alternate_resolution",
+                                      STRAIN_ALTERNATE_RESOLUTION)))
         solver = XPBDSolver(mesh, record.document.boundary_conditions(),
                             quality=snapshot.quality)
         solver.field = field

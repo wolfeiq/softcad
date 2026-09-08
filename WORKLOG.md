@@ -9519,3 +9519,51 @@ somewhere else is the assumption this project has now paid for three times, so
 there is a comment at the call site instead of a change.
 
 13 new tests; suite 944 passed, 121 deselected (fast tier).
+
+
+## Session 159 — the same question as last fire, with the opposite answer
+
+Last fire I widened the sweep's second mesh from 10 to 20 because the wider
+pair made its error bar actually bound the error, and I deliberately did *not*
+touch the strain margin's 10 — peak strain is a different quantity, its
+convergence is its own, and widening on the strength of an unrelated result is
+the assumption this project has paid for repeatedly. So this fire measured it.
+
+**Wider is worse here.** Peak strain rises 0.477, 0.561, 0.625, 0.701 of the
+closed form at resolutions 8, 10, 12, 16 — and then falls to 0.670 at 20. The
+sequence turns around, which `sim.strain` already documents for this quantity
+and which I have now reproduced on a different part. Resolution 20 sits back
+down the far side of the turn, so an 8 / 20 pair reports **less** spread
+(40.5%) than 8 / 16 (47.0%) while being no closer to the answer.
+
+So the constant is 16, and the general rule is narrower than last fire's:
+widening the pair helps when the quantity converges. Peak strain does not.
+
+**One correction I nearly skipped.** Against the surface closed form the error
+at resolution 8 is 52.3%, which is alarming enough to publish. But `peak` is an
+element-**centroid** maximum and the closed form is a **surface** strain — the
+statistic cannot reach 1.0 at any mesh. I measured the ceiling rather than
+deriving it, and I am glad I did: I would have computed 0.75 from cell centres,
+and tet centroids are not cell centres. It is **0.8819**, and constant across
+resolutions because `min_cells` pins four cells through the thickness.
+
+That correction is not cosmetic. Against the raw closed form no pair bounds the
+error and the honest answer would have been "leave it at 10, nothing helps".
+Against the achievable ceiling the error is 45.9% and 8 / 16 bounds it at
+47.0%. The correction is what makes a decision possible, and quoting 52.3%
+would have been a sampling artefact reported as solver error.
+
+**Two constants that disagree, on purpose.** `STRAIN_ALTERNATE_RESOLUTION = 16`
+and `harness.ALTERNATE_RESOLUTION = 20`. Sharing one would read tidier and
+would have buried the finding. Last fire's test asserting the strain margin was
+"left alone as unmeasured" now fails, correctly — I rewrote it to assert the
+two constants differ and why, rather than deleting it.
+
+**What I have not established:** the ceiling correction assumes the peak
+element is the outermost one and that bending is linear through the thickness.
+Both hold on a clamped beam and neither is checked for a general part — on
+something whose peak sits at a fold rather than a clamp, 0.8819 is the wrong
+divisor and 16 would need re-deriving. Tier 2's strain has never been measured
+this way.
+
+13 new tests; suite 957 passed, 121 deselected (fast tier).

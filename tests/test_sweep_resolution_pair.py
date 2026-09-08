@@ -106,16 +106,22 @@ class TestWhatItChangesForTheApplication:
     def test_it_would_have_read_resolved_before(self):
         assert _shift(8, 10) < EXPONENT_RESOLVED_SHIFT
 
-    def test_the_strain_margin_pair_was_left_alone(self):
-        """A different quantity with its own convergence, and unmeasured.
-        Widening it on the strength of the exponent result would be assuming
-        the thing that has been wrong three fires running."""
-        from pathlib import Path
+    def test_the_strain_margin_got_its_own_constant(self):
+        """This fire left the strain margin at 10 as unmeasured; 2.57 measured
+        it and chose **16**, not the 20 used here.
 
-        root = Path(__file__).resolve().parents[1]
-        source = (root / "softcad" / "api" / "ws.py").read_text(encoding="utf-8")
-        assert 'params.get("alternate_resolution", 10)' in source
-        assert "unmeasured" in source
+        Kept as a test rather than deleted, because the two constants
+        disagreeing is the point: peak strain does not converge, so its
+        sequence turns around at 16 and resolution 20 reports *less* spread
+        while being no closer to the answer. Wider is better only for a
+        quantity that converges, and one shared constant would have hidden
+        that.
+        """
+        from softcad.api.ws import STRAIN_ALTERNATE_RESOLUTION
+
+        assert STRAIN_ALTERNATE_RESOLUTION == 16
+        assert ALTERNATE_RESOLUTION == 20
+        assert STRAIN_ALTERNATE_RESOLUTION != ALTERNATE_RESOLUTION
 
 
 class TestTheRecordedNumbersAreSelfConsistent:

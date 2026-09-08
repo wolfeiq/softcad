@@ -2535,6 +2535,63 @@ narrow pair under-reports there too is unmeasured. Widening it on the strength
 of the exponent result would be assuming exactly what has been wrong three
 fires running. A comment at the call site says so.
 
+
+### 2.57 The strain margin's second mesh is 16 — wider is not better here
+
+2.56 widened the *sweep's* alternate resolution to 20 because a wider pair made
+its shift bound the exponent's error, and deliberately left the strain margin
+at 10 because whether the same held for peak strain was unmeasured. Measured,
+it does not, and the answer inverts.
+
+**Peak strain against the surface closed form** `eps = F L (H/2) / (E I)` =
+0.01470, on a 60 x 10 x 8 Ecoflex cantilever:
+
+| res | peak strain | / closed form | alternate solve |
+|---|---|---|---|
+| 8 | 0.00701 | 0.477 | 83.7 s |
+| 10 | 0.00824 | 0.561 | 88.3 s |
+| 12 | 0.00918 | 0.625 | 120.5 s |
+| **16** | **0.01030** | **0.701** | 157.3 s |
+| 20 | 0.00984 | 0.670 | 160.9 s |
+
+**The sequence turns around at 16.** `sim.strain` already documents that peak
+and p95 both fail to converge and reverse at the same refinement, because Tier
+1 stair-steps its boundary so refining changes the part's *shape*; this
+reproduces it on a different part.
+
+**A correction before the error was believed.** `StrainReport.peak` is an
+element-**centroid** maximum and the closed form is a **surface** strain, so
+the statistic cannot reach 1.0 at any resolution. Measured rather than
+derived — the outermost tet centroid sits at 3.5278 mm against a half-thickness
+of 4.0, giving a ceiling of **0.8819**, identical at every resolution because
+`min_cells` holds the through-thickness count at 4. Against the raw closed form
+the error at resolution 8 reads 52.3%; against the achievable ceiling it is
+**45.9%**, and that difference decides the constant.
+
+| pair | shift | bounds 45.9%? |
+|---|---|---|
+| 8 / 10 (was) | 17.7% | no |
+| **8 / 16 (now)** | **47.0%** | **yes** |
+| 8 / 20 (the sweep's) | 40.5% | no |
+
+**So the widest pair is not the best one**, which is the opposite of the
+sweep's result. Resolution 20 sits back down the far side of the turn: it
+reports *less* spread than 16 while being no closer to the ceiling. Wider is
+better only for a quantity that converges, and this one does not.
+
+`STRAIN_ALTERNATE_RESOLUTION = 16` is its own constant, deliberately not
+`harness.ALTERNATE_RESOLUTION`. Sharing one would have been tidier and would
+have hidden the fact that these two analyses want different answers. Costs
+69 s more than resolution 10, once per strain margin — the primary solve is the
+retained one, so only the alternate is added.
+
+**Not done:** the ceiling correction assumes the peak element is the outermost
+one and that bending is linear through the thickness; both are plausible on
+this beam and neither is verified for a general part. On a part whose peak sits
+at a fold rather than a clamp, 0.8819 is the wrong divisor and the constant
+would need re-deriving. Tier 2's strain has never been measured this way at
+all.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*
