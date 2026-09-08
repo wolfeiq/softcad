@@ -171,21 +171,32 @@ function SphereParams({ node, setParam }: { node: FeatureNodeData; setParam: Set
   )
 }
 
-function SketchExtrudeParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
-  const sketch = (node.params.sketch as Record<string, ParamValue>) ?? { kind: 'rectangle', width: 10, height: 10 }
-  const distance = (node.params.distance as number) ?? 10
-  const taperAngle = (node.params.taper_angle as number) ?? 0
-
-  const setSketchField = (key: string, value: number, commit: boolean) =>
-    setParam('sketch', { ...sketch, [key]: value }, commit)
-
+/**
+ * One sketch profile: kind, its dimensions, and the draw canvas for polygons.
+ *
+ * Extracted from `SketchExtrudeParams` so `LoftParams` can have two of them.
+ * A loft has *two* profiles and the panel could edit neither — its note said
+ * "edit the profiles themselves in the document for now", which for anyone
+ * not editing JSON by hand meant a Loft placed in the app was stuck with
+ * whatever it was created with.
+ */
+function SketchEditor({
+  label,
+  sketch,
+  onChange,
+}: {
+  label: string
+  sketch: Record<string, ParamValue>
+  onChange: (next: Record<string, ParamValue>, commit: boolean) => void
+}) {
+  const setField = (key: string, value: number, commit: boolean) =>
+    onChange({ ...sketch, [key]: value }, commit)
   const points = (sketch.points as number[][]) ?? []
-  const plane = node.params.plane as Record<string, ParamValue> | null | undefined
 
   return (
     <>
       <label className="select-row">
-        <span>sketch</span>
+        <span>{label}</span>
         <select
           value={String(sketch.kind)}
           onChange={(e) => {
@@ -207,7 +218,7 @@ function SketchExtrudeParams({ node, setParam }: { node: FeatureNodeData; setPar
                         [-10, 5],
                       ],
                     }
-            setParam('sketch', base, true)
+            onChange(base, true)
           }}
         >
           <option value="rectangle">rectangle</option>
@@ -217,18 +228,18 @@ function SketchExtrudeParams({ node, setParam }: { node: FeatureNodeData; setPar
       </label>
       {sketch.kind === 'rectangle' && (
         <>
-          <Slider label="width" value={(sketch.width as number) ?? 10} min={0.5} max={60} step={0.5} onChange={(v, c) => setSketchField('width', v, c)} />
-          <Slider label="height" value={(sketch.height as number) ?? 10} min={0.5} max={60} step={0.5} onChange={(v, c) => setSketchField('height', v, c)} />
+          <Slider label="width" value={(sketch.width as number) ?? 10} min={0.5} max={60} step={0.5} onChange={(v, c) => setField('width', v, c)} />
+          <Slider label="height" value={(sketch.height as number) ?? 10} min={0.5} max={60} step={0.5} onChange={(v, c) => setField('height', v, c)} />
         </>
       )}
       {sketch.kind === 'circle' && (
-        <Slider label="radius" value={(sketch.radius as number) ?? 5} min={0.5} max={30} step={0.5} onChange={(v, c) => setSketchField('radius', v, c)} />
+        <Slider label="radius" value={(sketch.radius as number) ?? 5} min={0.5} max={30} step={0.5} onChange={(v, c) => setField('radius', v, c)} />
       )}
       {sketch.kind === 'polygon' && (
         <>
           <SketchCanvas
             points={points}
-            onChange={(pts, commit) => setParam('sketch', { ...sketch, points: pts }, commit)}
+            onChange={(pts, commit) => onChange({ ...sketch, points: pts }, commit)}
           />
           <Slider
             label="fillet"
@@ -236,7 +247,7 @@ function SketchExtrudeParams({ node, setParam }: { node: FeatureNodeData; setPar
             min={0}
             max={10}
             step={0.1}
-            onChange={(v, c) => setSketchField('fillet', v, c)}
+            onChange={(v, c) => setField('fillet', v, c)}
           />
           <p className="param-note">
             Rounds every corner. Not cosmetic — a sharp internal corner in a cast elastomer is a tear
@@ -246,6 +257,25 @@ function SketchExtrudeParams({ node, setParam }: { node: FeatureNodeData; setPar
           </p>
         </>
       )}
+    </>
+  )
+}
+
+
+function SketchExtrudeParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  const sketch = (node.params.sketch as Record<string, ParamValue>) ?? { kind: 'rectangle', width: 10, height: 10 }
+  const distance = (node.params.distance as number) ?? 10
+  const taperAngle = (node.params.taper_angle as number) ?? 0
+
+  const plane = node.params.plane as Record<string, ParamValue> | null | undefined
+
+  return (
+    <>
+      <SketchEditor
+        label="sketch"
+        sketch={sketch}
+        onChange={(next, commit) => setParam('sketch', next, commit)}
+      />
       <Slider label="distance" value={distance} min={0.5} max={100} step={0.5} onChange={(v, c) => setParam('distance', v, c)} />
       <Slider label="taper_angle" value={taperAngle} min={-89} max={89} step={1} onChange={(v, c) => setParam('taper_angle', v, c)} />
 
@@ -855,6 +885,10 @@ function RevolveParams({ node, setParam }: { node: FeatureNodeData; setParam: Se
 function LoftParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
   const plane = node.params.plane as Record<string, ParamValue> | null | undefined
   const distance = (node.params.distance as number) ?? 30
+  const sketchA = (node.params.sketch_a as Record<string, ParamValue>) ??
+    { kind: 'rectangle', width: 20, height: 10 }
+  const sketchB = (node.params.sketch_b as Record<string, ParamValue>) ??
+    { kind: 'rectangle', width: 10, height: 5 }
 
   return (
     <>
@@ -867,12 +901,25 @@ function LoftParams({ node, setParam }: { node: FeatureNodeData; setParam: SetPa
         onChange={(v, c) => setParam('distance', v, c)}
       />
       <p className="param-note">
-        Blends the first profile into the second over this distance. Edit the profiles themselves in the
-        document for now. The blend interpolates distance fields rather than boundaries, so it is exact
-        between similar profiles and approximate between dissimilar ones — a round-to-rectangular
-        transition comes out about 7.5% under the solid a lofting kernel would build. The node says so
-        when the profiles are far enough apart.
+        Blends the first profile into the second over this distance. The blend interpolates distance
+        fields rather than boundaries, so it is exact between similar profiles and approximate between
+        dissimilar ones — a round-to-rectangular transition comes out about 7.5% under the solid a
+        lofting kernel would build. The node says so when the profiles are far enough apart.
       </p>
+
+      <div className="param-group-label">start profile</div>
+      <SketchEditor
+        label="shape"
+        sketch={sketchA}
+        onChange={(next, commit) => setParam('sketch_a', next, commit)}
+      />
+
+      <div className="param-group-label">end profile</div>
+      <SketchEditor
+        label="shape"
+        sketch={sketchB}
+        onChange={(next, commit) => setParam('sketch_b', next, commit)}
+      />
 
       <div className="param-group-label">blend direction</div>
       <label className="select-row">

@@ -496,11 +496,27 @@ def test_the_polygon_editor_is_reachable_from_the_param_panel():
         pytest.skip("frontend not present")
 
     assert canvas.exists(), "SketchCanvas.tsx is missing"
-    body = panel.read_text(encoding="utf-8").split("function SketchExtrudeParams")[1]
-    body = body.split("function SmoothUnionParams")[0]
+    source = panel.read_text(encoding="utf-8")
+
+    # The kind selector and the canvas moved out of `SketchExtrudeParams` into
+    # a shared `SketchEditor` in 2.58, so the loft could have two of them. The
+    # claim this test makes is unchanged — polygon is reachable from the panel
+    # — so it follows the component rather than the file layout.
+    body = source.split("function SketchEditor")[1]
+    nxt = re.search(r"^(?:function|const|class)\s", body, re.M)
+    assert nxt, "no declaration follows SketchEditor"
+    body = body[:nxt.start()]
+
     offered = set(re.findall(r'<option value="([a-z]+)"', body))
     assert {"rectangle", "circle", "polygon"} <= offered, f"sketch kinds offered: {offered}"
     assert "SketchCanvas" in body, "the polygon branch does not mount the canvas"
+
+    # And the editor is actually mounted where a sketch is authored.
+    for component in ("SketchExtrudeParams", "LoftParams"):
+        start = source.index(f"function {component}")
+        following = re.search(r"^(?:function|const|class)\s", source[start + 1:], re.M)
+        block = source[start:start + 1 + following.start()]
+        assert "<SketchEditor" in block, f"{component} does not mount the editor"
 
 
 # --- Phase B: library warnings must reach the user, not the server log ---

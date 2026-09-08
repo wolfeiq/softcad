@@ -2592,6 +2592,59 @@ at a fold rather than a clamp, 0.8819 is the wrong divisor and the constant
 would need re-deriving. Tier 2's strain has never been measured this way at
 all.
 
+
+### 2.58 Both loft profiles are editable — and a rule-7 violation, named
+
+**Seven consecutive validation sessions.** 2.51 through 2.57 were entirely
+measurement and limits: the `min_cells` guard, the elongation finding, the
+envelope caveat, the sweep note, the exponent shift, the sweep's resolution
+pair, the strain margin's. Every one produced a guard and none produced
+anything a user could do that they could not before.
+
+M-P6 rule 7: *"Every session leaves one thing a user can do that they could
+not before — or states in its first line that it is a validation session. No
+more than two validation sessions consecutively."* Seven is not two, and the
+pattern is precisely the one Mary's audit diagnosed — "sessions 88-110 are
+entirely about the measurement apparatus, with no user-facing capability
+added". The measurements were each worth having; running seven of them in a
+row without noticing was the failure.
+
+**The capability.** `LoftParams` had a distance slider, a blend direction, and
+a note reading *"edit the profiles themselves in the document for now"*. A
+loft is defined by its two profiles, and neither could be touched from the
+application — for anyone not editing project JSON by hand, a Loft was frozen
+as created.
+
+The sketch editor already existed inside `SketchExtrudeParams`: kind selector,
+rectangle and circle dimensions, the polygon draw canvas and the fillet guard.
+It is now `SketchEditor`, and the loft has two — start profile and end
+profile. Extracted rather than copied, so the two cannot drift.
+
+**Verified against the frustum closed form, not by checking a control
+appeared.** A linear blend between squares of half-width `ha` and `hb` over
+`L` encloses `4L/3 (ha^2 + ha hb + hb^2)`, so editing the end profile has a
+predicted volume:
+
+| end half-width | closed form | meshed | ratio |
+|---|---|---|---|
+| 4.0 | 768.00 | 767.77 | 0.9997 |
+| 3.0 | 592.00 | 590.66 | 0.9977 |
+| 2.0 | 448.00 | 443.59 | 0.9902 |
+| 1.0 | 336.00 | 326.47 | 0.9716 |
+
+Every ratio approaches from below and the deficit **grows as the end profile
+shrinks** — that is 2.43's corner chamfer becoming a larger fraction of a
+smaller section, so the trend is pinned rather than a single tolerance. Both
+profiles round-trip through project JSON, and all three sketch kinds compile
+as a loft profile.
+
+**A cross-boundary test** holds the kinds the panel offers against
+`_sketch_from_params`' own dispatch, so the two lists cannot diverge.
+
+**Not done:** the `Sweep` node's path is still not editable in the panel
+(recorded 2.46), and the `indices` selector editor is still read-only. Both
+are the same shape of gap as this one and neither is closed.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*
