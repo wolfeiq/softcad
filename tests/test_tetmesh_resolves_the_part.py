@@ -21,7 +21,12 @@ import numpy as np
 import pytest
 
 from softcad.fields import primitives as prim
-from softcad.sim.tetmesh import MIN_PART_CELLS, tetrahedralize, tight_bounds
+from softcad.sim.tetmesh import (
+    CELL_ELONGATION_WARN,
+    MIN_PART_CELLS,
+    tetrahedralize,
+    tight_bounds,
+)
 
 DRAWN = (60.0, 10.0, 8.0)
 NOMINAL_VOLUME = DRAWN[0] * DRAWN[1] * DRAWN[2]
@@ -141,3 +146,81 @@ class TestTheGuardItself:
                        if "meshed part spans" in str(w.message))
         assert "bounds=None" in message
         assert "tight_bounds" in message
+
+
+class TestCellsStretchedPastTheEnvelope:
+    """The envelope 0.36-0.56 was characterised on near-cubic cells.
+
+    `tetrahedralize` keeps cells near-cubic by giving each axis a
+    proportional count — and then `min_cells` floors the thin ones, which is
+    necessary and which creates the anisotropy the docstring warns about. For
+    a slender part, or a coarse `resolution`, the long axis stays coarse while
+    the thin ones are held at the floor.
+
+    Measured on Ecoflex cantilevers, each with a plateau verified over load:
+
+        L=30  res 9   elongation 1.63   ratio 0.500
+        L=60  res 14  elongation 2.15   ratio 0.517
+        L=60  res 9   elongation 3.34   ratio 0.409
+        L=60  res 5   elongation 6.01   ratio 0.237
+        L=120 res 9   elongation 6.67   ratio 0.210
+
+    It is elongation and not shape: the *same* 60mm beam reads 0.517, 0.409
+    and 0.237 as its cells stretch. The last two rows sit 40% below the band
+    this project quotes, on the default path, with correct volume.
+    """
+
+    def _elongation(self, size, resolution):
+        low, high = (np.asarray(b, dtype=float) for b in tight_bounds(prim.box(size)))
+        extent = high - low
+        counts = np.maximum(np.round(extent / extent.max() * resolution).astype(int), 4)
+        cell = extent / counts
+        return float(cell.max() / cell.min())
+
+    def _warned(self, size, resolution):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            tetrahedralize(prim.box(size), resolution=resolution)
+        return any("longer than they are thin" in str(w.message) for w in caught)
+
+    @pytest.mark.parametrize("size,resolution,expected", [
+        ((30.0, 10.0, 8.0), 9, 1.63),
+        ((60.0, 10.0, 8.0), 14, 2.15),
+        ((60.0, 10.0, 8.0), 9, 3.34),
+        ((60.0, 10.0, 8.0), 5, 6.01),
+        ((120.0, 10.0, 8.0), 9, 6.67),
+    ])
+    def test_the_recorded_elongations_still_hold(self, size, resolution, expected):
+        """The table is evidence only while it describes the mesher."""
+        assert self._elongation(size, resolution) == pytest.approx(expected, abs=0.05)
+
+    def test_in_band_cases_are_silent(self):
+        for size, resolution in (((30.0, 10.0, 8.0), 9),
+                                 ((60.0, 10.0, 8.0), 14),
+                                 ((60.0, 10.0, 8.0), 9)):
+            assert not self._warned(size, resolution), (size, resolution)
+
+    def test_out_of_band_cases_warn(self):
+        for size, resolution in (((60.0, 10.0, 8.0), 5),
+                                 ((120.0, 10.0, 8.0), 9)):
+            assert self._warned(size, resolution), (size, resolution)
+
+    def test_a_cube_is_never_elongated(self):
+        assert self._elongation((20.0, 20.0, 20.0), 8) == pytest.approx(1.0, abs=0.01)
+        assert not self._warned((20.0, 20.0, 20.0), 8)
+
+    def test_the_threshold_separates_the_measured_rows(self):
+        """Pinned against the table rather than asserted: if the floor moves
+        without the measurements moving, this fails and says so."""
+        in_band = [1.63, 2.15, 3.34]
+        out_of_band = [6.01, 6.67]
+        assert max(in_band) < CELL_ELONGATION_WARN < min(out_of_band)
+
+    def test_the_message_says_what_to_do(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            tetrahedralize(prim.box((120.0, 10.0, 8.0)), resolution=9)
+        message = next(str(w.message) for w in caught
+                       if "longer than they are thin" in str(w.message))
+        assert "0.36-0.56" in message
+        assert "resolution" in message

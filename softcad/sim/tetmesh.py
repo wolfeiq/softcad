@@ -188,6 +188,66 @@ def _warn_if_part_underresolved(vertices, tets, cell_size) -> None:
     )
 
 
+def _warn_if_cells_elongated(cell_size) -> None:
+    """Warn when the cells are too stretched for the recorded envelope.
+
+    Reported on the grid rather than on the built tets, because every tet in a
+    cell inherits the cell's proportions — measuring the tets would say the
+    same thing less directly.
+    """
+    cell = np.asarray(cell_size, dtype=float)
+    if not np.all(cell > 0):
+        return
+    elongation = float(cell.max() / cell.min())
+    if elongation <= CELL_ELONGATION_WARN:
+        return
+    warnings.warn(
+        f"tet cells are {elongation:.2f}x longer than they are thin "
+        f"({np.round(cell, 2).tolist()} mm). The recorded Tier 1 envelope of "
+        "0.36-0.56 of closed form was characterised on near-cubic cells; "
+        "measured on an Ecoflex cantilever, the same beam reads 0.517 at "
+        "elongation 2.15, 0.409 at 3.34 and 0.237 at 6.01 — the last is 40% "
+        "below the band this project quotes. `min_cells` floors the thin axes "
+        "and a coarse `resolution` leaves the long one coarse, which is what "
+        "stretches them. Raise `resolution` until the cells are nearer cubic, "
+        "or treat the deflection as uncharacterised rather than as inside the "
+        "envelope.",
+        RuntimeWarning,
+        stacklevel=3,
+    )
+
+
+#: Cell elongation (longest edge / shortest) above which the recorded Tier 1
+#: accuracy envelope no longer describes the solve.
+#:
+#: `tetrahedralize`'s own docstring says proportional counts keep cells
+#: "near-cubic", because "anisotropic cells would make the solve stiffer in one
+#: direction for no physical reason". `min_cells` then floors the thin axes,
+#: which is necessary — and which *creates* the anisotropy it warned about,
+#: for any part slender enough or any resolution low enough that the long axis
+#: is coarse while the thin ones are held at the floor.
+#:
+#: Measured as fraction of `FL^3/3EI + FL/kGA` on Ecoflex cantilevers, each on
+#: default bounds with a verified plateau over load:
+#:
+#:      case            cell dims (mm)        elongation   ratio
+#:      L=30  res 9     3.35 x 2.60 x 2.05        1.63     0.500
+#:      L=60  res 14    4.33 x 2.52 x 2.02        2.15     0.517
+#:      L=60  res 9     6.73 x 2.52 x 2.02        3.34     0.409
+#:      L=60  res 5    12.11 x 2.52 x 2.02        6.01     0.237
+#:      L=120 res 9    13.62 x 2.54 x 2.04        6.67     0.210
+#:
+#: Monotone in elongation across two geometries and three resolutions, and it
+#: is elongation rather than shape: the **same** 60mm beam reads 0.517, 0.409
+#: and 0.237 as its cells stretch. The recorded envelope is **0.36-0.56**, so
+#: the last two rows sit 40% below the band the project quotes — on the
+#: default path, with correct volume, and no other complaint.
+#:
+#: 4.0 sits between the last in-band row (3.34) and the first out-of-band one
+#: (6.01). It warns rather than refuses: an elongated mesh is not wrong, it is
+#: outside what has been characterised.
+CELL_ELONGATION_WARN = 4.0
+
 #: Cells the *part* must occupy along its thinnest axis before the mesh is
 #: reported as describing it.
 #:
@@ -299,6 +359,7 @@ def tetrahedralize(
     # Verify the floor `min_cells` promises, on the result rather than on the
     # bounds it was computed from. See `MIN_PART_CELLS`.
     _warn_if_part_underresolved(vertices, tets, extent / counts)
+    _warn_if_cells_elongated(extent / counts)
 
     # drop now-unreferenced grid vertices and reindex
     used = np.unique(tets)

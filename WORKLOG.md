@@ -9244,3 +9244,62 @@ its plateau — so it was measuring the mesher, not the tier. Re-asking it is
 now safe in a way it was not this morning, which is the point of the guard.
 
 12 new tests; suite 872 passed, 119 deselected (fast tier); the 16 slow USD tests run explicitly, 16 passed.
+
+
+## Session 154 — the aspect-ratio law that turned out to be a cell-shape law
+
+2.51 ended with the question 2.50 had asked and failed to answer: does the
+plateau travel? The guard added last fire made it safe to ask, because I could
+now see when the mesh was not the part.
+
+Three cantilevers, default bounds, mesh verified, plateau verified over load:
+L/H 3.75 gives **0.500**, L/H 7.5 gives **0.409**, L/H 15 gives **0.210**.
+Monotone, clean, and it reads exactly like a law about slenderness.
+
+**It is not.** The same 60mm beam at resolution 5 reads **0.237** — sitting
+beside the 120mm beam's 0.210, on identical geometry. Whatever is driving this
+is not the shape of the part.
+
+Sorted by the elongation of the tet cells rather than the shape of the beam,
+all five measurements line up: 1.63 -> 0.500, 2.15 -> 0.517, 3.34 -> 0.409,
+6.01 -> 0.237, 6.67 -> 0.210. Two geometries, three resolutions, one variable.
+
+**The mechanism is two correct things combining.** `tetrahedralize` gives each
+axis a proportional cell count precisely so cells stay near-cubic — its
+docstring says anisotropic cells "would make the solve stiffer in one
+direction for no physical reason". Then `min_cells=4` floors the thin axes,
+which is also right, and which manufactures that anisotropy whenever the long
+axis is coarse. Each mechanism is documented. The interaction is not.
+
+**And it puts a common case outside the published envelope.** The project
+quotes 0.36-0.56 of closed form for Tier 1, with caveats about Poisson ratio,
+stiffness ceiling, substep count, stair-stepping and strain convergence —
+nothing about cell shape. An elongated mesh reads 0.21, which is 40% below
+the bottom of the band, with a mesh that reproduces the drawn part to 1.03 of
+nominal and no other complaint at all.
+
+I checked whether this is theoretical: at `SOLVE_RESOLUTION = 8` every seed
+part is inside the threshold — 1.11 for the grippers, 1.87 for the fingers,
+1.97 for the pneunet, and 3.35 for `floppy_tentacle`. So nothing shipped is
+mismeasured today. But the tentacle sits at the elongation whose measured
+ratio is 0.409, the bottom of the quoted band, and a longer or thinner part
+than that walks straight out of it.
+
+`CELL_ELONGATION_WARN = 4.0` now fires there, between the last in-band
+measurement (3.34) and the first out-of-band one (6.01). It warns rather than
+refusing: an elongated mesh is not wrong, it is uncharacterised, and those are
+different things.
+
+**What I am not doing in this fire, deliberately.** The envelope in
+`report.TIER_ENVELOPES` still reads 0.36-0.56 with no mention of this. Adding
+the caveat means restating a number that appears in the README, in the report
+module, and in every exported document this project produces — and the right
+version of that change is a fire of its own, with the elongation of the
+project's own seed parts measured rather than assumed. Writing it as a
+footnote here would be the weaker version of a thing worth doing properly.
+
+Also not resolved: the plateau *boundary* in `dz/L`, which is what I set out
+to measure. The ratio question displaced it, and the boundary numbers I have
+(0.135 at L=60 res 9, 0.163 at L=30, 0.052 at L=120) are one geometry each.
+
+10 new tests; suite 882 passed, 119 deselected (fast tier).

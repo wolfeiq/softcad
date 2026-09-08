@@ -2261,6 +2261,68 @@ mesher instead: `L=120` produced a 3-tet beam and `L=24` never reached its
 plateau within the load range tried. That question is open, and the guard
 added here is what makes re-asking it safe.
 
+
+### 2.52 It was never the aspect ratio — the envelope holds only for near-cubic cells
+
+2.51's guard made it safe to re-ask 2.50's open question: does the plateau
+boundary travel to other geometries? Three cantilevers, all on default bounds,
+all verified against a load plateau, all with the mesh confirmed to be the
+drawn part:
+
+| L | L/H | cell dims (mm) | elongation | plateau ratio |
+|---|---|---|---|---|
+| 30 | 3.75 | 3.35 x 2.60 x 2.05 | 1.63 | **0.500** |
+| 60 | 7.5 | 6.73 x 2.52 x 2.02 | 3.34 | **0.409** |
+| 120 | 15 | 13.62 x 2.54 x 2.04 | 6.67 | **0.210** |
+
+That looked like an aspect-ratio law, and it is not. **The same 60mm beam** at
+resolution 5 gives **0.237** — cells 12.11 x 2.52 x 2.02, elongation 6.01,
+sitting right beside the 120mm beam's 0.210. Sorted by cell elongation instead
+of by shape, all five measurements line up monotonically:
+
+| case | elongation | ratio |
+|---|---|---|
+| L=30 res 9 | 1.63 | 0.500 |
+| L=60 res 14 | 2.15 | 0.517 |
+| L=60 res 9 | 3.34 | 0.409 |
+| L=60 res 5 | 6.01 | 0.237 |
+| L=120 res 9 | 6.67 | 0.210 |
+
+**The recorded Tier 1 envelope is 0.36-0.56 and carries no caveat about
+this.** The last two rows sit **40% below** the band — on the default path,
+with the mesh reproducing the drawn part to 1.03 of nominal, with no other
+complaint.
+
+**No shipped part trips it**, which is the blast radius the guard should have.
+Measured at `SOLVE_RESOLUTION = 8`, every seed sits inside: `closing_gripper`
+and `pneumatic_gripper` at 1.11, the three fingers at 1.87, `pneunet_finger`
+at 1.97, and `floppy_tentacle` at **3.35** — which is essentially the 3.34
+case measured above at 0.409, inside the band but near its floor. So the
+guard describes a case this project can reach rather than one it currently
+ships, and the tentacle is the part that would reach it first.
+
+**Mechanism, and it is one the code already half-knew.** `tetrahedralize`
+gives each axis a proportional cell count so cells stay "near-cubic", because
+"anisotropic cells would make the solve stiffer in one direction for no
+physical reason" — its own docstring. `min_cells=4` then floors the thin axes,
+which is necessary and correct, and which *creates* exactly that anisotropy
+whenever the long axis is coarse. Two documented mechanisms, each right on its
+own, combining into a limit neither of them states.
+
+**Written into the code:** `CELL_ELONGATION_WARN = 4.0`, sitting between the
+last in-band row (3.34) and the first out-of-band one (6.01). It warns rather
+than refuses — an elongated mesh is not wrong, it is outside what has been
+characterised — and names the measured ratios so a reader can see how far out
+they are.
+
+**Not done:** the envelope in `report.TIER_ENVELOPES` still says 0.36-0.56
+with no elongation caveat. Adding one means restating a headline number the
+whole project quotes, and that deserves its own fire rather than a paragraph
+at the end of this one. The plateau *boundary* in `dz/L` was not resolved
+across geometries — the ratio question turned out to be the larger one, and
+the boundary measurements that exist (0.135 at L=60 res 9, 0.163 at L=30, 0.05
+at L=120) are each single-geometry.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*
