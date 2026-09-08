@@ -195,6 +195,48 @@ def elongation_note(elongation: float) -> Optional[str]:
     )
 
 
+def sweep_elongation_note(elongations) -> Optional[str]:
+    """The note a *sweep* must carry, which is not the one a solve carries.
+
+    A sweep reports a log-log slope, and this project's stated reason for
+    trusting one is that a systematic factor cancels out of a ratio. That is
+    true of a factor which is **constant across the sweep**. Cell elongation
+    is not: changing the swept parameter changes the part's proportions, so
+    the cells stretch differently at every sample and the error varies along
+    the very axis being fitted.
+
+    Measured on a 60 x 10 x t cantilever over t = 6, 8, 10, 12:
+
+        resolution 12   elongation 3.35 -> 2.00   exponent **-2.629**
+        resolution  5   elongation 8.03 -> 4.80   exponent **-1.941**
+
+    A 26% shift in the reported exponent. The cancellation argument does not
+    rescue a sweep whose cells are outside the characterised range, and
+    saying "an exponent is robust to the tier's systematic error" without
+    that qualification was wrong.
+
+    `None` when every sample is inside the range, so a caller appends
+    unconditionally.
+    """
+    values = [float(e) for e in elongations]
+    if not values:
+        return None
+    worst = max(values)
+    if worst <= CHARACTERISED_CELL_ELONGATION:
+        return None
+    return (
+        f"The mesh cells reach {worst:.2f}x longer than they are thin across "
+        f"this sweep (range {min(values):.2f} to {worst:.2f}), past the "
+        f"{CHARACTERISED_CELL_ELONGATION} this tier was characterised to. An "
+        "exponent normally survives the tier's systematic error because a "
+        "constant factor cancels from a log-log slope — but elongation is not "
+        "constant here, it changes with the parameter being swept, so it does "
+        "not cancel. Measured on a cantilever, the same thickness sweep "
+        "reports -2.629 on near-cubic cells and -1.941 on stretched ones, a "
+        "26% shift. Raise the resolution until the cells are nearer cubic."
+    )
+
+
 #: Marker put beside any quantity that was not verified. Deliberately ugly
 #: and deliberately inline: a reader skimming a table for numbers reads line
 #: by line, and a footnote does not travel with a copied row.

@@ -158,6 +158,53 @@ def response_probe(
     return solve_at
 
 
+def sweep_cell_elongations(
+    document,
+    node_id: str,
+    parameter: str,
+    values,
+    *,
+    resolution: int = DEFAULT_RESOLUTION,
+    component: Optional[int] = None,
+    apply: Optional[Callable[[Document, str, float], None]] = None,
+):
+    """Cell elongation at each swept value, meshing but not solving.
+
+    Exists because a sweep's error is only cancelled by the log-log fit if it
+    is **constant across the sweep**, and cell elongation is not: changing a
+    thickness changes the part's proportions, so at fixed `resolution` the
+    cells stretch differently at each sample. Measured on a 60 x 10 x t box
+    over t = 6, 8, 10, 12:
+
+        resolution 12:  3.35, 2.50, 2.00, 2.00   exponent -2.629
+        resolution  5:  8.03, 6.01, 4.80, 4.80   exponent -1.941
+
+    A meshing pass is cheap next to the sweep it describes — the sweep has
+    already solved twice per sample.
+
+    Applies the value exactly as `response_probe` does, by cloning the
+    document; a second implementation of that would be free to drift from the
+    one that produced the numbers.
+    """
+    from .tetmesh import cell_elongation
+
+    source = document.to_json()
+    out = []
+    for value in values:
+        doc = Document.from_json(source)
+        if apply is not None:
+            apply(doc, node_id, float(value))
+        elif component is not None:
+            current = list(doc.get_node(node_id).params[parameter])
+            current[component] = float(value)
+            doc.set_param(node_id, parameter, current)
+        else:
+            doc.set_param(node_id, parameter, float(value))
+        mesh = tetrahedralize(doc.compile(), resolution=resolution)
+        out.append(cell_elongation(mesh.vertices))
+    return out
+
+
 def sweep_document(
     document: Document,
     node_id: str,

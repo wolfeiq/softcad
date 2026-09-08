@@ -604,6 +604,11 @@ def _stiffness_per_vertex(field, mesh) -> list:
 #: never constructs one, because constructing it is what enforces "no number
 #: without a basis", and a client free to build its own could pick the
 #: flattering `trustworthy` flag.
+#: The resolution `sweep_document` meshes at, mirrored here so the elongation
+#: check describes the mesh the sweep actually used. `harness.DEFAULT_RESOLUTION`
+#: is the source; a test pins the two equal.
+DEFAULT_SWEEP_RESOLUTION = 8
+
 ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin")
 
 
@@ -636,8 +641,8 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
     parameter = params["parameter"]
     values = [float(v) for v in params["values"]]
 
-    from ..report import TIER_ENVELOPES, sweep_quantities
-    from ..sim.harness import sweep_document
+    from ..report import TIER_ENVELOPES, sweep_elongation_note, sweep_quantities
+    from ..sim.harness import sweep_cell_elongations, sweep_document
 
     total = 2 * len(values)          # primary and alternate resolution
     await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
@@ -685,6 +690,22 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         "A swept exponent moves ~0.20 with the material on identical geometry, "
         "which it should not — quote it against the material it was measured on."
     )
+
+    # Whether the tier's band describes this sweep. Measured per sample rather
+    # than once, because the whole point is that elongation *varies* with the
+    # swept parameter and so does not cancel from the slope. Meshing without
+    # solving, which is cheap beside the 2N solves already done.
+    try:
+        elongations = await asyncio.to_thread(
+            sweep_cell_elongations, record.document, node_id, parameter, values,
+            resolution=DEFAULT_SWEEP_RESOLUTION,
+            component=None if component is None else int(component),
+        )
+    except Exception:  # noqa: BLE001 — the sweep's numbers stand without this
+        elongations = []
+    varying = sweep_elongation_note(elongations)
+    if varying:
+        notes.append(varying)
 
     _retain_report(record, f"Parameter sweep: {parameter}",
                    "tier1" if params.get("quality", DEFAULT_QUALITY)

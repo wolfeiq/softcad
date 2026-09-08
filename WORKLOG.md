@@ -9352,3 +9352,55 @@ what that note should say. Tier 2's envelope has never been swept for cell
 shape at all.
 
 18 new tests; suite 899 passed, 120 deselected (fast tier).
+
+
+## Session 156 — measuring a reason I gave last fire, and finding it wrong
+
+Last fire I attached the cell-elongation note to the strain margin and not to
+the parameter sweep, and I wrote down why: an exponent is a ratio, and a
+ratio cancels the tier's systematic error. I also wrote that I had not
+measured it. This fire measured it.
+
+**It is wrong.** The same cantilever, the same four thicknesses, the same
+load, differing only in mesh resolution: the fitted exponent is **-2.629** on
+near-cubic cells and **-1.941** on stretched ones. A 26% shift in the single
+number the sweep exists to produce.
+
+**The mechanism is the useful part, and it is not "elongation is bad".** A
+systematic factor does cancel from a log-log slope — when it is constant
+across the sweep. Cell elongation is not constant across this sweep, because
+the swept parameter *is* one of the dimensions setting the part's proportions.
+Measured per sample: 3.35, 2.50, 2.00, 2.00 at resolution 12, and 8.03, 6.01,
+4.80, 4.80 at resolution 5. The error moves along the very axis being fitted,
+so it lands in the slope rather than dividing out.
+
+So the general claim survives in a narrower form: an exponent is robust to a
+*constant* tier error. Cell elongation is not one, and I asserted otherwise
+without checking.
+
+**What is in the code now.** `sweep_cell_elongations` meshes at each swept
+value without solving, which is cheap next to the 2N solves already spent, and
+applies the value by cloning the document exactly the way `response_probe`
+does — a second implementation of that would be free to drift from the one
+that produced the numbers. The note it feeds is deliberately *not* the note a
+single solve gets: a strain margin and a sweep fail differently, and telling
+them the same thing would be tidier and less true.
+
+**The slow test re-fits both exponents rather than trusting the table.** Eight
+solves, 11.6 minutes, asserting -2.629 and -1.941 to within 0.08 and a shift
+above 15%. Written that way on purpose: if some later solver change makes the
+exponent elongation-independent, the test fails and the note should be
+*deleted*, not left in place quietly reassuring people about a problem that no
+longer exists.
+
+**What I did not measure, and it matters.** Whether the exponent also moves
+*within* the characterised range. The resolution-18 run timed out and I chose
+not to retry it rather than shorten the solve and confound the comparison. So
+the note fires when a sample leaves the range and stays silent for a sweep
+that remains inside it — which is exactly the assumption I got wrong last
+fire, in a smaller form. Recorded as such rather than presented as settled.
+
+The material table still has no elongation note. Tier 2 has never been swept
+for cell shape.
+
+15 new tests; suite 913 passed, 121 deselected (fast tier); the slow exponent-shift test run explicitly, 1 passed in 697s.

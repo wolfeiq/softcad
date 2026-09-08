@@ -2383,6 +2383,58 @@ a ratio and cancels much of the tier's systematic error, but that is an
 argument for a different note rather than for none. Tier 2's envelope is
 uncharacterised for cell shape — it was never swept.
 
+
+### 2.54 An exponent does not cancel an error that varies across the sweep
+
+2.53 attached the cell-elongation note to the strain margin, left the
+parameter sweep without one, and gave a reason: *"the sweep reports an
+exponent, which is a ratio and cancels much of the tier's systematic error"* —
+recorded explicitly as **not measured**. Measured, it is wrong.
+
+**The exponent moves with cell shape.** Same 60 x 10 x t cantilever, same four
+thicknesses, same load, only the mesh resolution differing:
+
+| resolution | elongation across the sweep | fitted exponent |
+|---|---|---|
+| 12 | 3.35 -> 2.00 | **-2.629** |
+| 5 | 8.03 -> 4.80 | **-1.941** |
+
+A **26%** shift in the number the sweep exists to report.
+
+**Why the cancellation argument fails, which is the part worth keeping.** A
+systematic factor cancels from a log-log slope when it is *constant across the
+sweep*. Cell elongation is not: sweeping a thickness changes the part's
+proportions, so at fixed resolution the cells stretch differently at every
+sample — 3.35, 2.50, 2.00, 2.00 at resolution 12, and 8.03, 6.01, 4.80, 4.80
+at resolution 5. The error varies along the very axis being fitted, so it
+enters the slope instead of dividing out.
+
+That is a correction to a claim this project has leaned on since the sweep was
+built: an exponent is robust to a *constant* tier error, and cell elongation
+is not one.
+
+**Written into the code:** `harness.sweep_cell_elongations` meshes at each
+swept value without solving — cheap beside the 2N solves the sweep has already
+done — and applies the value by cloning the document exactly as
+`response_probe` does, so a second implementation cannot drift from the one
+that produced these numbers. `report.sweep_elongation_note` returns the
+sentence a swept report must carry, and it is deliberately **not** the note a
+single solve gets: the two fail differently and are told different things.
+`_run_analysis` attaches it.
+
+**Verified by the suite, not only by a probe:** the slow test re-fits both
+exponents from eight solves and asserts they land at -2.629 and -1.941 within
+0.08, with the shift above 15%. If a solver change ever makes the exponent
+elongation-independent, that test fails and the note should be deleted rather
+than left to reassure.
+
+**Not done:** whether the exponent is *also* elongation-sensitive **inside**
+the characterised range is unmeasured — the run at resolution 18 timed out and
+I did not retry it. So the note fires on samples outside the range and says
+nothing about a sweep that stays inside it, which may be optimistic. The
+material table still carries no elongation note at all. Tier 2 has never been
+swept for cell shape.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*
