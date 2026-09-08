@@ -28,6 +28,43 @@ from typing import Callable, Optional, Sequence
 import numpy as np
 
 
+#: Relative disagreement between the exponents fitted at the two mesh
+#: resolutions, above which the exponent is not resolved by this sweep.
+#:
+#: `noise_floor` measures the spread in the **responses**. That is not the
+#: same quantity as the spread in the **slope**, and the slope is what a sweep
+#: reports. Measured on a 60 x 10 x t cantilever, sweeping t over 6..12:
+#:
+#:      resolution 20   max cell elongation 2.01   exponent -2.848
+#:      resolution 12   max cell elongation 3.35   exponent -2.629
+#:      resolution  5   max cell elongation 8.03   exponent -1.941
+#:
+#: The first two are both **inside** the characterised cell-elongation range,
+#: and their exponents still differ by 8.3%. So staying inside that range
+#: bounds the deflection ratio and does not bound the exponent — which was the
+#: assumption behind the sweep note added in 2.54, and it was wrong.
+#:
+#: **The shift is a lower bound on the error, not an estimate of it**, and
+#: that is the first thing to know about it. Two coarse meshes can agree with
+#: each other while both are wrong. Measured against the composite
+#: bending+shear expectation of about -2.9:
+#:
+#:      meshes        exponent   shift    distance from -2.9
+#:      res 12 vs 20   -2.629    8.33%     9.3%
+#:      res  8 vs 10   -2.347    7.14%    **19.0%**
+#:
+#: The app's own defaults are the second row: a *smaller* shift accompanying
+#: more than twice the error, because resolutions 8 and 10 are close together
+#: and both coarse. So `exponent_resolved` means "the two meshes agree", and
+#: it does not mean "the exponent is right".
+#:
+#: 10% is therefore a floor on obvious non-convergence rather than a
+#: certificate. It rejects the resolution-5 sweep (26% shift, 33% from theory)
+#: and admits both rows above — one of which is 19% off.
+EXPONENT_RESOLVED_SHIFT_IS_A_LOWER_BOUND = True
+EXPONENT_RESOLVED_SHIFT = 0.10
+
+
 @dataclass
 class SweepResult:
     parameter: str
@@ -50,6 +87,46 @@ class SweepResult:
             return float("nan")
         return float(np.polyfit(np.log(self.values[positive]),
                                 np.log(self.responses[positive]), 1)[0])
+
+    @property
+    def exponent_alternate(self) -> float:
+        """The same slope fitted to the second resolution's responses.
+
+        Free: the sweep already solved these. `nan` without an alternate,
+        which is the honest answer rather than a copy of the primary.
+        """
+        if self.alternate is None:
+            return float("nan")
+        positive = (self.values > 0) & (self.alternate > 0)
+        if positive.sum() < 2:
+            return float("nan")
+        return float(np.polyfit(np.log(self.values[positive]),
+                                np.log(self.alternate[positive]), 1)[0])
+
+    @property
+    def exponent_shift(self) -> float:
+        """How far the exponent moved between the two mesh resolutions.
+
+        Relative to the primary, so it reads as a fraction of the number
+        being reported. This is the uncertainty on the *answer*; `noise_floor`
+        is the uncertainty on the inputs, and they are not interchangeable —
+        two meshes can agree on every response and still disagree on the slope
+        through them.
+        """
+        other = self.exponent_alternate
+        mine = self.exponent
+        if not (np.isfinite(other) and np.isfinite(mine)) or mine == 0.0:
+            return float("nan")
+        return float(abs(other - mine) / abs(mine))
+
+    @property
+    def exponent_resolved(self) -> bool:
+        """Whether the two resolutions agree on the slope well enough to quote
+        it. `False` without a second resolution: unmeasured is not small."""
+        shift = self.exponent_shift
+        if not np.isfinite(shift):
+            return False
+        return shift <= EXPONENT_RESOLVED_SHIFT
 
     @property
     def noise_floor(self) -> float:
@@ -93,7 +170,9 @@ class SweepResult:
             rows.append(f"  {v:10.3f} {r:9.4f}{alt}")
         rows.append(
             f"exponent={self.exponent:+.2f}  span={self.span:.2f}  "
-            f"noise={self.noise_floor:.4f}  trustworthy={self.trustworthy}"
+            f"noise={self.noise_floor:.4f}  trustworthy={self.trustworthy}\n"
+            f"exponent_alt={self.exponent_alternate:+.2f}  "
+            f"shift={self.exponent_shift:.3f}  resolved={self.exponent_resolved}"
         )
         return "\n".join(rows)
 

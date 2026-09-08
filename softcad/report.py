@@ -237,6 +237,11 @@ def sweep_elongation_note(elongations) -> Optional[str]:
     )
 
 
+#: Mirror of `sim.sweep.EXPONENT_RESOLVED_SHIFT`, so a report can state the
+#: bar it applied without this module importing `sim`. A test pins them equal.
+EXPONENT_RESOLVED_SHIFT = 0.10
+
+
 #: Marker put beside any quantity that was not verified. Deliberately ugly
 #: and deliberately inline: a reader skimming a table for numbers reads line
 #: by line, and a footnote does not travel with a copied row.
@@ -856,14 +861,35 @@ def comparison_quantities(report) -> List[Quantity]:
 
 def sweep_quantities(report) -> List[Quantity]:
     """Quantities from a `sim.sweep.SweepResult`."""
+    shift = float(getattr(report, "exponent_shift", float("nan")))
+    resolved = bool(getattr(report, "exponent_resolved", False))
+    if np.isfinite(shift):
+        detail = (f"the second mesh resolution fits "
+                  f"{float(report.exponent_alternate):+.3f} against "
+                  f"{float(report.exponent):+.3f}, a {shift:.1%} shift")
+    else:
+        detail = "no second resolution was run, so the slope's own spread is unmeasured"
     return [
         Quantity(
             name=f"{report.parameter} exponent",
             value=float(report.exponent),
             unit="log-log slope",
+            # Two conditions, because they check different things: the span
+            # test says the trend beats the noise in the *responses*, and the
+            # shift test says the two meshes agree on the *slope*. A sweep can
+            # pass the first and fail the second — measured at 8.3% on a
+            # cantilever whose cells were inside the characterised range the
+            # whole time.
             basis=("power-law fit across the sweep; trustworthy only if the "
-                   "trend spans 5x the discretisation noise floor"),
-            trustworthy=bool(report.trustworthy),
+                   "trend spans 5x the discretisation noise floor and the two "
+                   f"mesh resolutions agree on the slope to "
+                   f"{EXPONENT_RESOLVED_SHIFT:.0%} — " + detail +
+                   ". That agreement is a lower bound on the error, not an "
+                   "estimate of it: two coarse meshes can agree and both be "
+                   "wrong. Measured on a cantilever, resolutions 8 and 10 "
+                   "agreed to 7.1% while sitting 19% from the closed-form "
+                   "exponent"),
+            trustworthy=bool(report.trustworthy) and resolved,
         ),
     ]
 

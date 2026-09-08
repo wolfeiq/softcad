@@ -9404,3 +9404,57 @@ The material table still has no elongation note. Tier 2 has never been swept
 for cell shape.
 
 15 new tests; suite 913 passed, 121 deselected (fast tier); the slow exponent-shift test run explicitly, 1 passed in 697s.
+
+
+## Session 157 — the same assumption, a third time, and the instrument that under-reports
+
+Two fires ago I assumed an exponent cancels the tier's systematic error and it
+did not. Last fire I built a guard that fires when a swept sample leaves the
+characterised cell-elongation range, which assumes the exponent is stable
+*inside* it, and I wrote down that this was unmeasured and was the same
+assumption in smaller form. It is wrong too.
+
+Both resolution 12 (max elongation 3.35) and resolution 20 (2.01) are inside
+the range. Their exponents are **-2.629** and **-2.848** — 8.3% apart, moving
+monotonically toward the composite bending+shear value of about -2.9 as the
+cells become cubic. Staying inside the range bounds the deflection ratio and
+says nothing about the slope.
+
+**The instrument for this already existed and was pointed at the wrong
+quantity.** `noise_floor` measures how far the two mesh resolutions disagree
+about the *responses*; `trustworthy` asks whether the trend beats that. Neither
+touches the *slope*, which is the only number the sweep reports. Fitting the
+slope to the alternate responses costs nothing — the sweep already solved them
+— so `SweepResult` now exposes `exponent_alternate`, `exponent_shift` and
+`exponent_resolved`, and a swept quantity must pass both tests to read as
+trustworthy.
+
+**Then I measured the application's own defaults, and the new instrument
+under-reported too.** Resolutions 8 and 10 give an exponent of **-2.347** with
+a shift of **7.14%** — a *smaller* shift than the 12-vs-20 pair, while sitting
+**19%** from the closed form against their 9.3%. Two coarse meshes agree with
+each other and are both wrong.
+
+So the shift is a lower bound on the error and not an estimate of it, and I
+had written the opposite into the constant's docstring an hour earlier —
+"a shift under 10% has corresponded to being within roughly 10% of theory".
+That sentence was true of the two cases I had at the time and false of the one
+that actually ships. Corrected in the constant and in the `basis` every report
+carries, with the 7.14%/19% case quoted so the limitation travels with the
+number.
+
+**What I am leaving unfixed, deliberately.** The default sweep reports an
+exponent 19% from theory and passes both tests. The bar catches obvious
+non-convergence — it rejects the resolution-5 sweep at 26% shift and 33% error
+— and certifies nothing beyond that. Fixing it means changing the default
+resolutions, which changes what every sweep in the application reports and
+costs solve time on every one; that is a fire with a cost measurement in it,
+not a paragraph here.
+
+Three fires, three versions of the same mistake: assuming a ratio, a range, or
+a two-mesh agreement bounds an error, and finding each time that it does not.
+The pattern worth extracting is that agreement between two nearby
+configurations is evidence of *smoothness*, not of *accuracy*, and this
+project has now paid for that lesson three times.
+
+18 new tests; suite 931 passed, 121 deselected (fast tier).

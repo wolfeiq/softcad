@@ -2435,6 +2435,57 @@ nothing about a sweep that stays inside it, which may be optimistic. The
 material table still carries no elongation note at all. Tier 2 has never been
 swept for cell shape.
 
+
+### 2.55 The sweep measured the spread in its inputs, not in its answer
+
+2.54's note fires when a swept sample leaves the characterised cell-elongation
+range, which assumes the exponent is stable inside it. I recorded that
+assumption as unmeasured and as "the same one I got wrong last fire, in a
+smaller form". Measured, it is wrong again.
+
+| resolution | max cell elongation | exponent | distance from -2.9 |
+|---|---|---|---|
+| 20 | 2.01 | **-2.848** | 1.8% |
+| 12 | 3.35 | **-2.629** | 9.3% |
+| 5 | 8.03 | -1.941 | 33% |
+
+The first two are **both inside** the characterised range and their exponents
+differ by **8.3%**, converging monotonically toward the composite bending+shear
+expectation as the cells become cubic. So the range bounds the deflection
+ratio and does not bound the exponent.
+
+**The instrument was already there and pointed at the wrong quantity.**
+`noise_floor` is the largest relative disagreement between the two mesh
+resolutions' *responses*, and `trustworthy` asks whether the trend beats it.
+Nothing measured the spread in the **slope**, which is the number a sweep
+reports. `SweepResult` now fits the slope to the alternate responses it had
+already solved for — free — and exposes `exponent_alternate`,
+`exponent_shift` and `exponent_resolved`. `sweep_quantities` requires both the
+span test and the shift test, because they check different things.
+
+**And then the shift itself turned out to under-report.** Measuring the
+application's own defaults:
+
+| meshes | exponent | shift | distance from -2.9 |
+|---|---|---|---|
+| res 12 vs 20 | -2.629 | 8.33% | 9.3% |
+| **res 8 vs 10 (the app default)** | **-2.347** | **7.14%** | **19.0%** |
+
+A *smaller* shift accompanying more than twice the error, because resolutions
+8 and 10 are close together and both coarse. Two meshes can agree with each
+other and both be wrong, so the shift is a **lower bound on the error, not an
+estimate of it** — and `exponent_resolved` means "the two meshes agree", not
+"the exponent is right". The constant's docstring and the reported `basis`
+both say so, quoting the 7.14%/19% case.
+
+**Not fixed, and recorded rather than papered over:** the app's default sweep
+reports an exponent **19% from the closed form** and passes both tests. The
+bar rejects obvious non-convergence — it threw out the resolution-5 sweep at
+26% shift and 33% error — and certifies nothing. Widening the default
+resolution pair, or raising it, would change what every sweep in the app
+reports and needs its own fire with the cost measured. The material table
+still carries no elongation note; Tier 2 has never been swept for cell shape.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*
