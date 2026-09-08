@@ -865,8 +865,9 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
     is the statistic least entitled to be believed on one mesh. The location
     and the load-scaling hold up without it; the magnitude does not.
     """
-    from ..report import TIER_ENVELOPES, strain_quantities
+    from ..report import TIER_ENVELOPES, elongation_note, strain_quantities
     from ..sim.strain import strain_report
+    from ..sim.tetmesh import cell_elongation
 
     snapshot = record.last_solve
     if snapshot is None:
@@ -905,6 +906,13 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
         "magnitude is one element's value and needs the second resolution "
         "that was run here before it may be quoted at all.",
     ]
+    # Whether the tier's published band describes this solve at all. Taken
+    # from the mesh that was actually solved, not from the resolution asked
+    # for — `min_cells` can stretch the cells regardless of what was
+    # requested, and the envelope is characterised on near-cubic ones.
+    outside = elongation_note(cell_elongation(snapshot.mesh.vertices))
+    if outside:
+        notes.append(outside)
     # Which material the peak actually sits in. A margin is the peak divided
     # by *that* material's break strain, so quoting one material's figure
     # against another's part is a confident wrong answer — and the panel

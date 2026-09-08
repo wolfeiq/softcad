@@ -9303,3 +9303,52 @@ to measure. The ratio question displaced it, and the boundary numbers I have
 (0.135 at L=60 res 9, 0.163 at L=30, 0.052 at L=120) are one geometry each.
 
 10 new tests; suite 882 passed, 119 deselected (fast tier).
+
+
+## Session 155 — stating the condition a headline number was measured under
+
+Last fire found that Tier 1's published 0.36-0.56 holds only for near-cubic
+cells, and I deferred changing the envelope on purpose: it is a number that
+appears in the README, in `report.py`, and in every document this project
+exports, and the honest version of that edit needed the seed parts measured
+rather than assumed. That measurement is now in hand, so this is the edit.
+
+**The band survives; the condition attaches to it.** Against the five
+measurements, 0.36-0.56 brackets 0.500, 0.517 and 0.409 and misses 0.237 and
+0.210 by 34% and 42%. So the number was never wrong — it was unconditioned,
+which is a different defect and a quieter one. A sixth caveat now names cell
+shape and carries the measurements, because a caveat that says "may be
+inaccurate" gives a reader nothing to do.
+
+**The part I care about is not the caveat.** A caveat is still prose living in
+data. `report.elongation_note` returns the sentence a document must carry when
+its mesh is outside the characterised range and `None` when it is inside, and
+`_run_strain_margin` attaches it from **the mesh that was actually solved**
+rather than from the resolution that was requested — `min_cells` stretches
+cells regardless of what was asked for, so trusting the request would be
+trusting the wrong number.
+
+**One test earns the whole change.** The note fires *exactly* when the
+published band fails to contain the measured ratio — all five points, both
+directions. That is not a threshold I chose and then defended; it is a
+property linking two things that were previously independent, and if either
+moves without the other the test fails and names which. Setting
+`CHARACTERISED_CELL_ELONGATION` to 4.0 and the band to 0.36-0.56 are now one
+decision rather than two.
+
+**Checking which parts can actually reach it.** `loaded_finger` at resolution
+4 reads 3.71 — inside. `pneunet_finger` 3.94 — inside. Only
+`floppy_tentacle` crosses: 6.70 at resolution 4, 4.46 at 6, 3.35 at 8. My
+first end-to-end test used `loaded_finger` and **skipped**, which is a test
+that proves nothing while looking like it passed; pointing it at the tentacle
+made it run. Worth recording, because a skipped integration test is the
+easiest kind of green to accept without noticing.
+
+**Not done:** only the strain margin attaches the note. The sweep and material
+table go through the same `_retain_report` and do not. The sweep's headline is
+an exponent, which is a ratio and cancels much of the tier's systematic error
+— that argues for a *different* note, not for none, and I have not measured
+what that note should say. Tier 2's envelope has never been swept for cell
+shape at all.
+
+18 new tests; suite 899 passed, 120 deselected (fast tier).

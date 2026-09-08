@@ -188,6 +188,34 @@ def _warn_if_part_underresolved(vertices, tets, cell_size) -> None:
     )
 
 
+def cell_elongation(vertices) -> float:
+    """Longest grid cell dimension over the shortest, recovered from a mesh.
+
+    The grid spacing is the median gap between distinct coordinate values on
+    each axis, which is exact for the uniform grid this module builds. Public
+    because the number belongs to any consumer of a solve, not just to the
+    mesher: `report.TIER_ENVELOPES` is characterised on near-cubic cells and
+    a caller with only a `TetMesh` in hand has no other way to find out where
+    it stands. Verified to reproduce the grid values it is derived from at
+    1.63, 2.15, 3.34, 6.01 and 6.67.
+
+    Returns 1.0 for a mesh too degenerate to have a spacing on some axis,
+    which is the neutral answer — that mesh has a bigger problem, and
+    `MIN_PART_CELLS` is what reports it.
+    """
+    points = np.asarray(vertices, dtype=float)
+    dims = []
+    for axis in range(3):
+        unique = np.unique(np.round(points[:, axis], 6))
+        if len(unique) < 2:
+            return 1.0
+        dims.append(float(np.median(np.diff(unique))))
+    dims = np.asarray(dims)
+    if dims.min() <= 0.0:
+        return 1.0
+    return float(dims.max() / dims.min())
+
+
 def _warn_if_cells_elongated(cell_size) -> None:
     """Warn when the cells are too stretched for the recorded envelope.
 

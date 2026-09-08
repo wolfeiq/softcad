@@ -94,6 +94,9 @@ TIER_ENVELOPES: Dict[str, TierEnvelope] = {
             "geometric error refinement cannot remove",
             "peak strain magnitude does not converge (6.8% at resolution 12); "
             "peak location and load-scaling do",
+            "characterised on near-cubic tet cells only: the same cantilever "
+            "reads 0.517 at cell elongation 2.15, 0.409 at 3.34 and 0.210 at "
+            "6.67, so an elongated mesh falls outside this band entirely",
         ),
     ),
     "tier2": TierEnvelope(
@@ -148,6 +151,49 @@ TIER_ENVELOPES: Dict[str, TierEnvelope] = {
         ),
     ),
 }
+
+#: Cell elongation above which `TIER_ENVELOPES["tier1"]` stops describing the
+#: solve, so a number taken from it is uncharacterised rather than bounded.
+#:
+#: Measured on Ecoflex cantilevers, each with a plateau verified over load and
+#: a mesh verified to be the drawn part:
+#:
+#:      elongation 1.63 -> 0.500      elongation 6.01 -> 0.237
+#:      elongation 2.15 -> 0.517      elongation 6.67 -> 0.210
+#:      elongation 3.34 -> 0.409
+#:
+#: The band this module publishes is 0.36-0.56. It brackets the first three
+#: and excludes the last two by 40%, and the mechanism is in
+#: `sim.tetmesh.CELL_ELONGATION_WARN` — `min_cells` floors the thin axes,
+#: which is necessary, and stretches the cells whenever the long axis is
+#: coarse.
+#:
+#: Duplicated from `sim.tetmesh` rather than imported: this module deliberately
+#: depends on nothing in `sim`, so that a report cannot be made to disagree
+#: with itself by a change to the solver. A test pins the two equal.
+CHARACTERISED_CELL_ELONGATION = 4.0
+
+
+def elongation_note(elongation: float) -> Optional[str]:
+    """The note a report must carry when its mesh is outside the envelope.
+
+    `None` when the mesh is inside it, so a caller can append unconditionally
+    without deciding anything. Returning a sentence rather than a bool because
+    the number belongs in the document: a reader who sees "outside the
+    envelope" and not "by how much, and which way" cannot act on it.
+    """
+    if elongation <= CHARACTERISED_CELL_ELONGATION:
+        return None
+    return (
+        f"The solve mesh has cells {elongation:.2f}x longer than they are "
+        f"thin, past the {CHARACTERISED_CELL_ELONGATION} this tier was "
+        "characterised to. The accuracy band quoted above does not apply "
+        "here: measured on a cantilever, the same part reads 0.409 of closed "
+        "form at elongation 3.34 and 0.210 at 6.67, so a number from an "
+        "elongated mesh is uncharacterised rather than merely less accurate. "
+        "Raise the solve resolution until the cells are nearer cubic."
+    )
+
 
 #: Marker put beside any quantity that was not verified. Deliberately ugly
 #: and deliberately inline: a reader skimming a table for numbers reads line

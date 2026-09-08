@@ -2323,6 +2323,66 @@ across geometries — the ratio question turned out to be the larger one, and
 the boundary measurements that exist (0.135 at L=60 res 9, 0.163 at L=30, 0.05
 at L=120) are each single-geometry.
 
+
+### 2.53 The envelope now states the condition it was measured under
+
+2.52 deferred this deliberately: `report.TIER_ENVELOPES["tier1"]` quotes
+**0.36-0.56** of closed form, travels into every exported document, and said
+nothing about the shape of the tet cells it was characterised on. Changing a
+number the whole project quotes deserved its own fire, with the seed parts
+measured rather than assumed. Both are done.
+
+**The band is right, conditionally, and the condition is now stated.** Against
+the session-154 measurements:
+
+| elongation | ratio | inside 0.36-0.56 |
+|---|---|---|
+| 1.63 | 0.500 | yes |
+| 2.15 | 0.517 | yes |
+| 3.34 | 0.409 | yes |
+| 6.01 | 0.237 | **no, 34% below** |
+| 6.67 | 0.210 | **no, 42% below** |
+
+A sixth caveat now names cell shape and carries the numbers rather than the
+conclusion — a caveat reading "may be inaccurate" cannot be acted on.
+
+**Written into the code, not only into the caveat.** `report.elongation_note`
+returns the sentence a document must carry when its mesh is outside the
+characterised range, and `None` when it is inside, so a caller appends
+unconditionally and decides nothing. `_run_strain_margin` attaches it from
+**the mesh that was actually solved**, not from the resolution that was asked
+for — `min_cells` can stretch the cells regardless of the request.
+
+**The property worth having, and it is a test rather than a claim:** the note
+fires *exactly* when the published band fails to contain the measured ratio.
+All five measurements, no exceptions. If either the band or the threshold
+moves without the other, that test fails and says which.
+
+`sim.tetmesh.cell_elongation` recovers the grid spacing from a mesh's own
+vertices — verified to reproduce 1.63, 2.15, 3.34, 6.01 and 6.67 exactly — so
+a consumer holding only a `TetMesh` can find out where it stands. The
+threshold is duplicated in `report` rather than imported, because that module
+deliberately depends on nothing in `sim`; a test pins the two equal.
+
+**Which parts can reach it.** Measured across the seeds:
+
+| seed | res 4 | res 6 | res 8 | res 12 |
+|---|---|---|---|---|
+| `loaded_finger` | 3.71 | 2.47 | 1.87 | 1.24 |
+| `pneunet_finger` | 3.94 | 2.63 | 1.97 | 1.32 |
+| `floppy_tentacle` | **6.70** | **4.46** | 3.35 | 2.23 |
+
+Only `floppy_tentacle` crosses the threshold at a usable resolution, and it is
+what the end-to-end test uses — the fingers stay inside even at resolution 4
+and could not exercise the path at all.
+
+**Not done:** the note is attached by the strain-margin analysis only. The
+parameter sweep and material table build reports through the same
+`_retain_report` and do not carry it; the sweep reports an exponent, which is
+a ratio and cancels much of the tier's systematic error, but that is an
+argument for a different note rather than for none. Tier 2's envelope is
+uncharacterised for cell shape — it was never swept.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*
