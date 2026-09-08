@@ -406,6 +406,25 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
           {!solve.converged && <span className="warn"> (not converged)</span>}
         </span>
       )}
+      {/* What the mesher and solver said while producing that number.
+          `_node_notes` in the server states the rule these follow: a warning
+          that reaches no user is not a warning. These went to the server log
+          only, including the one that fires on the application's OWN default
+          Tier 2 settings — a mesh measured at 0.52 of closed form, below the
+          floor of the band the report attaches to it. Collapsed by default
+          because the common case is that nothing is flagged. */}
+      {solve && solve.notes.length > 0 && (
+        <details className="solve-notes">
+          <summary className="warn">
+            {solve.notes.length} note{solve.notes.length > 1 ? 's' : ''} about this solve
+          </summary>
+          <ul>
+            {solve.notes.map((note, i) => (
+              <li key={i}>{note}</li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       <span className="project-name">{projectName}</span>
       <span className={`status status-${status}`}>{status}</span>

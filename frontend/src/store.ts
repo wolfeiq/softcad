@@ -17,6 +17,10 @@ interface SolveData {
   converged: boolean
   steps: number
   quality: string
+  /** What the mesher and solver said while producing this result. Empty is
+   *  the common case; a non-empty list is the tool telling the user something
+   *  about the number it just gave them. */
+  notes: string[]
 }
 
 interface AnimationData {
@@ -196,6 +200,7 @@ export const useDocStore = create<DocState>((set, get) => ({
             converged: msg.converged,
             steps: msg.steps,
             quality: msg.quality,
+            notes: msg.notes ?? [],
           },
         })
       } else if (msg.type === 'animation_started') {

@@ -3092,6 +3092,76 @@ direction on this part and is not yet checked against a second one, which is
 why it is a warning and not a refusal. `SURFACE_GEOMETRY_FIDELITY` and
 `MEASURED_VOLUME_CONCENTRATION` are one beam at one `target_elements`.
 
+
+### 2.67 The warnings reached no user — and the app runs the worst configuration measured
+
+Following 2.66's grading metric to its consequence found two things, one of
+them a defect in the shipped product and one a defect in my own last fire.
+
+**The application's Tier 2 settings are the worst configuration this project
+has measured.** `api/ws.py` passes `TIER2_ELEMENTS = 500` and lets
+`solve_accurate`'s `surface_resolution=64` default stand. On the reference
+cantilever:
+
+| surface_resolution | elements | concentration | fraction of closed form | seconds |
+|---|---|---|---|---|
+| 32 | 9521 | 0.048 | **0.6213** | **28** |
+| 48 | 17601 | 0.025 | 0.5828 | 117 |
+| **64 — what the app runs** | 19187 | 0.017 | **0.5221** | **588** |
+
+It is the least accurate — **below the 0.58 floor** of the band `report.py`
+publishes for this tier — and **21x slower** than a setting that is more
+accurate. Strictly dominated on both axes. 2.66's concentration metric ordered
+all three correctly before any of them was solved, which is the first
+prediction it has made rather than described; on three points that is
+consistent, not established.
+
+**Element count is not the cost model, and 2.65's threshold was justified on
+the assumption that it was.** sr64 has 9% more elements than sr48 and takes 5x
+the time. `SLOW_SOLVE_ELEMENTS = 25_000` was deliberately placed above the
+app's 19187 "so the interactive path stays quiet" — on the reasoning that
+19187 sat below the 28557/373s anchor and was therefore fast. It is 588s, the
+slowest thing measured. The threshold is kept, because it catches the
+37254-element mesh it was written for, but its stated justification is
+retracted in the code.
+
+**The default is deliberately NOT changed.** A sphere is insensitive to
+`surface_resolution` — 0.9793 to 0.9838 of exact volume from sr24 to sr64, with
+concentration ~0.19 and well-graded at every setting. The pathology is specific
+to box-like parts, and changing a shipped default on the evidence of one beam
+is the generalisation session 101 exists to prevent. Recorded, with the
+measurement, as a decision for Mary.
+
+**What is fixed instead: the warnings now reach the user.** `_node_notes` has
+carried this project's rule in its docstring since the gripper note — *"A
+warning that reaches no user is not a warning."* Everything `sim/tier2.py` has
+learned to say across four sessions went to Python's `warnings` machinery and
+stopped at the server log; the solve payload had no field for it. So the one
+warning that fires on the application's own default path, correctly reporting
+that the mesh sits outside the published band, was invisible.
+
+`_capturing_solver_notes` runs a solve and returns `(value, notes)`. It is
+called **inside the worker thread** rather than around the `await`:
+`warnings.catch_warnings` swaps global state, so on the event loop it would
+also capture warnings from whatever short message was handled while the solve
+ran and attribute them to the solve. Tier 1's `tetrahedralize` moved into the
+threaded function with its solve — it is the call that warns about an
+under-resolved part and elongated cells, the two things a Tier 1 user most
+needs told, and it was running outside any capture.
+
+**Verified by invariance:** value passes through unchanged, a quiet solve gives
+`[]` rather than `None` (an absent field is indistinguishable from an older
+server), repeats collapse, distinct warnings keep their order, and an exception
+still propagates — a capture that swallowed the failure path would cost the
+user the error message that tells them what to fix.
+
+**Not done:** whether the application should move off `surface_resolution=64`
+is a product decision and is left open with the numbers attached. The
+concentration metric has now predicted an ordering it was not fitted to, but
+on one part at one element budget — a second part would make it a model rather
+than a statistic. And nothing yet surfaces analysis-time warnings the same way;
+this covers the solve path only.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

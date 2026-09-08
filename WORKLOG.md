@@ -10042,3 +10042,75 @@ it, not a derivation. And the metric is characterised on one beam at one
 element budget, which is why it warns instead of refusing.
 
 14 new tests; suite 1072 passed, 146 deselected.
+
+
+## Session 168 — the app runs the worst configuration measured, and nobody was told
+
+2.66 built a mesh-grading metric. Following it to its consequence found a
+defect in the shipped product and a defect in my own previous fire.
+
+**The application's Tier 2 settings are the worst configuration measured in
+this project.** `api/ws.py` sends `TIER2_ELEMENTS = 500` and lets
+`solve_accurate`'s `surface_resolution=64` stand. On the reference cantilever
+that is 19187 elements, concentration 0.017, **0.5221 of closed form** — below
+the 0.58 floor of the band `report.py` publishes for the tier — in **588
+seconds**. sr32 reads 0.6213 in 28 seconds. The shipped setting is beaten on
+accuracy and on time by a factor of twenty-one.
+
+2.66's concentration metric put all three configurations in the right order
+before any of them was solved: 0.048, 0.025, 0.017 against 0.6213, 0.5828,
+0.5221. That is the first prediction it has made rather than described. Three
+points is consistent, not established, and I have said so rather than promoting
+it.
+
+**And it refuted my own threshold from 2.65.** sr64 has 9% more elements than
+sr48 and takes five times as long, so element count is not the cost model.
+`SLOW_SOLVE_ELEMENTS = 25_000` was placed above the app's 19187 deliberately,
+with the stated reason that the interactive path should stay quiet — on the
+assumption that 19187 elements was fast because it sat below the 28557/373s
+anchor. It is the slowest thing measured. The threshold survives because it
+catches the 37254-element mesh it was written for; its justification does not,
+and the retraction is in the code beside it.
+
+**I did not change the default, and the reason is a measurement.** A sphere is
+insensitive to `surface_resolution`: 0.9793 to 0.9838 of exact volume from sr24
+to sr64, concentration ~0.19 and well graded throughout. The pathology belongs
+to box-like parts. Changing a shipped default on one beam is exactly the
+generalisation session 101 was written to stop, so it is recorded with its
+numbers as a decision for Mary instead.
+
+**What I fixed is that none of this reached anyone.** `_node_notes` has carried
+the rule in its own docstring since the gripper note: *"A warning that reaches
+no user is not a warning."* It was written because a library node warned that
+its fingers would not close and wrote that to the server log. The same hole was
+open one layer down — everything `sim/tier2.py` has learned to say over four
+sessions went to `warnings` and stopped at the log, and the solve payload had
+no field for it. The single warning that fires on the app's own default path,
+correctly reporting a mesh outside the published band, was invisible to anyone
+using a browser.
+
+`_capturing_solver_notes` now returns `(value, notes)`, called **inside the
+worker thread** rather than around the `await`. That placement is deliberate:
+`warnings.catch_warnings` swaps global state, so on the event loop it would
+also catch warnings from whatever short message happened to be handled during
+the solve and file them under the solve. Tier 1's `tetrahedralize` moved into
+the threaded function alongside its solve — it is the call that warns about an
+under-resolved part and about elongated cells, and it had been running outside
+any capture at all.
+
+**Verified by invariance**, since there is no number here to check against a
+closed form: the value passes through unchanged; a quiet solve returns `[]` and
+not `None`, because an absent field cannot be told apart from an older server;
+repeated warnings collapse; distinct ones keep their order; and an exception
+still propagates, since a capture that swallowed the failure path would cost
+the user the message telling them what to fix. The toolbar renders the list
+only when it is non-empty — a permanently visible empty box is how you teach
+someone to stop looking at that spot.
+
+**Not done:** whether the application should move off `surface_resolution=64`
+is left open with the numbers attached. The concentration metric has predicted
+an ordering it was not fitted to, but on one part at one element budget; a
+second part would make it a model rather than a statistic. And analysis-time
+warnings still do not travel this way — this is the solve path only.
+
+20 new tests; suite 1092 passed, 146 deselected.

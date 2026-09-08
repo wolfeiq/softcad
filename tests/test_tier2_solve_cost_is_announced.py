@@ -57,10 +57,30 @@ class TestTheThresholdIsWhereTheMeasurementsPutIt:
         assert MEASURED_SOLVE_COST[max(MEASURED_SOLVE_COST)] > 300
 
     def test_it_sits_above_the_applications_own_mesh(self):
-        """`api/ws.py` uses target_elements=500, which builds 19187 elements
-        here. Warning on the interactive path every solve would train the user
-        to ignore the warning."""
+        """`api/ws.py` uses target_elements=500, which builds 19187 elements.
+
+        This was justified as "warning on the interactive path every solve
+        would train the user to ignore the warning", on the assumption that
+        19187 elements was fast because it sits below the 28557/373s anchor.
+        **That assumption was wrong**: 2.67 measured that mesh at 588 seconds,
+        the slowest configuration in the module. The threshold is kept — it
+        catches the 37254-element mesh it was written for — but it is no
+        longer claimed to leave only fast solves quiet, and `MESH_GRADING_WARN`
+        is what actually fires on the application's path.
+        """
         assert SLOW_SOLVE_ELEMENTS > 19187
+
+    def test_element_count_is_not_the_cost_model(self):
+        """The refutation, as a measurement rather than a note. 19187 elements
+        cost 588s where 17601 cost 117s — 9% more elements, 5x the time — so
+        no threshold on count alone can separate fast from slow."""
+        from softcad.sim.tier2 import APP_CONFIGURATION_COST
+
+        _, _, _, mid = APP_CONFIGURATION_COST[48]
+        big_n, _, _, big = APP_CONFIGURATION_COST[64]
+        mid_n = APP_CONFIGURATION_COST[48][0]
+        assert big_n / mid_n < 1.15
+        assert big / mid > 4.0
 
     def test_the_cost_table_grows_faster_than_the_element_count(self):
         """The reason a count alone is not an answer: it is not linear."""

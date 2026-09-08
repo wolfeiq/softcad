@@ -266,6 +266,37 @@ SURFACE_GEOMETRY_FIDELITY = {
 #: by a few large interior elements that the surface budget never reaches.
 MEASURED_VOLUME_CONCENTRATION = {32: 0.048, 48: 0.025, 64: 0.017}
 
+#: The full picture on the reference cantilever at `target_elements=500`, and
+#: the reason `surface_resolution` is the wrong knob to reach for:
+#: `surface_resolution: (elements, concentration, fraction, seconds)`.
+#:
+#:     sr32    9521 el   conc 0.048   0.6213    28s
+#:     sr48   17601 el   conc 0.025   0.5828   117s
+#:     sr64   19187 el   conc 0.017   0.5221   588s
+#:
+#: **sr64 is what the application runs** — `solve_accurate`'s default surface
+#: resolution with `api/ws.py`'s `TIER2_ELEMENTS = 500`. It is the least
+#: accurate configuration measured, below the 0.58 floor of the band
+#: `report.py` publishes for this tier, and it is also **21x slower** than
+#: sr32, which is more accurate. Strictly dominated on both axes.
+#:
+#: **Cost is not a function of element count.** sr64 has 9% more elements than
+#: sr48 and takes 5x the time. Concentration tracks the time far better than
+#: the count does, which is consistent with a badly graded mesh — tiny surface
+#: elements next to large interior ones — being ill-conditioned for the Krylov
+#: solve. That is an explanation offered; the timings are the measurement.
+#:
+#: **The default is not changed on this evidence.** A sphere is insensitive to
+#: `surface_resolution`: 0.9793 to 0.9838 of exact volume from sr24 to sr64,
+#: concentration ~0.19 throughout, well graded at every setting. The pathology
+#: is specific to box-like parts, and lowering a shipped default on one beam
+#: is the generalisation session 101 was written to stop.
+APP_CONFIGURATION_COST = {
+    32: (9521, 0.048, 0.6213, 28),
+    48: (17601, 0.025, 0.5828, 117),
+    64: (19187, 0.017, 0.5221, 588),
+}
+
 #: Warn below this. sr32 sits at 0.048 and reads 0.6213; sr48 sits at 0.025 and
 #: reads 0.5828, outside the band's own low end. 0.03 is between them.
 #:
@@ -297,19 +328,25 @@ ENVELOPE_QUALITY_RATIO_LIMIT = 1.8
 MEASURED_SOLVE_COST = {7709: 50, 9596: 70, 12169: 86, 17601: 99, 28557: 373}
 
 #: Warn above this many elements that the solve is minutes rather than
-#: seconds. Set just under 28557 — the first measured point past six minutes —
-#: and above the 19187 the application's own `target_elements=500` produces,
-#: so the interactive path stays quiet and only genuinely batch-sized meshes
-#: are flagged.
+#: seconds. Just under 28557, the first measured point past six minutes.
 #:
 #: This exists because `solve_accurate`'s default `target_elements=6000`
 #: builds **37254** elements on that beam, larger than any point in
 #: `MEASURED_SOLVE_COST`, and a solve at it ran past 25 minutes without
 #: finishing. Nothing said so: meshing returned in a second and the solve
-#: simply sat there. The default is deliberately left alone — a caller may
-#: legitimately want the finer mesh, and changing a public default's cost and
-#: accuracy profile is a product decision, not a fire's — but it no longer
-#: happens silently.
+#: simply sat there.
+#:
+#: **This threshold's original justification was wrong and is retracted.** It
+#: was placed above 19187 — what the application's own settings produce — on
+#: the stated ground that "the interactive path stays quiet". That assumed
+#: 19187 elements was fast because it sits below the 28557/373s anchor. It is
+#: not: measured, that mesh takes **588 seconds**, the slowest configuration in
+#: this module. Element count is simply not the cost model — see
+#: `APP_CONFIGURATION_COST`, where 9% more elements cost 5x the time.
+#:
+#: The count threshold is kept because it does catch the genuinely huge mesh it
+#: was written for, but `MESH_GRADING_WARN` is the one that catches the
+#: expensive-and-inaccurate case, and it fires on the application's path.
 SLOW_SOLVE_ELEMENTS = 25_000
 
 

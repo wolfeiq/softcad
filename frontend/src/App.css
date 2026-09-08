@@ -568,6 +568,29 @@
   color: #8cc7f5;
 }
 
+/* Mesher and solver warnings for the last solve. In the toolbar because they
+   are about the number displayed beside them, and collapsed because the common
+   case is that there are none. */
+.solve-notes {
+  font-size: 0.8em;
+  max-width: 32rem;
+}
+
+.solve-notes summary {
+  cursor: pointer;
+}
+
+.solve-notes ul {
+  margin: 0.3rem 0 0;
+  padding-left: 1.1rem;
+  color: #b9c2cc;
+  font-weight: normal;
+}
+
+.solve-notes li {
+  padding: 0.15rem 0;
+}
+
 /* Analyses the server still holds besides the one on screen. Compact and
    unbulleted: it is a short list of downloads, not prose. */
 .retained-list {

@@ -73,6 +73,11 @@ export interface SolveMessage {
   converged: boolean
   steps: number
   quality: string
+  /** Warnings raised by the mesher and solver during this solve, de-duplicated
+   *  and in the order they were raised. Optional so an older server, which
+   *  sends no such field, is distinguishable from a solve that flagged
+   *  nothing. */
+  notes?: string[]
 }
 
 export interface AnimationMessage {

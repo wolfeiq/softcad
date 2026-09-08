@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import warnings
 
 import numpy as np
 from fastapi import WebSocket, WebSocketDisconnect
@@ -485,7 +486,7 @@ def _run_tier2(field, bcs, target_elements: int, max_iterations: int = TIER2_MAX
         dominant = field.material.palette[0]
         if dominant.model in ("yeoh", "mooney_rivlin", "neo_hookean"):
             model, coeffs = dominant.model, dominant.coeffs
-    return solve_accurate(
+    mesh, result = solve_accurate(
         field,
         bcs,
         target_elements=target_elements,
@@ -494,6 +495,53 @@ def _run_tier2(field, bcs, target_elements: int, max_iterations: int = TIER2_MAX
         coeffs=coeffs,
         max_iterations=max_iterations,
     )
+    return mesh, result
+
+
+def _capturing_solver_notes(fn, *args, **kwargs):
+    """Run a solve, returning `(value, notes)` with its warnings as text.
+
+    `_node_notes` states this project's rule already: *"A warning that reaches
+    no user is not a warning."* Compile warnings reach the node that raised
+    them. Mesher and solver warnings reached the server log and stopped there,
+    so everything `sim/tier2.py` has learned to say — that the mesh is graded
+    badly enough to sit outside the published accuracy band, that the solve
+    will take minutes, that `quality_ratio` has left the envelope — was
+    invisible to anyone using the tool through a browser.
+
+    Called inside the worker thread rather than around the `await`, because
+    `warnings.catch_warnings` swaps global state: on the event loop it would
+    also capture warnings from whatever short message happened to be handled
+    while the solve ran, and attribute them to the solve.
+
+    De-duplicated: `conforming_tetmesh` can raise the same warning for the
+    mesh and for a re-mesh, and a list that repeats itself reads as noise.
+    """
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        value = fn(*args, **kwargs)
+
+    notes: list = []
+    for entry in caught:
+        text = str(entry.message)
+        if text not in notes:
+            notes.append(text)
+    return value, notes
+
+
+def _run_tier1(field, bcs, resolution: int, quality: str, max_steps: int):
+    """Tier 1's mesh and solve, together, so both can be threaded and both
+    can have their warnings captured.
+
+    `tetrahedralize` used to run on the event loop. It is the call that warns
+    about an under-resolved part and about elongated cells — the two things a
+    user most needs told — so it belongs on the same side of the thread
+    boundary as the capture.
+    """
+    mesh = tetrahedralize(field, resolution=resolution)
+    solver = XPBDSolver(mesh, bcs, quality=quality)
+    solver.field = field
+    return mesh, solver.solve_to_rest(max_steps)
 
 
 async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
@@ -531,7 +579,8 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
 
     try:
         if tier == 2:
-            mesh, result = await asyncio.to_thread(
+            (mesh, result), solver_notes = await asyncio.to_thread(
+                _capturing_solver_notes,
                 _run_tier2,
                 field,
                 bcs,
@@ -540,10 +589,15 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
                 order,
             )
         else:
-            mesh = tetrahedralize(field, resolution=resolution)
-            solver = XPBDSolver(mesh, bcs, quality=quality)
-            solver.field = field
-            result = await asyncio.to_thread(solver.solve_to_rest, msg.get("max_steps", 60))
+            (mesh, result), solver_notes = await asyncio.to_thread(
+                _capturing_solver_notes,
+                _run_tier1,
+                field,
+                bcs,
+                resolution,
+                quality,
+                int(msg.get("max_steps", 60)),
+            )
     except (ValueError, KeyError) as exc:
         await websocket.send_json({"type": "error", "message": f"solve failed: {exc}"})
         return
@@ -578,6 +632,10 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
             "converged": bool(result.converged),
             "steps": int(result.iterations),
             "quality": quality,
+            # What the mesher and solver said while producing this number.
+            # Empty is the common case and means nothing was flagged — an
+            # absent field would be indistinguishable from an older server.
+            "notes": solver_notes,
         }
     )
 
