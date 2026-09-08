@@ -2692,6 +2692,57 @@ guards, since that default becomes real geometry the moment a node is placed.
 **Not done:** the `indices` selector editor is still read-only — the last of
 the three gaps recorded in 2.58, and now the only one.
 
+
+### 2.60 The `indices` editor was read-only for a reason — and offering it was a bug
+
+The last of the three capability gaps 2.58 listed. Looking at why it was
+read-only turned up a defect rather than a missing feature.
+
+**Choosing "explicit node indices" in the panel produced a selector that
+crashed the solve.** The kind list offered it and seeded `{"indices": []}`
+with no `n_nodes`. `Selector.mask` needs `n_nodes` to check the indices
+against the mesh in hand, so the solve died on `KeyError: 'n_nodes'` — not
+even the guard written to catch exactly this case, which raises a clear
+`ValueError` when the counts disagree.
+
+**And the read-only editor was right.** An index selection is only meaningful
+against the mesh it was built from; a parameter panel has no mesh. Nothing in
+`softcad` constructs one — both call sites are tests. The kind exists as an
+escape hatch for Python callers holding a mesh, which is a different thing
+from a control a user can operate.
+
+**Measured, because the module's founding claim is what makes `indices` the
+exception.** `boundary.py` opens by saying a selector is "a predicate over
+space, not a list of vertex or face indices... index-based selections would
+dangle the moment a slider moves". Across a remesh from 200 to 500 nodes:
+
+| kind | coarse | fine | outcome |
+|---|---|---|---|
+| `half_space` | 0.40 | 0.55 | re-evaluates, no error |
+| `box`, `sphere`, `all` | — | — | re-evaluates, no error |
+| `indices` | 3 of 200 | — | **raises**: "do not transfer between meshes" |
+
+The predicates select a comparable fraction of a differently-sampled mesh —
+same region, different sampling. The index list cannot, and says so.
+
+**Written into the code:** the panel no longer offers `indices` in the kind
+list and no longer seeds one, while still *rendering* one that arrives from
+the API — a document may hold an `indices` selector built in Python, and a
+panel that showed nothing for it would hide a boundary condition that is
+really there. The kernel replaces the bare `KeyError` with a `ValueError`
+naming the four predicate kinds to use instead.
+
+**The cross-boundary test now distinguishes displayable from creatable.**
+`test_every_selector_kind_has_an_editor` asserted the panel offers every kind
+the kernel evaluates, which is the assumption this fire overturns. The
+exception is a named constant with the reasoning attached, so a kind cannot go
+missing by accident and this one cannot come back by accident.
+
+**Not done:** nothing in the product creates an `indices` selector, so the
+kind has no producer at all — it is reachable only by a Python caller writing
+one by hand. Whether it should exist is a question for whoever needs it; this
+fire establishes that the UI is not where it can come from.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

@@ -9669,3 +9669,56 @@ node is placed.
 last of the three capability gaps 2.58 listed, and now the only one.
 
 17 new tests; suite 978 passed, 132 deselected (fast tier); the 6 new slow closed-form tests run explicitly, 6 passed.
+
+
+## Session 162 — the last gap was a bug, and the missing feature was correct
+
+2.58 listed three capability gaps. Two are closed; this was the third: the
+`indices` selector editor is read-only. I went to make it editable and found
+that the interesting thing was why it was not.
+
+**The panel could already create one, and doing so broke the solve.**
+"Explicit node indices" was in the kind list, and choosing it seeded
+`{"indices": []}` with no `n_nodes`. `Selector.mask` needs that number to
+check the indices against the mesh it is being asked about — so the solve died
+on `KeyError: 'n_nodes'`, which is not even the failure the guard was written
+for. That guard raises a careful `ValueError` explaining that index selections
+do not transfer between meshes, and a user coming through the panel never
+reached it.
+
+**The read-only editor was the correct half.** An index selection means
+something only against the mesh it came from, and a parameter panel has no
+mesh. Nothing in `softcad` constructs one — both call sites are tests. So the
+"missing feature" was a feature that cannot exist at that layer, and the
+actual defect was offering it at all.
+
+**I measured the claim that makes `indices` the exception**, rather than
+taking the module's word for it. `boundary.py` opens by asserting a selector
+is a predicate over space and not a list of indices, "because index-based
+selections would dangle the moment a slider moves". Remeshing from 200 to 500
+nodes: `half_space` selects 0.40 then 0.55 — the same region, differently
+sampled, no error. `box`, `sphere` and `all` likewise. The index list raises.
+The founding claim holds, and it is the reason this kind is special rather
+than merely awkward.
+
+**So the fix is a removal and a better error.** The panel no longer offers
+`indices` and no longer seeds it, but still renders one that arrives from the
+API — a document may hold one built in Python, and a panel showing nothing for
+it would hide a boundary condition that is really there. The kernel now
+answers a missing `n_nodes` with a sentence naming the four predicate kinds
+instead of a `KeyError`.
+
+**One test of mine had to be relaxed, carefully.**
+`test_every_selector_kind_has_an_editor` asserted the panel offers an editor
+for every kind the kernel evaluates — the exact assumption this fire
+overturns, and a good rule that needed one named exception rather than
+quiet deletion. The exception is a constant with the reasoning on it, and a
+second test asserts the panel still *displays* the kind it may not create, so
+"not offered" cannot drift into "not shown".
+
+**Not done:** nothing in the product creates an `indices` selector at all now.
+The kind is reachable only by a Python caller writing one by hand, which is
+what it was for — but a capability with no producer is worth someone deciding
+about, and this fire only establishes that the UI is not where it comes from.
+
+17 new tests; suite 993 passed, 132 deselected (fast tier).

@@ -466,7 +466,12 @@ function SelectorFields({ node, setParam }: { node: FeatureNodeData; setParam: S
     { key: 'sphere', label: 'sphere' },
     { key: 'provenance', label: 'a feature' },
     { key: 'all', label: 'everything' },
-    { key: 'indices', label: 'explicit node indices' },
+    // `indices` is deliberately absent, and it is the one kind this panel can
+    // *display* without being able to *create*. Index selections are only
+    // meaningful against the mesh they were built from, and a parameter panel
+    // has no mesh — choosing it here seeded an empty list with no `n_nodes`
+    // and the solve died on a KeyError. The editor below still renders one
+    // that arrives from the API, read-only, because a document may hold it.
   ]
   // Leaf geometry nodes, matching `tree.provenance.geometry_nodes`: no inputs
   // that are themselves nodes, and not a boundary condition. A composite
@@ -495,7 +500,6 @@ function SelectorFields({ node, setParam }: { node: FeatureNodeData; setParam: S
             sphere: { center: [0, 0, 0], radius: 10, outside: false },
             provenance: { node_id: leaves[0]?.id ?? '' },
             all: {},
-            indices: { indices: [] },
           }
           setParam('selector_kind', next, true)
           setParam('selector_params', seed[next] ?? {}, true)

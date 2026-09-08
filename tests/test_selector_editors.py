@@ -37,15 +37,51 @@ def test_the_declared_kinds_are_the_kinds_mask_implements():
     assert handled == set(SELECTOR_KINDS)
 
 
+#: The one kind the panel may display without offering to create it.
+#:
+#: An index selection is only meaningful against the mesh it was built from,
+#: and a parameter panel has no mesh. Offering it seeded `{indices: []}` with
+#: no `n_nodes`, and the solve then died on `KeyError: 'n_nodes'` rather than
+#: on the check written to catch exactly that. Nothing in `softcad`
+#: constructs one — the two call sites are both tests.
+NOT_UI_AUTHORABLE = {"indices"}
+
+
 def test_every_selector_kind_has_an_editor():
+    """Every kind the kernel evaluates is offered, except the one that cannot
+    be authored without a mesh — and that exception is named rather than
+    silent, so a kind cannot go missing by accident."""
     body = _selector_fields()
     offered = set(re.findall(r"\{ key: '(\w+)'", body))
     assert offered, "the parse found no kinds — the test is broken, not the code"
 
-    missing = sorted(set(SELECTOR_KINDS) - offered)
+    missing = sorted(set(SELECTOR_KINDS) - offered - NOT_UI_AUTHORABLE)
     assert not missing, f"kernel evaluates selector kinds the panel cannot edit: {missing}"
     extra = sorted(offered - set(SELECTOR_KINDS))
     assert not extra, f"panel offers selector kinds the kernel rejects: {extra}"
+
+    wrongly_offered = sorted(offered & NOT_UI_AUTHORABLE)
+    assert not wrongly_offered, (
+        f"the panel offers {wrongly_offered}, which it cannot seed validly: "
+        "choosing it produces a selector with no `n_nodes` and the solve fails")
+
+
+def test_the_unauthorable_kind_is_still_displayed():
+    """Removed from the *kind list*, not from the panel. A document may hold
+    an `indices` selector built in Python, and a panel that rendered nothing
+    for it would be hiding a boundary condition that is really there."""
+    body = _selector_fields()
+    assert "kind === 'indices'" in body
+
+
+def test_the_kernel_refuses_what_the_panel_used_to_seed(self=None):
+    """The other half: the panel no longer creates it, and the kernel now
+    says why instead of raising `KeyError`."""
+    import numpy as np
+
+    points = np.zeros((8, 3), dtype=np.float32)
+    with pytest.raises(ValueError, match="must carry `n_nodes`"):
+        Selector("indices", {"indices": []}).mask(points)
 
 
 def test_the_edit_via_the_api_fallback_is_gone():

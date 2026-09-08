@@ -26,6 +26,15 @@ _AXES = {"x": 0, "y": 1, "z": 2}
 #: reachable only from Python — which is how `provenance` sat unused from M0,
 #: and how the panel came to print "edit via the API" as an admission that it
 #: had no editor. `tests/test_selector_editors.py` keeps the two in step.
+#:
+#: **`indices` is the one kind the UI can display and must not create.** It
+#: is an escape hatch for a selection geometry cannot express, and it is only
+#: meaningful against the mesh it was built from — so authoring one needs a
+#: mesh in hand, which a parameter panel does not have. Nothing in `softcad`
+#: constructs one; the two call sites are both tests. Offering it in the kind
+#: list seeded `{"indices": []}` with no `n_nodes`, and the solve then died on
+#: a `KeyError` rather than on the check written to catch exactly this.
+INDICES_IS_NOT_UI_AUTHORABLE = True
 SELECTOR_KINDS = ("all", "half_space", "box", "sphere", "provenance", "indices")
 
 
@@ -104,6 +113,23 @@ class Selector:
             # meaningful against the mesh they came from and silently
             # selecting the wrong nodes is exactly the failure this project
             # keeps finding.
+            if "n_nodes" not in self.params:
+                # A KeyError here is the wrong failure. An index selection is
+                # only meaningful against the mesh it was built from, so
+                # `n_nodes` is what makes it checkable at all — a selector
+                # without it cannot be validated against anything and must not
+                # be treated as merely incomplete. The UI used to seed exactly
+                # this when a user chose "explicit node indices" from the
+                # kind list, and the solve died on `KeyError: 'n_nodes'`.
+                raise ValueError(
+                    "an `indices` selector must carry `n_nodes`, the size of "
+                    "the mesh its indices refer to. Without it there is "
+                    "nothing to check them against, and index selections do "
+                    "not transfer between meshes. Build one from a mesh in "
+                    "hand, or use a predicate kind — `half_space`, `box`, "
+                    "`sphere` or `provenance` — which re-evaluates against "
+                    "whatever mesh currently exists."
+                )
             expected = int(self.params["n_nodes"])
             if len(points) != expected:
                 raise ValueError(
