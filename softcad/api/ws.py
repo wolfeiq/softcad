@@ -498,6 +498,14 @@ def _run_tier2(field, bcs, target_elements: int, max_iterations: int = TIER2_MAX
     return mesh, result
 
 
+#: How many distinct solver warnings an analysis may surface before the rest
+#: are collapsed into a count. A single solve rarely reaches this; a sweep is
+#: `2N` solves and each mesh warning carries its own measured numbers, so they
+#: do not de-duplicate. Six is enough to show a pattern and short enough that
+#: the analysis result is still the thing on screen.
+SOLVER_NOTE_LIMIT = 6
+
+
 def _capturing_solver_notes(fn, *args, **kwargs):
     """Run a solve, returning `(value, notes)` with its warnings as text.
 
@@ -516,6 +524,14 @@ def _capturing_solver_notes(fn, *args, **kwargs):
 
     De-duplicated: `conforming_tetmesh` can raise the same warning for the
     mesh and for a re-mesh, and a list that repeats itself reads as noise.
+
+    **Capped, and never silently.** An analysis is not one solve: a sweep is
+    `2N` of them, and the mesh warnings carry their own measured numbers — the
+    grading warning quotes the concentration it saw — so de-duplication does
+    not collapse them the way it does for a single solve. Twenty near-identical
+    paragraphs is the same as no warning at all. Past `SOLVER_NOTE_LIMIT` the
+    rest are replaced by a line saying how many there were, because a list that
+    quietly stops is worse than a long one: it reads as "that was all".
     """
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -526,6 +542,16 @@ def _capturing_solver_notes(fn, *args, **kwargs):
         text = str(entry.message)
         if text not in notes:
             notes.append(text)
+
+    if len(notes) > SOLVER_NOTE_LIMIT:
+        hidden = len(notes) - SOLVER_NOTE_LIMIT
+        notes = notes[:SOLVER_NOTE_LIMIT] + [
+            f"...and {hidden} further distinct solver warning"
+            f"{'s' if hidden > 1 else ''} from this run, not shown here. An "
+            "analysis runs many solves and each reports its own measured "
+            "numbers, so the list is truncated rather than allowed to bury "
+            "the result. The full set is in the server log."
+        ]
     return value, notes
 
 
@@ -768,7 +794,8 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
     # app.
     component = params.get("component")
     response = params.get("response", "peak_displacement")
-    sweep = await asyncio.to_thread(
+    sweep, solver_notes = await asyncio.to_thread(
+        _capturing_solver_notes,
         sweep_document, record.document, node_id, parameter, values,
         response=response,
         quality=params.get("quality", DEFAULT_QUALITY),
@@ -809,6 +836,12 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
     varying = sweep_elongation_note(elongations)
     if varying:
         notes.append(varying)
+
+    # Last, and deliberately: the analysis's own notes are about the result,
+    # these are about how it was computed. They go into the retained report
+    # too, so an exported page carries them — a caveat that exists only on
+    # screen is the thing `Report` was built to stop.
+    notes.extend(solver_notes)
 
     _retain_report(record, f"Parameter sweep: {parameter}",
                    "tier1" if params.get("quality", DEFAULT_QUALITY)
@@ -952,7 +985,8 @@ async def _run_material_table(websocket, record, params: dict, request_id) -> No
     await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
                                "done": 0, "total": total})
 
-    comparison = await asyncio.to_thread(
+    comparison, solver_notes = await asyncio.to_thread(
+        _capturing_solver_notes,
         compare_materials, field, bcs, materials,
         int(params.get("resolution", COMPARE_RESOLUTION)),
         "accurate",                       # the guard above, not a default
@@ -974,6 +1008,8 @@ async def _run_material_table(websocket, record, params: dict, request_id) -> No
             f"converge ({', '.join(unconverged)}). A ratio against an "
             "unfinished number is not a ranking."
         )
+
+    notes.extend(solver_notes)
 
     _retain_report(record, "Material comparison", "tier1", built, notes,
                    kind="material_table")
@@ -1041,7 +1077,7 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
         result = solver.solve_to_rest(max_steps=int(params.get("max_steps", 60)))
         return float(strain_report(mesh.vertices, mesh.tets, result.positions).peak)
 
-    other = await asyncio.to_thread(alternate_peak)
+    other, solver_notes = await asyncio.to_thread(_capturing_solver_notes, alternate_peak)
     await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
                                "done": total, "total": total})
 
@@ -1127,6 +1163,8 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
             f"({MIN_REPORTABLE_STRAIN:.0e}). A margin computed from it would "
             "read as near-100% safe while saying only that the part barely moved."
         )
+
+    notes.extend(solver_notes)
 
     _retain_report(record, "Strain margin", "tier1", built, notes,
                    kind="strain_margin")

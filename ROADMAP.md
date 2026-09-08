@@ -3215,6 +3215,51 @@ And the application's `surface_resolution=64` remains a product decision —
 this fire strengthens the case against it on **time** (541s and 588s on two
 different parts) while weakening the accuracy half of the argument.
 
+
+### 2.69 The analyses now carry what their solves said — and the cap that makes that readable
+
+2.67 routed mesher and solver warnings to the user on the **solve** path and
+recorded that the analysis path still dropped them. That is where it matters
+more. A parameter sweep is `2N` solves, every one of which can trip the
+mesh-grading check, and none of it reached the person who ran it — nor the
+exported report, whose entire reason for existing is that a caveat should not
+evaporate when a number is shared.
+
+**All three analyses are wired**: `_run_analysis` (sweep), `_run_material_table`
+and `_run_strain_margin`, each capturing around the `to_thread` call that does
+its solving. The notes merge into each analysis's own `notes` list rather than
+taking a new field, so they render in the panel and travel into
+`_retain_report` with no second mechanism to keep in step. A test asserts the
+merge happens *before* `_retain_report` in all three, because the alternative —
+caveat on screen, absent from the export — is the exact split `Report` exists
+to prevent.
+
+**The cap is the part that needed thought.** A single solve raises few warnings
+and identical ones de-duplicate. An analysis does not: the grading warning
+quotes the concentration it measured, so `2N` solves produce `2N` *distinct*
+paragraphs and twenty near-identical blocks bury the result as effectively as
+silence. `SOLVER_NOTE_LIMIT = 6`, and past it the remainder collapses into a
+line stating **how many** were hidden and where they are.
+
+That follows this project's standing rule against silent caps, and the tests
+pin the number rather than the mere existence of a summary: hiding 1, 3 and 17
+each report their own count, and one hidden warning reads singular. A cap that
+misreports how much it hid is worse than one that hides nothing, because the
+reader believes they have seen nearly everything.
+
+**Verified end to end over the wire**, not just at the helper: a sweep whose
+solve raises a warning returns it in the `analysis` payload's `notes`, and
+`GET /export/{id}/report.md?kind=parameter_sweep` contains it too. Dedup is
+checked to run *before* the cap, so fifty copies of one warning collapse to one
+line and never report phantom hidden ones.
+
+**Not done:** the notes are a flat list of strings, so a sweep that trips the
+same check at eight of its sixteen solves shows eight paragraphs differing only
+in a number. Grouping them — "8 of 16 solves reported mesh grading, worst
+0.014" — would be better and needs the warnings to carry structure rather than
+prose, which is a change to `sim/tier2.py`'s warning calls and not to this
+layer. The cap keeps that readable in the meantime rather than fixing it.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

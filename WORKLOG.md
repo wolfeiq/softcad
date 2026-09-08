@@ -10166,3 +10166,52 @@ fire strengthens the case against it on time, with 541s and 588s now measured
 on two different parts, and weakens the accuracy half of that case.
 
 18 new tests; suite 1110 passed, 146 deselected.
+
+
+## Session 170 — the analyses were the path where the silence mattered
+
+2.67 carried mesher and solver warnings to the user on the solve path, and
+wrote down that the analysis path still dropped them. Picking that up, the
+asymmetry is worse than it sounded: a solve is one mesh, and an analysis is
+many. A parameter sweep runs `2N` solves, any of which can trip the mesh-grading
+check that 2.66 added, and the person who ran it saw none of them. Neither did
+the exported report — a document whose stated purpose is that a caveat should
+not evaporate the moment a number is shared.
+
+**All three analyses now capture**, each around the `to_thread` call that does
+its solving. I merged the notes into the analysis's existing `notes` list
+rather than adding a field, so the panel renders them and `_retain_report`
+carries them into exports without a second path to keep in sync. One test
+asserts the merge precedes `_retain_report` in all three functions, because
+getting that order wrong would put the caveat on screen and leave it out of the
+file — which is the exact split `Report` was built to close.
+
+**The cap needed more thought than the capture did.** On the solve path
+de-duplication is enough: the same warning fires for a mesh and a re-mesh and
+collapses to one line. On the analysis path it is not, because the grading
+warning quotes the concentration it measured, so sixteen solves give sixteen
+*distinct* paragraphs that differ in a decimal. Twenty blocks of near-identical
+text buries the result as thoroughly as saying nothing.
+
+So `SOLVER_NOTE_LIMIT = 6`, and past it the rest become a line stating how many
+were hidden and where to find them. The tests pin the *number*, not just that a
+summary appears — hiding 1, 3 and 17 each report their own count, and a single
+hidden warning reads singular. A cap that misreports how much it hid is worse
+than one that hides nothing, because the reader stops looking believing they
+have seen nearly all of it.
+
+**Verified over the wire rather than at the helper.** A sweep whose solve
+raises a warning comes back with it in the `analysis` payload's notes, and
+`GET /export/{id}/report.md?kind=parameter_sweep` contains it as well — so the
+screen and the file agree. I also pinned that dedup runs *before* the cap:
+fifty copies of one warning collapse to a single line and report no phantom
+hidden ones, which is the failure a cap layered the other way round would have.
+
+**Not done:** the notes are flat strings, so a sweep tripping one check at eight
+of sixteen solves shows eight paragraphs differing in a number. The right fix is
+to group them — "8 of 16 solves reported mesh grading, worst 0.014" — which
+needs the warnings to carry structure instead of prose, a change in
+`sim/tier2.py` rather than at this layer. The cap makes that readable; it does
+not make it good.
+
+14 new tests; suite 1124 passed, 146 deselected.
