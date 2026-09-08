@@ -156,6 +156,63 @@ def tight_bounds(field, samples: int = 64) -> tuple:
     return inside.min(axis=0) - spacing, inside.max(axis=0) + spacing
 
 
+def _warn_if_part_underresolved(vertices, tets, cell_size) -> None:
+    """Warn when the meshed part spans too few cells to be that part.
+
+    Checked against the *occupied* extent, which is the only thing that says
+    whether the geometry survived the grid. A part one cell thick has no
+    interior node on that axis, so nothing carries a through-thickness
+    gradient and a bending solve is not solving bending.
+    """
+    used = vertices[np.unique(tets)]
+    if len(used) == 0:
+        return
+    occupied = used.max(axis=0) - used.min(axis=0)
+    cells = occupied / np.asarray(cell_size, dtype=float)
+    thinnest = float(cells.min())
+    if thinnest >= MIN_PART_CELLS:
+        return
+    axis = "xyz"[int(np.argmin(cells))]
+    warnings.warn(
+        f"the meshed part spans {thinnest:.2f} cells along {axis}, below the "
+        f"{MIN_PART_CELLS} it needs to be represented at all. `min_cells` "
+        "floors the count across the *bounds*; with `bounds` much larger than "
+        "the geometry that floor does not reach the part. Measured on a "
+        "60x10x8 box, cubic bounds at resolution 8 gave a three-tetrahedron "
+        "fragment carrying 6% of the volume — and a solve on it returns "
+        "deflections that look entirely reasonable. Pass `bounds=None` to use "
+        "`tight_bounds`, which held the volume to 1.027 of nominal at every "
+        "resolution tried, or raise `resolution`.",
+        RuntimeWarning,
+        stacklevel=3,
+    )
+
+
+#: Cells the *part* must occupy along its thinnest axis before the mesh is
+#: reported as describing it.
+#:
+#: `min_cells` already floors the cell count per axis, and its docstring
+#: explains why: one element through a thickness cannot represent the strain
+#: gradient that *is* bending, and the beam reads about 30x too compliant. But
+#: it floors cells across the **bounds**, not across the **part**, so an
+#: explicit `bounds` far larger than the geometry defeats it silently. Nothing
+#: checked that the floor it promises actually held.
+#:
+#: Measured on a 60 x 10 x 8 box drawn at three resolutions:
+#:
+#:      bounds                  res   meshed extent          volume / nominal
+#:      default (tight_bounds)  8-20  60.57 x 10.10 x 8.06   1.027
+#:      (+/-34, +/-8)           14    58.29 x  8.00 x 8.00   0.777
+#:      (+/-34) cubic            8     8.50 x  8.50 x 17.0   **0.064**
+#:      (+/-64) cubic            8     -- raises "no tets inside the field"
+#:
+#: The default path is exact to 3% at every resolution. The third row is a
+#: three-tetrahedron fragment carrying 6% of the part, returned as a valid
+#: mesh with no complaint — and a solve on it produces deflections that look
+#: entirely reasonable. Only when the bounds get loose enough that *nothing*
+#: is inside does the existing check fire, which is far too late.
+MIN_PART_CELLS = 2
+
 def tetrahedralize(
     field,
     resolution: int = 16,
@@ -238,6 +295,10 @@ def tetrahedralize(
     keep = largest_face_connected_component(tets)
     tets = tets[keep]
     centroids = centroids[keep]
+
+    # Verify the floor `min_cells` promises, on the result rather than on the
+    # bounds it was computed from. See `MIN_PART_CELLS`.
+    _warn_if_part_underresolved(vertices, tets, extent / counts)
 
     # drop now-unreferenced grid vertices and reindex
     used = np.unique(tets)

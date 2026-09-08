@@ -9188,3 +9188,59 @@ was not swept; it fails differently and its plateau may end elsewhere. And the
 (Ecoflex breaks near 900%) or a discretisation artefact is not established.
 
 10 new tests; suite 860 passed, 119 deselected (fast tier); the 16 slow USD tests run explicitly, 16 passed.
+
+
+## Session 153 — the same beam, measured twice by me, giving 0.332 and 0.161
+
+2.50 ended honestly enough: the plateau came from one cantilever, and whether
+it generalised was unknown. So this fire varied the aspect ratio. It never got
+that far, because the first thing the sweep produced was the **same 60mm beam
+as last fire reading 0.161 where last fire read 0.332**.
+
+Two runs, my own probe, a factor of two apart. That is not a modelling
+question, it is a measurement that does not reproduce, and everything
+downstream of it — including a constant I had put in the code — was resting on
+whichever run happened to come first.
+
+**The cause is that the meshed part is not the drawn part.** `tetrahedralize`
+takes an optional `bounds`, and the two runs passed different ones. On the
+default path a 60 x 10 x 8 box meshes to 60.57 x 10.10 x 8.06 with 1.027 of
+its nominal volume, at resolution 8, 14 and 20 alike — exact and stable. Pass
+`bounds=((-34,-8,-8),(34,8,8))` and it meshes to 58.29 x **8.00** x 8.00: a
+beam 20% narrow, compared against a closed form computed for the drawn width.
+Pass cubic bounds at resolution 8 and it returns **three tetrahedra carrying
+6% of the part**, as a valid mesh, with no complaint at all.
+
+**There is already a guard for this, and it does not reach.**
+`tetrahedralize(min_cells=4)` exists for exactly this failure and its
+docstring spells out the consequence — a starved beam "reads as roughly 30x
+too compliant". But it floors the cell count across the **bounds**. Nothing
+checked that the floor arrived at the **part**. A promise in a parameter name,
+never verified on the output.
+
+So `MIN_PART_CELLS = 2` now checks the built mesh: occupied extent over cell
+size, per axis. It fires on the fragment, stays silent on the default path
+from resolution 6 to 28, and stays silent on a merely coarse mesh at 0.78 of
+nominal — which is the stair-stepping the tier envelope already documents, and
+would be noise to report as a defect. **Zero warnings across the entire
+suite.**
+
+**And 2.50's headline number is wrong.** Re-measured on the default mesh, the
+plateau is **0.517 and 0.515**, not 0.332. The correction matters twice over:
+0.517 lands inside the project's recorded Tier 1 envelope of 0.36-0.56, and
+**0.332 did not**. I had a number sitting outside the tier's own established
+band and wrote it up as a plateau without remarking on it. The envelope was
+right there to check against and I did not check.
+
+The plateau boundary moves from `dz/L = 0.137` to about 0.107.
+`LINEAR_REGIME_DEFLECTION = 0.15` survives — departure there is about 1% — but
+it was justified by a table I have now replaced, and the slow sweep test runs
+on default bounds.
+
+**What I did not get to, and why that is the honest outcome.** The
+aspect-ratio question is still open. The sweep intended to answer it produced
+a 3-tetrahedron "beam" at L=120 and a stubby case whose loads were all past
+its plateau — so it was measuring the mesher, not the tier. Re-asking it is
+now safe in a way it was not this morning, which is the point of the guard.
+
+12 new tests; suite 872 passed, 119 deselected (fast tier); the 16 slow USD tests run explicitly, 16 passed.

@@ -1,6 +1,6 @@
 # softcad — a general-purpose CAD tool for soft robotics
 
-Status: **M0–M5 complete.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, both solver tiers, rod mode, mold/volume export, and the soft-robotics feature library all work and are verified — 979 tests (860 fast, 119 marked `slow`/`solve`), with every physics claim checked against a closed-form load case rather than against looking plausible.
+Status: **M0–M5 complete.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, both solver tiers, rod mode, mold/volume export, and the soft-robotics feature library all work and are verified — 991 tests (872 fast, 119 marked `slow`/`solve`), with every physics claim checked against a closed-form load case rather than against looking plausible.
 
 Two things named in the architecture below are **not built**, and are listed here so the status line above is not read as covering them:
 
@@ -315,7 +315,7 @@ A solved stage also records `softcad:peakDeflectionFraction` and warns past
 a stability limit — swept over 400x load on an Ecoflex cantilever, **no
 tetrahedron ever inverts**, even at a tip displacement 21% larger than the
 beam. It is the edge of the regime that has been *checked*: the ratio to
-`FL^3/3EI + FL/kGA` plateaus at 0.332 up to `dz/L = 0.137` and then falls,
+`FL^3/3EI + FL/kGA` plateaus at 0.517 up to `dz/L = 0.107` and then falls,
 because small-deflection theory stops applying — so beyond it the tier is
 neither validated nor refuted.
 

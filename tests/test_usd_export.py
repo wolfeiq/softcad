@@ -856,7 +856,20 @@ class TestWhereTierOneLeavesItsPlateau:
     saturated shape exported as a settled one.
     """
 
+    #: Cached across the three tests below. The correctly-meshed beam is 1344
+    #: tets against the starved mesh's 288, so re-running the sweep per test
+    #: made this class alone longer than the rest of the solve tier put
+    #: together. One sweep, three questions asked of it.
+    _cache = {}
+
     def _sweep(self):
+        if "rows" in self._cache:
+            return self._cache["rows"], self._cache["rest"]
+        rows, rest = self._sweep_uncached()
+        self._cache["rows"], self._cache["rest"] = rows, rest
+        return rows, rest
+
+    def _sweep_uncached(self):
         from softcad.fields import primitives as prim
         from softcad.materials import field as material_field
         from softcad.materials.model import preset
@@ -868,8 +881,10 @@ class TestWhereTierOneLeavesItsPlateau:
         material = preset("ecoflex_00_30")
         field = prim.box((length, width, height)).with_material(
             material_field.uniform(material))
-        mesh = tetrahedralize(field, resolution=14,
-                              bounds=((-34, -8, -8), (34, 8, 8)))
+        # Default bounds. Passing explicit ones starved this mesh to
+        # 58.3 x 8.0 x 8.0 for a part drawn 60 x 10 x 8 and moved the measured
+        # ratio from 0.517 to 0.332 — see `sim.tetmesh.MIN_PART_CELLS`.
+        mesh = tetrahedralize(field, resolution=14)
         tets = np.asarray(mesh.tets)
         fixed = FixedSupport(Selector("half_space",
                                       {"axis": "x", "value": -length / 2 + 3,
@@ -894,7 +909,11 @@ class TestWhereTierOneLeavesItsPlateau:
                                       corner[:, 3] - corner[:, 0])) / 6.0
 
         rows = []
-        for force in (0.002, 0.005, 0.010, 0.050, 0.200):
+        # Chosen so at least three loads land inside the linear regime on
+        # the *correctly meshed* beam. The default-bounds mesh deflects about
+        # three times as far per unit load as the starved one this sweep first
+        # used, so the old list put only two points inside it.
+        for force in (0.001, 0.002, 0.003, 0.005, 0.020, 0.050):
             load = AppliedLoad(
                 Selector("half_space", {"axis": "x", "value": length / 2 - 3,
                                         "side": "above"}), (0.0, 0.0, -force))

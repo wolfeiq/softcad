@@ -2197,6 +2197,70 @@ local edge stretch of 1.85 is recorded but has no guard; whether that is a
 material limit (Ecoflex breaks at 900%) or a discretisation one is not
 established.
 
+
+### 2.51 `min_cells` promised a floor it never checked — and it retracts 2.50
+
+2.50 recorded that its plateau came from **one** cantilever and that whether
+`dz/L = 0.14` travels to other geometries was unknown. Testing that turned up
+something else: the same beam measured **twice, by me, gave 0.332 and 0.161**,
+and neither was right.
+
+**Cause: the meshed part is not the drawn part when `bounds` is passed.**
+
+| bounds | res | meshed extent | volume / nominal |
+|---|---|---|---|
+| default (`tight_bounds`) | 8, 14, 20 | 60.57 x 10.10 x 8.06 | **1.027** |
+| `(+/-34, +/-8)` | 14 | 58.29 x 8.00 x 8.00 | 0.777 |
+| `(+/-34)` cubic | 8 | 8.50 x 8.50 x 17.0 | **0.064** |
+| `(+/-64)` cubic | 8 | — raises "no tets inside the field" |
+
+The default path is exact to 3% and identical at every resolution. Explicit
+bounds degrade it, and at the extreme return a **three-tetrahedron fragment
+carrying 6% of the part** as a valid mesh — silently. Only when the bounds get
+loose enough that *nothing* is inside does the existing check fire, which is
+far too late.
+
+`tetrahedralize(min_cells=4)` exists precisely to stop this; its docstring
+says a starved beam "reads as roughly 30x too compliant". But it floors the
+cell count across the **bounds**, not across the **part**, and nothing
+verified the floor reached the geometry.
+
+**Written into the code:** `MIN_PART_CELLS = 2`, checked on the built mesh
+rather than assumed from the bounds — the occupied extent divided by the cell
+size on each axis. It fires on the three-tet fragment, is silent on the
+default path at every resolution from 6 to 28, and is silent on a merely
+coarse mesh at 0.78 of nominal, which is inside the stair-stepping the tier
+envelope already documents. **Zero warnings across the whole suite**, so it
+catches a defect without reporting known error as a defect.
+
+**2.50's headline number is retracted and replaced.** Re-measured on the
+default-bounds mesh:
+
+| load N | dz/L | ratio to `FL^3/3EI + FL/kGA` | vs plateau |
+|---|---|---|---|
+| 0.002 | 0.043 | **0.517** | +0.0% |
+| 0.005 | 0.107 | **0.515** | -0.4% |
+| 0.010 | 0.209 | 0.505 | -2.3% |
+| 0.020 | 0.384 | 0.464 | -10.2% |
+| 0.050 | 0.676 | 0.326 | -36.9% |
+| 0.100 | 0.847 | 0.204 | -60.4% |
+
+**0.517, not 0.332** — and 0.517 sits inside the project's recorded Tier 1
+envelope of 0.36-0.56, where 0.332 fell below it. That the number was outside
+the tier's own established band should have been the tell, and was not
+treated as one.
+
+The plateau boundary moves too, from `dz/L = 0.137` to about **0.107**.
+`LINEAR_REGIME_DEFLECTION = 0.15` survives — the measured departure there is
+around 1% — but its justification table in `fab/usd.py` has been replaced,
+and the slow sweep test now runs on default bounds.
+
+**Not done:** still one cantilever. The aspect-ratio question 2.50 asked is
+*still* unanswered, because the sweep meant to answer it was measuring the
+mesher instead: `L=120` produced a 3-tet beam and `L=24` never reached its
+plateau within the load range tried. That question is open, and the guard
+added here is what makes re-asking it safe.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

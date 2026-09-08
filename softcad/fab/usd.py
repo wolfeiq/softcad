@@ -92,29 +92,37 @@ SIM_MESH_VOLUME_TOLERANCE = 0.08
 #: Peak displacement, as a fraction of the part's largest dimension, beyond
 #: which a solved stage carries no validated accuracy claim.
 #:
-#: Not a stability limit — Tier 1 does not fall over out here. It is the edge
-#: of the regime where the tier has been *checked against anything*. Measured
-#: on a 60 x 10 x 8 Ecoflex cantilever, resolution 14, sweeping the tip load
-#: over 400x:
+#: Not a stability limit — Tier 1 does not fall over out here, and across a
+#: 400x load sweep no tetrahedron ever inverts. It is the edge of the regime
+#: where the tier has been *checked against anything*. Measured on a
+#: 60 x 10 x 8 Ecoflex cantilever at resolution 14, sweeping the tip load:
 #:
 #:      load N   peak dz   dz/L   ratio to FL^3/3EI + FL/kGA
-#:      0.002      1.65   0.028   0.332
-#:      0.005      4.13   0.069   0.332
-#:      0.010      8.22   0.137   0.331
-#:      0.020     15.99   0.266   0.321
-#:      0.050     33.09   0.552   0.266
-#:      0.200     55.99   0.933   0.113
-#:      0.800     72.74   1.212   0.037
+#:      0.002       2.57  0.043   0.517
+#:      0.005       6.40  0.107   0.515
+#:      0.010      12.55  0.209   0.505
+#:      0.020      23.07  0.384   0.464
+#:      0.050      40.56  0.676   0.326
+#:      0.100      50.84  0.847   0.204
 #:
-#: The plateau — three loads agreeing to 0.001 — is the linear regime, and it
-#: is what makes 0.332 a measurement rather than a coincidence. Past `dz/L`
-#: of about 0.14 the ratio falls, and **that is not the solver getting worse**:
-#: `FL^3/3EI` is small-deflection theory and stops applying. Which is exactly
-#: the problem. Beyond here the tier is neither validated nor refuted, and an
-#: exported shape carries a confidence nobody has established.
+#: The plateau — two loads agreeing to 0.4% — is the linear regime, and it is
+#: what makes 0.517 a measurement rather than a coincidence. It also lands
+#: inside the recorded Tier 1 envelope of 0.36-0.56, which an isolated ratio
+#: could not have told you. Past `dz/L` of about 0.11 the ratio falls, and
+#: **that is not the solver getting worse**: `FL^3/3EI` is small-deflection
+#: theory and stops applying. Which is the problem — beyond here the tier is
+#: neither validated nor refuted, and an exported shape carries a confidence
+#: nobody established.
 #:
-#: **Measured on one cantilever.** Whether 0.14 travels to other geometries is
-#: not known, so this warns rather than refuses.
+#: **These numbers replace the ones first recorded here.** The original sweep
+#: passed explicit `bounds` to `tetrahedralize`, which starved the mesh: the
+#: beam came out 58.3 x 8.0 x 8.0 for a part drawn 60 x 10 x 8, and the ratio
+#: read 0.332 — *below* the tier's own envelope, which should have been the
+#: tell. See `sim.tetmesh.MIN_PART_CELLS`. On the default bounds the same beam
+#: meshes to 60.6 x 10.1 x 8.1 and reads 0.517.
+#:
+#: **Measured on one cantilever.** Whether the boundary travels to other
+#: geometries is not known, so this warns rather than refuses.
 LINEAR_REGIME_DEFLECTION = 0.15
 
 #: Configurations a stage may be in. Required at the call site — a stage that
