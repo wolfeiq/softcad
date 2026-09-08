@@ -755,7 +755,8 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
     _retain_report(record, f"Parameter sweep: {parameter}",
                    "tier1" if params.get("quality", DEFAULT_QUALITY)
                    in ("preview", "accurate") else "tier2", built, notes,
-                   figures=_sweep_figures(parameter, response, sweep))
+                   figures=_sweep_figures(parameter, response, sweep),
+                   kind="parameter_sweep")
     await websocket.send_json({
         "type": "analysis",
         "request_id": request_id,
@@ -775,6 +776,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         "envelope": envelope.to_dict(),
         "certifiable": bool(sweep.trustworthy),
         "notes": notes,
+        # What is exportable right now, newest last. One slot per kind, so a
+        # sweep is still there after a strain margin runs.
+        "retained": list(record.reports),
     })
 
 
@@ -825,8 +829,14 @@ def _sweep_figures(parameter: str, response: str, sweep) -> list:
 
 
 def _retain_report(record: ProjectRecord, title: str, tier: str, quantities, notes,
-                   figures=None) -> None:
+                   figures=None, kind: str = None) -> None:
     """Keep the analysis as a `Report`, so it can leave the screen intact.
+
+    Stored per `kind` as well as in `last_report`. One slot total meant a
+    sweep followed by a strain margin left only the strain margin exportable,
+    and the two answer different questions — "how does the response scale with
+    this parameter" and "how close to breaking is it" — so neither is a
+    replacement for the other.
 
     Built from the live `Quantity` objects rather than from the JSON that was
     sent. Rebuilding them from a wire payload would skip
@@ -840,9 +850,20 @@ def _retain_report(record: ProjectRecord, title: str, tier: str, quantities, not
     """
     from ..report import Report
 
-    record.last_report = Report(title=title, tier=tier,
-                                quantities=list(quantities), notes=list(notes),
-                                figures=list(figures or []))
+    if kind not in ANALYSIS_KINDS:
+        raise ValueError(
+            f"cannot retain a report under kind {kind!r}; expected one of "
+            f"{', '.join(ANALYSIS_KINDS)}. The kind is what the export route "
+            "asks for, so an unkeyed report would be retained and unreachable."
+        )
+
+    report = Report(title=title, tier=tier,
+                    quantities=list(quantities), notes=list(notes),
+                    figures=list(figures or []))
+    # Re-insert so dict order is recency, which is what `last_report` means.
+    record.reports.pop(kind, None)
+    record.reports[kind] = report
+    record.last_report = report
 
 
 async def _run_material_table(websocket, record, params: dict, request_id) -> None:
@@ -896,7 +917,8 @@ async def _run_material_table(websocket, record, params: dict, request_id) -> No
             "unfinished number is not a ranking."
         )
 
-    _retain_report(record, "Material comparison", "tier1", built, notes)
+    _retain_report(record, "Material comparison", "tier1", built, notes,
+                   kind="material_table")
     await websocket.send_json({
         "type": "analysis",
         "request_id": request_id,
@@ -907,6 +929,7 @@ async def _run_material_table(websocket, record, params: dict, request_id) -> No
         "envelope": TIER_ENVELOPES["tier1"].to_dict(),
         "certifiable": not unconverged,
         "notes": notes,
+        "retained": list(record.reports),
     })
 
 
@@ -1047,7 +1070,8 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
             "read as near-100% safe while saying only that the part barely moved."
         )
 
-    _retain_report(record, "Strain margin", "tier1", built, notes)
+    _retain_report(record, "Strain margin", "tier1", built, notes,
+                   kind="strain_margin")
     await websocket.send_json({
         "type": "analysis",
         "request_id": request_id,
@@ -1061,4 +1085,5 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
         "certifiable": bool(report.magnitude_trustworthy)
                        and report.peak >= MIN_REPORTABLE_STRAIN,
         "notes": notes,
+        "retained": list(record.reports),
     })

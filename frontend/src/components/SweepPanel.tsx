@@ -39,6 +39,15 @@ const RESPONSES = [
 //: the plotted data rather than with the SVG edge.
 const W_PAD = 8
 
+/** Server `ANALYSIS_KINDS` in the words the panel already uses for them. An
+ *  unknown kind falls back to its raw name rather than being hidden, so a new
+ *  analysis is merely unpolished here instead of silently unexportable. */
+const ANALYSIS_LABELS: Record<string, string> = {
+  parameter_sweep: 'Parameter sweep',
+  material_table: 'Material comparison',
+  strain_margin: 'Strain margin',
+}
+
 /**
  * Both resolutions, on one scale, in log-log.
  *
@@ -187,6 +196,11 @@ export default function SweepPanel() {
   }, [from, to, steps])
 
   const exponent = analysis?.quantities?.[0]
+
+  // Retained analyses other than the one on screen. `retained` may be absent
+  // on a message from an older server, so default it rather than crashing the
+  // panel — an export list is not worth taking the results down for.
+  const others = (analysis?.retained ?? []).filter((k) => k !== analysis?.kind)
 
   return (
     <div className="panel sweep-panel">
@@ -367,10 +381,11 @@ export default function SweepPanel() {
               envelope included, instead of this panel re-rendering the numbers
               and getting a second chance to drop a caveat.
 
-              Only the LAST analysis is retained server-side, so this exports
-              whatever is displayed above and nothing older. Tied to `analysis`
-              being present for that reason — a button that is always live
-              would sometimes export a different run than the one on screen. */}
+              These two export the analysis ON SCREEN. The server keeps one
+              report per kind, so anything else still retained is listed
+              separately below rather than folded in here — a single button
+              that sometimes meant a different run than the one displayed is
+              the confusion this panel used to have. */}
           {projectId && (
             <p className="param-note">
               <a
@@ -393,6 +408,49 @@ export default function SweepPanel() {
                 Markdown
               </a>
             </p>
+          )}
+
+          {/* Everything else the server still holds. A sweep followed by a
+              strain margin used to leave the sweep unexportable — the second
+              overwrote the first, and the only symptom was a downloaded file
+              describing a different analysis than the one meant. `retained`
+              comes from the server rather than from what this component
+              remembers running, so a document edit (which drops all of them)
+              empties this list instead of leaving dead links. */}
+          {projectId && others.length > 0 && (
+            <>
+              <div className="param-group-label">also still exportable</div>
+              <p className="param-note">
+                Kept from earlier this session, on the current geometry. Each answers a different
+                question, so none replaces another. Any edit to the document drops all of them —
+                a report of a shape that has since changed is worse than no report.
+              </p>
+              <ul className="retained-list">
+                {others.map((kind) => (
+                  <li key={kind}>
+                    {ANALYSIS_LABELS[kind] ?? kind}
+                    {': '}
+                    <a
+                      className="export-link"
+                      href={`/export/${projectId}/report.html?kind=${kind}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      HTML
+                    </a>
+                    {' · '}
+                    <a
+                      className="export-link"
+                      href={`/export/${projectId}/report.md?kind=${kind}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Markdown
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
         </div>
       )}

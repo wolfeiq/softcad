@@ -289,6 +289,7 @@ class TestFigureSurvivesTheWholePath:
                       basis="power-law fit over 3 points", trustworthy=True)],
             ["a note"],
             figures=_sweep_figures("size", "peak_displacement", sweep),
+            kind="parameter_sweep",
         )
 
         body = client.get(f"/export/{project_id}/report.html").text
@@ -326,6 +327,7 @@ class TestFigureSurvivesTheWholePath:
                       basis="one shared mesh; the tier error cancels",
                       trustworthy=True)],
             [],
+            kind="material_table",
         )
         resp = client.get(f"/export/{project_id}/report.html")
         assert resp.status_code == 200

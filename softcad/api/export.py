@@ -344,8 +344,18 @@ def export_volume(project_id: str, body: VolumeRequest):
 
 
 @router.get("/{project_id}/report.{fmt}")
-def export_report(project_id: str, fmt: str):
-    """The last analysis as a self-contained document.
+def export_report(project_id: str, fmt: str, kind: str = None):
+    """A retained analysis as a self-contained document.
+
+    `kind` names which one — `parameter_sweep`, `material_table` or
+    `strain_margin`. Omitted, it is the most recent, which is what this route
+    always did and is what the panel's own button means.
+
+    One report used to be retained in total, so running a strain margin after
+    a sweep left the sweep unexportable: the second overwrote the first and
+    the only symptom was that the downloaded file described a different
+    analysis than the one the user meant. They answer different questions and
+    neither replaces the other.
 
     This is what stops a caveat evaporating the moment a number is shared. A
     screenshot of an exponent carries no envelope, no mark and no note about
@@ -362,7 +372,24 @@ def export_report(project_id: str, fmt: str):
         raise HTTPException(400, f"unknown report format {fmt!r}; expected html or md")
 
     record = store.get(project_id)
-    report = getattr(record, "last_report", None)
+    retained = getattr(record, "reports", {})
+
+    if kind is None:
+        report = getattr(record, "last_report", None)
+    else:
+        report = retained.get(kind)
+        if report is None and retained:
+            # Name what *is* there. A bare 409 here reads as "nothing has been
+            # run", which sends the user off to re-run an analysis they have
+            # already got.
+            raise HTTPException(
+                409,
+                f"no retained {kind!r} analysis. Available now: "
+                f"{', '.join(retained)}. Any document edit drops all of them, "
+                "because a report of a shape that has since changed is worse "
+                "than no report.",
+            )
+
     if report is None:
         raise HTTPException(
             409,
@@ -372,10 +399,15 @@ def export_report(project_id: str, fmt: str):
             "changed is worse than no report.",
         )
 
+    # The kind is in the filename because two analyses of one project are now
+    # exportable, and both landing in the downloads folder as
+    # `<project>-report.html` would silently overwrite each other.
+    stem = f"{project_id}-{kind}-report" if kind else f"{project_id}-report"
+
     if fmt == "html":
         return Response(content=report.to_html(), media_type="text/html",
                         headers={"Content-Disposition":
-                                 f'attachment; filename="{project_id}-report.html"'})
+                                 f'attachment; filename="{stem}.html"'})
     return Response(content=report.to_markdown(), media_type="text/markdown",
                     headers={"Content-Disposition":
-                             f'attachment; filename="{project_id}-report.md"'})
+                             f'attachment; filename="{stem}.md"'})

@@ -2961,6 +2961,70 @@ nothing in the product uses. And 2.62's open question is still open: why
 raising `surface_resolution` moves the tier *away* from the closed form. The
 test would be to hold the decimated surface fixed and refine only the interior.
 
+
+### 2.65 A sweep and a strain margin no longer overwrite each other
+
+The capability rule 7 owed after two validation sessions, and the oldest
+recorded not-done in this file: 2.33 wrote *"a user who runs a sweep and then a
+strain margin can export only the second"*, and 2.41 repeated it as *"a
+sweep-then-strain sequence loses the first"*. It survived two more UI fires
+because nothing about it errors.
+
+**`ProjectRecord` had one `last_report` slot.** The second analysis replaced
+the first, and the only symptom was that the downloaded file described a
+different analysis than the user meant. No exception, no warning, a perfectly
+valid report of the wrong run — this project's signature failure shape, in a
+place with no physics in it at all.
+
+The three analyses answer different questions — how the response scales with a
+parameter, which material bends furthest, how close the part is to tearing —
+so none of them substitutes for another.
+
+**Now `record.reports` is one slot per kind**, keyed on the `ANALYSIS_KINDS`
+tuple that already existed, with insertion order as recency so `last_report`
+stays the most recent and the export route can default to it. The export route
+takes `?kind=`, and omitting it behaves exactly as before.
+
+**Verified by invariance, not by a closed form**, because the claim is about
+state rather than a number:
+
+| invariant | result |
+|---|---|
+| sweep alone vs sweep-then-material-then-strain | report **byte-identical** (`to_markdown()`) |
+| re-running one kind | replaces that kind only, other two untouched |
+| `invalidate_solve()` after retaining all three | **all** dropped, `last_report` None |
+| export `?kind=parameter_sweep` after a strain run | returns the sweep, and does not contain "Strain margin" |
+| omitting `kind` | still the most recent |
+
+Byte-identity is the assertion that matters. A presence check passes on a
+retained-but-mutated report, which would export the wrong numbers while
+looking fixed.
+
+**Written into the code:** `_retain_report` raises if `kind` is not one of
+`ANALYSIS_KINDS`, naming them. A report retained under no key would be held in
+memory and unreachable from the export route — retained and unexportable is a
+worse state than not retained, because nothing indicates it. That guard caught
+two existing call sites in `test_report_figures.py` the moment it was added.
+
+**The filename now carries the kind.** Two exports of one project both landed
+as `<project>-report.html` and would silently overwrite each other in the
+downloads folder — a second way to end up with the wrong analysis on disk.
+
+**The panel lists what else is exportable.** `retained` is sent by the server
+rather than tracked client-side, so a document edit — which drops all of them —
+empties the list instead of leaving dead links behind. The on-screen analysis
+is filtered out of it, so the existing button keeps meaning "the report above".
+A missing `retained` falls back to an empty list: losing the export list is
+acceptable, losing the results on screen is not.
+
+**Not done:** the panel still displays only the most recent analysis. This fire
+makes the older ones *exportable*, not *viewable* — a user who wants to compare
+a sweep against a strain margin on screen still cannot. That is a larger
+redesign of the panel and is the natural next capability. The TypeScript was
+not compiled: node is not installed on this machine, so the cross-boundary
+checks are the Python tests here, which is this project's existing precedent
+rather than a new one.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

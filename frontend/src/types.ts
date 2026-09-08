@@ -202,6 +202,11 @@ export interface AnalysisMessage {
    *  discretisation noise ran perfectly and means nothing. */
   certifiable: boolean
   notes: string[]
+  /** Which analyses the server still holds for this document, newest last —
+   *  one slot per kind. Sent by the server rather than tracked here, because
+   *  any document edit drops all of them and a client-side list would go on
+   *  offering links to reports that no longer exist. */
+  retained: string[]
 }
 
 export interface AnalysisProgressMessage {

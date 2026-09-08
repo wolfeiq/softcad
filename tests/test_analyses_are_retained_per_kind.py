@@ -1,0 +1,294 @@
+"""A sweep and a strain margin no longer overwrite each other.
+
+Recorded as not-done twice — in 2.33 ("a user who runs a sweep and then a
+strain margin can export only the second") and again in 2.41 ("a sweep-then-
+strain sequence loses the first"). `ProjectRecord` had one `last_report` slot,
+so the second analysis replaced the first and the only symptom was that the
+downloaded file described a different analysis than the user meant. Nothing
+errored; the export was a real report of the wrong run, which is this
+project's signature failure shape in a place with no physics in it.
+
+The three analyses answer different questions — how the response scales with a
+parameter, which material bends furthest, how close the part is to tearing —
+so none of them is a replacement for another.
+
+Verified by invariance rather than by a closed form, because the claim is
+about state, not about a number: running A then B must leave A's report
+byte-identical to what running A alone produces, and any document edit must
+drop both rather than one.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from softcad.api import ws
+from softcad.api.store import ProjectRecord
+from softcad.report import Quantity
+from softcad.tree.document import Document
+from softcad.tree.nodes import NODE_TYPES
+
+
+def _record() -> ProjectRecord:
+    doc = Document()
+    doc.add(NODE_TYPES["Box"](name="B", params={"size": [10, 10, 10]}))
+    return ProjectRecord(id="p", name="p", document=doc)
+
+
+def _quantity(value: float) -> Quantity:
+    return Quantity(name="q", value=value, unit="mm",
+                    basis="a closed form, so this passes __post_init__")
+
+
+def _retain(record, kind: str, title: str, value: float = 1.0) -> None:
+    ws._retain_report(record, title, "tier1", [_quantity(value)], [], kind=kind)
+
+
+class TestOneSlotPerKind:
+    def test_a_second_analysis_does_not_evict_the_first(self):
+        """The defect, stated directly."""
+        record = _record()
+        _retain(record, "parameter_sweep", "Parameter sweep: wall")
+        _retain(record, "strain_margin", "Strain margin")
+
+        assert set(record.reports) == {"parameter_sweep", "strain_margin"}
+        assert record.reports["parameter_sweep"].title == "Parameter sweep: wall"
+
+    def test_the_sweep_survives_byte_identical(self):
+        """Not merely present — unchanged. A retained-but-mutated report would
+        pass a presence check and still export the wrong numbers."""
+        alone = _record()
+        _retain(alone, "parameter_sweep", "Parameter sweep: wall", 3.5)
+        expected = alone.reports["parameter_sweep"].to_markdown()
+
+        then_strain = _record()
+        _retain(then_strain, "parameter_sweep", "Parameter sweep: wall", 3.5)
+        _retain(then_strain, "material_table", "Material comparison", 9.9)
+        _retain(then_strain, "strain_margin", "Strain margin", 0.1)
+
+        assert then_strain.reports["parameter_sweep"].to_markdown() == expected
+
+    def test_re_running_a_kind_replaces_only_that_kind(self):
+        record = _record()
+        _retain(record, "parameter_sweep", "Parameter sweep: wall", 1.0)
+        _retain(record, "strain_margin", "Strain margin")
+        _retain(record, "parameter_sweep", "Parameter sweep: thickness", 2.0)
+
+        assert record.reports["parameter_sweep"].title == "Parameter sweep: thickness"
+        assert "strain_margin" in record.reports
+        assert len(record.reports) == 2
+
+    def test_last_report_is_still_the_most_recent(self):
+        """The export route defaults to it, and the panel's own button means
+        'the analysis on screen'."""
+        record = _record()
+        _retain(record, "parameter_sweep", "Parameter sweep: wall")
+        _retain(record, "strain_margin", "Strain margin")
+        assert record.last_report is record.reports["strain_margin"]
+
+        _retain(record, "parameter_sweep", "Parameter sweep: wall")
+        assert record.last_report is record.reports["parameter_sweep"]
+
+    def test_insertion_order_is_recency(self):
+        """`list(record.reports)` is what the client is sent, newest last."""
+        record = _record()
+        _retain(record, "strain_margin", "Strain margin")
+        _retain(record, "parameter_sweep", "Parameter sweep: wall")
+        assert list(record.reports) == ["strain_margin", "parameter_sweep"]
+
+        _retain(record, "strain_margin", "Strain margin")
+        assert list(record.reports) == ["parameter_sweep", "strain_margin"]
+
+
+class TestAnEditStillDropsEverything:
+    """The reason retention is risky at all. A report held past an edit
+    describes a shape that no longer exists — and now there are three of them
+    to leave behind instead of one."""
+
+    def test_invalidate_clears_every_kind(self):
+        record = _record()
+        _retain(record, "parameter_sweep", "Parameter sweep: wall")
+        _retain(record, "material_table", "Material comparison")
+        _retain(record, "strain_margin", "Strain margin")
+
+        record.invalidate_solve()
+
+        assert record.reports == {}
+        assert record.last_report is None
+
+    def test_it_does_not_leave_one_behind(self):
+        """A per-kind store makes a partial drop possible, which would be the
+        stale-report bug this method exists to prevent."""
+        record = _record()
+        for kind in ws.ANALYSIS_KINDS:
+            _retain(record, kind, kind)
+        record.invalidate_solve()
+        assert not record.reports
+
+
+@pytest.fixture
+def client_and_project(tmp_path, monkeypatch):
+    """A real app against a fresh store, so the export route is exercised."""
+    from fastapi.testclient import TestClient
+
+    from softcad.api import export as export_module
+    from softcad.api import routes as routes_module
+    from softcad.api import store as store_module
+    from softcad.api.app import app
+
+    fresh = store_module.ProjectStore(tmp_path)
+    for module in (store_module, ws, routes_module, export_module):
+        monkeypatch.setattr(module, "store", fresh)
+    client = TestClient(app)
+    pid = client.post("/projects", json={"name": "r", "seed": "loaded_finger"}).json()["id"]
+    return client, pid, fresh.get(pid)
+
+
+class TestBothAnalysesCanBeDownloaded:
+    """The capability, at the route a user actually hits."""
+
+    def test_the_sweep_is_still_exportable_after_a_strain_margin(
+            self, client_and_project):
+        client, pid, record = client_and_project
+        _retain(record, "parameter_sweep", "Parameter sweep: wall")
+        _retain(record, "strain_margin", "Strain margin")
+
+        page = client.get(f"/export/{pid}/report.html?kind=parameter_sweep")
+        assert page.status_code == 200
+        assert "Parameter sweep: wall" in page.text
+        assert "Strain margin" not in page.text
+
+    def test_each_kind_exports_its_own_report(self, client_and_project):
+        client, pid, record = client_and_project
+        _retain(record, "parameter_sweep", "Parameter sweep: wall")
+        _retain(record, "material_table", "Material comparison")
+        _retain(record, "strain_margin", "Strain margin")
+
+        for kind, title in [("parameter_sweep", "Parameter sweep: wall"),
+                            ("material_table", "Material comparison"),
+                            ("strain_margin", "Strain margin")]:
+            page = client.get(f"/export/{pid}/report.md?kind={kind}")
+            assert page.status_code == 200, kind
+            assert title in page.text, kind
+
+    def test_omitting_the_kind_still_gives_the_most_recent(self, client_and_project):
+        """Unchanged behaviour — the panel's existing button relies on it."""
+        client, pid, record = client_and_project
+        _retain(record, "parameter_sweep", "Parameter sweep: wall")
+        _retain(record, "strain_margin", "Strain margin")
+
+        page = client.get(f"/export/{pid}/report.md")
+        assert page.status_code == 200
+        assert "Strain margin" in page.text
+
+    def test_the_filename_names_the_kind(self, client_and_project):
+        """Two exports of one project would otherwise both land as
+        `<project>-report.html` and overwrite each other."""
+        client, pid, record = client_and_project
+        _retain(record, "parameter_sweep", "Parameter sweep: wall")
+        _retain(record, "strain_margin", "Strain margin")
+
+        sweep = client.get(f"/export/{pid}/report.html?kind=parameter_sweep")
+        strain = client.get(f"/export/{pid}/report.html?kind=strain_margin")
+        first = sweep.headers["content-disposition"]
+        second = strain.headers["content-disposition"]
+        assert "parameter_sweep" in first and "strain_margin" in second
+        assert first != second
+
+    def test_asking_for_one_that_was_not_run_names_what_was(self, client_and_project):
+        """A bare 409 reads as "nothing has been run" and sends the user off to
+        re-run an analysis they already have."""
+        client, pid, record = client_and_project
+        _retain(record, "parameter_sweep", "Parameter sweep: wall")
+
+        resp = client.get(f"/export/{pid}/report.md?kind=strain_margin")
+        assert resp.status_code == 409
+        assert "parameter_sweep" in resp.json()["detail"]
+
+    def test_an_edit_drops_both_downloads(self, client_and_project):
+        client, pid, record = client_and_project
+        _retain(record, "parameter_sweep", "Parameter sweep: wall")
+        _retain(record, "strain_margin", "Strain margin")
+        record.invalidate_solve()
+
+        for kind in ("parameter_sweep", "strain_margin"):
+            assert client.get(f"/export/{pid}/report.md?kind={kind}").status_code == 409
+        assert client.get(f"/export/{pid}/report.md").status_code == 409
+
+
+class TestThePanel:
+    """Cross-boundary: the kinds are strings in TypeScript and a tuple in
+    Python, and nothing but a test connects them."""
+
+    def _source(self) -> str:
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        return (root / "frontend" / "src" / "components"
+                / "SweepPanel.tsx").read_text(encoding="utf-8")
+
+    def _labelled_kinds(self) -> set:
+        import re
+
+        source = self._source()
+        start = source.index("const ANALYSIS_LABELS")
+        block = source[start:source.index("}", start)]
+        return set(re.findall(r"^\s+(\w+):", block, re.M))
+
+    def test_every_server_kind_has_a_label(self):
+        kinds = self._labelled_kinds()
+        assert kinds, "the parse found no labels — the test is broken, not the code"
+        assert kinds == set(ws.ANALYSIS_KINDS)
+
+    def test_it_lists_the_other_retained_analyses(self):
+        source = self._source()
+        assert "also still exportable" in source
+        assert "retained" in source
+
+    def test_the_export_links_name_the_kind(self):
+        """Without `?kind=`, every link would fetch the most recent report and
+        the list would be three ways to download the same file."""
+        source = self._source()
+        assert "report.html?kind=${kind}" in source
+        assert "report.md?kind=${kind}" in source
+
+    def test_the_on_screen_analysis_is_not_repeated_in_the_list(self):
+        source = self._source()
+        assert "filter((k) => k !== analysis?.kind)" in source
+
+    def test_a_missing_retained_field_does_not_break_the_panel(self):
+        """An older server sends no `retained`. Losing the export list is
+        acceptable; losing the results on screen is not."""
+        assert "analysis?.retained ?? []" in self._source()
+
+    def test_it_says_an_edit_drops_them(self):
+        """The retention rule is the risky part and must be visible where the
+        links are, not only in the 409 a user gets after clicking."""
+        assert "drops all of them" in self._source()
+
+
+class TestTheKindMustBeOneTheExportCanAskFor:
+    def test_an_unkeyed_report_is_refused(self):
+        record = _record()
+        with pytest.raises(ValueError, match="cannot retain a report under kind"):
+            ws._retain_report(record, "t", "tier1", [_quantity(1.0)], [], kind=None)
+
+    def test_an_unknown_kind_is_refused(self):
+        record = _record()
+        with pytest.raises(ValueError, match="expected one of"):
+            _retain(record, "not_a_kind", "t")
+
+    def test_the_message_names_the_kinds(self):
+        record = _record()
+        with pytest.raises(ValueError) as caught:
+            _retain(record, "nope", "t")
+        for kind in ws.ANALYSIS_KINDS:
+            assert kind in str(caught.value)
+
+    def test_every_analysis_kind_is_retainable(self):
+        """Cross-check: if a fourth analysis is added to ANALYSIS_KINDS and
+        never retained, it would be exportable only as `last_report`."""
+        record = _record()
+        for kind in ws.ANALYSIS_KINDS:
+            _retain(record, kind, kind)
+        assert set(record.reports) == set(ws.ANALYSIS_KINDS)

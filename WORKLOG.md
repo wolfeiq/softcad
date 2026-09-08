@@ -9923,3 +9923,61 @@ product uses. And 2.62's question remains open: why raising
 hold the decimated surface fixed and refine only the interior.
 
 16 new tests; suite 1041 passed, 140 deselected.
+
+
+## Session 166 — the analysis you ran first was quietly unexportable
+
+Rule 7 owed a capability after two validation sessions, and the oldest
+outstanding not-done in ROADMAP.md was the obvious one. 2.33 recorded it — *"a
+user who runs a sweep and then a strain margin can export only the second"* —
+and 2.41 recorded it again. It survived because nothing about it fails.
+
+**One `last_report` slot on `ProjectRecord`.** The second analysis overwrote
+the first, and the symptom was a downloaded file describing a different
+analysis than the one the user meant. No exception, no warning, a completely
+valid report of the wrong run. That is this project's signature failure in a
+place containing no physics — which is probably why it sat for two sessions
+after being written down twice.
+
+**One slot per kind now**, keyed on the `ANALYSIS_KINDS` tuple that already
+existed rather than a second list to drift from it, with insertion order as
+recency so `last_report` still means the most recent and the export route's
+default behaviour is unchanged.
+
+**Verified by invariance**, since the claim is about state and there is no
+closed form for it. The one that matters: a sweep retained alone and a sweep
+retained *before a material comparison and a strain margin* produce
+**byte-identical** markdown. A presence check would pass on a report that had
+been retained and then mutated, and that would export wrong numbers while
+looking repaired. Also checked: re-running one kind replaces only that kind;
+`invalidate_solve()` drops all three rather than leaving one behind; asking for
+the sweep after running a strain margin returns the sweep and does not contain
+the string "Strain margin"; and omitting `kind` still gives the newest.
+
+**The limit is in the code.** `_retain_report` refuses a `kind` outside
+`ANALYSIS_KINDS` and names them in the message. A report retained under no key
+would sit in memory unreachable from the export route, which is worse than not
+retaining it — nothing would indicate the loss. The guard immediately caught
+two call sites in `test_report_figures.py`, which is the evidence it does
+something.
+
+**A second way to get the wrong file was closed on the way past.** Both exports
+were named `<project>-report.html`, so downloading a sweep and then a strain
+margin overwrote one with the other in the downloads folder. The filename
+carries the kind now.
+
+**The panel lists the others.** `retained` comes from the server, not from what
+the component remembers running, so an edit that drops every report empties the
+list rather than leaving links that 409. The on-screen analysis is filtered
+out, so the existing button still means "the report above" and the list means
+"and these too".
+
+**Not done:** the panel still *shows* only the most recent analysis. This makes
+the older ones exportable, not viewable, so comparing a sweep against a strain
+margin on screen is still impossible — that is a panel redesign and is the
+obvious next capability. And the TypeScript is not compiled here: node is not
+installed on this machine, so the cross-boundary guarantees are the Python
+tests, which is the precedent this repo already runs on rather than a new
+compromise.
+
+23 new tests; suite 1064 passed, 140 deselected.

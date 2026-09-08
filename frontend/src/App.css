@@ -568,6 +568,20 @@
   color: #8cc7f5;
 }
 
+/* Analyses the server still holds besides the one on screen. Compact and
+   unbulleted: it is a short list of downloads, not prose. */
+.retained-list {
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0;
+  font-size: 0.85em;
+}
+
+.retained-list li {
+  padding: 0.15rem 0;
+  color: #b9c2cc;
+}
+
 
 /* One path point per row: index, three coordinates, remove. Number inputs
    rather than sliders — a five-point path would otherwise be fifteen of them. */

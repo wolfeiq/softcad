@@ -58,6 +58,16 @@ class ProjectRecord:
         #: enforces "no number without a basis" — so the export would be the
         #: one path in the system where that guarantee did not hold.
         self.last_report: Optional[object] = None
+        #: Every retained analysis, keyed by `ws.ANALYSIS_KINDS`. One slot per
+        #: kind rather than one slot total: a user who ran a sweep and then a
+        #: strain margin could previously export only the second, because the
+        #: strain report overwrote the sweep's. The two answer different
+        #: questions and neither replaces the other.
+        #:
+        #: Insertion order is recency — a re-run of the same kind is removed
+        #: and re-added — so `last_report` is the final value and the export
+        #: route can default to it without keeping a separate counter.
+        self.reports: Dict[str, object] = {}
 
     def invalidate_solve(self) -> None:
         """Drop the retained solve because the document no longer matches it.
@@ -75,6 +85,10 @@ class ProjectRecord:
         """
         self.last_solve = None
         self.last_report = None
+        # Every kind, not just the most recent one. A per-kind store makes it
+        # possible to drop one and keep another, which would be exactly the
+        # stale-report bug this method exists to prevent.
+        self.reports.clear()
 
     def snapshot(self) -> None:
         self._history = self._history[: self._index + 1]
