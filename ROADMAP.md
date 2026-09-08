@@ -3310,6 +3310,60 @@ default path, so the one most solves take — and still emit plain
 differing numbers still stack. The keys for them are reserved in
 `diagnostics.KINDS` and the call sites are not converted.
 
+
+### 2.71 The structure reaches Tier 1 — the path most solves actually take
+
+2.70 gave the four Tier 2 checks a `kind` and a `value` so repeats collapse to
+one line, and recorded that `sim/tetmesh.py` was left plain. That is the Tier 1
+path, which is the **default**, so the grouping did not yet help where most
+solves are. A sweep runs `2N` `tetrahedralize` calls and each raises
+cell-elongation with a different aspect number — the same `2N`-paragraph
+problem the structure was built for, on the busier path.
+
+Three checks converted: under-resolved part, elongated cells, collapsed cavity.
+The keys 2.70 reserved now have producers; a reserved key with no producer is
+the same as no key, and a test asserts each is used.
+
+**Measured, not assumed:**
+
+| check | kind | value |
+|---|---|---|
+| bounds far larger than the part | `part_underresolved` | 1.00 cells across the thin axis |
+| 120x6x6 bar at resolution 5 | `cell_elongation` | 16.09x |
+
+In both cases the attribute equals the number quoted in the sentence — parsed
+back out of the message text and compared — because a plausible-looking
+placeholder would make every grouped range fiction rendered in a tidy bracket.
+
+**`stacklevel` was the thing most easily got wrong, and it is now tested.**
+Both checks sit in private helpers and used `stacklevel=3` to blame the caller
+of `tetrahedralize` rather than the helper. `diagnostics.warn` adds a frame, so
+they need **4**. The tests assert the blamed file is the *test file* and not
+anything under `softcad/` — a warning that names the wrong line is worse than
+one carrying no location, because the innocent line it names is the one that
+gets edited.
+
+**Grouping verified end to end on this path:** six meshes of the same elongated
+bar produce one note reading "6 solves in this run reported this", where before
+they produced six paragraphs differing only in an aspect ratio.
+
+**Backward compatibility re-checked here too**, since `pytest.warns(RuntimeWarning)`
+appears throughout the suite for exactly these two checks: they are still
+`RuntimeWarning`, and the message text is unchanged.
+
+**Not done:** the physics was not re-run in full. This changes warning emission
+only — no numeric path is touched — so the assumption is that the closed-form
+suite is unaffected. I ran the slow tests for the files touched (72 passed)
+rather than the whole `slow`/`solve` set, which contains Tier 2 solves measured
+at up to 588s each. If that assumption is wrong it will show as a physics
+failure in a later fire, not as a silent drift, because those tests still exist.
+
+**Also not done:** `softcad/tree/nodes.py` raises library-design warnings (the
+gripper's "it will not grip") that are not mesh checks and remain plain. They
+reach the user by a different route — `_node_notes`, attached per node — so
+they do not need grouping, but the two mechanisms are now visibly separate and
+nothing states which a new warning should use.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

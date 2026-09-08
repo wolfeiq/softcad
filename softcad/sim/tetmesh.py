@@ -22,6 +22,7 @@ import warnings
 
 import numpy as np
 
+from . import diagnostics
 from ..mesh.marching_cubes import _auto_bounds
 
 # The 6-tet split of a unit cube. Vertices are indexed by their (i,j,k)
@@ -173,7 +174,7 @@ def _warn_if_part_underresolved(vertices, tets, cell_size) -> None:
     if thinnest >= MIN_PART_CELLS:
         return
     axis = "xyz"[int(np.argmin(cells))]
-    warnings.warn(
+    diagnostics.warn(
         f"the meshed part spans {thinnest:.2f} cells along {axis}, below the "
         f"{MIN_PART_CELLS} it needs to be represented at all. `min_cells` "
         "floors the count across the *bounds*; with `bounds` much larger than "
@@ -183,8 +184,13 @@ def _warn_if_part_underresolved(vertices, tets, cell_size) -> None:
         "deflections that look entirely reasonable. Pass `bounds=None` to use "
         "`tight_bounds`, which held the volume to 1.027 of nominal at every "
         "resolution tried, or raise `resolution`.",
-        RuntimeWarning,
-        stacklevel=3,
+        kind=diagnostics.PART_UNDERRESOLVED, value=thinnest,
+        # 4 rather than 3: `diagnostics.warn` adds a frame of its own, so this
+        # points at the same caller the bare `warnings.warn(..., stacklevel=3)`
+        # pointed at. A warning that blames the wrong line is worse than one
+        # with no location — the innocent line it names is the one that gets
+        # edited.
+        stacklevel=4,
     )
 
 
@@ -229,7 +235,7 @@ def _warn_if_cells_elongated(cell_size) -> None:
     elongation = float(cell.max() / cell.min())
     if elongation <= CELL_ELONGATION_WARN:
         return
-    warnings.warn(
+    diagnostics.warn(
         f"tet cells are {elongation:.2f}x longer than they are thin "
         f"({np.round(cell, 2).tolist()} mm). The recorded Tier 1 envelope of "
         "0.36-0.56 of closed form was characterised on near-cubic cells; "
@@ -240,8 +246,8 @@ def _warn_if_cells_elongated(cell_size) -> None:
         "stretches them. Raise `resolution` until the cells are nearer cubic, "
         "or treat the deflection as uncharacterised rather than as inside the "
         "envelope.",
-        RuntimeWarning,
-        stacklevel=3,
+        kind=diagnostics.CELL_ELONGATION, value=elongation,
+        stacklevel=4,
     )
 
 
@@ -735,7 +741,7 @@ def cavity_node_indices(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
     enclosed = abs(enclosed_volume(vertices, faces))
     body = float(np.abs(tet_volumes(vertices, tets)).sum())
     if body > 0 and enclosed < MIN_CAVITY_VOLUME_FRACTION * body:
-        warnings.warn(
+        diagnostics.warn(
             f"the cavity found has {len(nodes)} nodes but encloses only "
             f"{enclosed:.4g} mm^3, {enclosed / body:.2%} of the part's "
             f"{body:.4g} mm^3. The mesh has very likely closed it up. "
@@ -743,8 +749,7 @@ def cavity_node_indices(vertices: np.ndarray, tets: np.ndarray) -> np.ndarray:
             "converge cleanly to no deformation — check `cavity_volume` "
             "against the volume you designed rather than checking that the "
             "selection is non-empty.",
-            RuntimeWarning,
-            stacklevel=2,
+            kind=diagnostics.CAVITY_COLLAPSED, value=enclosed / body,
         )
     return nodes
 

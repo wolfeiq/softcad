@@ -10270,3 +10270,58 @@ different numbers still stack up. Their keys are reserved in `diagnostics.KINDS`
 and the call sites are untouched, which is the next obvious slice.
 
 20 new tests; suite 1142 passed, 148 deselected.
+
+
+## Session 172 — the grouping reaches the default path
+
+2.70 structured the four Tier 2 mesh checks and wrote down that
+`sim/tetmesh.py` was left alone. That omission mattered more than it sounded:
+Tier 1 is the default quality, so it is the path most solves take, and a sweep
+runs `2N` `tetrahedralize` calls each raising cell-elongation with a different
+aspect number. The `2N`-paragraph problem the structure was built to fix was
+still fully present on the busier path.
+
+Three checks converted — under-resolved part, elongated cells, collapsed
+cavity. The keys 2.70 reserved now have producers, and a test asserts each one
+is actually used, because a reserved key with no producer is the same as no key.
+
+**Measured rather than assumed.** Bounds far larger than the part raise
+`part_underresolved` with value 1.00 cells across the thin axis; a 120x6x6 bar
+at resolution 5 raises `cell_elongation` at 16.09x. In both cases I parsed the
+number back out of the warning's own sentence and compared it against the
+attribute. That check is the point: if the attribute were a plausible
+placeholder rather than the number the check used, every grouped range would be
+fiction rendered in a tidy bracket, which is this project's failure mode with
+better typography.
+
+**`stacklevel` was the trap.** Both checks live in private helpers and used
+`stacklevel=3` so the warning blames whoever called `tetrahedralize` rather
+than the helper. `diagnostics.warn` adds a frame of its own, so they need 4 —
+and getting that wrong produces a warning that points at a line inside the
+mesher, which reads as a bug in the mesher rather than a problem with the
+caller's mesh. The tests assert the blamed file is the test file and not
+anything under `softcad/`, so this cannot drift.
+
+**Grouping confirmed on this path, not just in the abstract:** six meshes of the
+same elongated bar now give one note saying "6 solves in this run reported
+this", where before they gave six paragraphs differing in an aspect ratio.
+
+I also re-checked backward compatibility here rather than assuming 2.70's
+result carried over, because `pytest.warns(RuntimeWarning)` appears throughout
+the suite for exactly these two checks. Still `RuntimeWarning`, text unchanged.
+
+**Not done, and stated as an assumption:** I did not re-run the full
+closed-form suite. This fire changes warning emission and touches no numeric
+path, so the physics should be unaffected; I ran the slow tests for the files
+touched — 72 passed — rather than the whole `slow`/`solve` set, which contains
+Tier 2 solves measured at up to 588 seconds each. If the assumption is wrong it
+surfaces as a physics failure in a later fire rather than as silent drift,
+since those tests are still there.
+
+**Also not done:** `tree/nodes.py`'s library-design warnings — the gripper
+saying it will not close — are not mesh checks and stay plain. They reach the
+user through `_node_notes`, attached to the node that raised them, so grouping
+would be wrong for them. But there are now two warning mechanisms and nothing
+says which a new warning should use.
+
+12 new tests; suite 1154 passed, 148 deselected.

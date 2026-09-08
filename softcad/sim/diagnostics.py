@@ -66,6 +66,7 @@ QUALITY_RATIO_ENVELOPE = "quality_ratio_envelope"
 ELEMENT_OVERSHOOT = "element_overshoot"
 PART_UNDERRESOLVED = "part_underresolved"
 CELL_ELONGATION = "cell_elongation"
+CAVITY_COLLAPSED = "cavity_collapsed"
 
 KINDS = (
     MESH_GRADING,
@@ -74,6 +75,7 @@ KINDS = (
     ELEMENT_OVERSHOOT,
     PART_UNDERRESOLVED,
     CELL_ELONGATION,
+    CAVITY_COLLAPSED,
 )
 
 
