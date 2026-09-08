@@ -9,7 +9,7 @@ import type { AnalysisQuantity, MaterialPreset } from '../types'
  *
  * This is the question the tool can actually answer. "What dimensions should
  * this be?" needs an absolute deflection, which Tier 1 is 0.36-0.56 of and
- * Tier 2 is 0.71-0.75 of. "How does the response scale with thickness?" is an
+ * Tier 2 is 0.58-0.73 of. "How does the response scale with thickness?" is an
  * exponent, and an exponent is falsifiable against beam theory *independently
  * of how far off the absolute numbers are* — a systematic factor cancels out
  * of a log-log slope.

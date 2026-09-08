@@ -9851,3 +9851,75 @@ finishing a single solve, so the library default is a setting nothing uses and
 the application's 500 is the real one.
 
 24 new tests; suite 1029 passed, 136 deselected.
+
+
+## Session 165 — the document whose job is precision had gone stale, twice
+
+**Declared a validation and hygiene session** — the second consecutive, so the
+next fire owes a capability under M-P6 rule 7.
+
+Orienting turned up a superseded claim in ROADMAP.md itself. Last fire moved
+Tier 2's band from 0.71-0.75 to 0.58-0.73 in `TIER_ENVELOPES`, the README and
+the module docstring, and missed the **"Capability envelope today"** table —
+whose own preamble says being precise about the envelope matters more than the
+feature list, because the failure mode here is a plausible wrong number. It was
+carrying one, put there by me.
+
+It is the second occurrence in that same table. It already contains a
+parenthetical apologising for claiming self-collision was missing long after
+1.3 shipped it. Twice is a pattern, and the fix for a pattern is not a more
+careful edit.
+
+**So ROADMAP.md now has what README.md has had since 2.17.**
+`test_roadmap_honesty.py` parses the live table and binds each claim to the
+constant behind it — the three tier bands to `TIER_ENVELOPES`, the stiffness
+ceiling to `TIER1_STIFFNESS_CEILING`, the Poisson cap to `DEFAULT_POISSON` —
+plus a sweep asserting that *every* band-shaped number anywhere in the table
+matches some envelope, which catches a stale figure in a row nothing maps by
+name. The table states Tier 1's band twice, in two different rows, so that
+sweep is not redundant.
+
+**I verified it by reverting.** Putting 0.71-0.75 back fails three of the nine
+checks; restoring the correction passes nine. A guard never shown to fail is
+not a guard, and this project has shipped tests that passed while proving
+nothing before.
+
+**Scoped deliberately to live claims.** The `### 2.x` session entries are not
+checked: 2.62's entry quotes the superseded band while explaining why it was
+wrong, and a guard that forced history to be rewritten would destroy the log.
+One test asserts the table contains no session heading; another asserts the
+historical mention still exists, so "fixed" cannot become "erased".
+
+**Then the second half, which the last fire had recorded and left.**
+`solve_accurate`'s default `target_elements=6000` ran past 25 minutes without
+finishing. The reason nothing caught it: **meshing is not the expensive half.**
+At `surface_resolution=64` the default builds 37254 elements in about a second,
+and the application's `target_elements=500` builds 19187 in about a second. The
+mesh returns immediately and the Newton solve then sits there with no signal
+separating slow from hung.
+
+37254 is past every point in the measured cost table, which tops out at 28557
+elements and 373 seconds — and the cost is not linear in the count: 1.6x the
+elements between 17601 and 28557 costs 3.8x the time. So
+`SLOW_SOLVE_ELEMENTS = 25_000` now warns, placed below 28557 so the warning
+comes before the six-minute wait rather than after it, and above 19187 so the
+interactive path stays silent and nobody is trained to ignore it. Both bounds
+are pinned.
+
+**The warning states its anchor instead of predicting a duration** — timings
+are machine- and part-specific, so it quotes 28557 elements at 373s and says
+"minutes, not seconds" rather than extrapolating a number for the caller's
+part. Inventing that number would be precisely the error this project keeps
+catching in other clothes.
+
+**Assumption noted:** the default stays at 6000. A caller may want the finer
+mesh, and changing a public default's cost and accuracy profile is a product
+decision, not a fire's. It is announced now instead of silent.
+
+**Not done:** whether the library default should be 500 to match the
+application is Mary's call — as it stands it is a setting nothing in the
+product uses. And 2.62's question remains open: why raising
+`surface_resolution` moves the tier away from the closed form. The test is to
+hold the decimated surface fixed and refine only the interior.
+
+16 new tests; suite 1041 passed, 140 deselected.

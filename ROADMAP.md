@@ -17,7 +17,7 @@ number — not a crash.
 | Geometry | SDF/F-Rep feature tree, CSG, smooth blends, domain warps | no explicit B-rep; no fillets on demand |
 | Materials | 10 presets, Voigt/Reuss blending, graded fields, uniaxial/biaxial/planar fitting and solving for neo-Hookean / Yeoh / Ogden on both Tier 2 and P2 | Ogden needs an eigendecomposition, so it carries a 1e-8 eigenvalue split; multi-mode fitting is Yeoh/neo-Hookean only, and no measured biaxial dataset ships |
 | Tier 1 (XPBD) | fast ranking of silicones | ν capped 0.45; E ≲ 1 MPa; 0.36–0.56× closed form |
-| Tier 2 (hyperelastic) | Yeoh / Mooney-Rivlin / Neo-Hookean; cavities preserved | 0.71–0.75× closed form with linear tets |
+| Tier 2 (hyperelastic) | Yeoh / Mooney-Rivlin / Neo-Hookean; cavities preserved | 0.58–0.73× closed form with linear tets — a spread across *parts*, not a tolerance on one (0.693 slender, 0.621 stubby at identical settings) |
 | Tier 2 with `order=2` | quadratic tets — **0.873×** closed form on the same mesh | expensive: ~10 nodes/element, so coarsen the mesh when raising the order |
 | Mesh symmetry | `mirror_symmetry_error()` reports the noise floor; the grid mesher's `symmetric_split` makes the element set its own mirror image (66.7% → **0.0%** unpaired), and `projection="jacobi"` removes the solver's ordering bias on top of it — together they reach **1.3e-14**, machine zero | marching cubes + tetgen give **no** mirror symmetry: 95.3% of nodes unpaired. A symmetric mesh alone still leaves a **~1% of peak** floor from XPBD's constraint ordering. Jacobi costs the XLA kernel and ~`max_valence` times the iterations, and is several times too compliant below that budget — the solver warns |
 | Rods | Cosserat, matches analytic cantilever | 1-D only |
@@ -2878,6 +2878,88 @@ default of `target_elements=6000` was left alone but appears impractical: a
 single solve at it ran past 25 minutes without finishing, which is likely why
 the application overrides it to 500 and means the library default is a setting
 nothing uses.
+
+
+### 2.63 The capability table went stale the moment the band moved — and now cannot
+
+Orienting on this file found a superseded claim in it. 2.62 corrected Tier 2's
+band from 0.71-0.75 to 0.58-0.73 in `report.TIER_ENVELOPES`, in the README and
+in the module docstring, and **left the "Capability envelope today" table still
+reading 0.71-0.75**. That table's own preamble says being precise about the
+envelope "matters more than the feature list, because the failure mode of a
+soft-body solver is a smooth, plausible, confidently wrong number". It was
+carrying one.
+
+It is also the second time. The same table already contains a parenthetical
+apologising for having claimed self-collision was missing long after 1.3
+shipped it — a stale capability claim in the document whose whole job is
+capability. Twice is a pattern, not an accident, and the fix is not another
+careful edit.
+
+**`README.md` has had `test_readme_honesty.py` since 2.17; ROADMAP.md never got
+the equivalent.** It does now. `test_roadmap_honesty.py` parses the live table
+and binds it to the constants:
+
+| claim in the table | bound to |
+|---|---|
+| each tier's `x closed form` band | `TIER_ENVELOPES[key].fraction_of_closed_form` |
+| every band anywhere in the table | must equal *some* envelope |
+| `E <~ 1 MPa` | `TIER1_STIFFNESS_CEILING` |
+| `nu capped 0.45` | `DEFAULT_POISSON` |
+| one row per solver tier | `set(TIER_ENVELOPES) - {geometry}` |
+
+**Verified by reverting.** With 0.71-0.75 put back in the table, three of the
+nine checks fail; with the correction restored, nine pass. A guard that has
+never been shown to fail is not a guard.
+
+**Scoped to live claims only.** Session entries under `### 2.x` headings are
+deliberately not checked — 2.62's own entry quotes the superseded 0.71-0.75
+while explaining why it was wrong, and rewriting the log would destroy its
+value as history. A test asserts the table contains no `### 2.` heading and
+that the historical mention still exists.
+
+Also corrected: `SweepPanel.tsx`'s header comment carried the same stale band.
+
+### 2.64 A solve that takes minutes now says so before it starts
+
+2.62 recorded and did not fix: `solve_accurate`'s default
+`target_elements=6000` ran past 25 minutes without finishing, while the
+application overrides it to 500.
+
+**Meshing is not the expensive half**, which is why nothing caught this.
+Measured on the reference 80mm cantilever at `surface_resolution=64`:
+
+| target_elements | elements | mesh time |
+|---|---|---|
+| 500 (what the app uses) | 19187 | 1s |
+| 6000 (the library default) | **37254** | 1s |
+
+The mesh comes back in a second either way and the Newton solve then sits
+there. 37254 is larger than any point in the measured cost table, whose top
+entry is 28557 elements at 373s — and the cost grows faster than the count:
+1.6x the elements from 17601 to 28557 costs **3.8x** the time.
+
+**Written into the code:** `SLOW_SOLVE_ELEMENTS = 25_000`, set below 28557 (the
+first measured point past six minutes, so the warning precedes the wait rather
+than following it) and above the 19187 the application's own path builds, so
+the interactive route stays quiet and does not train the user to ignore it.
+Both bounds are pinned by tests.
+
+**The warning cites its anchor rather than predicting a time.** Timings are
+machine- and part-specific, so it states the 28557/373s measurement and says
+"minutes, not seconds" instead of extrapolating a figure for the caller's part
+— which would be the exact failure this project keeps finding.
+
+**The default is deliberately unchanged.** A caller may legitimately want the
+finer mesh, and moving a public default's cost and accuracy profile is a
+product decision rather than a fire's. Assumption noted: `target_elements=6000`
+stays, and is now announced.
+
+**Not done:** whether the library default should be 500 to match the
+application is a decision for Mary — as it stands the default is a setting
+nothing in the product uses. And 2.62's open question is still open: why
+raising `surface_resolution` moves the tier *away* from the closed form. The
+test would be to hold the decimated surface fixed and refine only the interior.
 
 ## Phase 1 — answer the gripper question
 

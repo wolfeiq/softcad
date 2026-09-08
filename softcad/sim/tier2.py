@@ -228,6 +228,28 @@ ELEMENT_OVERSHOOT_WARN = 4.0
 #: attached to it, which is the failure this project keeps finding.
 ENVELOPE_QUALITY_RATIO_LIMIT = 1.8
 
+#: Measured solve cost on the reference 80mm cantilever, `elements: seconds`.
+#: Meshing is not the expense — building 37254 elements takes about a second.
+#: The Newton solve is, and it grows faster than the element count:
+#: 1.6x the elements between 17601 and 28557 costs 3.8x the time.
+MEASURED_SOLVE_COST = {7709: 50, 9596: 70, 12169: 86, 17601: 99, 28557: 373}
+
+#: Warn above this many elements that the solve is minutes rather than
+#: seconds. Set just under 28557 — the first measured point past six minutes —
+#: and above the 19187 the application's own `target_elements=500` produces,
+#: so the interactive path stays quiet and only genuinely batch-sized meshes
+#: are flagged.
+#:
+#: This exists because `solve_accurate`'s default `target_elements=6000`
+#: builds **37254** elements on that beam, larger than any point in
+#: `MEASURED_SOLVE_COST`, and a solve at it ran past 25 minutes without
+#: finishing. Nothing said so: meshing returned in a second and the solve
+#: simply sat there. The default is deliberately left alone — a caller may
+#: legitimately want the finer mesh, and changing a public default's cost and
+#: accuracy profile is a product decision, not a fire's — but it no longer
+#: happens silently.
+SLOW_SOLVE_ELEMENTS = 25_000
+
 
 def conforming_tetmesh(
     field,
@@ -348,6 +370,22 @@ def conforming_tetmesh(
     remap[used] = np.arange(len(used))
     elements = remap[elements]
     nodes = nodes[used]
+
+    if len(elements) > SLOW_SOLVE_ELEMENTS:
+        anchor = max(MEASURED_SOLVE_COST)
+        warnings.warn(
+            f"this mesh has {len(elements)} elements, above the "
+            f"{SLOW_SOLVE_ELEMENTS} where the solve stops being interactive. "
+            f"Meshing is not the cost — the Newton solve is, and it grows "
+            f"faster than the element count: {anchor} elements measured "
+            f"{MEASURED_SOLVE_COST[anchor]}s on the reference cantilever, and "
+            "solve_accurate's default target_elements=6000 builds 37254 and "
+            "ran past 25 minutes without finishing. Expect minutes, not "
+            "seconds; lower target_elements (the application uses 500) or "
+            "surface_resolution if that is not what you wanted.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     if quality and quality_ratio > ENVELOPE_QUALITY_RATIO_LIMIT:
         measured = QUALITY_RATIO_ACCURACY.get(quality_ratio)
