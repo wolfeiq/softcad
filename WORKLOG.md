@@ -10215,3 +10215,58 @@ needs the warnings to carry structure instead of prose, a change in
 not make it good.
 
 14 new tests; suite 1124 passed, 146 deselected.
+
+
+## Session 171 — the warnings now carry their number, not just their sentence
+
+2.69 ended by saying the six-note cap made analysis warnings readable and not
+good, and named the fix: give the warnings structure so repeats can be grouped
+instead of truncated. This is that.
+
+**The problem restated precisely.** De-duplication works on the solve path
+because the same warning fires twice with identical text. It fails on the
+analysis path for a reason that is a feature elsewhere: the mesh warnings quote
+the number they measured. Sixteen solves produce sixteen paragraphs that differ
+only in a decimal, so nothing collapses them, and the cap showed six and
+counted the rest.
+
+**`MeshQualityWarning` carries `kind` and `value`** — which check fired, and
+what it measured. Sixteen grading warnings become one line naming the count and
+the range: `[16 solves in this run reported this; measured 0.01 to 0.025]`
+followed by the unchanged explanation.
+
+**Range rather than worst, and I want the reason recorded.** A grading
+concentration is bad when low; an element count is bad when high. Ranking a
+group would need a direction per kind, and the next check someone adds would
+get it wrong by default — silently, since a wrongly-ordered range still reads
+fine. A range needs no direction and cannot be wrong in that way.
+
+**The compatibility half got the same attention as the feature.** It subclasses
+`RuntimeWarning` and its `str()` is the original sentence, so existing filters,
+`pytest.warns(RuntimeWarning)` and every log line behave as before. Three tests
+assert exactly that, because this is a change whose failure mode is silence: a
+filter that stops matching does not announce that it stopped.
+
+**Verified against the real mesher.** A `sr64/te500` mesh of the reference
+cantilever raises `mesh_grading` and `element_overshoot` carrying their kinds,
+and the grading warning's `value` equals `volume_concentration` of the mesh it
+just built, to 1e-9. That last check is the one that matters: if the attribute
+were a plausible-looking placeholder rather than the number the check used, the
+grouped range would be fiction rendered in a tidy bracket — which is this
+project's failure mode wearing new clothes.
+
+**Written into the code:** `diagnostics.warn` refuses a kind outside `KINDS`
+and lists them. Two spellings of "grading" would form two groups and read as
+two independent problems, so the key is validated rather than trusted. The
+helper also defaults `stacklevel` to 3, since it adds a frame — a warning that
+blames the wrong line is worse than one with no location, because the innocent
+line it names is the one that gets edited.
+
+**Not done:** only the four Tier 2 checks are converted. `sim/tetmesh.py`'s
+under-resolved-part and cell-elongation warnings sit on the **Tier 1** path,
+which is the default and therefore the path most solves take, and they still
+emit plain `RuntimeWarning` — so they group by exact text and repeats carrying
+different numbers still stack up. Their keys are reserved in `diagnostics.KINDS`
+and the call sites are untouched, which is the next obvious slice.
+
+20 new tests; suite 1142 passed, 148 deselected.

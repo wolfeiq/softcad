@@ -100,6 +100,13 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.optimize import minimize
 
+from . import diagnostics
+from .diagnostics import (
+    ELEMENT_OVERSHOOT,
+    MESH_GRADING,
+    QUALITY_RATIO_ENVELOPE,
+    SLOW_SOLVE,
+)
 from .boundary import (
     AppliedLoad,
     AppliedPressure,
@@ -558,7 +565,7 @@ def conforming_tetmesh(
 
     concentration = volume_concentration(nodes, elements)
     if quality and concentration < MESH_GRADING_WARN:
-        warnings.warn(
+        diagnostics.warn(
             f"half this mesh's volume is in its largest "
             f"{100 * concentration:.1f}% of elements, below the "
             f"{100 * MESH_GRADING_WARN:.0f}% this tier was characterised at. "
@@ -574,13 +581,12 @@ def conforming_tetmesh(
             "to refill the interior, rather than raising `surface_resolution`. "
             "Characterised on two parts at one element budget, so this is a "
             "warning and not a refusal.",
-            RuntimeWarning,
-            stacklevel=2,
+            kind=MESH_GRADING, value=concentration,
         )
 
     if len(elements) > SLOW_SOLVE_ELEMENTS:
         anchor = max(MEASURED_SOLVE_COST)
-        warnings.warn(
+        diagnostics.warn(
             f"this mesh has {len(elements)} elements, above the "
             f"{SLOW_SOLVE_ELEMENTS} where the solve stops being interactive. "
             f"Meshing is not the cost — the Newton solve is, and it grows "
@@ -590,14 +596,13 @@ def conforming_tetmesh(
             "ran past 25 minutes without finishing. Expect minutes, not "
             "seconds; lower target_elements (the application uses 500) or "
             "surface_resolution if that is not what you wanted.",
-            RuntimeWarning,
-            stacklevel=2,
+            kind=SLOW_SOLVE, value=float(len(elements)),
         )
 
     if quality and quality_ratio > ENVELOPE_QUALITY_RATIO_LIMIT:
         measured = QUALITY_RATIO_ACCURACY.get(quality_ratio)
         reads = f" and reads {measured[2]:.3f} of closed form" if measured else ""
-        warnings.warn(
+        diagnostics.warn(
             f"quality_ratio={quality_ratio} is looser than "
             f"{ENVELOPE_QUALITY_RATIO_LIMIT}{reads}, which puts this mesh outside "
             "the accuracy band report.TIER_ENVELOPES['tier2'] publishes "
@@ -605,12 +610,11 @@ def conforming_tetmesh(
             "return a plausible-looking deflection; it is simply no longer the "
             "accuracy any report attached to it will claim. See "
             "sim.tier2.QUALITY_RATIO_ACCURACY.",
-            RuntimeWarning,
-            stacklevel=2,
+            kind=QUALITY_RATIO_ENVELOPE, value=float(quality_ratio),
         )
 
     if quality and len(elements) > ELEMENT_OVERSHOOT_WARN * max(target_elements, 1):
-        warnings.warn(
+        diagnostics.warn(
             f"conforming_tetmesh produced {len(elements)} elements for a requested "
             f"{target_elements}. `target_elements` only reaches tetgen through surface "
             "decimation and cannot overrule quality refinement, which inserts points "
@@ -618,8 +622,7 @@ def conforming_tetmesh(
             "the surface, or raise `quality_ratio` to relax the refinement — but see "
             "DEFAULT_QUALITY_RATIO first, because relaxing it drops the tier toward "
             "Tier 1 accuracy and there is no setting that is both small and accurate.",
-            RuntimeWarning,
-            stacklevel=2,
+            kind=ELEMENT_OVERSHOOT, value=float(len(elements)),
         )
 
     centroids = nodes[elements].mean(axis=1)

@@ -3260,6 +3260,56 @@ in a number. Grouping them — "8 of 16 solves reported mesh grading, worst
 prose, which is a change to `sim/tier2.py`'s warning calls and not to this
 layer. The cap keeps that readable in the meantime rather than fixing it.
 
+
+### 2.70 The mesher's warnings carry their measured number, so repeats group
+
+2.69 capped analysis solver notes at six and said plainly that the cap made
+them readable rather than good: an analysis is `2N` solves, each mesh warning
+quotes the value it measured, so `2N` solves produce `2N` **distinct**
+paragraphs differing in a decimal. De-duplication cannot touch them, and the
+reader saw six of eight plus a count.
+
+**`MeshQualityWarning` is the fix 2.69 named.** An ordinary `RuntimeWarning`
+with two attributes: `kind`, a stable key for *which* check fired, and `value`,
+the number that check measured. Sixteen grading warnings now collapse to:
+
+    [16 solves in this run reported this; measured 0.01 to 0.025] half this
+    mesh's volume is in its largest 1.0% of elements, ...
+
+**It reports the range, not the worst, and that is deliberate.** Which end is
+worse depends on the check — a grading concentration is bad when *low*, an
+element count when *high*. A consumer that ranked them would need a direction
+per kind and would get the next check added wrong. A range needs no direction
+and cannot be wrong.
+
+**Backward compatibility is the other half.** It subclasses `RuntimeWarning`
+and its `str()` is the same sentence, so every existing filter, `pytest.warns`
+and log line behaves exactly as before. Tests assert all three, because the
+failure mode of a warning-type change is silent: a filter stops matching and
+nothing reports that it stopped.
+
+**Verified against the real mesher, not only the helper.** A `sr64/te500`
+mesh of the reference cantilever raises `mesh_grading` and `element_overshoot`
+with their kinds attached, and the grading warning's `value` equals
+`volume_concentration(mesh.vertices, mesh.tets)` to 1e-9 — the number in the
+attribute is the number the check used, or a grouped range would be fiction.
+
+**Written into the code:** `diagnostics.warn` refuses a `kind` outside `KINDS`
+and names them. An unlisted kind would silently form a group of its own, which
+is exactly the failure the key exists to prevent — two spellings of "grading"
+would read as two independent problems.
+
+`stacklevel` defaults to 3 in the helper rather than 2, because the helper adds
+a frame. A warning that blames the wrong line is worse than one with no
+location: the innocent line it names gets edited.
+
+**Not done:** only the four Tier 2 checks carry structure. `sim/tetmesh.py`'s
+under-resolved-part and cell-elongation warnings are on the Tier 1 path — the
+default path, so the one most solves take — and still emit plain
+`RuntimeWarning`, which means they group by exact text and repeats with
+differing numbers still stack. The keys for them are reserved in
+`diagnostics.KINDS` and the call sites are not converted.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

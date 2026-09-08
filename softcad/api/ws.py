@@ -506,6 +506,64 @@ def _run_tier2(field, bcs, target_elements: int, max_iterations: int = TIER2_MAX
 SOLVER_NOTE_LIMIT = 6
 
 
+def _group_solver_warnings(caught) -> list:
+    """Collapse repeats of one check into a single line naming its range.
+
+    An analysis runs many solves and each mesh warning quotes the number it
+    measured, so plain de-duplication cannot collapse them: sixteen solves give
+    sixteen paragraphs differing in a decimal. `MeshQualityWarning` carries a
+    `kind` — a stable key for *which* check fired — so repeats can be
+    recognised across solves whose values differ.
+
+    A group reports the **range** its values spanned rather than the worst of
+    them. Which end is worse depends on the check: a grading concentration is
+    bad when low, an element count when high. A consumer that ranked them
+    would need a direction per kind and would get it wrong for the next check
+    added; a range needs no direction and cannot be wrong.
+
+    Warnings without a `kind` — anything from outside the mesher — fall back
+    to de-duplication by text, so this is additive rather than a replacement.
+    First-seen order is preserved either way, because the order the checks
+    fired in is information.
+    """
+    notes: list = []
+    groups: dict = {}
+
+    for entry in caught:
+        message = entry.message
+        kind = getattr(message, "kind", None)
+        text = str(message)
+
+        if kind is None:
+            if text not in notes and text not in groups:
+                notes.append(text)
+            continue
+
+        if kind not in groups:
+            groups[kind] = {"count": 0, "values": [], "text": text,
+                            "slot": len(notes)}
+            notes.append(None)          # reserve this position
+        group = groups[kind]
+        group["count"] += 1
+        if getattr(message, "value", None) is not None:
+            group["values"].append(float(message.value))
+
+    for group in groups.values():
+        text, count, values = group["text"], group["count"], group["values"]
+        if count > 1:
+            if values:
+                lo, hi = min(values), max(values)
+                spread = (f"measured {lo:.4g}" if lo == hi
+                          else f"measured {lo:.4g} to {hi:.4g}")
+            else:
+                spread = "no value reported"
+            text = (f"[{count} solves in this run reported this; {spread}] "
+                    + text)
+        notes[group["slot"]] = text
+
+    return notes
+
+
 def _capturing_solver_notes(fn, *args, **kwargs):
     """Run a solve, returning `(value, notes)` with its warnings as text.
 
@@ -537,11 +595,7 @@ def _capturing_solver_notes(fn, *args, **kwargs):
         warnings.simplefilter("always")
         value = fn(*args, **kwargs)
 
-    notes: list = []
-    for entry in caught:
-        text = str(entry.message)
-        if text not in notes:
-            notes.append(text)
+    notes = _group_solver_warnings(caught)
 
     if len(notes) > SOLVER_NOTE_LIMIT:
         hidden = len(notes) - SOLVER_NOTE_LIMIT
