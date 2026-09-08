@@ -9620,3 +9620,52 @@ selector editor is still read-only. Same shape of gap, still open, and now
 written down where the next fire will see them.
 
 15 new tests; suite 967 passed, 126 deselected (fast tier); the 5 new slow closed-form tests run explicitly, 5 passed.
+
+
+## Session 161 — the path a sweep follows, editable at last
+
+2.46 recorded that the `Sweep` node's path could not be edited from the panel.
+2.58 recorded it again. It is the same shape as the `up` control that took two
+fires to close, so this fire closed it before it could be written down a third
+time.
+
+The panel had a corner-blend slider and a profile-roll control — the two
+*decorations* of a swept solid — and no way to touch the polyline it follows
+or the section it carries. A Sweep placed in the application was whatever it
+was created as, unless you went and edited project JSON.
+
+`PathEditor` is one row of x/y/z per point with add and remove. Number inputs
+rather than sliders, which is a departure from the rest of the panel and a
+deliberate one: a path worth having is four or five points, and fifteen
+sliders is not an editor. The profile reuses last fire's `SketchEditor`, which
+is the return on having extracted it rather than copying it.
+
+**Verified against `A L` and against a number from a fire two weeks ago.**
+Straight paths of 20, 30, 40 and 60 mm enclose 0.998, 0.997, 0.997 and 0.998 of
+area times length. Then the check I actually wanted: a 90-degree corner loses
+**0.473 profile radii**, and 2.45 measured **0.465** by an entirely different
+route — driving `sweep_along_path` directly rather than through the node, on a
+different part, in a different fire. 1.7% apart. That is the evidence that an
+edited path reaches the geometry the kernel was characterised on, which
+"a control appeared and the mesh is not empty" would not have given.
+
+**My first bend measurement was wrong by 18x** and the size of the error is
+what saved it. It reported 8.676 radii lost against an expected 0.465. The
+bent path ran to z = +30 and my mesh bounds stopped at z = 8, so most of the
+second leg was simply outside the box — I was measuring truncation. Had the
+bounds been slightly too small the number might have been 0.6 and plausible.
+
+**The kernel's own guards are now enforced where the mistake is made.**
+`sweep_along_path` refuses fewer than two points and refuses coincident
+consecutive points, both added in 2.44. An editor that can author either and
+then surface a compile error on a node the user has already placed is a worse
+experience than one that cannot author them: removal stops at two points, a
+new point extends along the last segment rather than duplicating its endpoint,
+and a duplicate pair is reported inline. The panel's default path is itself
+tested against both guards, because that default becomes geometry the moment a
+node is placed.
+
+**Not done:** the `indices` selector editor is still read-only. That is the
+last of the three capability gaps 2.58 listed, and now the only one.
+
+17 new tests; suite 978 passed, 132 deselected (fast tier); the 6 new slow closed-form tests run explicitly, 6 passed.

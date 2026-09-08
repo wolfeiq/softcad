@@ -567,3 +567,41 @@
 .export-link:hover {
   color: #8cc7f5;
 }
+
+
+/* One path point per row: index, three coordinates, remove. Number inputs
+   rather than sliders — a five-point path would otherwise be fifteen of them. */
+.path-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0;
+}
+.path-index {
+  width: 1.2em;
+  color: #6c7581;
+  font-size: 11px;
+  text-align: right;
+}
+.path-coord {
+  width: 4.5em;
+  background: #181b21;
+  border: 1px solid #2c313a;
+  border-radius: 3px;
+  color: #d7dae0;
+  padding: 2px 4px;
+  font-size: 12px;
+}
+.path-remove {
+  background: none;
+  border: 1px solid #2c313a;
+  border-radius: 3px;
+  color: #8a929e;
+  cursor: pointer;
+  line-height: 1;
+  padding: 2px 6px;
+}
+.path-remove:disabled {
+  opacity: 0.35;
+  cursor: default;
+}

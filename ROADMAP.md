@@ -2645,6 +2645,53 @@ as a loft profile.
 (recorded 2.46), and the `indices` selector editor is still read-only. Both
 are the same shape of gap as this one and neither is closed.
 
+
+### 2.59 A sweep's path and profile are editable
+
+Recorded as not done in 2.46 and again in 2.58. `SweepParams` had a
+corner-blend slider and a profile-roll control; the two things that actually
+define a swept solid — the polyline it follows and the section it carries —
+could not be touched from the application at all. A Sweep placed there was
+frozen as created unless the user hand-edited project JSON.
+
+`PathEditor` gives one row of x/y/z per point, with add and remove. Number
+inputs rather than the panel's usual sliders: a useful path is four or five
+points and fifteen sliders is not an editor. The profile reuses the
+`SketchEditor` extracted in 2.58, which is what made that extraction worth
+doing rather than copying.
+
+**Verified against closed forms, not by checking that controls appeared.**
+
+| path length | closed form `A L` | meshed | ratio |
+|---|---|---|---|
+| 20 | 565.49 | 564.33 | 0.9980 |
+| 30 | 848.23 | 845.80 | 0.9971 |
+| 40 | 1130.97 | 1127.14 | 0.9966 |
+| 60 | 1696.46 | 1692.67 | 0.9978 |
+
+And the check worth more than those: **a 90-degree corner loses 0.473 profile
+radii** of channel length, against the **0.465** measured in 2.45 by a
+different probe driving `sweep_along_path` directly. Agreement to 1.7%. That an
+edited path routed through the *node* reproduces a number characterised
+elsewhere is the evidence that the edit lands on the geometry the kernel was
+measured on, rather than on something that merely meshes.
+
+**A probe error worth recording.** The first bend measurement read 8.676 radii
+lost — 18x the expected 0.465. The bent path ran to z = +30 while the mesh
+bounds stopped at z = 8, so most of the second leg was outside the box: the
+"loss" was truncation, not a notch. The size of the discrepancy is what made
+it obviously the probe's fault rather than the code's.
+
+**The kernel's guards are enforced in the editor too**, rather than left to
+surface as a compile error on a node the user has already placed: removing a
+point stops at two, a new point extends along the last segment's direction
+instead of duplicating its endpoint, and a duplicate pair is reported inline
+where it was made. A test pins the panel's own default path against both
+guards, since that default becomes real geometry the moment a node is placed.
+
+**Not done:** the `indices` selector editor is still read-only — the last of
+the three gaps recorded in 2.58, and now the only one.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

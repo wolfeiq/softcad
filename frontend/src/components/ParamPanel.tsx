@@ -991,12 +991,116 @@ function LoftParams({ node, setParam }: { node: FeatureNodeData; setParam: SetPa
  * which is ill-conditioned when the path starts near vertical — the pole flip
  * measured in session 146.
  */
-function SweepParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
-  const blend = (node.params.blend as number) ?? 2
-  const up = node.params.up as number[] | null | undefined
+/**
+ * The polyline a sweep follows: one row of x/y/z per point, add and remove.
+ *
+ * Number inputs rather than the sliders the rest of this panel uses. A path is
+ * three numbers per point and a useful one has four or five points — fifteen
+ * sliders is not an editor, and a path is usually typed from a drawing rather
+ * than dialled in.
+ *
+ * The kernel refuses a path with fewer than two points, and refuses two
+ * consecutive points that coincide (a zero-length segment has no direction, so
+ * it would contribute a prism with an undefined frame). Both are enforced here
+ * too rather than left to surface as a compile error on the node: removing the
+ * second-to-last point is disabled, and a duplicate is reported inline.
+ */
+function PathEditor({
+  path,
+  onChange,
+}: {
+  path: number[][]
+  onChange: (next: number[][], commit: boolean) => void
+}) {
+  const setCoordinate = (row: number, axis: number, value: number, commit: boolean) => {
+    const next = path.map((point) => [...point])
+    next[row][axis] = value
+    onChange(next, commit)
+  }
+
+  const duplicate = path.findIndex(
+    (point, i) =>
+      i > 0 &&
+      point[0] === path[i - 1][0] &&
+      point[1] === path[i - 1][1] &&
+      point[2] === path[i - 1][2],
+  )
 
   return (
     <>
+      <div className="param-group-label">path</div>
+      {path.map((point, row) => (
+        <div className="path-row" key={row}>
+          <span className="path-index">{row + 1}</span>
+          {[0, 1, 2].map((axis) => (
+            <input
+              key={axis}
+              type="number"
+              className="path-coord"
+              value={point[axis] ?? 0}
+              step={1}
+              onChange={(e) => setCoordinate(row, axis, Number(e.target.value), false)}
+              onBlur={(e) => setCoordinate(row, axis, Number(e.target.value), true)}
+            />
+          ))}
+          <button
+            className="path-remove"
+            disabled={path.length <= 2}
+            title={path.length <= 2 ? 'a sweep needs at least two points' : 'remove this point'}
+            onClick={() => onChange(path.filter((_, i) => i !== row), true)}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+      <button
+        className="export-button"
+        onClick={() => {
+          // Extend along the last segment's direction, so a new point lands
+          // somewhere the sweep can actually use. Appending a copy of the last
+          // point would make a zero-length segment, which the kernel refuses.
+          const last = path[path.length - 1]
+          const prev = path[path.length - 2] ?? [0, 0, 0]
+          const step = [last[0] - prev[0], last[1] - prev[1], last[2] - prev[2]]
+          const zero = step.every((d) => d === 0)
+          const delta = zero ? [10, 0, 0] : step
+          onChange([...path, [last[0] + delta[0], last[1] + delta[1], last[2] + delta[2]]], true)
+        }}
+      >
+        Add point
+      </button>
+      {duplicate > 0 && (
+        <p className="param-note warn">
+          Points {duplicate} and {duplicate + 1} are the same. That segment has no direction, so the
+          sweep would place a prism with an undefined frame — the kernel refuses it rather than
+          guessing.
+        </p>
+      )}
+    </>
+  )
+}
+
+
+function SweepParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  const blend = (node.params.blend as number) ?? 2
+  const up = node.params.up as number[] | null | undefined
+  const sketch = (node.params.sketch as Record<string, ParamValue>) ??
+    { kind: 'circle', radius: 3 }
+  const path = (node.params.path as number[][]) ?? [[0, 0, 0], [30, 0, 0]]
+
+  return (
+    <>
+      <SketchEditor
+        label="profile"
+        sketch={sketch}
+        onChange={(next, commit) => setParam('sketch', next, commit)}
+      />
+
+      <PathEditor
+        path={path}
+        onChange={(next, commit) => setParam('path', next, commit)}
+      />
+
       <Slider
         label="corner blend"
         value={blend}
