@@ -2086,6 +2086,65 @@ schema whose behaviour cannot be checked is the unverifiable artefact this
 project refuses elsewhere. The stage writes USD's own types and leaves the
 binding to the importer. No binary `.usdc`. No UI link to the route.
 
+
+### 2.49 The solved export path, which had never been run
+
+2.47 shipped the USD export with two configurations, `nominal` and `solved`,
+and a test parametrised over both. That test covered the *function*. Nothing
+populated `record.last_solve` and exported through the **route**, and that
+branch had two defects.
+
+**It raised `AttributeError` and returned 500.** `SolveSnapshot.mesh` is the
+**tet** mesh — retained because `strain_report` needs `mesh.tets` — and has no
+`.faces` at all. The branch asked for `mesh.faces`.
+
+**And the fix that makes it run is not the fix that makes it right.**
+`mesh.vertices` are the **rest** positions; the deformed ones are
+`result.positions`. Deriving the shell with `outer_surface_faces` and
+exporting `mesh.vertices` would have produced a stage that loads, renders and
+simulates — carrying the undeformed shape under a `solved` label. That is
+exactly the pre-stressed-reference hazard `fab.usd`'s own docstring warns
+about, written by me two fires earlier and then walked into.
+
+**Measured on `loaded_finger`** at resolution 6, 8 steps, preview quality:
+
+| | |
+|---|---|
+| retained solve | 147 vertices, 366 tets |
+| peak displacement | **1.5273 mm** |
+| exported points vs `result.positions` | equal to 1e-4 |
+| exported points vs rest positions | differ by more than 0.1 mm |
+| inverted tets at that deformation | **0** |
+
+The last two are the pair that matters: either alone passes for the wrong
+implementation. Points matching the deformed array proves the right source;
+points *differing* from the rest array proves the test could tell them apart
+at all — on a part that barely deforms, both assertions pass whatever is
+exported, so the deflection is asserted to exceed 0.1 mm first.
+
+**The stage now also carries** `softcad:peakDisplacement` and
+`softcad:solveQuality`, and hands off the solve's **own** tet mesh rather than
+re-tetrahedralising — re-meshing would export a discretisation different from
+the one that produced the shape, which is the failure the tet export exists to
+prevent. `softcad:simulationResolution` is omitted for a solved stage, because
+it would describe a mesh that is not in the file.
+
+**Invariance pinned:** editing the document calls `invalidate_solve`, and the
+export must follow it back to `nominal`. A solve held past an edit is old
+displacements on new geometry — it would not crash, and it would look
+entirely reasonable.
+
+**Reachable by hand at last.** The route was recorded as unlinked in 2.47 and
+again in 2.48. `ExportPanel` now offers it beside the STL, with a note naming
+the two things a consumer cannot see from the file — the units, and whether
+the points are the rest shape or a settled one. A cross-boundary test checks
+the URL against the registered OpenAPI path rather than a literal typed twice.
+
+**Not done:** binary `.usdc`. The PhysX APIs remain deliberately unapplied —
+Beta, vendor-specific, unexercisable here. At what deformation elements begin
+to invert is unmeasured; zero inverted at 1.53 mm on this part is one point,
+not a limit.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*

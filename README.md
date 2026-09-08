@@ -1,6 +1,6 @@
 # softcad — a general-purpose CAD tool for soft robotics
 
-Status: **M0–M5 complete.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, both solver tiers, rod mode, mold/volume export, and the soft-robotics feature library all work and are verified — 963 tests (852 fast, 111 marked `slow`/`solve`), with every physics claim checked against a closed-form load case rather than against looking plausible.
+Status: **M0–M5 complete.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, both solver tiers, rod mode, mold/volume export, and the soft-robotics feature library all work and are verified — 971 tests (855 fast, 116 marked `slow`/`solve`), with every physics claim checked against a closed-form load case rather than against looking plausible.
 
 Two things named in the architecture below are **not built**, and are listed here so the status line above is not read as covering them:
 
@@ -309,6 +309,11 @@ which is Beta): a volume deformable wants `UsdGeom.TetMesh` plus
 project exports flattens to one number on import, which is a real loss and is
 stated in the stage. Those PhysX APIs are deliberately **not** applied here:
 they are vendor-specific, Beta, and cannot be exercised on this machine.
+
+When a solve is retained the stage carries the **settled** points and the
+solve's own tet mesh, labelled `solved`, with the peak displacement recorded.
+Editing the document drops the solve, so an export after an edit reverts to
+`nominal` rather than describing a shape that no longer exists.
 
 Needs the optional `usd-core` extra (`uv sync --all-extras`, or
 `uv pip install usd-core`). Without it the route returns 503 and names the

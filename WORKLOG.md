@@ -9074,3 +9074,61 @@ the binding to whoever imports it. Still no binary `.usdc`, and still no UI
 link to the route.
 
 18 new tests; suite 852 passed, 111 deselected (fast tier); the 8 slow closed-form tests run explicitly, 8 passed.
+
+
+## Session 151 — the branch a parametrised test made look covered
+
+`usd_stage_text` takes a `configuration` of `nominal` or `solved`, and a test
+parametrised over both of them has existed since the export was written. It
+covers the function. It does not touch the route, and the route is where the
+solved configuration is actually chosen — nothing in the suite ever populated
+`record.last_solve` and exported through it.
+
+That branch was broken in two ways, and the second is the interesting one.
+
+**It crashed.** `SolveSnapshot.mesh` is the *tet* mesh, kept because
+`strain_report` needs `mesh.tets`, and it has no `.faces`. The route asked for
+`mesh.faces` and got an `AttributeError` — a 500 on every solved export.
+
+**And the obvious repair would have been wrong.** Deriving the shell with
+`outer_surface_faces` makes it run. It would then have exported
+`mesh.vertices` — the **rest** positions — under the label `solved`. The
+deformed positions are `result.positions`, a different array. The resulting
+stage loads, renders and simulates perfectly; it just hands a contact
+simulator an undeformed shape as its settled reference, which starts
+pre-stressed and relaxes somewhere else again.
+
+I wrote the docstring warning about exactly that hazard two fires ago, and
+then wrote the code that does it. Worth recording plainly: knowing a failure
+mode well enough to document it is not the same as not committing it, and the
+thing that caught it was running the branch rather than reading it.
+
+**Measured** on `loaded_finger` at resolution 6, 8 steps: 147 vertices, 366
+tets, peak displacement **1.5273 mm**. The exported points equal
+`result.positions` to 1e-4 and differ from the rest positions by more than
+0.1 mm. Both are asserted, because either alone passes for a wrong
+implementation — and the test first asserts the part actually deformed by more
+than 0.1 mm, since on a part that barely moves the two arrays are
+indistinguishable and every assertion would pass regardless.
+
+**Zero tets inverted at that deformation**, which the export would have
+refused. I am recording that as one measurement rather than as a limit: where
+elements begin to invert is not known.
+
+**The invariance worth having.** Editing the document drops the retained
+solve, and the export follows it back to `nominal`. A solve held past an edit
+is old displacements on new geometry — it would not crash, it would produce a
+plausible stage of a shape that no longer exists.
+
+**And it is reachable now.** I recorded the route as unlinked in 2.47 and
+again in 2.48. That is twice, which is the pattern I said last time was only
+honest if it eventually becomes done, so `ExportPanel` has a button beside the
+STL one. The note under it names the two things nobody can see from the file
+— units, and whether the points are rest or settled — because the person
+clicking is the only one who knows which they wanted.
+
+**Not done:** binary `.usdc`. The PhysX APIs stay unapplied for the same
+reason as last fire. And the deformation at which elements invert is
+unmeasured — one clean point is not an envelope.
+
+8 new tests; suite 855 passed, 116 deselected (fast tier); the 13 slow USD tests run explicitly, 13 passed.

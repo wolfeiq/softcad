@@ -132,8 +132,32 @@ def export_usd(project_id: str):
     field = record.document.compile()
 
     snapshot = getattr(record, "last_solve", None)
+    solved_tets = None
     if snapshot is not None and getattr(snapshot, "mesh", None) is not None:
-        mesh = snapshot.mesh
+        # `SolveSnapshot.mesh` is the **tet** mesh — it is retained because
+        # `strain_report` needs `mesh.tets`, and it has no `.faces` at all.
+        # Two things follow, and getting either wrong produces a stage that
+        # loads and renders:
+        #
+        #   * the shell has to be derived, with `outer_surface_faces`;
+        #   * `mesh.vertices` are the **rest** positions. The deformed ones
+        #     are `result.positions`. Exporting the former under the label
+        #     "solved" is exactly the pre-stressed-reference hazard
+        #     `fab.usd` warns about, and it is invisible in the file.
+        from ..sim.tetmesh import outer_surface_faces
+
+        rest = np.asarray(snapshot.mesh.vertices, dtype=np.float64)
+        tets = np.asarray(snapshot.mesh.tets, dtype=np.int64)
+        vertices = np.asarray(snapshot.result.positions, dtype=np.float64)
+        if vertices.shape != rest.shape:
+            raise HTTPException(
+                500,
+                f"the retained solve has {len(vertices)} positions for "
+                f"{len(rest)} mesh vertices; they index the same array and "
+                "cannot disagree",
+            )
+        faces = np.asarray(outer_surface_faces(rest, tets), dtype=np.int64)
+        solved_tets = tets
         configuration = "solved"
     else:
         try:
@@ -141,10 +165,9 @@ def export_usd(project_id: str):
         except ValueError as exc:
             raise HTTPException(400, f"nothing to mesh: {exc}")
         mesh = repair.clean(mesh)
+        vertices = np.asarray(mesh.vertices, dtype=np.float64)
+        faces = np.asarray(mesh.faces, dtype=np.int64)
         configuration = "nominal"
-
-    vertices = np.asarray(mesh.vertices, dtype=np.float64)
-    faces = np.asarray(mesh.faces, dtype=np.int64)
 
     # `field.material` is the same handle the solver samples at `ws.py`'s
     # strain-margin path, so the exported modulus is the one the solve used
@@ -164,16 +187,26 @@ def export_usd(project_id: str):
     from ..sim.tetmesh import tetrahedralize
 
     sim_points = sim_tets = None
-    try:
-        tet_mesh = tetrahedralize(field, resolution=SOLVE_TET_RESOLUTION)
-        sim_points = np.asarray(tet_mesh.vertices, dtype=np.float64)
-        sim_tets = np.asarray(tet_mesh.tets, dtype=np.int64)
-    except Exception:  # noqa: BLE001 — the surface is still worth exporting
-        sim_points = sim_tets = None
+    if solved_tets is not None:
+        # The solve's own mesh, in its solved positions — the same array the
+        # surface above indexes. Re-tetrahedralising here would hand off a
+        # different discretisation from the one that produced the shape.
+        sim_points, sim_tets = vertices, solved_tets
+    else:
+        try:
+            tet_mesh = tetrahedralize(field, resolution=SOLVE_TET_RESOLUTION)
+            sim_points = np.asarray(tet_mesh.vertices, dtype=np.float64)
+            sim_tets = np.asarray(tet_mesh.tets, dtype=np.int64)
+        except Exception:  # noqa: BLE001 — the surface is still worth exporting
+            sim_points = sim_tets = None
 
     metadata = {"softcad:project": project_id}
-    if sim_points is not None:
+    if sim_points is not None and solved_tets is None:
         metadata["softcad:simulationResolution"] = SOLVE_TET_RESOLUTION
+    if solved_tets is not None:
+        metadata["softcad:solveQuality"] = str(snapshot.quality)
+        metadata["softcad:peakDisplacement"] = float(
+            np.linalg.norm(vertices - rest, axis=1).max())
     if modulus is not None:
         # Stated because it is the sharpest thing a consumer can be told about
         # this hand-off: the part carries material that *this* project's

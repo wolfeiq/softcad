@@ -49,6 +49,31 @@ export default function ExportPanel() {
         Download part STL
       </button>
 
+      {/* Recorded as unreachable in 2.47 and again in 2.48: the route existed
+          and nothing pointed at it, which for anyone who does not read the
+          server is the same as it not existing. The note is not decoration —
+          a hand-off file's two silent failure modes are its units and whether
+          its points are the rest shape or a settled one, and the person
+          clicking this is the only one who can tell which they wanted. */}
+      <button
+        className="export-button"
+        disabled={busy !== null}
+        onClick={() =>
+          run('usd', async () => {
+            window.open(downloadUrl(`/export/${projectId}/usd`), '_blank')
+          })
+        }
+      >
+        Download USD (for simulation)
+      </button>
+      <p className="param-note">
+        Geometry, the material field, and a tetrahedral simulation mesh — in millimetres, Z-up. Carries
+        no feature tree, no boundary conditions and no accuracy envelope, and says so in the file. If a
+        solve is retained the points are the <em>settled</em> shape and the stage is labelled
+        <code> solved</code>; otherwise they are the nominal one. Editing the document drops the solve, so
+        an export after an edit reverts to nominal rather than describing a shape that no longer exists.
+      </p>
+
       <div className="param-group-label">parting surface</div>
       <label className="select-row">
         <span>axis</span>

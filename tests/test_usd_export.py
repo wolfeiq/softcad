@@ -591,3 +591,191 @@ class TestTheRouteCarriesTheSimulationMesh:
         ratio = metadata["softcad:simulationVolumeRatio"]
         assert abs(ratio - 1.0) < SIM_MESH_VOLUME_TOLERANCE, (
             f"the seed part's two meshes disagree by {abs(ratio - 1) * 100:.1f}%")
+
+
+@pytest.mark.slow
+class TestTheSolvedConfiguration:
+    """The branch that had never been run.
+
+    `usd_stage_text` was parametrised over both configurations from the
+    start, so the *function* was covered — but nothing populated
+    `record.last_solve` and exported through the route. That branch had two
+    defects, and neither is the kind a type checker finds:
+
+    * `SolveSnapshot.mesh` is the **tet** mesh, retained because
+      `strain_report` needs `mesh.tets`. It has no `.faces`, so the export
+      raised `AttributeError` and returned 500.
+    * `mesh.vertices` are the **rest** positions. The deformed ones are
+      `result.positions`. Exporting the former labelled `solved` is precisely
+      the pre-stressed-reference hazard `fab.usd`'s docstring warns about, and
+      it is invisible in the resulting file.
+
+    A test over `CONFIGURATIONS` gave the appearance of covering this.
+    """
+
+    def _solved_project(self, tmp_path, monkeypatch):
+        from fastapi.testclient import TestClient
+
+        from softcad.api import export as export_module
+        from softcad.api import routes as routes_module
+        from softcad.api import store as store_module
+        from softcad.api import ws as ws_module
+        from softcad.api.app import app
+
+        fresh = store_module.ProjectStore(tmp_path)
+        for module in (store_module, ws_module, routes_module, export_module):
+            monkeypatch.setattr(module, "store", fresh)
+        client = TestClient(app)
+        project_id = client.post(
+            "/projects", json={"name": "solved", "seed": "loaded_finger"}
+        ).json()["id"]
+
+        # `loaded_finger` rather than a simpler seed because it is the only
+        # one carrying boundary conditions; without a load the solver refuses
+        # and there is no solved state to export. Coarse and short on purpose:
+        # this test is about the export path, not about the deflection.
+        with client.websocket_connect(f"/ws/{project_id}") as sock:
+            sock.receive_json()
+            sock.receive_json()
+            sock.send_json({"type": "solve", "quality": "preview",
+                            "max_steps": 8, "resolution": 6})
+            for _ in range(120):
+                message = sock.receive_json()
+                if message.get("type") in ("solve", "error"):
+                    break
+        assert message.get("type") == "solve", message.get("message")
+        snapshot = fresh.get(project_id).last_solve
+        assert snapshot is not None, "the solve was not retained"
+        return client, project_id, fresh, snapshot
+
+    def test_it_exports_the_deformed_points_not_the_rest_ones(self, tmp_path,
+                                                              monkeypatch):
+        client, project_id, _, snapshot = self._solved_project(tmp_path, monkeypatch)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            response = client.get(f"/export/{project_id}/usd")
+        assert response.status_code == 200, response.text[:300]
+
+        points, _, _, metadata = read_stage_text(response.text)
+        rest = np.asarray(snapshot.mesh.vertices)
+        deformed = np.asarray(snapshot.result.positions)
+
+        assert metadata["softcad:configuration"] == "solved"
+        assert np.abs(points - deformed).max() < 1e-4, (
+            "the stage does not carry the solved positions")
+
+        moved = float(np.linalg.norm(deformed - rest, axis=1).max())
+        assert moved > 0.1, f"the part barely deformed ({moved:.4f} mm); this "\
+                            "test cannot tell rest from solved"
+        assert np.abs(points - rest).max() > 0.1, (
+            "the stage carries the rest shape under a `solved` label")
+
+    def test_the_recorded_displacement_is_the_measured_one(self, tmp_path,
+                                                           monkeypatch):
+        client, project_id, _, snapshot = self._solved_project(tmp_path, monkeypatch)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            response = client.get(f"/export/{project_id}/usd")
+        _, _, _, metadata = read_stage_text(response.text)
+
+        expected = float(np.linalg.norm(
+            np.asarray(snapshot.result.positions)
+            - np.asarray(snapshot.mesh.vertices), axis=1).max())
+        assert metadata["softcad:peakDisplacement"] == pytest.approx(expected,
+                                                                    rel=1e-6)
+        assert metadata["softcad:solveQuality"] == snapshot.quality
+
+    def test_it_hands_off_the_solve_own_tet_mesh(self, tmp_path, monkeypatch):
+        """Not a fresh tetrahedralisation. Re-meshing here would export a
+        discretisation different from the one that produced the shape, which
+        is the whole failure the tet export exists to prevent."""
+        client, project_id, _, snapshot = self._solved_project(tmp_path, monkeypatch)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            response = client.get(f"/export/{project_id}/usd")
+        _, _, _, metadata = read_stage_text(response.text)
+
+        assert np.array_equal(metadata["simulationTets"],
+                              np.asarray(snapshot.mesh.tets))
+        assert np.abs(metadata["simulationPoints"]
+                      - np.asarray(snapshot.result.positions)).max() < 1e-4
+        assert "softcad:simulationResolution" not in metadata, (
+            "a solved stage carries the solve's mesh, so a nominal "
+            "resolution would describe a mesh that is not in the file")
+
+    def test_no_element_inverts_at_this_deformation(self, tmp_path, monkeypatch):
+        """The exporter refuses inverted tets, so a solved export succeeding
+        is itself the check — this states what it measured rather than
+        leaving it implicit in a 200."""
+        client, project_id, _, snapshot = self._solved_project(tmp_path, monkeypatch)
+        points = np.asarray(snapshot.result.positions)
+        tets = np.asarray(snapshot.mesh.tets)
+        corner = points[tets]
+        signed = np.einsum("ij,ij->i", corner[:, 1] - corner[:, 0],
+                           np.cross(corner[:, 2] - corner[:, 0],
+                                    corner[:, 3] - corner[:, 0])) / 6.0
+        assert (signed > 0).all(), (
+            f"{int((signed <= 0).sum())} tets inverted under a peak "
+            "displacement the solver accepted")
+
+    def test_editing_the_document_reverts_the_export_to_nominal(self, tmp_path,
+                                                                monkeypatch):
+        """The invariance that matters most here.
+
+        A retained solve held past an edit is a deformation of a shape that no
+        longer exists. `invalidate_solve` drops it, and the export must follow
+        — otherwise the stage carries old displacements on new geometry, which
+        would not crash and would look entirely reasonable.
+        """
+        client, project_id, fresh, _ = self._solved_project(tmp_path, monkeypatch)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            before = read_stage_text(
+                client.get(f"/export/{project_id}/usd").text)[3]
+        assert before["softcad:configuration"] == "solved"
+
+        fresh.get(project_id).invalidate_solve()
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            after = read_stage_text(
+                client.get(f"/export/{project_id}/usd").text)[3]
+        assert after["softcad:configuration"] == "nominal"
+        assert "softcad:peakDisplacement" not in after
+
+
+class TestItIsReachableByHand:
+    """Recorded as unreachable in 2.47 and again in 2.48.
+
+    The route existed with nothing pointing at it, which for anyone who does
+    not read the server is the same as it not existing — the identical gap
+    session 135 found for the report export. Checked against the registered
+    OpenAPI path rather than a literal typed twice, because that is the
+    mistake session 135 actually made in its own tests.
+    """
+
+    def _panel(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        return (root / "frontend" / "src" / "components"
+                / "ExportPanel.tsx").read_text(encoding="utf-8")
+
+    def test_the_panel_links_to_the_registered_route(self):
+        from softcad.api.app import app
+
+        assert "/export/{project_id}/usd" in set(app.openapi()["paths"])
+        assert "/export/${projectId}/usd" in self._panel()
+
+    def test_the_button_sits_with_the_other_exports(self):
+        panel = self._panel()
+        assert panel.index("/export/${projectId}/stl") < panel.index(
+            "/export/${projectId}/usd"), "the USD button is outside the export panel"
+
+    def test_the_panel_states_the_two_silent_failure_modes(self):
+        """Units and configuration are the two things a consumer cannot see
+        from the file, and the person clicking is the only one who knows
+        which they wanted."""
+        panel = self._panel()
+        assert "millimetres" in panel
+        assert "solved" in panel and "nominal" in panel
