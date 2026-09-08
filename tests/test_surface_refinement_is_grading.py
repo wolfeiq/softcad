@@ -154,7 +154,7 @@ class TestTheMetricMeasuresWhatItClaims:
         grading = next(str(w.message) for w in caught if "largest" in str(w.message))
         assert "quality_ratio" in grading
         assert "surface_resolution" in grading
-        assert "one part" in grading, "the metric's own limit must travel with it"
+        assert "two parts" in grading, "the metric's own limit must travel with it"
 
 
 class TestTheThresholdIsWhereTheMeasurementsPutIt:

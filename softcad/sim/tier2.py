@@ -297,12 +297,64 @@ APP_CONFIGURATION_COST = {
     64: (19187, 0.017, 0.5221, 588),
 }
 
-#: Warn below this. sr32 sits at 0.048 and reads 0.6213; sr48 sits at 0.025 and
-#: reads 0.5828, outside the band's own low end. 0.03 is between them.
+#: The same sweep on a **second part** — the slender 100mm 10x10 cantilever,
+#: against its bending-only closed form of 3.373mm. Run to answer whether
+#: `volume_concentration` is a model or a statistic, since 2.67 shipped a
+#: warning on the strength of one beam.
+#: `surface_resolution: (elements, concentration, fraction, seconds)`.
 #:
-#: **Characterised on the reference cantilever only.** It is a mesh statistic,
-#: not a physical law, and no other part has been measured against it — so it
-#: warns rather than refuses.
+#: **It refutes the ordering claim.** 2.67 noted that concentration had put
+#: the stubby beam's three configurations in the right accuracy order and
+#: called that consistent rather than established. It was a coincidence of
+#: that beam. Here concentration falls monotonically, 0.1158 to 0.0669 to
+#: 0.0285, while accuracy **rises then falls**: 0.6929, 0.7199, 0.5940. The
+#: sr32-to-sr48 step is ordinary convergence toward the closed form from
+#: below, in the direction a displacement element must go, and concentration
+#: predicted the opposite.
+#:
+#: So accuracy is *not* ordered by this number, and it must not be used to
+#: rank two meshes that are both above the threshold.
+SECOND_PART_COST = {
+    32: (6521, 0.1158, 0.6929, 31),
+    48: (13320, 0.0669, 0.7199, 73),
+    64: (20342, 0.0285, 0.5940, 541),
+}
+
+#: **What the two parts agree on is cost.** Every one of the six measured
+#: points obeys it: as concentration falls, solve time rises, and steeply —
+#: the slender beam's sr48 to sr64 step is 1.5x the elements for **7.4x** the
+#: time, and the stubby beam's is 1.09x the elements for 5.0x the time.
+#:
+#: This is the claim `MESH_GRADING_WARN` now rests on. It is the one that
+#: survived a second part, and it is mechanically plausible: a mesh with tiny
+#: surface elements against large interior ones is ill-conditioned for the
+#: Krylov solve. That last clause is an explanation offered; the timings are
+#: the measurement.
+#:
+#: The weaker accuracy claim that also survives: on both parts the
+#: below-threshold configuration is the least accurate of the three measured
+#: for that part. Two parts, so it is a pattern and not yet a law.
+#:
+#: `(part_name, cost_table)` for anything that wants to check both together.
+MEASURED_PARTS = (("stubby 80mm 12x20", APP_CONFIGURATION_COST),
+                  ("slender 100mm 10x10", SECOND_PART_COST))
+
+#: Warn below this. Placed from the stubby beam, where sr32 sits at 0.048 and
+#: reads 0.6213 while sr48 sits at 0.025 and reads 0.5828, at the band floor.
+#:
+#: **What a second part established, and what it refuted.** `SECOND_PART_COST`
+#: shows this number does *not* order accuracy — the slender beam reads better
+#: at lower concentration between sr32 and sr48, then worse at sr64. What it
+#: does predict, on all six measured points, is solve time.
+#:
+#: As an accuracy check it is conservative in both directions worth naming:
+#: the least accurate mesh on each part is flagged, but so is the stubby
+#: beam's sr48, which reads inside the published band. And concentration is
+#: part-dependent — the slender beam's *middle* mesh (0.0669) is better graded
+#: than the stubby beam's *best* (0.048) — so the number compares
+#: configurations of one part, never two parts against each other.
+#:
+#: Two parts at one element budget. It warns rather than refuses.
 MESH_GRADING_WARN = 0.03
 
 #: Warn when the mesher overshoots `target_elements` by more than this.
@@ -511,13 +563,17 @@ def conforming_tetmesh(
             f"{100 * concentration:.1f}% of elements, below the "
             f"{100 * MESH_GRADING_WARN:.0f}% this tier was characterised at. "
             "The element budget has gone to a boundary skin over a coarse "
-            "core, and the core is where a bending part's energy is. On the "
-            "reference cantilever this reads 0.583 of closed form against "
-            "0.621 for a coarser but better-graded mesh with half the "
-            "elements — refining `surface_resolution` is the one refinement "
-            "measured to make the answer worse. Tighten `quality_ratio` to "
-            "refill the interior instead. Characterised on one part, so this "
-            "is a warning and not a refusal.",
+            "core. **The measured cost of that is time**: across two beams, "
+            "every drop in this number raised the solve time, by up to 7.4x "
+            "for 1.5x the elements. On accuracy it is weaker — the least "
+            "accurate mesh measured on each of those parts was flagged here "
+            "(0.522 and 0.594 of closed form), but this check also flags "
+            "meshes that read inside the published band, and it does not rank "
+            "two meshes against each other. Treat it as a reason to look, not "
+            "a verdict. Tighten `quality_ratio` "
+            "to refill the interior, rather than raising `surface_resolution`. "
+            "Characterised on two parts at one element budget, so this is a "
+            "warning and not a refusal.",
             RuntimeWarning,
             stacklevel=2,
         )

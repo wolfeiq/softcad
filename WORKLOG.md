@@ -10114,3 +10114,55 @@ second part would make it a model rather than a statistic. And analysis-time
 warnings still do not travel this way — this is the solve path only.
 
 20 new tests; suite 1092 passed, 146 deselected.
+
+
+## Session 169 — the second part refuted the metric's headline claim
+
+2.66 built the mesh-grading metric on one beam. 2.67 shipped a warning on it
+and noted carefully that its apparent success at ordering three configurations
+by accuracy was "consistent, not established". This fire ran a second part to
+settle it, and the caution turned out to be the important part of that
+sentence.
+
+**On the slender 100mm 10x10 cantilever, concentration falls monotonically —
+0.1158, 0.0669, 0.0285 — and accuracy rises and then falls: 0.6929, 0.7199,
+0.5940.** The middle step is ordinary convergence toward the closed form from
+below, which is the only direction a displacement element may approach from,
+and the metric predicted a degradation there. The ordering that looked so
+convincing on the stubby beam was a property of that beam.
+
+I recorded the prediction before solving, which is the only reason this reads
+as a refutation rather than as a result I could have narrated either way. The
+mesh statistics were measured first, the prediction written down, then the two
+solves run.
+
+**What survived is the cost claim, and it survived on all six points.** Every
+drop in concentration raised the solve time, on both parts, and far faster
+than element count moves: 1.5x the elements for 7.4x the time on the slender
+beam, 1.09x for 5.0x on the stubby one. That is now what the warning leads
+with. The mechanism — tiny surface elements against large interior ones being
+ill-conditioned for the Krylov solve — is an explanation offered; the timings
+are the measurement.
+
+**Two limits I found by checking rather than by assuming.** The threshold
+over-flags: the stubby beam's sr48 sits below it and reads 0.5828, inside the
+published band, so the warning's old claim that a flagged mesh is "outside the
+accuracy band" was false and is gone. And the number is not comparable across
+parts at all — the slender beam's middle mesh is better graded than the stubby
+beam's best — so it ranks configurations of one part and nothing else. Both are
+now in the constant's docstring and in the warning text.
+
+**The claim that remains, at its real strength:** on each part, the least
+accurate of the three configurations is flagged. That is two parts agreeing,
+which is a pattern and not a law, and the warning says two parts rather than
+implying generality.
+
+**Not done:** a third part would separate "the worst mesh is always flagged"
+from "two beams happened to agree". All six points are one element budget and
+one load case; a pressurised part, where this tier reaches 0.955 against Lame
+instead of ~0.6 against a cantilever, may grade and converge differently.
+The application's `surface_resolution=64` is still a product decision — this
+fire strengthens the case against it on time, with 541s and 588s now measured
+on two different parts, and weakens the accuracy half of that case.
+
+18 new tests; suite 1110 passed, 146 deselected.

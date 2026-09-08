@@ -3162,6 +3162,59 @@ on one part at one element budget — a second part would make it a model rather
 than a statistic. And nothing yet surfaces analysis-time warnings the same way;
 this covers the solve path only.
 
+
+### 2.68 A second part refutes the grading metric as an accuracy predictor — and confirms it as a cost one
+
+2.66 built `volume_concentration` on one beam. 2.67 shipped a warning on the
+strength of it, and recorded the caution that it had "ordered all three
+correctly before any of them was solved — on three points that is consistent,
+not established". This fire ran the second part. The caution was right.
+
+**The slender 100mm 10x10 cantilever**, against its bending-only closed form
+of 3.373mm:
+
+| surface_resolution | elements | concentration | fraction | seconds |
+|---|---|---|---|---|
+| 32 | 6521 | 0.1158 | 0.6929 | 31 |
+| 48 | 13320 | 0.0669 | **0.7199** | 73 |
+| 64 | 20342 | 0.0285 | 0.5940 | 541 |
+
+**Concentration falls monotonically while accuracy rises and then falls.** The
+sr32-to-sr48 step is ordinary convergence toward the closed form from below —
+the only direction a displacement-based element may approach from — and the
+metric predicted a degradation there. So the ordering was a property of the
+stubby beam, not of the tier, and it is retracted.
+
+**What survived, on all six points across both parts, is cost.** As
+concentration falls, solve time rises, and much faster than element count
+does: the slender beam's sr48 to sr64 step is **1.5x the elements for 7.4x the
+time**, the stubby beam's is 1.09x for 5.0x. That is now the claim the warning
+rests on, and it is mechanically plausible — tiny surface elements against
+large interior ones are ill-conditioned for the Krylov solve — though that
+clause is an explanation offered and the timings are the measurement.
+
+**Two limits found and written down rather than left to be discovered:**
+
+* **The threshold over-flags.** The stubby beam's sr48 is below 0.03 and reads
+  0.5828, inside the published band. A flagged mesh is a reason to look, not a
+  verdict — the warning said "outside the accuracy band" and no longer does.
+* **The number does not transfer between parts.** The slender beam's *middle*
+  mesh (0.0669) is better graded than the stubby beam's *best* (0.048), so
+  concentration compares configurations of one part and never two parts
+  against each other.
+
+**What still holds at its real strength:** on each part, the least accurate of
+the three configurations is flagged. Two parts, so a pattern rather than a law,
+and the warning says so.
+
+**Not done:** a third part would separate "the worst mesh is always flagged"
+from "two beams happened to agree". Everything here is one element budget
+(`target_elements=500`) and one load case (bending); a pressurised part, where
+the tier reaches 0.955 against Lame, may not grade or converge the same way.
+And the application's `surface_resolution=64` remains a product decision —
+this fire strengthens the case against it on **time** (541s and 588s on two
+different parts) while weakening the accuracy half of the argument.
+
 ## Phase 1 — answer the gripper question
 
 **1.1 Quadratic (P2) tetrahedra** — *done, apart from the UI*
