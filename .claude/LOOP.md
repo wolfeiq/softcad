@@ -103,8 +103,15 @@ and the session dying is the expected failure mode rather than a surprise.
 
 Immediately after pushing, spawn the auditor and **do not wait for it**:
 
-> Use the Agent tool with `subagent_type: "auditor"`, prompting it to audit the
+> Use the Agent tool with `subagent_type: "auditor"` and a prompt naming the
 > commit just pushed.
+>
+> **If that returns "Agent type 'auditor' not found"**, the session started
+> before `.claude/agents/auditor.md` existed — agent definitions are read at
+> session start, so a file added mid-session is not registered until a restart.
+> Fall back to `subagent_type: "general-purpose"` and open the prompt with:
+> *"Read `.claude/agents/auditor.md` and follow it exactly as your brief."*
+> Same audit, one extra hop. Do not skip the audit over this.
 
 When it returns, add each finding to the queue:
 
@@ -163,3 +170,35 @@ Park rather than guess when:
   remote except by fast-forward.**
 - Keep `README.md`'s test counts current; `test_readme_honesty.py` enforces it
   and will fail the gate otherwise.
+
+---
+
+## If the loop stops
+
+It will, and the design assumes it. `CronCreate` jobs live in the Claude
+session's memory: they die when the session ends, when the terminal closes, and
+when the laptop sleeps long enough to drop it. They also auto-expire after seven
+days by design.
+
+**Nothing is lost when that happens.** The queue is committed and pushed, so the
+state at the last firing is on GitHub. Restarting costs one message:
+
+> Read `.claude/LOOP.md` and restart the hourly build loop.
+
+Whoever picks it up should re-create the cron job — hourly, on an off-minute —
+with a prompt that points at this file rather than restating it.
+
+**How to tell it stopped rather than finished:** `git log --oneline -5` on
+`origin/main`. A loop that is running pushes something most hours. A loop that
+stopped leaves its last commit and a queue with a task still `in_progress`.
+That stale `in_progress` is the marker, and step 2 of this protocol picks it up
+and resumes rather than starting fresh.
+
+**What Mary sees on her return**, in the order worth reading:
+
+```bash
+python scripts/workqueue.py show     # blocked items first — those are questions
+git log --oneline origin/main        # what actually landed
+```
+
+Anything `blocked` is a decision the loop refused to make on her behalf.
