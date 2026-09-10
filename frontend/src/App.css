@@ -663,3 +663,75 @@
   opacity: 0.35;
   cursor: default;
 }
+
+/* Stage 1 · Describe. Collapsed by default: it is the first thing you need
+   once, and clutter every time after. */
+.left-column {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  border-right: 1px solid #2b2f37;
+  background: #1b1e24;
+}
+
+.left-column .feature-tree {
+  border-right: none;
+}
+
+.describe {
+  padding: 10px;
+  border-bottom: 1px solid #2b2f37;
+  font-size: 12px;
+}
+
+.describe > summary {
+  cursor: pointer;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #9aa0ab;
+}
+
+.describe .param-note.warn {
+  color: #e0c97b;
+}
+
+.describe-score {
+  margin: 10px 0 6px 0;
+  color: #cfd3db;
+}
+
+.verdicts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.verdicts li {
+  margin-bottom: 10px;
+}
+
+/* The four verdicts are deliberately not a red/green pair. `out of reach` is
+   an ANSWER -- being told a design cannot get there, with the measurement
+   behind it, is usually more useful than a number -- while `not modelled`
+   means the tool has nothing to say at all. Colouring both red would merge
+   the two most different outcomes on the list. */
+.verdict {
+  display: inline-block;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 1px 6px;
+  border-radius: 9px;
+  margin-right: 6px;
+}
+
+.verdict-ok { background: #1f4d2e; color: #7be09a; }
+.verdict-far { background: #4d451f; color: #e0c97b; }
+.verdict-none { background: #3a2f4d; color: #c0a8e0; }
+.verdict-warn { background: #4d3a1f; color: #e0b47b; }
+
+.verdict-name {
+  color: #e4e6eb;
+}

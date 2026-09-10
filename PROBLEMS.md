@@ -247,6 +247,21 @@ failing to converge and reversing under refinement.
 
 ### D2 · Three product stages are at zero
 
+**Stage 1 (Describe) now exists.** `softcad/describe.py` plus `/describe`,
+`/describe/options` and `/describe/project`. The geometry half of the stage is a wizard and
+worth little -- the feature tree could always be built by hand. The half that earns it is
+`feasibility()`, which checks each stated target against what this project has *measured*
+and returns one of `reachable`, `out_of_reach`, `unmodelled` or `unverified`.
+
+`unmodelled` is the verdict that pays for the stage. A submerged design asking for thrust,
+swim speed and cycle life is told, before any geometry exists, that **1 of 4 targets is
+answerable** -- because searching this codebase for drag, added mass, buoyancy or a Reynolds
+number outside the pneumatic tube model finds nothing, so a submerged part is solved exactly
+as a part in air. A closing gripper is told at the same point that 90 deg needs 441 mm of
+actuator, which is C1 stated where it can still change the design rather than after it.
+
+Stage 3 (Internals) and Stage 8 (Control) remain at zero.
+
 Stage 1 (Describe), Stage 3 (Internals) and Stage 8 (Control) have no code at all. Verified
 by search: no tendons, fibre winding, electrodes, SMA, sensors, glands, buoyancy, MJCF or
 MuJoCo anywhere.

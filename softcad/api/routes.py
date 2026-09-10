@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import json
-from typing import List
+from typing import Dict, List
 
 import numpy as np
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from ..describe import (ENVIRONMENTS, FABRICATION, MORPHOLOGIES, TARGET_UNITS,
+                        Intent, starting_point, summary)
 from ..materials.model import PRESETS
 from .schemas import ProjectCreate, ProjectSummary
 from .store import store
@@ -34,6 +36,7 @@ def list_materials():
 
 
 envelopes_router = APIRouter(prefix="/envelopes", tags=["envelopes"])
+describe_router = APIRouter(prefix="/describe", tags=["describe"])
 
 
 @envelopes_router.get("")
@@ -125,3 +128,81 @@ def get_project(project_id: str):
 def delete_project(project_id: str):
     store.delete(project_id)
     return {"ok": True}
+
+
+class IntentBody(BaseModel):
+    """Stage 1 intent. Every field is checked against a registry rather than
+    stored as free text -- a target this tool has never heard of would be
+    collected, displayed beside the ones that ARE checked, and never checked."""
+    morphology: str
+    environment: str = "air"
+    fabrication: str = "undecided"
+    targets: Dict[str, float] = {}
+    tether: bool = True
+    name: str = "new design"
+
+
+@describe_router.get("/options")
+def describe_options():
+    """What Stage 1 accepts, with what the tool models about each.
+
+    Served rather than hard-coded in the client for the reason the analysis
+    kinds already are: two lists that must agree, in two languages, with
+    nothing but a test between them. Here the client can simply ask.
+    """
+    return {
+        "morphologies": [
+            {"key": k, "summary": v["summary"],
+             "library": v.get("library"), "seed": v.get("seed")}
+            for k, v in MORPHOLOGIES.items()
+        ],
+        "environments": [
+            {"key": k, "modelled": bool(v["modelled"]), "note": v["note"]}
+            for k, v in ENVIRONMENTS.items()
+        ],
+        "fabrication": [
+            {"key": k, "supported": bool(v["supported"]), "note": v["note"]}
+            for k, v in FABRICATION.items()
+        ],
+        "targets": [{"key": k, "unit": u} for k, u in TARGET_UNITS.items()],
+    }
+
+
+@describe_router.post("")
+def describe(body: IntentBody):
+    """Judge an intent without building anything.
+
+    Deliberately side-effect free. The question this answers -- "can this tool
+    tell me what I need to know" -- is worth asking before committing to a
+    design, and making it create a project would mean the honest answer "most
+    of what you want is unmodelled here" still left a project behind.
+    """
+    try:
+        intent = Intent(morphology=body.morphology, environment=body.environment,
+                        fabrication=body.fabrication, targets=dict(body.targets),
+                        tether=body.tether)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return summary(intent)
+
+
+@describe_router.post("/project", response_model=ProjectSummary)
+def create_from_intent(body: IntentBody):
+    """Create a project from an intent, seeded where a seed fits.
+
+    A morphology with no seed gets an empty document rather than the nearest
+    one. Handing a swimmer a gripper would be edited into shape by someone who
+    assumed the tool had understood them, and the geometry would carry a
+    provenance that never matched the intent.
+    """
+    try:
+        intent = Intent(morphology=body.morphology, environment=body.environment,
+                        fabrication=body.fabrication, targets=dict(body.targets),
+                        tether=body.tether)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+    seed, _ = starting_point(intent)
+    document = SEEDS[seed]() if seed else None
+    record = store.create(body.name, document)
+    return {"id": record.id, "name": record.name}

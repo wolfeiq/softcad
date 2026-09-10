@@ -112,3 +112,81 @@ export async function pickFeature(projectId: string, point: [number, number, num
   if (!resp.ok) throw new Error(`POST /projects/${projectId}/pick: ${resp.status}`)
   return resp.json()
 }
+
+// --- Stage 1 · Describe ------------------------------------------------------
+
+export interface DescribeOption {
+  key: string
+  summary?: string
+  library?: string | null
+  seed?: string | null
+  modelled?: boolean
+  supported?: boolean
+  note?: string
+  unit?: string
+}
+
+export interface DescribeOptions {
+  morphologies: DescribeOption[]
+  environments: DescribeOption[]
+  fabrication: DescribeOption[]
+  targets: DescribeOption[]
+}
+
+export interface TargetVerdict {
+  target: string
+  value: number
+  unit: string
+  /** reachable | out_of_reach | unmodelled | unverified */
+  verdict: string
+  basis: string
+  /** `out_of_reach` counts: being told a design cannot get there, with the
+   *  measurement behind it, is an answer. `unmodelled` does not. */
+  answerable: boolean
+}
+
+export interface DescribeSummary {
+  morphology: string
+  environment: string
+  fabrication: string
+  seed: string | null
+  startingPoint: string
+  environmentModelled: boolean
+  environmentNote: string
+  fabricationNote: string
+  targets: TargetVerdict[]
+  answerable: number
+  stated: number
+}
+
+/** Served rather than hard-coded here: two registries that must agree, in two
+ *  languages. The analysis kinds already need a test to hold them together;
+ *  this one the client can simply ask for. */
+export async function describeOptions(): Promise<DescribeOptions> {
+  const resp = await fetch('/describe/options')
+  if (!resp.ok) throw new Error(`GET /describe/options: ${resp.status}`)
+  return resp.json()
+}
+
+/** Judge an intent without building anything. Side-effect free on purpose —
+ *  the honest answer is often "most of what you want is unmodelled here", and
+ *  that should not leave a project behind. */
+export async function describe(body: unknown): Promise<DescribeSummary> {
+  const resp = await fetch('/describe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!resp.ok) throw new Error((await resp.json())?.detail ?? `POST /describe: ${resp.status}`)
+  return resp.json()
+}
+
+export async function createFromIntent(body: unknown): Promise<ProjectSummary> {
+  const resp = await fetch('/describe/project', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!resp.ok) throw new Error(`POST /describe/project: ${resp.status}`)
+  return resp.json()
+}

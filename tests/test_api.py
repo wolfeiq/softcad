@@ -952,3 +952,120 @@ def test_inverse_design_refuses_a_response_it_does_not_have(tmp_path, monkeypatc
                     response="tip_force")
     assert msg["type"] == "error", msg
     assert "unknown response" in msg["message"]
+
+
+# --- Stage 1 · Describe over HTTP ---------------------------------------------
+
+
+def test_describe_options_serves_both_registries(tmp_path, monkeypatch):
+    """Served rather than hard-coded in the client.
+
+    The analysis kinds are a tuple in Python and strings in TypeScript with
+    nothing but a test between them, and that test has already caught a real
+    mismatch this session. Here the client asks instead, so there are not two
+    lists to drift apart.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+
+    body = client.get("/describe/options").json()
+    assert {m["key"] for m in body["morphologies"]}
+    assert all(m["summary"] for m in body["morphologies"])
+    # every environment states whether it is modelled, because that is the
+    # field the panel turns into a warning
+    assert all("modelled" in e for e in body["environments"])
+    assert all(t["unit"] for t in body["targets"])
+
+
+def test_describe_is_side_effect_free(tmp_path, monkeypatch):
+    """The honest answer is often "most of what you want is unmodelled here",
+    and that should not leave a project behind. Asking whether the tool can
+    help is not the same as committing to it."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+
+    before = len(client.get("/projects").json())
+    r = client.post("/describe", json={
+        "morphology": "swimmer", "environment": "submerged",
+        "targets": {"thrust": 0.05, "swim_speed": 50.0}})
+    assert r.status_code == 200
+    assert len(client.get("/projects").json()) == before
+
+
+def test_a_submerged_swimmer_is_told_what_is_not_modelled(tmp_path, monkeypatch):
+    """The verdict that earns Stage 1, over the wire.
+
+    Nothing in this codebase computes drag, added mass or buoyancy, so a
+    submerged design is solved exactly as a design in air. Finding that out
+    before building is the whole value; finding it out after is expensive.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+
+    body = client.post("/describe", json={
+        "morphology": "swimmer", "environment": "submerged", "fabrication": "cast",
+        "targets": {"reach": 80.0, "thrust": 0.05, "swim_speed": 50.0,
+                    "cycle_count": 100000}}).json()
+
+    assert body["environmentModelled"] is False
+    assert "added mass" in body["environmentNote"]
+    assert body["answerable"] == 1 and body["stated"] == 4
+
+    verdicts = {t["target"]: t for t in body["targets"]}
+    assert verdicts["thrust"]["verdict"] == "unmodelled"
+    assert verdicts["swim_speed"]["verdict"] == "unmodelled"
+    assert verdicts["cycle_count"]["verdict"] == "unmodelled"
+    assert verdicts["reach"]["verdict"] == "reachable"
+    # and no verdict may arrive without the measurement behind it
+    assert all(t["basis"].strip() for t in body["targets"])
+
+
+def test_a_closing_gripper_is_told_it_cannot_close(tmp_path, monkeypatch):
+    """PROBLEMS.md C1 over HTTP, before any geometry exists. `library.gripper`
+    already warns at build time; this says it at the point the target is
+    stated, which is where it can still change the design."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+
+    body = client.post("/describe", json={
+        "morphology": "gripper",
+        "targets": {"sweep_angle": 90.0, "reach": 60.0}}).json()
+
+    sweep = next(t for t in body["targets"] if t["target"] == "sweep_angle")
+    assert sweep["verdict"] == "out_of_reach"
+    assert sweep["answerable"] is True, (
+        "being told a design cannot get there IS an answer, and a useful one")
+    assert "441" in sweep["basis"]
+
+
+def test_creating_from_an_intent_seeds_where_a_seed_fits(tmp_path, monkeypatch):
+    """`PRODUCT.md`: emits a parametric model, never a dead-end wizard output.
+    So the project that comes back is an ordinary editable feature tree."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+
+    created = client.post("/describe/project",
+                          json={"morphology": "gripper", "name": "grip"}).json()
+    doc = client.get(f"/projects/{created['id']}").json()
+    assert doc["nodes"], "a seeded morphology came back with an empty tree"
+
+    # and a morphology with no seed gets an empty document rather than the
+    # nearest one -- a swimmer handed a gripper would be edited into shape by
+    # someone who assumed the tool had understood them
+    swimmer = client.post("/describe/project",
+                          json={"morphology": "swimmer", "name": "jelly"}).json()
+    assert client.get(f"/projects/{swimmer['id']}").json()["nodes"] == []
+
+
+def test_an_unknown_field_is_a_400_not_a_500(tmp_path, monkeypatch):
+    """A target this tool has never heard of would be collected, displayed
+    beside the ones that ARE checked, and never checked."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+
+    for payload in ({"morphology": "jellyfish"},
+                    {"morphology": "finger", "environment": "vacuum"},
+                    {"morphology": "finger", "targets": {"wingspan": 2.0}}):
+        r = client.post("/describe", json=payload)
+        assert r.status_code == 400, (payload, r.status_code)
+        assert "unknown" in r.json()["detail"]

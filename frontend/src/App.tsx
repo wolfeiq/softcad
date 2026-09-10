@@ -4,6 +4,7 @@ import { createProject, listProjects } from './api'
 import { useDocStore } from './store'
 import type { ProjectSummary } from './types'
 import Toolbar from './components/Toolbar'
+import DescribePanel from './components/DescribePanel'
 import FeatureTreePanel from './components/FeatureTreePanel'
 import ParamPanel from './components/ParamPanel'
 import SweepPanel from './components/SweepPanel'
@@ -66,11 +67,22 @@ export default function App() {
     if (id) connect(id)
   }
 
+  // Stage 1 hands back a project id, so the list has to be refetched before
+  // connecting -- otherwise the new design exists on the server and is missing
+  // from the switcher, which reads as the create having failed.
+  async function handleDescribed(id: string) {
+    setProjects(await listProjects())
+    connect(id)
+  }
+
   return (
     <div className="app">
       <Toolbar projects={projects} onNewProject={handleNewProject} onSwitchProject={handleSwitchProject} />
       <div className="main">
-        <FeatureTreePanel />
+        <div className="left-column">
+          <DescribePanel onCreated={handleDescribed} />
+          <FeatureTreePanel />
+        </div>
         <div className="viewport-wrap">
           <Viewport />
           <StiffnessLegend />
