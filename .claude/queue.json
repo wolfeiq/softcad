@@ -233,9 +233,10 @@
       "kind": "feature",
       "title": "Wire materials/fit.py to the app as a material_fit analysis kind taking stretch/stress arrays in params -- backend only, no upload path, no fitting UI",
       "why": "PROBLEMS.md D1b:218 still lists materials/fit.py as the Stage 2 moat the app cannot reach, and grep confirms nothing outside its own tests imports it. Wire it the way the other six went in: a material_fit kind in ws.py's ANALYSIS_KINDS whose params carry the stretch/stress arrays, returning coefficients, relative_residual, youngs_modulus, uncertainty, start_agreement, degenerate_terms/at_bounds, and the is_trustworthy / well_determined verdicts -- plus material_from_fit to persist the fitted Material into the record, since that is the step that makes fitting worth doing. NO upload path: softcad/api/ has no multipart or CSV handling, and two float arrays fit in the existing JSON params. NO frontend panel: PROBLEMS.md E:310 says fit.py stays a Python API until there is data, and Mary has none -- the route exists for the day it arrives. The value shipped without data is the trust gating: a residual that passes while Ogden coefficients are wrong by 2x, and a uniaxial-only Yeoh fit reproducing uniaxial to 1.7% and equibiaxial to 16.2%. Carry those to the caller, not the coefficients alone.",
-      "status": "in_progress",
+      "status": "done",
       "source": "plan",
-      "rewritten_from": 1
+      "rewritten_from": 1,
+      "commit": "4fa33dd"
     },
     {
       "id": 21,
