@@ -22,7 +22,7 @@ from ..sim.boundary import AppliedLoad, AppliedPressure, FixedSupport, Gravity
 from ..sim.tetmesh import outer_surface_faces, tetrahedralize
 from ..sim.xpbd import DEFAULT_QUALITY, XPBDSolver
 from ..tree.nodes import NODE_TYPES
-from .store import ProjectRecord, SolveSnapshot, store
+from .store import FittedMaterial, ProjectRecord, SolveSnapshot, store
 
 _log = logging.getLogger(__name__)
 
@@ -396,11 +396,16 @@ async def _send_material_comparison(
         )
         return
 
-    names = msg.get("materials") or DEFAULT_COMPARE_MATERIALS
+    requested = list(msg.get("materials") or DEFAULT_COMPARE_MATERIALS)
+    names, fitted_notes = _resolve_materials(record, requested)
     frames = int(msg.get("frames", COMPARE_FRAMES))
     resolution = int(msg.get("resolution", COMPARE_RESOLUTION))
     await websocket.send_json(
-        {"type": "comparison_started", "materials": list(names), "frames": frames}
+        # `requested` rather than `names`: the latter now holds Material objects
+        # for any fitted entry, which do not serialise and would not be the
+        # names the client asked for anyway.
+        {"type": "comparison_started", "materials": requested, "frames": frames,
+         "notes": fitted_notes}
     )
 
     loop = asyncio.get_running_loop()
@@ -1053,6 +1058,47 @@ def _retain_report(record: ProjectRecord, title: str, tier: str, quantities, not
     record.last_report = report
 
 
+def _resolve_materials(record, names):
+    """`(materials, notes)` with any fitted material on this record substituted.
+
+    `compare_materials` and `compare_animated` already accept `Material`
+    objects alongside preset keys -- `preset(m) if isinstance(m, str) else m` --
+    so this is a lookup, not a new resolution mechanism.
+
+    **It is the only path on which a fitted material reaches a solve.** A
+    `MaterialAssign` node resolves through `materials.model.preset` inside
+    `Document.compile`, which has no project context, so making a fit reachable
+    there means threading a per-record resolver through the compile chain or
+    serialising a fitted `Material` into the document JSON. `store.py` refuses
+    the second on purpose -- a fitted material is a claim about one physical
+    batch, and a project file that carries it can be copied onto another batch --
+    and the first is a material-registry redesign that is not the loop's to make.
+
+    So the honest scope is: a fit changes a comparison, and the note says so
+    rather than implying it changed everything.
+    """
+    resolved, notes, used = [], [], []
+    for name in names:
+        fitted = record.fitted_materials.get(name)
+        if fitted is None:
+            resolved.append(name)
+            continue
+        resolved.append(fitted.material)
+        used.append(name)
+        if fitted.uncovered:
+            notes.append(
+                f"`{name}` is a fitted law, and it was not fitted to "
+                f"{', '.join(fitted.uncovered)}. A law reproduces the modes it "
+                "saw far better than the ones it did not -- uniaxial-only Yeoh "
+                "reproduces uniaxial to 1.7% and equibiaxial to 16.2%, and a "
+                "pressurised chamber wall is equibiaxial.")
+    if used:
+        notes.insert(0, (
+            f"Solved with fitted material(s): {', '.join(used)}. These carry "
+            "their measured curve rather than a datasheet modulus."))
+    return resolved, notes
+
+
 async def _run_material_table(websocket, record, params: dict, request_id) -> None:
     """The same part in several materials, on one shared mesh.
 
@@ -1074,7 +1120,8 @@ async def _run_material_table(websocket, record, params: dict, request_id) -> No
                                    "message": "nothing to compare"})
         return
 
-    materials = list(params.get("materials") or DEFAULT_COMPARE_MATERIALS)
+    requested = list(params.get("materials") or DEFAULT_COMPARE_MATERIALS)
+    materials, fitted_notes = _resolve_materials(record, requested)
     field = record.document.compile()
     bcs = record.document.boundary_conditions()
     total = len(materials)
@@ -1092,7 +1139,7 @@ async def _run_material_table(websocket, record, params: dict, request_id) -> No
     built = comparison_quantities(comparison)
     quantities = [q.to_dict() for q in built]
     unconverged = [r.material.name for r in comparison.results if not r.converged]
-    notes = [
+    notes = list(fitted_notes) + [
         "One shared mesh and one Poisson ratio across every material, so the "
         "tier's systematic error is common to all of them and cancels in the "
         "ratio. The absolute deflections are marked unverified for that same "
@@ -2279,7 +2326,20 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
     from ..report import Quantity, TIER_ENVELOPES
 
     model = params.get("model", "yeoh")
-    name = params.get("name") or "fitted material"
+    # No default when persisting. `"fitted material"` for every unnamed fit
+    # meant a second fit silently replaced the first while the response
+    # reported it as persisted -- and a fitted law is a claim about one
+    # physical batch, so quietly overwriting one with another is the exact
+    # confusion this module exists to end.
+    name = params.get("name") or ("" if params.get("persist") else "fitted material")
+    if params.get("persist") and not name:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "persisting a fit needs a `name`. A fitted law describes "
+                       "one batch of one material, and an unnamed one would "
+                       "overwrite whatever was fitted before it.",
+        })
+        return
 
     # Two shapes: one curve, or several modes at once. `fit_modes` is worth the
     # extra path -- a law reproduces the modes it saw far better than the ones
@@ -2421,13 +2481,25 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
         except ValueError as exc:
             notes.append(f"Not persisted: {exc}")
         else:
-            record.fitted_materials[name] = material
+            if name in record.fitted_materials:
+                notes.append(f"Replaced the fit previously persisted as `{name}`.")
+            record.fitted_materials[name] = FittedMaterial(
+                material=material, modes=tuple(fit.modes))
             persisted = name
             notes.append(
-                f"Persisted as `{name}` on this project. Poisson's ratio is "
-                f"{params.get('nu', 0.499)} -- a real silicone's, not the "
-                "solver's working cap of 0.45. The material describes the "
-                "material; the tiers apply their own cap for conditioning.")
+                f"Persisted as `{name}`. **Name it in a material comparison** to "
+                "solve the part in this law -- that is where a fitted material "
+                "reaches a solve. A `MaterialAssign` node still resolves presets "
+                "only: making a fit reachable there needs a project-scoped "
+                "resolver through `Document.compile`, or a fitted material "
+                "serialised into the project file, and the second is refused on "
+                "purpose because a project file carrying one batch's law can be "
+                "copied onto another batch.")
+            notes.append(
+                f"Poisson's ratio is {params.get('nu', 0.499)} -- a real "
+                "silicone's, not the solver's working cap of 0.45. The material "
+                "describes the material; the tiers apply their own cap for "
+                "conditioning.")
 
     # `fit`, not `tier1`. There is no solver in this path -- it is one
     # least-squares solve -- so shipping the XPBD envelope told the reader the

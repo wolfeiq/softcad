@@ -19,6 +19,34 @@ _MAX_HISTORY = 100
 
 
 @dataclass(frozen=True)
+class FittedMaterial:
+    """A `Material` fitted to measured data, plus what the fit could not see.
+
+    The pair exists because `modes` has to survive persistence and `Material`
+    has nowhere to put it. A law reproduces the deformation modes it was fitted
+    to far better than the ones it was not — uniaxial-only Yeoh reproduces
+    uniaxial to 1.7% and equibiaxial to 16.2% — and a pressurised chamber wall
+    is equibiaxial. Dropping that at the moment the numbers become usable is
+    exactly backwards.
+
+    Not added as a field on `Material` itself: it is a frozen dataclass
+    constructed in `materials/model.py`, in every preset, and by `blend`, and
+    a mode tuple means nothing for a datasheet preset that was never fitted to
+    anything.
+    """
+
+    material: object
+    #: Deformation modes the fit actually saw, from `MaterialFit.modes`.
+    modes: tuple = ("uniaxial",)
+
+    @property
+    def uncovered(self) -> tuple:
+        from ..materials.fit import DEFORMATION_MODES
+
+        return tuple(m for m in DEFORMATION_MODES if m not in self.modes)
+
+
+@dataclass(frozen=True)
 class SolveSnapshot:
     """What a solve leaves behind for the analyses that follow it.
 
@@ -81,7 +109,7 @@ class ProjectRecord:
         #: Not cleared by `invalidate_solve`: a fit describes a material, and
         #: editing the geometry does not change what the silicone did on the
         #: test machine.
-        self.fitted_materials: Dict[str, object] = {}
+        self.fitted_materials: Dict[str, "FittedMaterial"] = {}
 
     def invalidate_solve(self) -> None:
         """Drop the retained solve because the document no longer matches it.

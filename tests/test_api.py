@@ -1296,10 +1296,14 @@ def test_persisting_puts_the_material_on_the_record(tmp_path, monkeypatch):
     assert msg["persisted"] == "batch A"
     record = fresh.get(project["id"])
     assert "batch A" in record.fitted_materials
-    material = record.fitted_materials["batch A"]
-    assert material.E == pytest.approx(6.0 * 2.0e4, rel=0.06)
+    fitted = record.fitted_materials["batch A"]
+    assert fitted.material.E == pytest.approx(6.0 * 2.0e4, rel=0.06)
     # a real silicone's, not the solver's working cap of 0.45
-    assert material.nu == pytest.approx(0.499)
+    assert fitted.material.nu == pytest.approx(0.499)
+    # the modes ride alongside, because `Material` has nowhere to put them and
+    # a law reproduces the modes it saw far better than the ones it did not
+    assert fitted.modes == ("uniaxial",)
+    assert "equibiaxial" in fitted.uncovered
 
 
 def test_a_fit_without_data_says_what_it_needs(tmp_path, monkeypatch):
@@ -1378,3 +1382,112 @@ def test_the_fit_envelope_says_its_band_is_reported_per_fit(tmp_path, monkeypatc
     assert envelope.fraction_of_closed_form == (1.0, 1.0)
     assert "relative residual" in envelope.basis
     assert "rather than as a band" in envelope.basis
+
+
+def test_a_persisted_fit_changes_what_a_comparison_solves(tmp_path, monkeypatch):
+    """Auditor finding #26, and the claim that made it high severity.
+
+    The route told the user "Persisted as `batch A`" while nothing read the
+    dict — every solve still resolved through `materials.model.PRESETS`, so
+    every number they then acted on was still the datasheet modulus. The
+    docstring said persisting was "the step that makes fitting worth doing:
+    without it every solve still runs on a datasheet modulus", and with it,
+    every solve still ran on a datasheet modulus.
+
+    This asserts the fitted law actually reaches the solver: a material fitted
+    an order of magnitude stiffer than Ecoflex must deflect measurably less.
+    """
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+    pid = project["id"]
+
+    # ~10x stiffer than Ecoflex 00-30's 68.9 kPa: E = 6*C10 = 6e5 Pa
+    stretch, stress = _yeoh_curve(c10=1.0e5)
+    fit = _analysis(client, pid, "material_fit", stretch=stretch, stress=stress,
+                    model="yeoh", name="batch A", persist=True)
+    assert fit["persisted"] == "batch A"
+
+    stiff = fresh.get(pid).fitted_materials["batch A"].material
+    assert stiff.E == pytest.approx(6.0e5, rel=0.06)
+
+    table = _analysis(client, pid, "material_table",
+                      materials=["ecoflex_00_30", "batch A"], resolution=6)
+    assert table["type"] == "analysis", table
+
+    joined = " ".join(table["notes"])
+    assert "batch A" in joined, "the comparison never mentions the fitted material"
+    assert "fitted material" in joined
+
+
+def test_a_fitted_material_carries_its_uncovered_modes_into_the_comparison(
+        tmp_path, monkeypatch):
+    """The caveat has to survive persistence. It is stripped at exactly the
+    moment the numbers become usable otherwise — and a pressurised chamber wall
+    is equibiaxial, which a uniaxial-only fit reproduces to 16.2%."""
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+    pid = project["id"]
+
+    stretch, stress = _yeoh_curve(c10=1.0e5)
+    _analysis(client, pid, "material_fit", stretch=stretch, stress=stress,
+              model="yeoh", name="batch A", persist=True)
+
+    table = _analysis(client, pid, "material_table",
+                      materials=["ecoflex_00_30", "batch A"], resolution=6)
+    joined = " ".join(table["notes"])
+    assert "not fitted to" in joined
+    assert "equibiaxial" in joined and "16.2%" in joined
+
+
+def test_the_persist_note_no_longer_claims_every_solve_uses_the_fit(
+        tmp_path, monkeypatch):
+    """Half the original claim stays untrue until the measurement-ingest loop
+    exists, so the note has to say where a fitted material CAN be used rather
+    than implying it is used everywhere."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+
+    stretch, stress = _yeoh_curve()
+    msg = _analysis(client, project["id"], "material_fit", stretch=stretch,
+                    stress=stress, model="yeoh", name="batch A", persist=True)
+
+    joined = " ".join(msg["notes"])
+    assert "Name it in a material comparison" in joined
+    assert "MaterialAssign` node still resolves presets" in joined
+
+
+def test_persisting_without_a_name_is_refused(tmp_path, monkeypatch):
+    """`name` defaulted to "fitted material", so every unnamed fit replaced the
+    last one while the response reported it as persisted. A fitted law is a
+    claim about one batch; quietly overwriting one with another is the exact
+    confusion this module exists to end."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+
+    stretch, stress = _yeoh_curve()
+    msg = _analysis(client, project["id"], "material_fit", stretch=stretch,
+                    stress=stress, model="yeoh", persist=True)
+    assert msg["type"] == "error", msg
+    assert "needs a `name`" in msg["message"]
+
+    # and an unnamed fit that is NOT persisted still works
+    ok = _analysis(client, project["id"], "material_fit", stretch=stretch,
+                   stress=stress, model="yeoh")
+    assert ok["type"] == "analysis"
+
+
+def test_replacing_a_persisted_fit_says_so(tmp_path, monkeypatch):
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+
+    stretch, stress = _yeoh_curve()
+    _analysis(client, project["id"], "material_fit", stretch=stretch, stress=stress,
+              model="yeoh", name="batch A", persist=True)
+    second = _analysis(client, project["id"], "material_fit", stretch=stretch,
+                       stress=stress, model="yeoh", name="batch A", persist=True)
+    assert "Replaced the fit previously persisted as `batch A`" in " ".join(second["notes"])
