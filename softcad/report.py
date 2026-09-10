@@ -60,6 +60,20 @@ class TierEnvelope:
     basis: str
     #: Limits that travel with any number this tier produces.
     caveats: Tuple[str, ...]
+    #: Whether a solver runs in this tier's path.
+    #:
+    #: `False` for the envelopes that exist so an analysis with no solve still
+    #: has to name a band -- geometry read straight off the field, or a law
+    #: fitted to measured data. They belong in `TIER_ENVELOPES` because
+    #: `Report.__post_init__` refuses a tier that is not there, and that refusal
+    #: is what stops an analysis shipping with no stated envelope at all.
+    #:
+    #: It is a field rather than a name check because `test_roadmap_honesty`
+    #: asks which tiers ROADMAP's capability table must carry, and that table is
+    #: about solver accuracy. It used to exclude `"geometry"` by name; adding
+    #: `"fit"` broke it, and a hardcoded exclusion list would break again on the
+    #: next one. A tier that knows what it is cannot be forgotten about.
+    solver: bool = True
 
     def summary(self) -> str:
         low, high = self.fraction_of_closed_form
@@ -153,6 +167,40 @@ TIER_ENVELOPES: Dict[str, TierEnvelope] = {
     # a volume, a wall thickness, an undercut fraction — still has to name an
     # envelope, rather than `tier` becoming optional and "no report without a
     # stated envelope" quietly ceasing to hold for a whole class of results.
+    #: A hyperelastic law fitted to measured test data. No solver in the path
+    #: and no geometry either, so neither `tier1` nor `geometry` describes it:
+    #: a fit shipped under `tier1` told the reader its result was 0.36-0.56 of
+    #: closed form against an analytic cantilever, with caveats about substep
+    #: counts and stair-stepped boundaries, for a least-squares solve whose
+    #: measured residual was 1e-16.
+    #:
+    #: The band is 1.0 because a fit has no fixed accuracy to quote: how well
+    #: the law reproduces the data is `relative_residual`, reported per fit
+    #: alongside the coefficients. What the band cannot capture — and what the
+    #: caveats carry instead — is that reproducing a curve is not the same as
+    #: measuring a material.
+    "fit": TierEnvelope(
+        name="Fitted law (no solve)",
+        fraction_of_closed_form=(1.0, 1.0),
+        basis="the fitted law replayed against the data it was fitted to, "
+              "reported per fit as `relative residual` rather than as a band",
+        caveats=(
+            "a good residual says the curve is reproduced, NOT that the "
+            "coefficients are determined — at 2% measurement noise a Yeoh fit "
+            "reproduced its data to 3% with C20 44% wrong, because the "
+            "higher-order terms are nearly collinear over a finite stretch range",
+            "a law reproduces the modes it was fitted to far better than the "
+            "ones it was not: uniaxial-only Yeoh reproduces uniaxial to 1.7% "
+            "and equibiaxial to 16.2%, and a pressurised chamber wall is "
+            "equibiaxial",
+            "the Ogden search has local minima the residual does not "
+            "distinguish — eleven distinct minima on clean data all sat inside "
+            "the residual threshold carrying wrong coefficients",
+            "fitted coefficients describe one physical batch of one material, "
+            "not the material; nothing here tracks which batch",
+        ),
+        solver=False,
+    ),
     "geometry": TierEnvelope(
         name="Geometry (no solve)",
         # Exact in the continuum; the error is discretisation, not modelling.
@@ -167,6 +215,7 @@ TIER_ENVELOPES: Dict[str, TierEnvelope] = {
             "says nothing about whether the part works, only about what shape "
             "it is",
         ),
+        solver=False,
     ),
 }
 

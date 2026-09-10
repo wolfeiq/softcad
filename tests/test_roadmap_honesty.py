@@ -124,8 +124,21 @@ class TestTheTableIsScopedToLiveClaims:
     def test_the_table_still_covers_every_tier_the_report_can_build(self):
         """A tier added to TIER_ENVELOPES with no row here would ship with no
         stated envelope in the document that promises one."""
-        solver_tiers = {k for k in TIER_ENVELOPES if k != "geometry"}
+        # Asked of the envelopes rather than by name. This excluded
+        # `"geometry"` by name until a second non-solver tier (`"fit"`, for a
+        # law fitted to measured data) was added and broke it -- a hardcoded
+        # exclusion list breaks again on the next one, and the table is about
+        # SOLVER accuracy, so the question is a property of the tier.
+        solver_tiers = {k for k, e in TIER_ENVELOPES.items() if e.solver}
         assert set(ROWS.values()) == solver_tiers
+
+    def test_the_non_solver_tiers_say_so(self):
+        """`solver=False` is what keeps them out of the capability table. A
+        non-solver tier that forgot to say so would demand a row stating its
+        accuracy against a closed form it has no solver to be measured against."""
+        for key in ("geometry", "fit"):
+            assert TIER_ENVELOPES[key].solver is False
+        assert TIER_ENVELOPES["tier1"].solver is True
 
 
 # --- the build rubric itself -------------------------------------------------

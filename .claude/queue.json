@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 26,
+  "next_id": 34,
   "tasks": [
     {
       "id": 1,
@@ -297,6 +297,105 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "workqueue.py:31 usage vs :480 add_argument('--reason') and LOOP.md:81"
+    },
+    {
+      "id": 26,
+      "seq": 26,
+      "front": false,
+      "kind": "fix",
+      "title": "Nothing reads record.fitted_materials, so persisting a fit changes no solve",
+      "why": "ws.py writes the fitted Material into the dict and tells the user it is persisted, but no code anywhere reads it. Every solve, material_table and comparison still resolves through materials.model.PRESETS, so after a successful persist every number the user acts on is still the datasheet modulus -- while the response's persisted field says otherwise. The route's own docstring says 'without it the fit is a number on a screen and every solve still runs on a datasheet modulus'; with it, every solve still runs on a datasheet modulus. Also: Material has no field for fit.modes, so the covered-mode caveat is stripped exactly when the numbers become usable, and the default name is 'fitted material' for every unnamed fit so a second fit silently replaces the first.",
+      "status": "obsolete",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "grep fitted_materials: store.py declaration, ws.py write, test read. No consumer. materials/model.py preset() is the only resolution path.",
+      "obsolete_why": "rewritten as #32: as written it asked for the material-registry redesign store.py parks on purpose and that needs Mary; triage found the smallest change that makes the claim true",
+      "superseded_by": "#32"
+    },
+    {
+      "id": 27,
+      "seq": 27,
+      "front": false,
+      "kind": "fix",
+      "title": "material_fit ships the Tier-1 XPBD envelope for an analysis with no solver in it",
+      "why": "The response and the retained report both carry TIER_ENVELOPES['tier1'], so the export displays '0.36-0.56 of closed form against the analytic cantilever' plus caveats about substep counts and stair-stepped boundaries -- none of which describe a least-squares curve fit whose measured residual is 1e-16. report.py already has a 'geometry' envelope for exactly this: 'Not a solver tier ... the field evaluated directly, with no solver in the path'.",
+      "status": "in_progress",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "ws.py sends TIER_ENVELOPES['tier1']; report.py:156 defines the geometry envelope"
+    },
+    {
+      "id": 28,
+      "seq": 28,
+      "front": false,
+      "kind": "fix",
+      "title": "FIT_MODES is dead and the test pinning it guards nothing",
+      "why": "Its comment claims the transport validates against it, but _run_material_fit imports DEFORMATION_MODES from materials.fit and validates against that. FIT_MODES has no reader outside the test, so the test pins two constants whose drift would have zero observable effect -- it reads as the guard the comment describes while verifying nothing. The comment is doubly wrong: a fit runs no solve, so there is no 'before a solve' to be early for.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "grep FIT_MODES: definition plus two test lines only"
+    },
+    {
+      "id": 29,
+      "seq": 29,
+      "front": false,
+      "kind": "fix",
+      "title": "'Not persisted' can tell the user a residual of 0.012 exceeds 0.05",
+      "why": "The route relays material_from_fit's ValueError verbatim, and that message picks its reason with a two-way ternary on max_stretch only -- so every non-stretch failure is reported as a residual failure. is_trustworthy has four more ways to be False on the Ogden path, all reachable here via modes+ogden. The user is told the law does not follow the data, quoting a number plainly inside the limit it is said to exceed, when the real cause is restart consensus -- a different problem with a different fix.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "MaterialFit(relative_residual=0.012, max_stretch=2.6, start_agreement=0.10) -> 'relative residual 0.012 exceeds 0.05'"
+    },
+    {
+      "id": 30,
+      "seq": 30,
+      "front": false,
+      "kind": "fix",
+      "title": "model='ogden' is refused on the single-curve path the route documents as its main shape",
+      "why": "The route reads ogden_terms, starts and seed from params and its docstring makes Ogden's eleven local minima the headline justification for the whole trust layer -- but those params are passed only on the modes branch. A plain stretch/stress request with model='ogden' fails with 'unsupported model', which reads as 'this project has no Ogden' when fit_ogden exists and is exactly the uniaxial Ogden entry point. start_agreement and the degenerate/at-bounds notes are therefore unreachable for the only data shape anyone will have.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "fit_uniaxial(..., 'ogden') -> ValueError: unsupported model. fit.py:601 fit_ogden is never called by ws.py"
+    },
+    {
+      "id": 31,
+      "seq": 31,
+      "front": false,
+      "kind": "fix",
+      "title": "A material_fit report is dropped by invalidate_solve, contradicting why the material is kept",
+      "why": "store.py justifies keeping fitted_materials across edits because a fit describes a material and editing geometry does not change what the silicone did on the test machine. But the same fit is retained as a report, and invalidate_solve clears every report unconditionally -- so one parameter nudge makes the fit unexportable while the material survives. The frontend caption compounds it: it tells the user retained reports are 'on the current geometry' and that an edit drops them because 'a report of a shape that has since changed is worse than no report'. A tensile curve is not a shape.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "store.py:104 reports.clear() vs store.py:82 'Not cleared by invalidate_solve'"
+    },
+    {
+      "id": 32,
+      "seq": 26,
+      "front": false,
+      "kind": "fix",
+      "title": "A fitted material can be named in a material comparison, so persisting a fit changes solved numbers",
+      "why": "ws.py:2424 writes the fitted Material onto the record and the response says persisted, but nothing reads it: every solve resolves through MaterialAssignNode -> materials.model.preset, and both comparison paths resolve names through preset() too. Do the smallest change that makes the claim true: in _run_material_table and _send_material_comparison, resolve each requested name against record.fitted_materials first and pass the Material through -- compare_materials/compare_animated already accept Material objects, so this is a lookup at two call sites, not a new mechanism. With it, persisting 'batch A' and comparing against it solves the part in the fitted law and changes the deflection ratio the user acts on. Three honesty fixes go with it: (1) the persist note must stop implying every solve runs on the fit -- say where it CAN be used and that MaterialAssign still resolves only presets; (2) the uncovered-mode caveat must survive persistence, kept beside the Material on the record rather than added to the frozen Material dataclass; (3) name defaults to 'fitted material' so every unnamed fit replaces the last -- require a name or refuse to overwrite. OUT OF SCOPE, do not attempt: MaterialAssignNode/MaterialGradientNode naming a fitted material, any project-scoped resolver through Document.compile, any serialisation into document JSON. That is the parked redesign.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "grep fitted_materials: store.py declaration, ws.py write, test read. No consumer. materials/model.py preset() is the only resolution path.",
+      "rewritten_from": 26
+    },
+    {
+      "id": 33,
+      "seq": 33,
+      "front": false,
+      "kind": "fix",
+      "title": "No way to release a task claimed by mistake",
+      "why": "start is the only status transition into in_progress and there is no inverse. A task claimed in error can only be finished, blocked or skipped -- all of which record something untrue. Hit this for real: 'start 27' ran before 'start 32', the double-active guard correctly refused the second, and the only options were to do the wrong task or lie about it in the queue.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "STATUSES has no path from in_progress back to todo; cmd_start is the sole writer of in_progress"
     }
   ]
 }

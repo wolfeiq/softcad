@@ -2429,7 +2429,11 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
                 "solver's working cap of 0.45. The material describes the "
                 "material; the tiers apply their own cap for conditioning.")
 
-    _retain_report(record, f"Material fit: {name}", "tier1", built, notes,
+    # `fit`, not `tier1`. There is no solver in this path -- it is one
+    # least-squares solve -- so shipping the XPBD envelope told the reader the
+    # result was 0.36-0.56 of closed form against an analytic cantilever, with
+    # caveats about substep counts, for a fit whose residual measured 1e-16.
+    _retain_report(record, f"Material fit: {name}", "fit", built, notes,
                    kind="material_fit")
     await websocket.send_json({
         "type": "analysis",
@@ -2438,7 +2442,7 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
         "quantities": quantities,
         "series": [],
         "overlays": [],
-        "envelope": TIER_ENVELOPES["tier1"].to_dict(),
+        "envelope": TIER_ENVELOPES["fit"].to_dict(),
         # `is_trustworthy` certifies the CURVE, not the coefficients, and this
         # module says so directly. A caller acting on a fit is usually acting on
         # the curve -- solving with the material -- so that is what gates here,

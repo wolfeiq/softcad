@@ -1334,3 +1334,47 @@ def test_the_transports_mode_list_matches_the_modules(tmp_path, monkeypatch):
     from softcad.materials.fit import DEFORMATION_MODES
 
     assert set(FIT_MODES) == set(DEFORMATION_MODES)
+
+
+def test_a_material_fit_does_not_ship_the_solver_envelope(tmp_path, monkeypatch):
+    """Auditor finding #27. A fit runs no solve — it is one least-squares
+    solve — so the Tier 1 XPBD envelope described nothing about it.
+
+    Shipped under `tier1` the reader was told the result was 0.36-0.56 of
+    closed form against an analytic cantilever, with caveats about substep
+    counts and stair-stepped boundaries, for a fit whose measured residual was
+    1e-16. `Report.__post_init__` refuses a tier outside `TIER_ENVELOPES`
+    precisely so an analysis has to name the band it sits in; naming the wrong
+    one satisfies the check and defeats the purpose.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+
+    stretch, stress = _yeoh_curve()
+    msg = _analysis(client, project["id"], "material_fit",
+                    stretch=stretch, stress=stress, model="yeoh")
+
+    envelope = msg["envelope"]
+    assert "no solve" in envelope["name"], envelope["name"]
+    assert "0.36" not in envelope["summary"], "still shipping the XPBD band"
+    assert "cantilever" not in envelope["summary"]
+
+    joined = " ".join(envelope["caveats"])
+    # the caveats have to be about fitting, not about meshing or substeps
+    assert "coefficients are determined" in joined
+    assert "equibiaxial" in joined
+    assert "substep" not in joined and "marching-cubes" not in joined
+
+
+def test_the_fit_envelope_says_its_band_is_reported_per_fit(tmp_path, monkeypatch):
+    """A fit has no fixed accuracy to quote — how well the law reproduces the
+    data is `relative_residual`, which varies per fit. A band of 1.0 would be a
+    lie if it were read as an accuracy claim, so the basis says where the real
+    number is."""
+    from softcad.report import TIER_ENVELOPES
+
+    envelope = TIER_ENVELOPES["fit"]
+    assert envelope.fraction_of_closed_form == (1.0, 1.0)
+    assert "relative residual" in envelope.basis
+    assert "rather than as a band" in envelope.basis
