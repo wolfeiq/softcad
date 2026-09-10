@@ -50,6 +50,7 @@ const ANALYSIS_LABELS: Record<string, string> = {
   convergence: 'Convergence study',
   curl_curve: 'Curl curve',
   inverse_design: 'Inverse design',
+  interface_strain: 'Interface strain',
 }
 
 /**
@@ -162,6 +163,7 @@ export default function SweepPanel() {
   const runConvergence = useDocStore((s) => s.runConvergence)
   const runCurlCurve = useDocStore((s) => s.runCurlCurve)
   const runInverseDesign = useDocStore((s) => s.runInverseDesign)
+  const runInterfaceStrain = useDocStore((s) => s.runInterfaceStrain)
   const projectId = useDocStore((s) => s.projectId)
 
   const [parameter, setParameter] = useState('')
@@ -323,6 +325,26 @@ export default function SweepPanel() {
         material, so the tier's systematic error is common to all of them and divides out. Runs at
         `accurate` only — preview reaches self-inconsistent fractions of closed form and an error that
         varies with stiffness is exactly what a ranking cannot have.
+      </p>
+
+      <div className="param-group-label">interface strain</div>
+      <button
+        disabled={running || !order.length}
+        onClick={() => runInterfaceStrain()}
+        title="Strain at the elements spanning a stiffness change, from the last solve plus one more"
+      >
+        {running ? 'Working…' : 'Interface strain'}
+      </button>
+      <p className="param-note">
+        Needs a solve and a second material. A whole-part peak finds the sharpest <em>geometry</em>;
+        this finds the stiffest <em>gradient</em>, which is where a soft robot actually tears — a
+        rigid palm meeting a compliant finger.
+      </p>
+      <p className="param-note">
+        Read the <strong>share of the part&apos;s own peak</strong> rather than the magnitude. A linear
+        tet cannot represent a strain discontinuity, so a spanning element reports a smear of both
+        sides and under-states the soft one; and the interface&apos;s width comes from the material
+        blend rather than from the design. The ranking and the location survive both.
       </p>
 
       <div className="param-group-label">inverse design</div>

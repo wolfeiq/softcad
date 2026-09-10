@@ -260,7 +260,21 @@ number outside the pneumatic tube model finds nothing, so a submerged part is so
 as a part in air. A closing gripper is told at the same point that 90 deg needs 441 mm of
 actuator, which is C1 stated where it can still change the design rather than after it.
 
-Stage 3 (Internals) and Stage 8 (Control) remain at zero.
+**Stage 3 (Internals) has its first piece.** `sim/interface.py` plus the
+`interface_strain` analysis: strain at the elements spanning a stiffness change, which is
+where `library.gripper` already says a soft robot tears -- "a sharp re-entrant corner between
+a rigid palm and a compliant finger is exactly where the part tears first". A whole-part peak
+answers a different question, finding the sharpest *geometry* rather than the stiffest
+*gradient*. Measured on a PLA-into-Ecoflex beam the two coincide, at a share of 1.00.
+
+Three ways that number is known to be wrong are reported rather than buried: a linear tet
+spanning a modulus jump carries one constant strain and so smears a genuinely discontinuous
+field, and refining never removes that; the interface's width comes from `MaterialField`'s
+blend rather than from the design; and peak strain does not converge on Tier 1 anyway (C3).
+What survives is the ranking and the location, which is what a design change acts on.
+
+The rest of Stage 3 -- typed rigid inclusions, interlock generation, embedded sensors, seals,
+buoyancy elements -- is still at zero, as is Stage 8 (Control).
 
 Stage 1 (Describe), Stage 3 (Internals) and Stage 8 (Control) have no code at all. Verified
 by search: no tendons, fibre winding, electrodes, SMA, sensors, glands, buoyancy, MJCF or

@@ -1069,3 +1069,109 @@ def test_an_unknown_field_is_a_400_not_a_500(tmp_path, monkeypatch):
         r = client.post("/describe", json=payload)
         assert r.status_code == 400, (payload, r.status_code)
         assert "unknown" in r.json()["detail"]
+
+
+# --- Stage 3 · interface strain over the wire ---------------------------------
+
+
+def _solve_then(client, pid: str, kind: str, **params) -> dict:
+    """Solve, then run an analysis that needs the retained solve."""
+    with client.websocket_connect(f"/ws/{pid}") as ws:
+        ws.receive_json()  # document
+        ws.receive_json()  # mesh
+        ws.send_json({"type": "solve", "quality": "preview", "resolution": 8})
+        msg = ws.receive_json()
+        while msg["type"] != "solve":
+            msg = ws.receive_json()
+        ws.send_json({"type": "run_analysis", "kind": kind,
+                      "request_id": kind, "params": params})
+        msg = ws.receive_json()
+        while msg["type"] == "analysis_progress":
+            msg = ws.receive_json()
+        return msg
+
+
+@pytest.mark.solve
+def test_interface_strain_reaches_the_browser(tmp_path, monkeypatch):
+    """Stage 3, on the seed that has a real soft-rigid boundary.
+
+    `graded_finger` puts a PLA base under an Ecoflex tip, which is the joint
+    `library.gripper` warns about in prose: a rigid palm meeting a compliant
+    finger is where a soft robot tears first.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects",
+                          json={"name": "iface", "seed": "loaded_finger"}).json()
+
+    msg = _solve_then(client, project["id"], "interface_strain")
+    assert msg["type"] == "analysis", msg
+    assert msg["kind"] == "interface_strain"
+
+    names = {q["name"] for q in msg["quantities"]}
+    assert "peak strain at an interface" in names
+    assert "share of the part's own peak" in names
+    assert "worst modulus contrast" in names
+    assert all(q["basis"].strip() for q in msg["quantities"])
+
+    # the location is the half that survives every caveat, so it must be sent
+    peak = next(q for q in msg["quantities"]
+                if q["name"] == "peak strain at an interface")
+    assert peak["location"] is not None and len(peak["location"]) == 3
+
+
+@pytest.mark.solve
+def test_the_smearing_caveat_travels_with_the_number(tmp_path, monkeypatch):
+    """The caveat is the reason the number is safe to show.
+
+    A linear tet spanning a modulus jump carries one constant strain across a
+    field that is genuinely discontinuous, so it reports a smear of both sides
+    and under-states the soft one. Refining never removes that -- every mesh has
+    elements on the boundary. Without the sentence, this is a confident
+    under-estimate of the thing most likely to break.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects",
+                          json={"name": "iface", "seed": "loaded_finger"}).json()
+
+    msg = _solve_then(client, project["id"], "interface_strain")
+    joined = " ".join(msg["notes"])
+    assert "cannot represent a strain discontinuity" in joined
+    assert "never removes the smearing" in joined
+    # and the blend-width caveat, which is the one most easily forgotten
+    assert "width this project chose" in joined
+
+
+@pytest.mark.solve
+def test_a_severe_contrast_says_the_smear_is_most_of_the_answer(tmp_path, monkeypatch):
+    """PLA into Ecoflex is ~10^4, far past the 100x where the stiff side is
+    effectively rigid. Past that the smear stops being a correction."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects",
+                          json={"name": "iface", "seed": "loaded_finger"}).json()
+
+    msg = _solve_then(client, project["id"], "interface_strain")
+    contrast = next(q for q in msg["quantities"]
+                    if q["name"] == "worst modulus contrast")
+    assert contrast["value"] > 100
+    assert "most of the answer" in " ".join(msg["notes"])
+
+
+def test_interface_strain_needs_a_solve_first(tmp_path, monkeypatch):
+    """It reads element connectivity, which never goes on the wire, so it runs
+    against the retained solve or not at all."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects",
+                          json={"name": "iface", "seed": "loaded_finger"}).json()
+
+    with client.websocket_connect(f"/ws/{project['id']}") as ws:
+        ws.receive_json()
+        ws.receive_json()
+        ws.send_json({"type": "run_analysis", "kind": "interface_strain",
+                      "request_id": "iface", "params": {}})
+        msg = ws.receive_json()
+    assert msg["type"] == "error"
+    assert "solve first" in msg["message"]

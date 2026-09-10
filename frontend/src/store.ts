@@ -111,6 +111,7 @@ interface DocState {
   runStrainMargin: (elongationAtBreak?: number) => void
   runConvergence: (resolutions: number[], response: string) => void
   runCurlCurve: (pressures: number[], axis: string) => void
+  runInterfaceStrain: () => void
   runInverseDesign: (params: {
     node_id: string
     parameter: string
@@ -361,6 +362,14 @@ export const useDocStore = create<DocState>((set, get) => ({
     set({ analysis: null, analysisRunning: true, errorMessage: null,
           analysisProgress: { done: 0, total: 24 } })
     send({ type: 'run_analysis', kind: 'inverse_design', request_id: 'inverse', params })
+  },
+  runInterfaceStrain: () => {
+    // Reuses the retained solve and adds one at a second resolution, the same
+    // shape as strain margin.
+    set({ analysis: null, analysisRunning: true, errorMessage: null,
+          analysisProgress: { done: 0, total: 1 } })
+    send({ type: 'run_analysis', kind: 'interface_strain', request_id: 'interface',
+           params: {} })
   },
   runCurlCurve: (pressures, axis) => {
     // Two solves per pressure — mirror.solve_debiased runs both cell-split

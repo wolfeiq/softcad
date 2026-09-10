@@ -815,7 +815,8 @@ DEFAULT_SWEEP_RESOLUTION = 8
 COMPLIANCE_SAMPLE_FRACTIONS = (0.25, 0.5)
 
 ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin",
-                  "chamber_fill", "convergence", "curl_curve", "inverse_design")
+                  "chamber_fill", "convergence", "curl_curve", "inverse_design",
+                  "interface_strain")
 
 
 async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
@@ -853,6 +854,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         return
     if kind == "inverse_design":
         await _run_inverse_design(websocket, record, params, request_id)
+        return
+    if kind == "interface_strain":
+        await _run_interface_strain(websocket, record, params, request_id)
         return
 
     node_id = params["node_id"]
@@ -2058,6 +2062,175 @@ async def _run_inverse_design(websocket, record, params: dict, request_id) -> No
         "overlays": [],
         "envelope": TIER_ENVELOPES["tier1"].to_dict(),
         "certifiable": bool(result.trustworthy),
+        "notes": notes,
+        "retained": list(record.reports),
+    })
+
+
+async def _run_interface_strain(websocket, record, params: dict, request_id) -> None:
+    """Strain where a soft part meets a rigid one -- Stage 3.
+
+    Reuses the retained solve, as `strain_margin` does and for the same reason:
+    the element connectivity never goes on the wire, so this has to run where
+    the mesh is. One further solve at a second resolution, because the peak is a
+    single-element extremum and PROBLEMS.md C3 records peak strain failing to
+    converge and reversing under refinement.
+
+    **The ranking is the product here, not the magnitude.** `share_of_part_peak`
+    near 1.0 says the worst place in the part IS an interface, which is the case
+    Stage 3 exists for; well below 1.0 says the part will fail somewhere else
+    first and the interface is not the thing to redesign.
+    """
+    from ..report import TIER_ENVELOPES, Quantity, elongation_note
+    from ..sim.interface import (DEFAULT_CONTRAST, SEVERE_CONTRAST,
+                                 interface_strain)
+    from ..sim.tetmesh import cell_elongation
+
+    snapshot = record.last_solve
+    if snapshot is None:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "solve first -- interface strain is computed from a solved "
+                       "configuration, and nothing has been solved since the last edit",
+        })
+        return
+
+    field = record.document.compile()
+    if getattr(field, "material", None) is None:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "this part has one material, so it has no interface. "
+                       "Assign a second material or a gradient -- reporting every "
+                       "element as an interface would be a confident answer to a "
+                       "question the part does not pose.",
+        })
+        return
+
+    threshold = float(params.get("contrast_threshold", DEFAULT_CONTRAST))
+    total = 1
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": total})
+
+    def alternate():
+        mesh = tetrahedralize(
+            field, resolution=int(params.get("alternate_resolution",
+                                             STRAIN_ALTERNATE_RESOLUTION)))
+        solver = XPBDSolver(mesh, record.document.boundary_conditions(),
+                            quality=snapshot.quality)
+        solver.field = field
+        result = solver.solve_to_rest(max_steps=int(params.get("max_steps", 60)))
+        other = interface_strain(mesh.vertices, mesh.tets, result.positions,
+                                 field.material, contrast_threshold=threshold)
+        return other.peak
+
+    other_peak, solver_notes = await asyncio.to_thread(_capturing_solver_notes, alternate)
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": total, "total": total})
+
+    try:
+        report = interface_strain(
+            snapshot.mesh.vertices, snapshot.mesh.tets, snapshot.result.positions,
+            field.material, contrast_threshold=threshold,
+            alternate_peak=other_peak)
+    except ValueError as exc:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id, "message": str(exc)})
+        return
+
+    if not report.found:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"no element spans a modulus ratio of {threshold:g}x or "
+                       "more. The part has a material field but no contrast sharp "
+                       "enough to be an interface at this threshold -- lower it, or "
+                       "read this as the part having no soft-rigid boundary.",
+        })
+        return
+
+    built = [
+        Quantity(
+            name="peak strain at an interface",
+            value=float(report.peak),
+            unit="strain",
+            basis=(f"worst of {len(report.elements)} elements spanning a modulus "
+                   f"ratio of {threshold:g}x or more; a second resolution "
+                   f"measured {other_peak:.4g}"),
+            trustworthy=bool(report.magnitude_trustworthy),
+            location=tuple(float(v) for v in report.location),
+        ),
+        Quantity(
+            name="share of the part's own peak",
+            value=float(report.share_of_part_peak),
+            unit="ratio",
+            basis=("interface peak over whole-part peak. Near 1.0 the worst place "
+                   "in the part is an interface; well below it the part fails "
+                   "somewhere else first and the interface is not what to redesign"),
+            # A ratio of two peaks from ONE mesh. Both numerator and denominator
+            # move under refinement, and there is no measurement here of whether
+            # they move together, so this is unchecked rather than verified.
+            trustworthy=None,
+        ),
+        Quantity(
+            name="worst modulus contrast",
+            value=float(report.worst_contrast),
+            unit="ratio",
+            basis=("largest Young's modulus ratio across any single element, "
+                   "evaluated at its four vertices rather than its centroid -- a "
+                   "centroid sits mid-blend and reports the interpolated value "
+                   "that hides the jump"),
+            trustworthy=True,
+        ),
+    ]
+    quantities = [q.to_dict() for q in built]
+
+    notes = [
+        "A linear tet cannot represent a strain discontinuity. At a modulus jump "
+        "the soft side stretches and the rigid side does not, and one linear "
+        "element spanning that jump carries a single constant strain -- so this "
+        "reports a volume-weighted smear of both sides and under-states the soft "
+        "side's peak. Refining makes the smeared elements smaller and never "
+        "removes the smearing, because every mesh has elements on the boundary.",
+        "The interface has a width this project chose, not one the design has. "
+        "`MaterialField` blends by weight, so a narrower blend concentrates the "
+        "same contrast into fewer elements and raises this number. Comparing two "
+        "parts blended differently compares the blends.",
+        "What survives both is the ranking and the location: which interface is "
+        "the worst one and where it sits. That is what a design change acts on.",
+    ]
+    if report.severe:
+        notes.append(
+            f"Contrast reaches {report.worst_contrast:.3g}x, past the "
+            f"{SEVERE_CONTRAST:.0f}x where the stiff side is effectively rigid. "
+            "Essentially all the displacement a spanning element sees belongs to "
+            "its soft half while the element reports one averaged strain, so the "
+            "smear is not a correction here -- it is most of the answer.")
+    if not report.magnitude_trustworthy:
+        notes.append(
+            f"The two resolutions disagree ({report.peak:.4g} against "
+            f"{other_peak:.4g}), so the magnitude may not be quoted. Peak strain "
+            "does not converge on Tier 1 and reverses under refinement; at an "
+            "interface it is worse, because the element is also smearing a "
+            "discontinuity.")
+    notes.append(
+        "`library.gripper` already says what this is for: a sharp re-entrant "
+        "corner between a rigid palm and a compliant finger is where the part "
+        "tears first, and it is also where a mold traps.")
+    outside = elongation_note(cell_elongation(snapshot.mesh.vertices))
+    if outside:
+        notes.append(outside)
+    notes.extend(solver_notes)
+
+    _retain_report(record, "Interface strain", "tier1", built, notes,
+                   kind="interface_strain")
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "interface_strain",
+        "quantities": quantities,
+        "series": [],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["tier1"].to_dict(),
+        "certifiable": bool(report.magnitude_trustworthy),
         "notes": notes,
         "retained": list(record.reports),
     })
