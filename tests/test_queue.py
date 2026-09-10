@@ -182,3 +182,84 @@ class TestTheLoopProtocolIsCommitted:
         Python processes at once. The main loop already gates on it."""
         text = (ROOT / ".claude" / "agents" / "auditor.md").read_text(encoding="utf-8")
         assert "Do not run `pytest`" in text
+
+
+class TestTheValidatorSurvivesWhatItReports:
+    """Every test here comes from an audit of this file's own first version.
+
+    The pattern the auditor found twice: a check that raises a *different*
+    error while reporting one, so the fault it exists to surface arrives as a
+    traceback instead of a sentence. `load()` had it via `relative_to`; these
+    two had it via a dict lookup and a `max` over `None`.
+    """
+
+    def test_show_survives_an_unknown_kind(self, queue):
+        """The original regression test corrupted `status`, not `kind` -- and
+        `_sorted_todo` filters on `status` first, so the corrupt task was
+        dropped before the lookup that would have crashed. It passed on the one
+        path where it could not fail, which is the exact failure mode the
+        auditor is briefed to hunt."""
+        _run(queue, "add", "one", "--why", "x")
+        data = queue.load()
+        data["tasks"][0]["kind"] = "nonsense"
+        queue.save(data)
+
+        assert any("unknown kind" in p for p in queue.validate(queue.load()))
+        # and `show` must report that rather than dying on it
+        assert _run(queue, "show") == 1
+
+    def test_an_unknown_kind_sorts_last_rather_than_crashing(self, queue):
+        _run(queue, "add", "known", "--why", "x")
+        _run(queue, "add", "broken", "--why", "y")
+        data = queue.load()
+        data["tasks"][1]["kind"] = "nonsense"
+        queue.save(data)
+        order = queue._sorted_todo(queue.load()["tasks"])
+        assert [t["title"] for t in order] == ["known", "broken"]
+
+    def test_validate_reports_a_missing_id_instead_of_raising(self, queue):
+        """`ids` is built with `.get`, so a missing id becomes None and the
+        `next_id` comparison compares int to None."""
+        _run(queue, "add", "one", "--why", "x")
+        data = queue.load()
+        del data["tasks"][0]["id"]
+        queue.save(data)
+
+        problems = queue.validate(queue.load())
+        assert any("integer `id`" in p for p in problems)
+
+    def test_show_survives_a_task_with_no_status(self, queue):
+        _run(queue, "add", "one", "--why", "x")
+        data = queue.load()
+        del data["tasks"][0]["status"]
+        queue.save(data)
+        assert _run(queue, "show") == 1
+
+
+class TestTheProtocolClaimsTheTask:
+    """The auditor's highest-severity finding: `start` was the only code path
+    setting `in_progress`, and the protocol never called it.
+
+    Three mechanisms depend on that status and all three were dead: resume,
+    the double-active guard, and the crash marker. A firing killed between
+    `git push` and `done` left the task `todo` with its work already pushed, so
+    the next firing took the same item and redid it -- verbatim the failure the
+    queue exists to prevent.
+    """
+
+    def test_the_protocol_starts_a_task_before_working_on_it(self):
+        text = (ROOT / ".claude" / "LOOP.md").read_text(encoding="utf-8")
+        assert "workqueue.py start" in text
+        # and it must come before the gate, not after
+        assert text.index("workqueue.py start") < text.index("workqueue.py done")
+
+    def test_the_gate_carries_the_thread_variables(self):
+        """The standing constraint says single-threaded always, because this
+        laptop has crashed under parallel numeric work. Nothing in the repo
+        sets these, so a gate block that omits them runs the nine-minute suite
+        multi-threaded before every commit."""
+        text = (ROOT / ".claude" / "LOOP.md").read_text(encoding="utf-8")
+        gate = text[text.index("### 4. Do the work"):text.index("### 5.")]
+        for var in ("OMP_NUM_THREADS=1", "OPENBLAS_NUM_THREADS=1",
+                    "MKL_NUM_THREADS=1", "SOLVE_FAILURE_LOG"):
+            assert var in gate, f"the pre-commit gate does not set {var}"

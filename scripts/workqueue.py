@@ -128,7 +128,16 @@ def validate(data: Dict[str, Any]) -> List[str]:
         problems.append(
             f"{len(active)} tasks are in_progress ({[t['id'] for t in active]}); "
             "exactly one may be")
-    if data.get("next_id", 0) <= max(ids or [0]):
+    # Only ids that are actually integers. `.get` above tolerates a missing
+    # one, and `max` then compares int to None and raises -- a validator that
+    # raises on the corruption class it exists to report defeats itself, which
+    # is the same shape as the `relative_to` bug already fixed in `load`.
+    numeric = [i for i in ids if isinstance(i, int)]
+    if len(numeric) != len(ids):
+        problems.append(
+            "a task has no integer `id`, so it cannot be started, finished or "
+            "blocked by number")
+    if data.get("next_id", 0) <= max(numeric or [0]):
         problems.append("next_id is not above every existing id")
     return problems
 
@@ -146,20 +155,26 @@ def _sorted_todo(tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     reversed, so the auditor's worst-first ordering arrived best-first. Caught
     by `test_findings_keep_their_own_order` before this ran for a week.
     """
-    todo = [t for t in tasks if t["status"] == "todo"]
-    return sorted(todo, key=lambda t: (PRIORITY[t["kind"]],
+    todo = [t for t in tasks if t.get("status") == "todo"]
+    # `.get` with a fallback throughout, because this runs BEFORE `show` prints
+    # what `validate` found. An unguarded `PRIORITY[t["kind"]]` turned a queue
+    # whose only fault was a bad `kind` into a KeyError traceback instead of the
+    # sentence naming the fault -- so the one command the loop is told to run
+    # first died on the problem it was run to surface. An unknown kind sorts
+    # last rather than crashing; `validate` still reports it.
+    return sorted(todo, key=lambda t: (PRIORITY.get(t.get("kind"), len(KINDS)),
                                        0 if t.get("front") else 1,
-                                       t.get("seq", t["id"])))
+                                       t.get("seq", t.get("id", 0))))
 
 
 def cmd_show(args) -> int:
     data = load()
     problems = validate(data)
     tasks = data["tasks"]
-    active = [t for t in tasks if t["status"] == "in_progress"]
+    active = [t for t in tasks if t.get("status") == "in_progress"]
     todo = _sorted_todo(tasks)
-    blocked = [t for t in tasks if t["status"] == "blocked"]
-    done = [t for t in tasks if t["status"] == "done"]
+    blocked = [t for t in tasks if t.get("status") == "blocked"]
+    done = [t for t in tasks if t.get("status") == "done"]
 
     if problems:
         print("QUEUE PROBLEMS:")

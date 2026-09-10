@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 7,
+  "next_id": 14,
   "tasks": [
     {
       "id": 1,
@@ -62,6 +62,83 @@
       "status": "blocked",
       "source": "plan",
       "blocked_why": "Needs Mary. Parking rather than guessing: every option here reorders the roadmap, and one of them costs money."
+    },
+    {
+      "id": 7,
+      "seq": 7,
+      "kind": "fix",
+      "title": "LOOP.md never runs workqueue.py start, so no task is ever in_progress",
+      "why": "cmd_start is the only path setting in_progress, and LOOP.md never invokes it. Step 2 (resume) can never fire, the double-active guard never engages, and the documented crash marker never appears. A firing killed after push but before 'done' leaves the task todo with its work already pushed, so the next firing redoes it.",
+      "status": "done",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "grep workqueue.py in LOOP.md: show, done, audit-finding, block. No start."
+    },
+    {
+      "id": 8,
+      "seq": 8,
+      "kind": "fix",
+      "title": "show raises KeyError on an unknown kind before printing the problems validate found",
+      "why": "cmd_show calls _sorted_todo before printing QUEUE PROBLEMS, and the sort key does PRIORITY[t['kind']] unguarded. A queue whose only fault is a bad kind dies with a traceback instead of the sentence naming the fault. The regression test corrupts status, not kind, and status is filtered out before the lookup.",
+      "status": "done",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "validate returns the problem; main(['show']) raises KeyError: 'nonsense'"
+    },
+    {
+      "id": 9,
+      "seq": 9,
+      "kind": "fix",
+      "title": "LOOP.md pytest gate omits the single-thread env vars its own constraints mandate",
+      "why": "Standing constraints say OMP/OPENBLAS/MKL=1 because this laptop has crashed under parallel numeric work. Neither copy-pasteable gate block sets them, and nothing in the repo supplies them, so the 9-minute pre-commit gate runs multi-threaded.",
+      "status": "done",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "grep across repo: only hits are the prose constraint and the test asserting the prose exists"
+    },
+    {
+      "id": 10,
+      "seq": 10,
+      "kind": "fix",
+      "title": "test_save_replaces_rather_than_truncates cannot fail against its own claim",
+      "why": "Docstring claims os.replace atomicity; the body only asserts both writes parsed. A naive truncate-in-place write passes byte for byte. The interrupted-save path, the temp-file cleanup and the same-filesystem placement are all untested.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "assertions are json.loads(before)['tasks'] and len(after)==2"
+    },
+    {
+      "id": 11,
+      "seq": 11,
+      "kind": "fix",
+      "title": "validate raises TypeError on a task missing id",
+      "why": "ids uses .get so a missing id becomes None, then next_id <= max(ids) compares int to None. The validator defeats itself on the corruption class it exists to report -- same shape as the relative_to bug already fixed in load().",
+      "status": "done",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "TypeError: '<=' not supported between int and NoneType"
+    },
+    {
+      "id": 12,
+      "seq": 12,
+      "kind": "fix",
+      "title": "LOOP.md says show puts blocked first; cmd_show prints them last",
+      "why": "The parked decisions are the one output of a week-long run that needs a human, and the document points Mary at the wrong end of the output -- after up to 8 NEXT UP lines.",
+      "status": "done",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "cmd_show order: problems, counts, ACTIVE, NEXT UP, BLOCKED"
+    },
+    {
+      "id": 13,
+      "seq": 13,
+      "kind": "fix",
+      "title": "audit-finding --severity is stored but never read",
+      "why": "Sort key is (kind, front, seq) only. A low finding filed Monday sorts ahead of a high finding filed Tuesday for the whole week. cmd_audit_finding also never writes front, so there is no way to promote within the fix band.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "grep severity: write, print, argparse. No read."
     }
   ]
 }

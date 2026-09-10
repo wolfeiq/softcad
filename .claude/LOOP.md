@@ -53,23 +53,42 @@ to the app over writing new physics; a user-facing capability over
 infrastructure. That last one is rule 7 of the build rubric and it exists
 because sessions 88–110 of this project added no user-facing capability at all.
 
+### 3b. Claim the task before touching anything
+
+```bash
+python scripts/workqueue.py start <id>
+```
+
+**Do this before the first edit, not after.** `start` is the only thing that
+sets `in_progress`, and `in_progress` is what makes three separate mechanisms
+work: step 2 resumes instead of restarting; the double-active guard refuses a
+second concurrent firing; and a run killed between `git push` and
+`workqueue.py done` is recognisable afterwards rather than looking like an
+untouched `todo` whose work is already pushed. Skip it and the next firing takes
+the same task and does it again — which is the exact failure the queue exists to
+prevent.
+
 ### 4. Do the work
 
 Follow the build rubric in `ROADMAP.md` ("How this gets built"), all nine rules.
 Rule 9 is the gate before every commit:
 
 ```bash
-python -m pytest tests/                                  # ~9 min, must be green
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+export SOLVE_FAILURE_LOG=/tmp/failures.tsv
+
+python -u -m pytest -q -rf              # ~9 min, must be green
 python examples/gripper_finger.py
 cd frontend && npm run build && npm run lint && npm run check
 ```
 
-Set `SOLVE_FAILURE_LOG` when running pytest, so a killed run still names what
-failed:
-
-```bash
-SOLVE_FAILURE_LOG=/tmp/failures.tsv python -u -m pytest -q -rf
-```
+**The three thread variables are part of the gate, not advice.** Nothing in the
+repo sets them — no conftest, no pyproject entry — so a gate block that omits
+them runs the nine-minute suite multi-threaded on a laptop that has crashed
+doing exactly that, and a crash there strands the loop for the rest of the
+night. `SOLVE_FAILURE_LOG` is what makes a killed run still name what failed;
+`conftest.py` appends to it the instant a test fails, because pytest writes its
+summary only at session end.
 
 Every new capability needs a test that drives it **over the wire** — a
 WebSocket message or an HTTP route — not at the Python layer. A capability that
@@ -197,7 +216,7 @@ and resumes rather than starting fresh.
 **What Mary sees on her return**, in the order worth reading:
 
 ```bash
-python scripts/workqueue.py show     # blocked items first — those are questions
+python scripts/workqueue.py show     # read the BLOCKED block at the bottom first
 git log --oneline origin/main        # what actually landed
 ```
 
