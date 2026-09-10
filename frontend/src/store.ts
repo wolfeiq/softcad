@@ -22,6 +22,9 @@ interface AnimationData {
   frames: Float32Array[]
   displacement: Float32Array[]
   labels: string[]
+  /** What this animation cannot be read for — see `DYNAMIC_CAVEAT` in
+   *  `sim/animate.py`. Empty for `ramp`, whose frames are true equilibria. */
+  notes: string[]
   peakDisplacement: number
 }
 
@@ -236,6 +239,7 @@ export const useDocStore = create<DocState>((set, get) => ({
             frames: msg.frames.map((f) => Float32Array.from(f)),
             displacement: msg.displacement.map((d) => Float32Array.from(d)),
             labels: msg.labels,
+            notes: msg.notes ?? [],
             peakDisplacement: msg.peakDisplacement,
           },
         })

@@ -323,3 +323,45 @@ def test_the_accuracy_envelope_is_reachable_from_the_browser():
         # every tier under-predicts; an envelope claiming otherwise would be
         # the bug this whole project exists to catch
         assert 0.0 < got["low"] <= got["high"] <= 1.0, key
+
+
+@pytest.mark.solve
+def test_the_dynamic_caveat_reaches_the_browser(tmp_path, monkeypatch):
+    """A caveat that stops at the API boundary is the bug, not the fix.
+
+    PROBLEMS.md A4 is not that `sim/animate.py` is unaware of its own limits —
+    its docstring states them precisely. It is that the browser renders a
+    per-frame millisecond figure and the docstring reaches no one who is
+    reading it. This asserts the note survives the wire, which is the only
+    place the claim can be checked; the module-level tests in
+    `test_animate.py` cannot see the payload.
+
+    `ramp` is asserted in the same test on purpose. The distinction is the
+    point — a caveat on both modes would say the trustworthy one is as
+    untrustworthy as the other, and that difference is why both exist.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+
+    project = client.post("/projects", json={"name": "clock", "seed": "loaded_finger"}).json()
+
+    def _animate(mode: str) -> dict:
+        with client.websocket_connect(f"/ws/{project['id']}") as ws:
+            ws.receive_json()  # document
+            ws.receive_json()  # mesh
+            ws.send_json({"type": "animate", "mode": mode, "frames": 2, "resolution": 5})
+            msg = ws.receive_json()
+            while msg["type"] in ("animation_started", "animation_progress"):
+                msg = ws.receive_json()
+            assert msg["type"] == "animation", msg
+            return msg
+
+    dynamic_msg = _animate("dynamic")
+    assert dynamic_msg["notes"], "dynamic reached the browser with no caveat"
+    note = " ".join(dynamic_msg["notes"])
+    assert "material" in note and "damping" in note
+    # the frames still carry their millisecond labels; the note is what says
+    # which clock those milliseconds belong to
+    assert any("ms" in label for label in dynamic_msg["labels"])
+
+    assert _animate("ramp")["notes"] == []

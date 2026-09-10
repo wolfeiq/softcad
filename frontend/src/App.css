@@ -294,6 +294,17 @@
   flex-shrink: 0;
 }
 
+/* `dynamic` only. Amber rather than red: the mode is not broken and is worth
+   watching — it is the one place a soft part looks soft. What it is not is a
+   source of numbers, and the chip sits next to a millisecond readout that
+   implies otherwise. */
+.transport-mode.warn {
+  color: #e0c97b;
+  border-color: #6b5c30;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
 /* matches deformationColor() in Viewport.tsx */
 .legend-ramp-deformation {
   background: linear-gradient(to right, #3b5ea6, #59aec7, #b8d68c, #edb352, #d44a3d);

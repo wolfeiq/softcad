@@ -125,8 +125,17 @@ export default function Transport() {
         <span className="transport-value">{currentMm.toFixed(1)} mm</span>
       </span>
 
-      <span className="transport-mode">
-        {animation.mode === 'ramp' ? 'quasi-static' : 'dynamic'}
+      {/* `ramp` frames are true static solutions, so the mode chip is just a
+          label. `dynamic` frames are not, and its per-frame millisecond figure
+          is the most quotable number on this bar — the timing comes from the
+          solver's damping constant, and no viscoelastic model exists in the
+          tool, so nothing about that clock is the material's. The chip carries
+          that rather than leaving it in a docstring the browser never shows. */}
+      <span
+        className={animation.mode === 'ramp' ? 'transport-mode' : 'transport-mode warn'}
+        title={animation.notes.join(' ') || 'Every frame is a true static solution.'}
+      >
+        {animation.mode === 'ramp' ? 'quasi-static' : 'dynamic — timing not physical'}
       </span>
 
       <button className="transport-close" onClick={clearAnimation} title="Close animation">

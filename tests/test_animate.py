@@ -163,3 +163,48 @@ def test_animation_reuses_a_supplied_mesh():
     mesh = tetrahedralize(_tentacle(), resolution=5)
     animation = dynamic(_tentacle(), _bcs(), frames=2, steps_per_frame=1, mesh=mesh, display_resolution=28)
     assert animation.mesh is mesh
+
+
+# --- what `dynamic` may not be read for -------------------------------------
+
+
+def test_dynamic_carries_the_caveat_about_its_own_clock():
+    """PROBLEMS.md A4: `dynamic` is "a time control that does not measure time".
+
+    The millisecond figure on each frame is honest arithmetic — steps times
+    `dt` — so it is the integrator's time and not invented. What it is not is
+    a claim about how long THIS material takes to settle, because nothing here
+    models rate: no viscoelastic term, no Prony series, no Mullins effect. The
+    settling comes from `damping`, a constant chosen to make motion look right.
+
+    The caveat rides on the animation rather than living only in the module
+    docstring, because the docstring is not rendered anywhere the user is
+    reading a per-frame time in milliseconds.
+    """
+    animation = dynamic(_tentacle(), _bcs(), resolution=5, frames=3, steps_per_frame=1,
+                        display_resolution=28)
+    assert animation.notes, "dynamic sent no caveat with a clock the user will read"
+    note = " ".join(animation.notes)
+    assert "material" in note and "damping" in note
+
+
+def test_the_caveat_quotes_the_damping_actually_used():
+    """A caveat naming a constant the run did not use is worse than none.
+
+    `damping` is a parameter, so the sentence is formatted from the value the
+    solver was handed rather than from the default written into the string.
+    Hard-coding it would read correct on every default call and be wrong on
+    exactly the calls where someone had gone looking.
+    """
+    animation = dynamic(_tentacle(), _bcs(), resolution=5, frames=2, steps_per_frame=1,
+                        damping=0.017, display_resolution=28)
+    assert "0.017" in " ".join(animation.notes)
+
+
+def test_ramp_carries_no_such_caveat():
+    """Every `ramp` frame is a true static solution, so there is nothing to
+    warn about. A note attached to both modes would say that the trustworthy
+    mode is as untrustworthy as the other one, and the difference between them
+    is the only reason both exist."""
+    animation = ramp(_tentacle(), _bcs(), resolution=5, frames=2, display_resolution=28)
+    assert animation.notes == []

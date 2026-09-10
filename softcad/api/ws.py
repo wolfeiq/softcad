@@ -353,6 +353,13 @@ async def _send_animation(websocket: WebSocket, record: ProjectRecord, msg: dict
                 for d in animation.displacement
             ],
             "labels": animation.labels,
+            # What this animation cannot be read for. `dynamic` carries one;
+            # `ramp` carries none, because its frames are true equilibria. The
+            # solve path has sent its notes to the browser since 2.67 on the
+            # rule that a warning reaching no user is not a warning, and a
+            # per-frame millisecond figure is a far more quotable number than
+            # anything the solve path prints.
+            "notes": animation.notes,
             "peakDisplacement": round(peak, 3),
         }
     )

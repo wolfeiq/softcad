@@ -27,6 +27,7 @@ up as physics.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from dataclasses import field as dc_field
 from typing import Callable, List, Optional
 
 import numpy as np
@@ -36,6 +37,26 @@ from .tetmesh import TetMesh, outer_surface_faces, tetrahedralize
 from .xpbd import XPBDSolver
 
 DEFAULT_FRAMES = 24
+
+#: Why `dynamic`'s clock is not the material's clock.
+#:
+#: The elapsed figure on each frame is honest arithmetic — steps times the
+#: solver's `dt` — so it is the integrator's own time and not invented. What it
+#: cannot be is a prediction of how long THIS material takes to settle, because
+#: nothing in this codebase models rate: there is no viscoelastic term, no Prony
+#: series, no Mullins effect. The settling behaviour is governed by `damping`,
+#: a numerical constant chosen to make motion look right.
+#:
+#: This is stated here, in a note that travels with the animation, rather than
+#: only in a docstring, because the millisecond figure is rendered per frame and
+#: is the single most quotable thing on the screen. A caveat that lives where
+#: the number does not is not a caveat.
+DYNAMIC_CAVEAT = (
+    "The times on these frames are the integrator's, not the material's. "
+    "Settling is governed by the solver's damping constant ({damping}), and "
+    "no viscoelastic model exists in this tool — so the wobble is qualitative. "
+    "Read this mode for character; use `ramp` for any number you intend to act on."
+)
 
 
 @dataclass
@@ -48,6 +69,10 @@ class Animation:
     peak_displacement: float         # over the whole animation, in mm
     labels: List[str]                # what each frame represents
     display_vertices: np.ndarray     # the display surface at rest
+    #: What this animation cannot be read for. Empty for `ramp`, whose frames
+    #: are true equilibria; non-empty for `dynamic`, whose timing is set by a
+    #: numerical constant rather than by the material (see `DYNAMIC_CAVEAT`).
+    notes: List[str] = dc_field(default_factory=list)
 
     @property
     def n_frames(self) -> int:
@@ -124,7 +149,7 @@ def _display_surface(field, mesh, resolution: int = 64):
 
 
 def _finalize(field, mesh, frames, mode, labels, display_resolution: int = 64,
-              display=None) -> Animation:
+              display=None, notes: Optional[List[str]] = None) -> Animation:
     rest = mesh.vertices
     magnitudes = [np.linalg.norm(f - rest, axis=1) for f in frames]
     peak = float(max((m.max() for m in magnitudes), default=0.0))
@@ -148,6 +173,7 @@ def _finalize(field, mesh, frames, mode, labels, display_resolution: int = 64,
             peak_displacement=peak,
             labels=labels,
             display_vertices=surface_rest,
+            notes=list(notes or []),
         )
 
     return Animation(
@@ -160,6 +186,7 @@ def _finalize(field, mesh, frames, mode, labels, display_resolution: int = 64,
         peak_displacement=peak,
         labels=labels,
         display_vertices=mesh.vertices,
+        notes=list(notes or []),
     )
 
 
@@ -238,4 +265,7 @@ def dynamic(
         if progress:
             progress(index + 1, frames)
 
-    return _finalize(field, mesh, captured, "dynamic", labels, display_resolution, display)
+    return _finalize(
+        field, mesh, captured, "dynamic", labels, display_resolution, display,
+        notes=[DYNAMIC_CAVEAT.format(damping=damping)],
+    )

@@ -88,6 +88,9 @@ export interface AnimationMessage {
   frames: number[][]
   displacement: number[][]
   labels: string[]
+  /** What this animation cannot be read for. `dynamic` carries one note about
+   *  its timing; `ramp` carries none. */
+  notes?: string[]
   peakDisplacement: number
 }
 

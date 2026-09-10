@@ -72,6 +72,19 @@ viscoelastic or Mullins — so nothing about rate can be physical yet. `PRODUCT.
 exact failure ("shipping a speed slider on a quasi-static solve would be a lie the interface
 tells"); it is already shipped.
 
+**Partly addressed:** the *interface* no longer states it silently. `sim/animate.py` attaches
+`DYNAMIC_CAVEAT` to every `dynamic` animation — naming the damping constant the run actually
+used — the WebSocket carries it in the `animation` payload, and the transport bar's mode chip
+reads `dynamic — timing not physical` in amber instead of `dynamic`. `ramp` deliberately
+carries no note, because its frames are true equilibria and marking both would erase the only
+distinction that matters. Three checks at the module level and one over the wire, since a
+caveat that stops at the API boundary is the bug rather than the fix.
+
+**Still open, and it is the substance:** there is still no rate model, so `dynamic` still
+cannot answer how long anything takes. The millisecond labels remain on the frames — they are
+the integrator's honest arithmetic — and what changed is that the screen now says whose clock
+they are. This closes the "lie the interface tells" and does not close A4.
+
 ### A5 · Accurate overwrites approximate instead of showing the delta
 
 `frontend/src/store.ts` replaces the solve result outright, so running the accurate tier
@@ -83,6 +96,16 @@ This is the cheapest unbuilt item in the repo — a second slot in the store and
 no physics involved — and it is the specific mechanism that stops the interactive tier from
 being quietly authoritative.
 
+**Fixed, in the readout half.** `store.ts` keeps `baselineSolve` — the last result from a
+*different* tier — and the toolbar reads `max 11.40 mm  vs Tier 1 refined 4.82 mm (+137%)`.
+Only a different tier is retained, so a repeat solve cannot quietly collapse the pair; every
+geometry edit drops the baseline, since one outliving its geometry would render as a confident
+percentage comparing two different parts. The rule lives in `tierDelta.ts`, which imports
+nothing so `npm run check` can execute it rather than only typechecking it.
+
+**Still open:** the diff *view*. The viewport still draws one surface; showing both deformed
+shapes at once needs a second geometry and a decision about how to overlay them.
+
 ### A6 · P6 was never applied
 
 `ROADMAP.md:8331` still carries the original five-rule rubric. None of the four additions
@@ -92,6 +115,12 @@ README-commands-must-have-been-run gate.
 
 The loop implemented every *code* item it was given — P0, P3, P4, P5 and all of Phases A–D —
 and skipped the only item that would change how it decides what to do next.
+
+**Fixed.** Rules 6–9 are in the rubric, and the assume-and-proceed line above the four open
+questions is gone — that deletion is the half that bites, since it is why those questions went
+110 sessions without being asked. Ten checks in `test_roadmap_honesty.py` bind all nine rules
+and assert the deleted line has not returned, for the reason rule 5 already gives: a limit that
+exists only in a document gets used past anyway.
 
 ---
 
@@ -107,6 +136,12 @@ Declared in `README.md`, so these are honest rather than hidden — but they are
 
 Both are re-exported from their packages, so `sc.mesh.dual_contour(...)` exists and raises
 rather than being absent.
+
+That sentence was false for `dual_contour` until now: `mesh/__init__.py` re-exported the
+*module*, which shadowed the function inside it, so the call spelled out above raised
+`TypeError: 'module' object is not callable` rather than `NotImplementedError`. The existing
+stub test passed throughout because it reaches the stub via `softcad.mesh.dual_contour`, where
+the module is the right object. Fixed, with a test that uses the README's own spelling.
 
 ---
 
