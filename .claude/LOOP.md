@@ -35,8 +35,18 @@ else — an unpushed week is the failure mode this loop exists to avoid.
 
 ### 2. Is a task in progress?
 
-Resume it. Do not pick up anything new. Exactly one task may be `in_progress`,
-and `workqueue.py` enforces that.
+Resume it. Do not pick up anything new, and do not re-run triage on it — it was
+triaged when it was claimed, and re-triaging half-finished work invites a `skip`
+verdict on something already half-built.
+
+Exactly one task may be `in_progress`, and `workqueue.py` enforces that.
+
+**A firing never interrupts work in flight.** Cron jobs fire only while the
+session is idle, never mid-query, so a firing that comes due during a task waits
+until that task's turn ends. This step is what handles the other half: work that
+spans more than one turn is picked up and continued rather than restarted. The
+two together are why a task is claimed with `start` before the first edit — see
+3b.
 
 ### 3. Is the queue empty?
 
@@ -52,6 +62,35 @@ Prefer, in this order: a defect over a feature; wiring existing tested physics
 to the app over writing new physics; a user-facing capability over
 infrastructure. That last one is rule 7 of the build rubric and it exists
 because sessions 88–110 of this project added no user-facing capability at all.
+
+### 3a. Ask triage whether it is still the right task
+
+Before claiming anything, hand the top task to the triage agent:
+
+> Use the Agent tool with `subagent_type: "triage"`. Give it the task's id,
+> title and `why` verbatim. If that returns "Agent type 'triage' not found",
+> fall back to `general-purpose` opening with *"Read `.claude/agents/triage.md`
+> and follow it exactly as your brief."*
+
+Act on its verdict:
+
+| verdict | do this |
+|---|---|
+| `proceed` | continue to 3b |
+| `skip` | `workqueue.py skip <id> --why "<reason>" --superseded-by "<sha>"`, then take the next task and triage that one |
+| `rewrite` | `workqueue.py skip <id> --why "superseded by a corrected version"` then `workqueue.py add "<rewrite_to>" --why "<original why, corrected>" --kind <same> --front`, and triage the new one |
+| `block` | `workqueue.py block <id> --why "<the question and the options>"`, then take the next task |
+
+**Why this is worth a subagent every cycle.** The queue is written days before
+it is executed. A task can stop being right without anyone recording it: a later
+commit did it under another name, the `PROBLEMS.md` entry it cites was closed, a
+file it names was renamed, or an auditor `fix` ahead of it invalidates the
+approach. Executing a stale task wastes a cycle at best; at worst it reverts
+working code, because the task describes a world that no longer exists.
+
+Triage is calibrated to answer `proceed` and does not redesign the work — a gate
+that second-guesses every task never builds anything, and that failure looks
+like diligence from outside.
 
 ### 3b. Claim the task before touching anything
 

@@ -40,10 +40,19 @@ from typing import Any, Dict, List
 ROOT = Path(__file__).resolve().parents[1]
 QUEUE = ROOT / ".claude" / "queue.json"
 
-#: Statuses a task can hold. `blocked` exists so the loop can put something down
-#: without deleting it -- an unattended loop that silently drops work it could
-#: not do looks identical to one that finished.
-STATUSES = ("todo", "in_progress", "blocked", "done")
+#: Statuses a task can hold.
+#:
+#: `blocked` exists so the loop can put something down without deleting it -- an
+#: unattended loop that silently drops work it could not do looks identical to
+#: one that finished.
+#:
+#: `obsolete` is the triage verdict. A task queued on Monday can stop being the
+#: right thing to do by Thursday: a later commit already did it, an auditor
+#: finding invalidated the approach, or the PROBLEMS.md entry it came from was
+#: closed by something else. Executing it anyway wastes a cycle at best and
+#: undoes work at worst. Recorded rather than deleted, because "we decided not
+#: to" and "it never got done" are different facts and only one needs revisiting.
+STATUSES = ("todo", "in_progress", "blocked", "done", "obsolete")
 
 #: Kinds, in the order the loop should prefer them.
 #:
@@ -175,6 +184,7 @@ def cmd_show(args) -> int:
     todo = _sorted_todo(tasks)
     blocked = [t for t in tasks if t.get("status") == "blocked"]
     done = [t for t in tasks if t.get("status") == "done"]
+    obsolete = [t for t in tasks if t.get("status") == "obsolete"]
 
     if problems:
         print("QUEUE PROBLEMS:")
@@ -183,7 +193,8 @@ def cmd_show(args) -> int:
         print()
 
     print(f"in progress: {len(active)}   todo: {len(todo)}   "
-          f"blocked: {len(blocked)}   done: {len(done)}")
+          f"blocked: {len(blocked)}   done: {len(done)}   "
+          f"obsolete: {len(obsolete)}")
     if active:
         t = active[0]
         print(f"\nACTIVE  #{t['id']} [{t['kind']}] {t['title']}")
@@ -197,6 +208,13 @@ def cmd_show(args) -> int:
         for t in blocked:
             print(f"  #{t['id']} {t['title']}")
             print(f"      {t.get('blocked_why', t['why'])}")
+    if obsolete:
+        print("\nSKIPPED BY TRIAGE — these stopped being the right thing to do")
+        for t in obsolete:
+            sup = t.get("superseded_by")
+            print(f"  #{t['id']} {t['title']}"
+                  + (f"  (superseded by {sup})" if sup else ""))
+            print(f"      {t.get('obsolete_why', '')}")
     if not active and not todo:
         print("\nQUEUE EMPTY — pick the next item from the plan and add it.")
     return 1 if problems else 0
@@ -288,6 +306,24 @@ def cmd_block(args) -> int:
     return 0
 
 
+def cmd_skip(args) -> int:
+    """Retire a task triage judged no longer appropriate.
+
+    Requires a reason for the same purpose `why` is required on `add`: a week
+    later a skipped task with no explanation is indistinguishable from one
+    dropped by accident, and the loop would re-add it from the plan and do it.
+    """
+    data = load()
+    task = _find(data, args.id)
+    task["status"] = "obsolete"
+    task["obsolete_why"] = args.why
+    if args.superseded_by:
+        task["superseded_by"] = args.superseded_by
+    save(data)
+    print(f"skipped #{task['id']}: {args.why}")
+    return 0
+
+
 def cmd_validate(args) -> int:
     problems = validate(load())
     for p in problems:
@@ -328,6 +364,13 @@ def main(argv=None) -> int:
     p = sub.add_parser("block")
     p.add_argument("id", type=int); p.add_argument("--why", required=True)
     p.set_defaults(func=cmd_block)
+
+    p = sub.add_parser("skip")
+    p.add_argument("id", type=int)
+    p.add_argument("--why", required=True)
+    p.add_argument("--superseded-by", default="",
+                   help="commit sha or task id that already did this")
+    p.set_defaults(func=cmd_skip)
 
     p = sub.add_parser("validate"); p.set_defaults(func=cmd_validate)
 

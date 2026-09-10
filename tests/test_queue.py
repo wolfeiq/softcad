@@ -324,3 +324,77 @@ class TestTheProtocolClaimsTheTask:
         for var in ("OMP_NUM_THREADS=1", "OPENBLAS_NUM_THREADS=1",
                     "MKL_NUM_THREADS=1", "SOLVE_FAILURE_LOG"):
             assert var in gate, f"the pre-commit gate does not set {var}"
+
+
+class TestTriageCanRetireAStaleTask:
+    """A task queued on Monday can stop being right by Thursday.
+
+    Recorded rather than deleted: "we decided not to" and "it never got done"
+    are different facts, and only one of them needs revisiting. A silently
+    dropped task gets re-added from the plan on the next empty queue and done
+    anyway, which defeats the gate entirely.
+    """
+
+    def test_a_skipped_task_leaves_the_queue_with_its_reason(self, queue):
+        _run(queue, "add", "expose module X", "--why", "Python-only")
+        _run(queue, "skip", "1", "--why", "commit abc123 already exposed it",
+             "--superseded-by", "abc123")
+
+        task = queue.load()["tasks"][0]
+        assert task["status"] == "obsolete"
+        assert "abc123" in task["obsolete_why"]
+        assert task["superseded_by"] == "abc123"
+
+    def test_a_skipped_task_is_not_offered_as_next(self, queue):
+        _run(queue, "add", "stale", "--why", "x")
+        _run(queue, "add", "live", "--why", "y")
+        _run(queue, "skip", "1", "--why", "already done")
+        assert [t["title"] for t in queue._sorted_todo(queue.load()["tasks"])] == ["live"]
+
+    def test_skipping_requires_a_reason(self, queue):
+        """Same purpose as `why` on `add`: a week later, a skipped task with no
+        explanation is indistinguishable from one dropped by accident."""
+        _run(queue, "add", "one", "--why", "x")
+        with pytest.raises(SystemExit):
+            _run(queue, "skip", "1")
+
+    def test_obsolete_is_a_valid_status(self, queue):
+        _run(queue, "add", "one", "--why", "x")
+        _run(queue, "skip", "1", "--why", "superseded")
+        assert queue.validate(queue.load()) == []
+
+    def test_show_surfaces_skipped_work_rather_than_hiding_it(self, queue, capsys):
+        """A queue that quietly drops tasks looks identical to one that
+        finished them. Mary needs to see what the loop decided not to do."""
+        _run(queue, "add", "one", "--why", "x")
+        _run(queue, "skip", "1", "--why", "premise closed by PROBLEMS.md update")
+        _run(queue, "show")
+        out = capsys.readouterr().out
+        assert "SKIPPED BY TRIAGE" in out
+        assert "premise closed" in out
+
+
+class TestTheProtocolGatesOnTriage:
+    def test_triage_runs_before_the_task_is_claimed(self):
+        """Triage after `start` would leave a claimed, half-owned task if the
+        verdict were `skip` — and `start` is what the crash marker keys on."""
+        text = (ROOT / ".claude" / "LOOP.md").read_text(encoding="utf-8")
+        assert "3a. Ask triage" in text
+        assert text.index("3a. Ask triage") < text.index("workqueue.py start")
+
+    def test_every_triage_verdict_has_an_action(self):
+        text = (ROOT / ".claude" / "LOOP.md").read_text(encoding="utf-8")
+        for verdict in ("proceed", "skip", "rewrite", "block"):
+            assert f"`{verdict}`" in text, f"the protocol never says what to do on {verdict}"
+
+    def test_triage_is_defined_and_calibrated_to_proceed(self):
+        """A gate that second-guesses every task never builds anything, and
+        that failure looks like diligence from outside."""
+        text = (ROOT / ".claude" / "agents" / "triage.md").read_text(encoding="utf-8")
+        assert "proceed" in text and "default" in text
+        assert "not a second planner" in text
+
+    def test_the_protocol_says_a_firing_never_interrupts_work(self):
+        text = (ROOT / ".claude" / "LOOP.md").read_text(encoding="utf-8")
+        assert "never interrupts work in flight" in text
+        assert "do not re-run triage on it" in text
