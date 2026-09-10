@@ -319,10 +319,11 @@
       "kind": "fix",
       "title": "material_fit ships the Tier-1 XPBD envelope for an analysis with no solver in it",
       "why": "The response and the retained report both carry TIER_ENVELOPES['tier1'], so the export displays '0.36-0.56 of closed form against the analytic cantilever' plus caveats about substep counts and stair-stepped boundaries -- none of which describe a least-squares curve fit whose measured residual is 1e-16. report.py already has a 'geometry' envelope for exactly this: 'Not a solver tier ... the field evaluated directly, with no solver in the path'.",
-      "status": "in_progress",
+      "status": "done",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "ws.py sends TIER_ENVELOPES['tier1']; report.py:156 defines the geometry envelope"
+      "evidence": "ws.py sends TIER_ENVELOPES['tier1']; report.py:156 defines the geometry envelope",
+      "commit": "50bd9f0"
     },
     {
       "id": 28,
