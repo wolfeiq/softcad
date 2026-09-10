@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 34,
+  "next_id": 39,
   "tasks": [
     {
       "id": 1,
@@ -398,6 +398,66 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "STATUSES has no path from in_progress back to todo; cmd_start is the sole writer of in_progress"
+    },
+    {
+      "id": 34,
+      "seq": 34,
+      "front": false,
+      "kind": "fix",
+      "title": "A strict=False fit is persisted with no trust mark and read back as certifiable",
+      "why": "params.get('strict') is passed to material_from_fit, so a fit that failed its own checks -- residual over the limit, or max_stretch below the useful floor -- yields a Material and is stored as FittedMaterial(material, modes), which keeps NO trust mark. Nothing notes that it was persisted despite failing. _resolve_materials then substitutes it, the table reports certifiable, comparison_quantities marks the ratio trustworthy, and the note says 'these carry their measured curve' for a fit whose defining failure is that it does not reproduce the measured curve. fit.py refuses this exact Material because it 'would be indistinguishable from a good one downstream' -- and it now is.",
+      "status": "in_progress",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "FittedMaterial has fields material and modes only; is_trustworthy/relative_residual do not survive persistence"
+    },
+    {
+      "id": 35,
+      "seq": 35,
+      "front": false,
+      "kind": "fix",
+      "title": "A fitted material named after a preset silently shadows it in the default comparison",
+      "why": "_resolve_materials consults record.fitted_materials FIRST and only falls through to preset(), and nothing checks the chosen name against PRESETS. Persisting a fit as 'ecoflex_00_30' -- the natural thing after measuring your own batch of Ecoflex, and what the new persist note invites -- makes the fitted law win. Both UI entry points call runMaterialTable()/requestComparison() with no argument, so the server always uses DEFAULT_COMPARE_MATERIALS: the user clicks Compare materials expecting three datasheet silicones and gets a fitted batch law in one column.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "ws.py resolves fitted before preset with no collision guard at either end"
+    },
+    {
+      "id": 36,
+      "seq": 36,
+      "front": false,
+      "kind": "fix",
+      "title": "The notes on comparison_started reach no user -- the browser drops them",
+      "why": "ComparisonStartedMessage has no notes field and the store handler reads only materials.length and frames, so the key is silently discarded. The dropped text is the equibiaxial caveat, on the path that animates a pressurised part. This repo's own rule, quoted in _capturing_solver_notes, is 'a warning that reaches no user is not a warning'. Worse: _send_material_comparison does not wrap _run_comparison in _capturing_solver_notes at all, so the stiffness-ceiling warning a stiff fitted material raises also goes only to the server log.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "store.ts comparison_started branch vs the two neighbouring branches which both do notes: msg.notes ?? []"
+    },
+    {
+      "id": 37,
+      "seq": 37,
+      "front": false,
+      "kind": "fix",
+      "title": "The headline regression test asserts notes, not the deflection its docstring promises",
+      "why": "Its docstring says 'a material fitted an order of magnitude stiffer than Ecoflex must deflect measurably less', then asserts only type=='analysis' and two substrings of notes that _resolve_materials emits BEFORE any solve. It discards table['quantities'] entirely, so it verifies a name was substituted, not that the substituted stiffness reached the solver -- it would pass if E were wrong by the exact factor of three the module warns about. This is the named regression test for the commit and it does not test the claim in the commit title. I also described it to Mary as proven end to end, which was wrong.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "comparison_quantities emits 'batch A peak deflection' and 'ecoflex_00_30 peak deflection'; with E=6e5 vs 68.9e3 the fitted column must be ~8.7x smaller. Nothing looks at either."
+    },
+    {
+      "id": 38,
+      "seq": 38,
+      "front": false,
+      "kind": "fix",
+      "title": "Two tests run real accurate XPBD solves unmarked, so they sit in the fast tier",
+      "why": "Both call material_table, which runs compare_materials(quality='accurate') over two materials on a tetrahedralised finger -- two full solves plus meshing each. Neither carries @pytest.mark.solve, whose definition is 'runs a real solve, so measured at 20s or more'. The README update in the same commit books all five new tests as fast with slow/solve unchanged, which matches the markers and not what the tests do.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "pyproject.toml marker definition vs the two unmarked _analysis material_table tests"
     }
   ]
 }

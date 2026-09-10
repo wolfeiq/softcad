@@ -397,7 +397,7 @@ async def _send_material_comparison(
         return
 
     requested = list(msg.get("materials") or DEFAULT_COMPARE_MATERIALS)
-    names, fitted_notes = _resolve_materials(record, requested)
+    names, fitted_notes, _untrusted = _resolve_materials(record, requested)
     frames = int(msg.get("frames", COMPARE_FRAMES))
     resolution = int(msg.get("resolution", COMPARE_RESOLUTION))
     await websocket.send_json(
@@ -1077,7 +1077,7 @@ def _resolve_materials(record, names):
     So the honest scope is: a fit changes a comparison, and the note says so
     rather than implying it changed everything.
     """
-    resolved, notes, used = [], [], []
+    resolved, notes, used, untrusted = [], [], [], []
     for name in names:
         fitted = record.fitted_materials.get(name)
         if fitted is None:
@@ -1085,6 +1085,14 @@ def _resolve_materials(record, names):
             continue
         resolved.append(fitted.material)
         used.append(name)
+        if not fitted.trustworthy:
+            untrusted.append(name)
+            notes.append(
+                f"`{name}` was persisted despite failing its own fit checks "
+                f"(relative residual {fitted.relative_residual:.4g}). The law "
+                "does not follow the data it was fitted to, so a ranking "
+                "against it ranks against a curve that is not the material's. "
+                "This analysis cannot be certified while it is in the set.")
         if fitted.uncovered:
             notes.append(
                 f"`{name}` is a fitted law, and it was not fitted to "
@@ -1096,7 +1104,7 @@ def _resolve_materials(record, names):
         notes.insert(0, (
             f"Solved with fitted material(s): {', '.join(used)}. These carry "
             "their measured curve rather than a datasheet modulus."))
-    return resolved, notes
+    return resolved, notes, untrusted
 
 
 async def _run_material_table(websocket, record, params: dict, request_id) -> None:
@@ -1121,7 +1129,7 @@ async def _run_material_table(websocket, record, params: dict, request_id) -> No
         return
 
     requested = list(params.get("materials") or DEFAULT_COMPARE_MATERIALS)
-    materials, fitted_notes = _resolve_materials(record, requested)
+    materials, fitted_notes, untrusted = _resolve_materials(record, requested)
     field = record.document.compile()
     bcs = record.document.boundary_conditions()
     total = len(materials)
@@ -1164,7 +1172,10 @@ async def _run_material_table(websocket, record, params: dict, request_id) -> No
         "series": [],
         "overlays": [],
         "envelope": TIER_ENVELOPES["tier1"].to_dict(),
-        "certifiable": not unconverged,
+        # An untrustworthy fitted material in the set poisons the ranking: the
+        # law does not follow the data it was fitted to, so the column is not
+        # that material's behaviour. Converging says nothing about it.
+        "certifiable": not unconverged and not untrusted,
         "notes": notes,
         "retained": list(record.reports),
     })
@@ -2332,6 +2343,19 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
     # physical batch, so quietly overwriting one with another is the exact
     # confusion this module exists to end.
     name = params.get("name") or ("" if params.get("persist") else "fitted material")
+    if params.get("persist") and name:
+        from ..materials.model import PRESETS
+        if name in PRESETS:
+            await websocket.send_json({
+                "type": "error", "request_id": request_id,
+                "message": f"`{name}` is a preset key, and a fitted material is "
+                           "resolved before presets are -- persisting under that "
+                           "name would silently replace the datasheet material "
+                           "in every comparison, including the default one the "
+                           "Compare button uses. Name it for the batch instead, "
+                           f"e.g. `{name}-batch-1`.",
+            })
+            return
     if params.get("persist") and not name:
         await websocket.send_json({
             "type": "error", "request_id": request_id,
@@ -2484,7 +2508,18 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
             if name in record.fitted_materials:
                 notes.append(f"Replaced the fit previously persisted as `{name}`.")
             record.fitted_materials[name] = FittedMaterial(
-                material=material, modes=tuple(fit.modes))
+                material=material, modes=tuple(fit.modes),
+                trustworthy=bool(fit.is_trustworthy),
+                relative_residual=float(fit.relative_residual))
+            if not fit.is_trustworthy:
+                notes.append(
+                    f"PERSISTED DESPITE FAILING ITS OWN CHECKS, because "
+                    "`strict` was false. `material_from_fit` refuses this "
+                    "normally on the grounds that the resulting Material would "
+                    "be indistinguishable from a good one downstream. It is not "
+                    "indistinguishable here -- the mark travels with it and any "
+                    "comparison naming it will refuse to certify -- but nothing "
+                    "downstream of a solve knows the difference.")
             persisted = name
             notes.append(
                 f"Persisted as `{name}`. **Name it in a material comparison** to "

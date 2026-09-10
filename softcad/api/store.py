@@ -38,6 +38,22 @@ class FittedMaterial:
     material: object
     #: Deformation modes the fit actually saw, from `MaterialFit.modes`.
     modes: tuple = ("uniaxial",)
+    #: `MaterialFit.is_trustworthy` at the moment it was persisted.
+    #:
+    #: **A `Material` cannot carry this and that is the whole problem.**
+    #: `material_from_fit` refuses to build one from an untrustworthy fit
+    #: precisely because "the resulting Material would be indistinguishable
+    #: from a good one downstream" -- and it offers `strict=False` to override,
+    #: which is reachable from the wire. Overridden, the Material really is
+    #: indistinguishable: it goes into a comparison, the comparison marks its
+    #: ratio trustworthy, and the analysis reports itself certifiable, for a law
+    #: that failed the checks meant to stop exactly that.
+    #:
+    #: So the mark rides alongside instead. Anything that substitutes this
+    #: material has to look at it.
+    trustworthy: bool = True
+    #: `MaterialFit.relative_residual`, so a caller can say how badly.
+    relative_residual: float = 0.0
 
     @property
     def uncovered(self) -> tuple:

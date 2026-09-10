@@ -1384,6 +1384,7 @@ def test_the_fit_envelope_says_its_band_is_reported_per_fit(tmp_path, monkeypatc
     assert "rather than as a band" in envelope.basis
 
 
+@pytest.mark.solve
 def test_a_persisted_fit_changes_what_a_comparison_solves(tmp_path, monkeypatch):
     """Auditor finding #26, and the claim that made it high severity.
 
@@ -1415,11 +1416,29 @@ def test_a_persisted_fit_changes_what_a_comparison_solves(tmp_path, monkeypatch)
                       materials=["ecoflex_00_30", "batch A"], resolution=6)
     assert table["type"] == "analysis", table
 
+    # THE ASSERTION THAT MATTERS, and the one the first version of this test
+    # was missing. It checked two substrings of notes that `_resolve_materials`
+    # emits BEFORE any solve happens, and discarded `quantities` entirely -- so
+    # it verified that a name was substituted, not that the substituted
+    # stiffness reached the solver. It would have passed with E wrong by the
+    # exact factor of three this module warns about (6*C10 against 2*C10).
+    peaks = {q["name"]: q["value"] for q in table["quantities"]
+             if "peak deflection" in q["name"]}
+    assert len(peaks) == 2, f"expected a deflection per material, got {peaks}"
+    fitted = next(v for k, v in peaks.items() if "batch A" in k)
+    datasheet = next(v for k, v in peaks.items() if "batch A" not in k)
+    # E = 6e5 Pa against Ecoflex 00-30's 68.9e3: the fitted column must be
+    # several times stiffer, so it deflects several times less.
+    assert fitted < datasheet / 3.0, (
+        f"fitted material deflected {fitted:.4g} mm against the datasheet's "
+        f"{datasheet:.4g} mm -- the fitted stiffness did not reach the solver")
+
     joined = " ".join(table["notes"])
     assert "batch A" in joined, "the comparison never mentions the fitted material"
     assert "fitted material" in joined
 
 
+@pytest.mark.solve
 def test_a_fitted_material_carries_its_uncovered_modes_into_the_comparison(
         tmp_path, monkeypatch):
     """The caveat has to survive persistence. It is stripped at exactly the
@@ -1491,3 +1510,72 @@ def test_replacing_a_persisted_fit_says_so(tmp_path, monkeypatch):
     second = _analysis(client, project["id"], "material_fit", stretch=stretch,
                        stress=stress, model="yeoh", name="batch A", persist=True)
     assert "Replaced the fit previously persisted as `batch A`" in " ".join(second["notes"])
+
+
+@pytest.mark.solve
+def test_an_untrustworthy_fit_cannot_certify_a_comparison(tmp_path, monkeypatch):
+    """Auditor finding #34.
+
+    `material_from_fit` refuses to build a Material from a failing fit on the
+    grounds that "the resulting Material would be indistinguishable from a good
+    one downstream" — and offers `strict=False` to override, which is reachable
+    from the wire. Overridden, it really was indistinguishable: `FittedMaterial`
+    carried only the material and its modes, so a law that failed its own checks
+    became a stiffness ranking marked certifiable, under a note asserting it
+    "carries its measured curve" when the defining failure is that it does not.
+
+    Small-strain data is the cleanest way in: every hyperelastic law is linear
+    near the origin, so the residual is excellent and `max_stretch` fails.
+    """
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+    pid = project["id"]
+
+    stretch, stress = _yeoh_curve(c10=1.0e5, top=1.15)
+    fit = _analysis(client, pid, "material_fit", stretch=stretch, stress=stress,
+                    model="yeoh", name="bad batch", persist=True, strict=False)
+    assert fit["persisted"] == "bad batch", fit
+    assert fit["certifiable"] is False
+    assert "PERSISTED DESPITE FAILING ITS OWN CHECKS" in " ".join(fit["notes"])
+
+    stored = fresh.get(pid).fitted_materials["bad batch"]
+    assert stored.trustworthy is False, "the mark did not survive persistence"
+
+    table = _analysis(client, pid, "material_table",
+                      materials=["ecoflex_00_30", "bad batch"], resolution=6)
+    assert table["certifiable"] is False, (
+        "a comparison certified a ranking against a law that does not follow "
+        "the data it was fitted to")
+    joined = " ".join(table["notes"])
+    assert "failing its own fit checks" in joined
+    assert "not the material's" in joined
+
+
+def test_a_fit_cannot_be_persisted_under_a_preset_name(tmp_path, monkeypatch):
+    """Auditor finding #35.
+
+    `_resolve_materials` consults fitted materials before presets, and both UI
+    entry points compare with no argument, so the server uses
+    `DEFAULT_COMPARE_MATERIALS`. Persisting a fit as `ecoflex_00_30` — the
+    natural thing to do after measuring your own batch of Ecoflex — would make
+    the fitted law win in the default comparison, and the user who clicked
+    "Compare materials" expecting three datasheet silicones would get a batch
+    law in one column with a one-character-class difference in the label.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+
+    stretch, stress = _yeoh_curve()
+    msg = _analysis(client, project["id"], "material_fit", stretch=stretch,
+                    stress=stress, model="yeoh", name="ecoflex_00_30", persist=True)
+    assert msg["type"] == "error", msg
+    assert "is a preset key" in msg["message"]
+    assert "ecoflex_00_30-batch-1" in msg["message"], "the error must suggest a way out"
+
+    # and the batch-suffixed name it suggests is accepted
+    ok = _analysis(client, project["id"], "material_fit", stretch=stretch,
+                   stress=stress, model="yeoh",
+                   name="ecoflex_00_30-batch-1", persist=True)
+    assert ok["persisted"] == "ecoflex_00_30-batch-1"
