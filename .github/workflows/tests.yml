@@ -9,9 +9,25 @@
 # reported green, and those validations are the only thing standing between
 # this project and a confidently wrong number.
 #
-# The fast tier runs on every push. The solve tier runs nightly because it
-# takes roughly a hundred minutes, which is its design point rather than a
-# defect: each of those tests runs a real solve.
+# The fast tier runs on every push. The solve tier runs nightly, split across
+# four runners, because each of its tests runs a real solve.
+#
+# It is split because it stopped finishing. The suite roughly doubled after
+# the M-P plan landed, and the nightly of 2026-09-09 was killed by its own
+# 180-minute cap at 48% of the way through — extrapolating to about six
+# hours, which is GitHub's hard per-job ceiling. It had already recorded four
+# failures at that point, and nobody saw them: pytest never reached its
+# summary, so the run reported a timeout and the failing test names did not
+# exist anywhere. Two nights in a row reported nothing.
+#
+# That is the same failure `pyproject.toml`'s tiering comment was written
+# about, one level up: a pass that never covers the commit it was started for
+# is not verification, and neither is a run that never reaches its own report.
+#
+# The split is by environment variable, read in `tests/conftest.py`, so the
+# pytest command below stays byte-identical to the one `test_ci_workflow.py`
+# extracts and re-collects. Sharding via a flag would have changed the command
+# under test and disabled the partition check as a side effect.
 #
 # Both install from `uv.lock` with `--frozen`, so CI tests the environment the
 # suite was measured in. The locked set was verified before being adopted:
@@ -24,6 +40,10 @@ name: tests
 on:
   push:
   pull_request:
+  # The solve job's `if:` has always named this, but it was never listed
+  # here — so the tier that claimed to be runnable on demand was not, and
+  # the only way to exercise it was to wait for the cron.
+  workflow_dispatch:
   schedule:
     # 03:17 UTC — an odd minute on purpose, to sit off the hour where every
     # scheduled job on the platform lands at once.
@@ -72,11 +92,24 @@ jobs:
 
   solve:
     name: solve tier
-    # Nightly and on demand only: ~100 minutes, because every test in it runs
-    # a real solve against a closed form.
+    # Nightly and on demand only: every test in it runs a real solve against a
+    # closed form.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    # Per shard. The unsplit tier needed ~6h, which is the platform ceiling;
+    # a quarter of it fits inside this with room for a slow runner.
     timeout-minutes: 180
+    strategy:
+      # Every shard runs even when one fails. The point of this job is to
+      # find out what is broken, and stopping the others on the first red
+      # would hide three quarters of the answer.
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    env:
+      SOLVE_SHARD_ID: ${{ matrix.shard }}
+      SOLVE_SHARD_COUNT: 4
+      SOLVE_FAILURE_LOG: failures-shard-${{ matrix.shard }}.txt
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -86,4 +119,28 @@ jobs:
       - name: install
         run: uv sync --all-extras --frozen
       - name: solve tier
-        run: uv run pytest tests/ -q --override-ini "addopts=" -m "slow or solve"
+        # `-rf` prints a failure summary; `--timeout` is not available without
+        # a plugin, so a single hung solve still burns the job — but it now
+        # burns a quarter of the tier rather than all of it, and the other
+        # three shards still report.
+        run: uv run pytest tests/ -q --override-ini "addopts=" -m "slow or solve" -rf
+      - name: failures so far
+        # `if: always()` so this runs after a failing *or* cancelled step. The
+        # log is appended by `tests/conftest.py` as each failure happens, so
+        # it holds the names even when pytest never reached its own summary —
+        # the specific gap that made 2026-09-09's four failures unnameable.
+        if: always()
+        run: |
+          if [ -s "$SOLVE_FAILURE_LOG" ]; then
+            echo "### Shard ${{ matrix.shard }} failures" >> "$GITHUB_STEP_SUMMARY"
+            sed 's/^/    /' "$SOLVE_FAILURE_LOG" >> "$GITHUB_STEP_SUMMARY"
+            cat "$SOLVE_FAILURE_LOG"
+          else
+            echo "shard ${{ matrix.shard }}: no failures recorded"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: solve-failures-shard-${{ matrix.shard }}
+          path: failures-shard-${{ matrix.shard }}.txt
+          if-no-files-found: ignore

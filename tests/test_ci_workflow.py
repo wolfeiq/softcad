@@ -182,3 +182,53 @@ def test_the_workflow_commands_have_been_run_on_this_machine():
 
     frontend_runs = " ".join(step.get("run", "") for step in jobs["frontend"]["steps"])
     assert "npm ci" in frontend_runs
+
+
+def test_the_shards_partition_the_solve_tier_exactly():
+    """The tier-level invariant, one level down.
+
+    `test_the_two_tiers_partition_the_suite_exactly` stops a marker typo from
+    leaving tests permanently unrun. Splitting the solve tier across runners
+    reintroduces exactly that risk inside it: a shard function that skips an
+    index, or that assigns from collection order rather than a stable one,
+    drops tests while all four runners report green.
+
+    Checked against the function CI actually uses rather than against a
+    reimplementation of it.
+    """
+    from conftest import shard_index
+
+    solve = _collected(_pytest_args(_workflow()["jobs"]["solve"]))
+    assert solve, "the solve tier collected nothing"
+
+    count = _shard_count()
+    assignment = shard_index(sorted(solve), count)
+
+    shards = [{nid for nid, s in assignment.items() if s == i} for i in range(count)]
+    assert set().union(*shards) == solve, "a shard split drops tests"
+    for i, a in enumerate(shards):
+        assert a, f"shard {i} is empty, so it would pass having run nothing"
+        for j, b in enumerate(shards[i + 1:], start=i + 1):
+            assert not (a & b), f"shards {i} and {j} both run {len(a & b)} tests"
+
+
+def test_the_shard_count_in_the_workflow_matches_the_matrix():
+    """Two places state how many shards there are — the matrix that creates
+    the runners and the env var each one reads. If they disagree, the extra
+    runners collect nothing and pass, or some tests are assigned to a shard
+    that was never created and never run at all."""
+    solve = _workflow()["jobs"]["solve"]
+    matrix = solve["strategy"]["matrix"]["shard"]
+    declared = int(solve["env"]["SOLVE_SHARD_COUNT"])
+
+    assert declared == len(matrix), (
+        f"SOLVE_SHARD_COUNT is {declared} but the matrix creates "
+        f"{len(matrix)} runners"
+    )
+    assert sorted(matrix) == list(range(declared)), (
+        f"shard ids must be 0..{declared - 1}, got {sorted(matrix)}"
+    )
+
+
+def _shard_count() -> int:
+    return int(_workflow()["jobs"]["solve"]["env"]["SOLVE_SHARD_COUNT"])
