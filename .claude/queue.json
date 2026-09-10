@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "next_id": 7,
+  "tasks": [
+    {
+      "id": 1,
+      "seq": 1,
+      "front": false,
+      "kind": "feature",
+      "title": "Expose materials/fit.py as a material-fitting route",
+      "why": "Stage 2 'the moat'. 819 lines, tested, Python-only. Needs a data-upload path; ships the documented cheap test protocol even with no data, per PROBLEMS.md E.",
+      "status": "todo",
+      "source": "plan"
+    },
+    {
+      "id": 2,
+      "seq": 2,
+      "front": false,
+      "kind": "feature",
+      "title": "Expose sim/rod.py as a selectable quality tier",
+      "why": "Stage 5 Cosserat rod tier. 339 lines, Python-only. Slots into the existing quality selector alongside preview/accurate/tier2.",
+      "status": "todo",
+      "source": "plan"
+    },
+    {
+      "id": 3,
+      "seq": 3,
+      "front": false,
+      "kind": "feature",
+      "title": "Extend sim/adjoint.py so gradients reach geometry parameters",
+      "why": "PROBLEMS.md D1. The implicit-function-theorem machinery exists and is wired only to material stiffness. Turns inverse_design from finite differences into one linear solve per parameter and moves D1 toward differentiable-by-default. Keep the equilibrium guard.",
+      "status": "todo",
+      "source": "plan"
+    },
+    {
+      "id": 4,
+      "seq": 4,
+      "front": false,
+      "kind": "feature",
+      "title": "A5 second half: the viewport diff view",
+      "why": "PROBLEMS.md A5 is half closed. The readout ships; the viewport still draws one surface. Needs a second geometry and a decision on overlay.",
+      "status": "todo",
+      "source": "plan"
+    },
+    {
+      "id": 5,
+      "seq": 5,
+      "front": false,
+      "kind": "feature",
+      "title": "Stage 3: typed rigid inclusions and interlock generation",
+      "why": "PRODUCT.md Stage 3. interface_strain landed; inclusions, interlocks and the insert-cast flag are at zero. No prior art anywhere in this stage.",
+      "status": "todo",
+      "source": "plan"
+    },
+    {
+      "id": 6,
+      "seq": 6,
+      "front": false,
+      "kind": "question",
+      "title": "Decide the TetGen licence question",
+      "why": "Confirmed: MIT wrapper bundling AGPL TetGen. Three exits \u2014 park it, buy the WIAS licence (named in the licence text), or migrate to fTetWild. Migration invalidates every Tier 2 accuracy figure and needs A1 green first. Mary's call, not the loop's.",
+      "status": "blocked",
+      "source": "plan",
+      "blocked_why": "Needs Mary. Parking rather than guessing: every option here reorders the roadmap, and one of them costs money."
+    }
+  ]
+}

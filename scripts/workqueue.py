@@ -1,0 +1,324 @@
+"""The autonomous loop's work queue.
+
+Named `workqueue` and not `queue`: `scripts/` goes on `sys.path` when this is
+imported, and a module called `queue` there shadows the standard library's for
+everything downstream. Caught by its own tests before it shipped into a loop
+that would have run for a week.
+
+A script rather than a JSON file the agent edits by hand, for one reason: an
+agent hand-editing JSON produces a corrupt queue eventually, and a corrupt queue
+in an unattended week-long loop is silent. Every mutation goes through here,
+every write is atomic, and `validate` is run before the loop trusts what it
+read.
+
+The queue lives in the repo and is committed, so it survives a session ending,
+a laptop restart, or a crash mid-task. That matters more than it sounds:
+`CronCreate` jobs are session-only, so the *nudge* is fragile even though the
+*state* is not. Losing the session costs one command to restart; it costs no
+work.
+
+Usage:
+    python scripts/workqueue.py show
+    python scripts/workqueue.py add "title" --why "..." --kind feature [--front]
+    python scripts/workqueue.py start <id>
+    python scripts/workqueue.py done <id> [--commit <sha>]
+    python scripts/workqueue.py block <id> --why "..."
+    python scripts/workqueue.py audit-finding "title" --why "..." --severity high
+    python scripts/workqueue.py validate
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List
+
+ROOT = Path(__file__).resolve().parents[1]
+QUEUE = ROOT / ".claude" / "queue.json"
+
+#: Statuses a task can hold. `blocked` exists so the loop can put something down
+#: without deleting it -- an unattended loop that silently drops work it could
+#: not do looks identical to one that finished.
+STATUSES = ("todo", "in_progress", "blocked", "done")
+
+#: Kinds, in the order the loop should prefer them.
+#:
+#: `fix` outranks everything because it comes from the auditor: a defect found
+#: in code already pushed is worth more than the next feature, and letting
+#: features stack on top of an unfixed bug is how a week-long loop produces a
+#: week of work built on it.
+KINDS = ("fix", "feature", "chore", "question")
+
+PRIORITY = {kind: i for i, kind in enumerate(KINDS)}
+
+
+def _empty() -> Dict[str, Any]:
+    return {"version": 1, "next_id": 1, "tasks": []}
+
+
+def load() -> Dict[str, Any]:
+    if not QUEUE.exists():
+        return _empty()
+    try:
+        data = json.loads(QUEUE.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        # `relative_to` raises when QUEUE sits outside the repo, which is the
+        # case under test. An error path that raises a DIFFERENT error hides
+        # the one it was reporting -- exactly the failure this message exists
+        # to make legible.
+        try:
+            where = QUEUE.relative_to(ROOT)
+        except ValueError:
+            where = QUEUE
+        raise SystemExit(
+            f"queue.json is not valid JSON ({exc}). It is committed, so "
+            f"`git checkout {where}` restores the last good state. Do not "
+            "hand-edit it."
+        )
+    return data
+
+
+def save(data: Dict[str, Any]) -> None:
+    """Atomic write. A half-written queue is worse than a stale one: the loop
+    reads this at the top of every hour and would act on the fragment."""
+    QUEUE.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(QUEUE.parent), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, QUEUE)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def validate(data: Dict[str, Any]) -> List[str]:
+    """Problems with the queue, as sentences. Empty means it is sound.
+
+    Run before the loop acts on what it read. The failure this exists for is
+    two tasks marked `in_progress`: the loop would resume one, finish it, and
+    leave the other appearing active forever.
+    """
+    problems: List[str] = []
+    tasks = data.get("tasks", [])
+    ids = [t.get("id") for t in tasks]
+    if len(ids) != len(set(ids)):
+        problems.append("duplicate task ids")
+    for t in tasks:
+        if t.get("status") not in STATUSES:
+            problems.append(f"task {t.get('id')} has unknown status {t.get('status')!r}")
+        if t.get("kind") not in KINDS:
+            problems.append(f"task {t.get('id')} has unknown kind {t.get('kind')!r}")
+        if not str(t.get("title", "")).strip():
+            problems.append(f"task {t.get('id')} has no title")
+        if not str(t.get("why", "")).strip():
+            problems.append(
+                f"task {t.get('id')} has no `why`. A task with no reason cannot "
+                "be judged against the plan an hour later by an agent that has "
+                "forgotten why it was added.")
+    active = [t for t in tasks if t.get("status") == "in_progress"]
+    if len(active) > 1:
+        problems.append(
+            f"{len(active)} tasks are in_progress ({[t['id'] for t in active]}); "
+            "exactly one may be")
+    if data.get("next_id", 0) <= max(ids or [0]):
+        problems.append("next_id is not above every existing id")
+    return problems
+
+
+def _sorted_todo(tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """`todo` tasks in the order they should be taken.
+
+    Kind first, then explicit front-of-queue, then insertion order -- so an
+    auditor finding jumps ahead of queued features without the queue being
+    reordered, which is what "put it at the front" means in practice.
+
+    **`seq` stays positive and increasing.** The first version made a
+    front-of-queue item negative, which sorts correctly against features and
+    backwards against its own siblings: two findings from one audit came out
+    reversed, so the auditor's worst-first ordering arrived best-first. Caught
+    by `test_findings_keep_their_own_order` before this ran for a week.
+    """
+    todo = [t for t in tasks if t["status"] == "todo"]
+    return sorted(todo, key=lambda t: (PRIORITY[t["kind"]],
+                                       0 if t.get("front") else 1,
+                                       t.get("seq", t["id"])))
+
+
+def cmd_show(args) -> int:
+    data = load()
+    problems = validate(data)
+    tasks = data["tasks"]
+    active = [t for t in tasks if t["status"] == "in_progress"]
+    todo = _sorted_todo(tasks)
+    blocked = [t for t in tasks if t["status"] == "blocked"]
+    done = [t for t in tasks if t["status"] == "done"]
+
+    if problems:
+        print("QUEUE PROBLEMS:")
+        for p in problems:
+            print(f"  ! {p}")
+        print()
+
+    print(f"in progress: {len(active)}   todo: {len(todo)}   "
+          f"blocked: {len(blocked)}   done: {len(done)}")
+    if active:
+        t = active[0]
+        print(f"\nACTIVE  #{t['id']} [{t['kind']}] {t['title']}")
+        print(f"        why: {t['why']}")
+    if todo:
+        print("\nNEXT UP")
+        for t in todo[: args.limit]:
+            print(f"  #{t['id']} [{t['kind']}] {t['title']}")
+    if blocked:
+        print("\nBLOCKED — these need a human")
+        for t in blocked:
+            print(f"  #{t['id']} {t['title']}")
+            print(f"      {t.get('blocked_why', t['why'])}")
+    if not active and not todo:
+        print("\nQUEUE EMPTY — pick the next item from the plan and add it.")
+    return 1 if problems else 0
+
+
+def cmd_add(args) -> int:
+    data = load()
+    task = {
+        "id": data["next_id"],
+        "seq": data["next_id"],
+        "front": bool(args.front),
+        "kind": args.kind,
+        "title": args.title,
+        "why": args.why,
+        "status": "todo",
+        "source": args.source,
+    }
+    data["next_id"] += 1
+    data["tasks"].append(task)
+    save(data)
+    print(f"added #{task['id']} [{task['kind']}] {task['title']}")
+    return 0
+
+
+def cmd_audit_finding(args) -> int:
+    """An auditor finding, which is a `fix` and therefore outranks features."""
+    data = load()
+    task = {
+        "id": data["next_id"],
+        # `kind: fix` is what puts this ahead of every feature; `seq` stays
+        # ascending so several findings from one audit keep the auditor's own
+        # worst-first order rather than reversing.
+        "seq": data["next_id"],
+        "kind": "fix",
+        "title": args.title,
+        "why": args.why,
+        "status": "todo",
+        "source": "auditor",
+        "severity": args.severity,
+        "evidence": args.evidence or "",
+    }
+    data["next_id"] += 1
+    data["tasks"].append(task)
+    save(data)
+    print(f"added FIX #{task['id']} ({args.severity}) {task['title']}")
+    return 0
+
+
+def _find(data, task_id: int) -> Dict[str, Any]:
+    for t in data["tasks"]:
+        if t["id"] == task_id:
+            return t
+    raise SystemExit(f"no task #{task_id}")
+
+
+def cmd_start(args) -> int:
+    data = load()
+    already = [t for t in data["tasks"] if t["status"] == "in_progress"]
+    if already and already[0]["id"] != args.id:
+        raise SystemExit(
+            f"#{already[0]['id']} is already in progress. Finish or block it "
+            "first -- two active tasks means the loop resumes one and leaves "
+            "the other looking active forever.")
+    task = _find(data, args.id)
+    task["status"] = "in_progress"
+    save(data)
+    print(f"started #{task['id']} {task['title']}")
+    return 0
+
+
+def cmd_done(args) -> int:
+    data = load()
+    task = _find(data, args.id)
+    task["status"] = "done"
+    if args.commit:
+        task["commit"] = args.commit
+    save(data)
+    print(f"done #{task['id']} {task['title']}")
+    return 0
+
+
+def cmd_block(args) -> int:
+    data = load()
+    task = _find(data, args.id)
+    task["status"] = "blocked"
+    task["blocked_why"] = args.why
+    save(data)
+    print(f"blocked #{task['id']}: {args.why}")
+    return 0
+
+
+def cmd_validate(args) -> int:
+    problems = validate(load())
+    for p in problems:
+        print(f"! {p}")
+    print("queue is sound" if not problems else f"{len(problems)} problem(s)")
+    return 1 if problems else 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("show"); p.add_argument("--limit", type=int, default=8)
+    p.set_defaults(func=cmd_show)
+
+    p = sub.add_parser("add")
+    p.add_argument("title")
+    p.add_argument("--why", required=True)
+    p.add_argument("--kind", choices=KINDS, default="feature")
+    p.add_argument("--source", default="plan")
+    p.add_argument("--front", action="store_true")
+    p.set_defaults(func=cmd_add)
+
+    p = sub.add_parser("audit-finding")
+    p.add_argument("title")
+    p.add_argument("--why", required=True)
+    p.add_argument("--severity", choices=("high", "medium", "low"), default="medium")
+    p.add_argument("--evidence", default="")
+    p.set_defaults(func=cmd_audit_finding)
+
+    p = sub.add_parser("start"); p.add_argument("id", type=int)
+    p.set_defaults(func=cmd_start)
+
+    p = sub.add_parser("done")
+    p.add_argument("id", type=int); p.add_argument("--commit", default="")
+    p.set_defaults(func=cmd_done)
+
+    p = sub.add_parser("block")
+    p.add_argument("id", type=int); p.add_argument("--why", required=True)
+    p.set_defaults(func=cmd_block)
+
+    p = sub.add_parser("validate"); p.set_defaults(func=cmd_validate)
+
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

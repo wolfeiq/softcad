@@ -1,0 +1,165 @@
+# The autonomous build loop
+
+An hourly nudge drives this. Each firing runs the protocol below, top to bottom.
+It is written down here rather than living in the cron prompt so that it is
+version-controlled, reviewable by Mary, and identical on every firing — a
+protocol that drifts because it lives in a prompt someone retyped is how a
+week-long loop ends up doing something nobody chose.
+
+**Mary is away for a week and is not answering questions.** That does not make
+guessing safe. See *When to stop* below.
+
+---
+
+## Every firing
+
+### 1. Orient before acting
+
+```bash
+cd /c/Users/mothe/Documents/softcad
+python scripts/workqueue.py show          # exits non-zero if the queue is unsound
+git status --short                    # a dirty tree means the last run was cut off
+git log --oneline -3
+git status -sb | head -1              # ahead of origin? something failed to push
+```
+
+If `workqueue.py show` reports problems, fix the queue first. It is committed, so
+`git checkout .claude/queue.json` restores the last good state.
+
+If the working tree is dirty, the previous firing was interrupted mid-task.
+Decide from the diff whether to finish it or `git checkout` it. Do not start
+something new on top of a half-finished change.
+
+If the branch is ahead of origin, a push failed. Push before doing anything
+else — an unpushed week is the failure mode this loop exists to avoid.
+
+### 2. Is a task in progress?
+
+Resume it. Do not pick up anything new. Exactly one task may be `in_progress`,
+and `workqueue.py` enforces that.
+
+### 3. Is the queue empty?
+
+Choose the next task from the plan and add it. The plan, in priority order:
+
+1. **`PROBLEMS.md`** — anything in section A that is still open.
+2. **`~/.claude/plans/ok-yes-gp-step-gentle-panda.md`** — the phased plan Mary
+   approved. Phase 1 is done. Phase 2 is Stage 1 (done) and Stage 3 (begun).
+   Phase 3 is the measurement loop. Phase 4 is the tier extensions.
+3. **`PRODUCT.md`** — the nine stages, for anything the above does not cover.
+
+Prefer, in this order: a defect over a feature; wiring existing tested physics
+to the app over writing new physics; a user-facing capability over
+infrastructure. That last one is rule 7 of the build rubric and it exists
+because sessions 88–110 of this project added no user-facing capability at all.
+
+### 4. Do the work
+
+Follow the build rubric in `ROADMAP.md` ("How this gets built"), all nine rules.
+Rule 9 is the gate before every commit:
+
+```bash
+python -m pytest tests/                                  # ~9 min, must be green
+python examples/gripper_finger.py
+cd frontend && npm run build && npm run lint && npm run check
+```
+
+Set `SOLVE_FAILURE_LOG` when running pytest, so a killed run still names what
+failed:
+
+```bash
+SOLVE_FAILURE_LOG=/tmp/failures.tsv python -u -m pytest -q -rf
+```
+
+Every new capability needs a test that drives it **over the wire** — a
+WebSocket message or an HTTP route — not at the Python layer. A capability that
+stops at the API boundary is the bug most of this project's recent work has been
+about.
+
+Every regression test must be confirmed to fail without its fix. Break the fix,
+watch the test fail, restore it. A regression test that passes against the bug
+it describes is worse than none.
+
+### 5. Commit and push. Every feature. No exceptions.
+
+```bash
+git add -A
+git commit -F <message file>
+git push origin main
+```
+
+Then mark it done and record the commit:
+
+```bash
+python scripts/workqueue.py done <id> --commit $(git rev-parse --short HEAD)
+git add .claude/queue.json && git commit -m "queue: #<id> done" && git push origin main
+```
+
+Push after **every** feature, not at the end of the day. An unattended loop that
+batches its pushes loses everything since the last one when the session dies,
+and the session dying is the expected failure mode rather than a surprise.
+
+### 6. Hand the diff to the auditor
+
+Immediately after pushing, spawn the auditor and **do not wait for it**:
+
+> Use the Agent tool with `subagent_type: "auditor"`, prompting it to audit the
+> commit just pushed.
+
+When it returns, add each finding to the queue:
+
+```bash
+python scripts/workqueue.py audit-finding "<title>" --why "<why>" \
+    --severity high --evidence "<evidence>"
+```
+
+Findings are `kind: fix`, which sorts ahead of every queued feature
+automatically. That is what "put it at the front" means here — no reordering.
+
+Then commit and push the queue.
+
+### 7. Report, briefly
+
+One short paragraph: what was done, what the auditor said, what is next. Then
+stop. The next firing picks it up.
+
+---
+
+## When to stop and leave a question
+
+Rule 8 of the rubric says to stop and ask when an assumption would reorder the
+roadmap. Mary being away does not repeal that — it means **park it**, not guess
+it:
+
+```bash
+python scripts/workqueue.py block <id> --why "<the question, and both options>"
+```
+
+A blocked task stays visible in `workqueue.py show` and is the first thing Mary sees
+on her return. Guessing instead would produce a week of work built on a choice
+she never made.
+
+Park rather than guess when:
+
+- The work would **delete or replace a working, validated subsystem** — Tier 2,
+  the JAX kernels, TetGen. `PRODUCT.md` says explicitly not to do that on the
+  strength of that document alone.
+- It needs a **paid licence, a new heavy dependency, or a cloud service**.
+- It needs **measured material data**, which this project does not have.
+- Two readings of the plan give materially different work.
+- The same task has failed **twice**. Do not attempt it a third time; block it
+  with what happened both times.
+
+## Standing constraints
+
+- **Single-threaded, always.** `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+  MKL_NUM_THREADS=1`. This laptop has crashed under parallel numeric work.
+- **Never run the `slow`/`solve` tier in the loop.** It is roughly six hours and
+  has never completed. It is task A1 and it needs a machine to itself.
+- **Do not run two heavy Python processes at once.**
+- **Never edit a file while a suite is running against it.** The result then
+  describes a tree that no longer exists. Stop the run instead.
+- **Do not `git push --force`, rebase pushed history, or touch `main` on the
+  remote except by fast-forward.**
+- Keep `README.md`'s test counts current; `test_readme_honesty.py` enforces it
+  and will fail the gate otherwise.
