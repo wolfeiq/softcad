@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 20,
+  "next_id": 26,
   "tasks": [
     {
       "id": 1,
@@ -9,8 +9,10 @@
       "kind": "feature",
       "title": "Expose materials/fit.py as a material-fitting route",
       "why": "Stage 2 'the moat'. 819 lines, tested, Python-only. Needs a data-upload path; ships the documented cheap test protocol even with no data, per PROBLEMS.md E.",
-      "status": "todo",
-      "source": "plan"
+      "status": "obsolete",
+      "source": "plan",
+      "obsolete_why": "rewritten as #20: the why cited PROBLEMS.md E as endorsing this; E:310 says the opposite -- fit.py is correct to stay a Python API until there is tensile data. The 'documented cheap test protocol' is an unbuilt PRODUCT.md:98 bullet, written nowhere in the repo. The upload path is unnecessary scope.",
+      "superseded_by": "#20"
     },
     {
       "id": 2,
@@ -223,6 +225,77 @@
       "severity": "medium",
       "evidence": "add subparser takes only title/--why/--kind/--source/--front. _sorted_todo key is (PRIORITY, front, SEVERITY, seq) -- front at position 2, severity at 3. triage.md keys lack a blocked question and a corrected why.",
       "commit": "01eb6fc"
+    },
+    {
+      "id": 20,
+      "seq": 1,
+      "front": false,
+      "kind": "feature",
+      "title": "Wire materials/fit.py to the app as a material_fit analysis kind taking stretch/stress arrays in params -- backend only, no upload path, no fitting UI",
+      "why": "PROBLEMS.md D1b:218 still lists materials/fit.py as the Stage 2 moat the app cannot reach, and grep confirms nothing outside its own tests imports it. Wire it the way the other six went in: a material_fit kind in ws.py's ANALYSIS_KINDS whose params carry the stretch/stress arrays, returning coefficients, relative_residual, youngs_modulus, uncertainty, start_agreement, degenerate_terms/at_bounds, and the is_trustworthy / well_determined verdicts -- plus material_from_fit to persist the fitted Material into the record, since that is the step that makes fitting worth doing. NO upload path: softcad/api/ has no multipart or CSV handling, and two float arrays fit in the existing JSON params. NO frontend panel: PROBLEMS.md E:310 says fit.py stays a Python API until there is data, and Mary has none -- the route exists for the day it arrives. The value shipped without data is the trust gating: a residual that passes while Ogden coefficients are wrong by 2x, and a uniaxial-only Yeoh fit reproducing uniaxial to 1.7% and equibiaxial to 16.2%. Carry those to the caller, not the coefficients alone.",
+      "status": "in_progress",
+      "source": "plan",
+      "rewritten_from": 1
+    },
+    {
+      "id": 21,
+      "seq": 21,
+      "front": false,
+      "kind": "fix",
+      "title": "cmd_rewrite un-blocks a blocked task and resurrects an obsolete one",
+      "why": "The guard covers only status=='done'. Rewriting a blocked task sets the copy to todo and pops blocked_why, so the parked question disappears from show entirely -- LOOP.md guarantees a blocked task stays visible and is the first thing Mary sees, and the loop would then execute work it had explicitly refused to decide. Rewriting an obsolete task overwrites obsolete_why and superseded_by, destroying the skip reason cmd_skip requires. Rewriting the in_progress task leaves zero in_progress, so step 2 stops resuming it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "block 1 then rewrite 1 -> blocked: 0, and the three TetGen options appear nowhere in show output"
+    },
+    {
+      "id": 22,
+      "seq": 22,
+      "front": false,
+      "kind": "fix",
+      "title": "test_a_rewrite_is_one_atomic_write passes against the two-write implementation it forbids",
+      "why": "The bug it names needs the SECOND write to fail after the first landed. The test patches json.dump to raise unconditionally, so under skip-then-add the FIRST write dies, nothing is written, and both assertions hold. It duplicates test_a_crash_mid_save_leaves_the_previous_file_intact and says nothing about one write versus two. To fail against the bug the patch must let the first dump through and kill the second.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Re-implemented rewrite as two saves; the test's exact patch passes both assertions."
+    },
+    {
+      "id": 23,
+      "seq": 23,
+      "front": false,
+      "kind": "fix",
+      "title": "test_every_subcommand_is_documented hardcodes the list instead of walking the subparsers",
+      "why": "It iterates a literal tuple against the Usage block, so registering a tenth subcommand and forgetting the docstring -- which IS finding #18 -- leaves it green. Neither direction is checked. The commit message claims it walks the registered subparsers; it does not. A leftover unused 'import subprocess' is the residue of that version.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Simulating a new 'retire' subparser with no Usage line: hardcoded check PASS, real subparser walk FAIL."
+    },
+    {
+      "id": 24,
+      "seq": 24,
+      "front": false,
+      "kind": "fix",
+      "title": "The queue-position test pins front but not the seq inheritance it is named for",
+      "why": "It uses a high and a low finding, so severity at key position 3 decides before seq at position 4 is consulted -- deleting the seq inheritance leaves it green. seq inheritance is the half cmd_rewrite's docstring singles out and the half that matters: same-severity findings keep the auditor's worst-first order by seq alone. Also 'assert high' asserts a task id is truthy, which can never fail, while its comment claims it checks the high finding is not displaced.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "With seq inheritance deleted the test still passes. A discriminating case: three high findings, rewrite the first, order must stay A,B,C."
+    },
+    {
+      "id": 25,
+      "seq": 25,
+      "front": false,
+      "kind": "fix",
+      "title": "Usage block omits rewrite --reason, the flag LOOP.md's own row passes",
+      "why": "The subparser registers --reason and LOOP.md's rewrite row passes it, but the Usage block does not list it. An agent consulting --help omits it and the retired task gets the fallback 'triage judged the wording stale' -- the generic reasonless retirement record finding #15 was about. The docstring itself asserts that anything missing from it does not exist as far as an agent consulting the script is concerned.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "workqueue.py:31 usage vs :480 add_argument('--reason') and LOOP.md:81"
     }
   ]
 }

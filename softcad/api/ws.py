@@ -816,7 +816,7 @@ COMPLIANCE_SAMPLE_FRACTIONS = (0.25, 0.5)
 
 ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin",
                   "chamber_fill", "convergence", "curl_curve", "inverse_design",
-                  "interface_strain")
+                  "interface_strain", "material_fit")
 
 
 async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
@@ -857,6 +857,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         return
     if kind == "interface_strain":
         await _run_interface_strain(websocket, record, params, request_id)
+        return
+    if kind == "material_fit":
+        await _run_material_fit(websocket, record, params, request_id)
         return
 
     node_id = params["node_id"]
@@ -2231,6 +2234,217 @@ async def _run_interface_strain(websocket, record, params: dict, request_id) -> 
         "overlays": [],
         "envelope": TIER_ENVELOPES["tier1"].to_dict(),
         "certifiable": bool(report.magnitude_trustworthy),
+        "notes": notes,
+        "retained": list(record.reports),
+    })
+
+
+#: Deformation modes `fit_modes` accepts, mirrored so the transport can refuse
+#: a typo before a solve rather than after one. `materials.fit.DEFORMATION_MODES`
+#: is the source; a test pins the two equal.
+FIT_MODES = ("uniaxial", "equibiaxial", "planar")
+
+
+async def _run_material_fit(websocket, record, params: dict, request_id) -> None:
+    """Fit a hyperelastic law to measured test data -- Stage 2, the moat.
+
+    `materials/fit.py` is 819 lines, tested, and has never been reachable from
+    the app. It is the step that makes every other number in this project mean
+    something: without it each preset carries a datasheet Young's modulus, which
+    describes silicone at *small* strain, and these parts run past 100% where
+    the shape of the curve dominates and a single modulus says almost nothing.
+
+    **The trust gating is the product here, not the coefficients.** This module
+    measured its own failure modes and they are not subtle: with 2% measurement
+    noise a Yeoh fit reproduces the data to 3% while `C20` is 44% wrong; eleven
+    distinct Ogden local minima all sat inside the residual threshold carrying
+    wrong coefficients; and a Yeoh fit to uniaxial data alone reproduces
+    uniaxial to 1.7% and **equibiaxial to 16.2%** while passing every other
+    check. So `is_trustworthy`, `well_determined`, `start_agreement` and the
+    covered modes all travel with the numbers. A caller handed coefficients
+    alone would quote them.
+
+    **No upload path, deliberately.** A uniaxial curve is two float arrays and
+    the existing JSON `params` transport already carries them; `softcad/api/`
+    has no multipart or CSV handling, and adding some to ship this would be a
+    larger change than the thing being shipped.
+
+    **No frontend panel, deliberately.** PROBLEMS.md section E says `fit.py` is
+    correct to stay a Python API until someone has tensile data to fit, and
+    there is none. This is the route for the day there is.
+    """
+    from ..materials.fit import (DEFORMATION_MODES, MAX_RELATIVE_RESIDUAL,
+                                 MIN_USEFUL_STRETCH, fit_modes, fit_uniaxial,
+                                 material_from_fit)
+    from ..report import Quantity, TIER_ENVELOPES
+
+    model = params.get("model", "yeoh")
+    name = params.get("name") or "fitted material"
+
+    # Two shapes: one curve, or several modes at once. `fit_modes` is worth the
+    # extra path -- a law reproduces the modes it saw far better than the ones
+    # it did not, and fitting several at once is the only way to be trusted
+    # outside the one that was pulled.
+    modes_in = params.get("modes")
+    curve = params.get("stretch"), params.get("stress")
+
+    try:
+        if modes_in:
+            unknown = sorted(set(modes_in) - set(DEFORMATION_MODES))
+            if unknown:
+                raise ValueError(
+                    f"unknown deformation mode(s) {unknown}; use "
+                    f"{sorted(DEFORMATION_MODES)}")
+            data = {m: (list(v["stretch"]), list(v["stress"]))
+                    for m, v in modes_in.items()}
+            fit = await asyncio.to_thread(
+                fit_modes, data, model, name,
+                int(params.get("ogden_terms", 2)),
+                int(params.get("starts", 24)), int(params.get("seed", 0)))
+        elif all(c is not None for c in curve):
+            fit = await asyncio.to_thread(
+                fit_uniaxial, list(curve[0]), list(curve[1]), model, name)
+        else:
+            await websocket.send_json({
+                "type": "error", "request_id": request_id,
+                "message": "a fit needs data: either `stretch` and `stress` "
+                           "arrays, or a `modes` object mapping each mode to "
+                           "{stretch, stress}. Stretch is L = 1 + strain, so 2.0 "
+                           "is 100% strain, and stress is engineering stress in "
+                           "pascals -- force over the ORIGINAL cross-section, "
+                           "which is what a test machine reports.",
+            })
+            return
+    except (ValueError, KeyError, TypeError) as exc:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id, "message": str(exc)})
+        return
+
+    determined = fit.well_determined
+    built = [
+        Quantity(
+            name="relative residual",
+            value=float(fit.relative_residual),
+            unit="ratio",
+            basis=(f"RMS of fitted minus measured stress over RMS of measured, "
+                   f"against a {MAX_RELATIVE_RESIDUAL:.2f} limit. This says the "
+                   "curve is reproduced; it does not say the coefficients are "
+                   "determined"),
+            trustworthy=bool(fit.relative_residual <= MAX_RELATIVE_RESIDUAL),
+        ),
+        Quantity(
+            name="Young's modulus implied by the fit",
+            value=float(fit.youngs_modulus),
+            unit="Pa",
+            basis=("6*C10 for an incompressible solid, not 2*C10 -- a factor of "
+                   "three that is easy to lose and silently triples every "
+                   "stiffness. Taken from the fitted law so the small-strain "
+                   "number and the large-strain curve are one material"),
+            trustworthy=bool(fit.is_trustworthy),
+        ),
+        Quantity(
+            name="max stretch in the data",
+            value=float(fit.max_stretch),
+            unit="L",
+            basis=(f"below {MIN_USEFUL_STRETCH} a uniaxial test says nothing "
+                   "about the curve's shape -- every hyperelastic law is linear "
+                   "near the origin, so a fit to small-strain data alone is "
+                   "fitting one number and inventing the rest"),
+            trustworthy=bool(fit.max_stretch >= MIN_USEFUL_STRETCH),
+        ),
+    ]
+    for key, value in fit.coeffs.items():
+        sigma = (fit.uncertainty or {}).get(key)
+        built.append(Quantity(
+            name=key,
+            value=float(value),
+            unit="Pa" if key.startswith(("C", "mu")) else "",
+            basis=("one-sigma from the least-squares covariance; well-determined "
+                   "means that sigma is inside 10% of the value. A good residual "
+                   "means the curve is reproduced, not that this number is "
+                   "measured -- at 2% noise a Yeoh fit reproduced its data to 3% "
+                   "with C20 44% wrong"),
+            trustworthy=bool(determined.get(key, False)),
+            uncertainty=(float(sigma) if sigma is not None
+                         and np.isfinite(sigma) else None),
+        ))
+    quantities = [q.to_dict() for q in built]
+
+    notes = [
+        f"Fitted {fit.model} to {fit.n_points} points over "
+        f"{', '.join(fit.modes)}.",
+        "The CURVE is the result; the individual coefficients often are not. "
+        "Read `well_determined` before quoting any of them -- the higher-order "
+        "terms are nearly collinear over a finite stretch range, so they trade "
+        "off against each other while reproducing the data.",
+    ]
+    uncovered = [m for m in DEFORMATION_MODES if not fit.covers(m)]
+    if uncovered:
+        notes.append(
+            f"Not fitted to {', '.join(uncovered)}. Predicting an uncovered mode "
+            "is extrapolation across deformation space, not interpolation along "
+            "a curve: a Yeoh fit to uniaxial data alone reproduces uniaxial to "
+            "1.7% and equibiaxial to 16.2% while passing every other check here.")
+    if fit.start_agreement is not None:
+        notes.append(
+            f"{fit.start_agreement:.0%} of random restarts reached this residual. "
+            "The Ogden search has local minima and the residual does not "
+            "distinguish them -- eleven distinct minima on clean data all sat "
+            "inside the residual threshold carrying wrong coefficients.")
+    if fit.degenerate_terms:
+        notes.append(
+            "Two term exponents collapsed together, so the model is carrying "
+            "parameters the data does not support. Fit fewer terms.")
+    if fit.at_bounds:
+        notes.append(
+            "A parameter is sitting on its bound, which means the optimiser "
+            "wanted to keep going and the data stopped identifying it.")
+    if fit.redundant_terms:
+        notes.append(
+            "A term carries essentially no weight, so its exponent is arbitrary "
+            "and the model has more terms than the data supports.")
+    if not any(determined.values()):
+        notes.append(
+            "NO coefficient is well determined. The curve may still be usable -- "
+            "that is what `relative residual` says -- but nothing here is a "
+            "measured material property.")
+
+    # Persisting is the step that makes fitting worth doing: without it the fit
+    # is a number on a screen and every solve still runs on a datasheet modulus.
+    persisted = None
+    if params.get("persist"):
+        try:
+            material = await asyncio.to_thread(
+                material_from_fit, fit, name,
+                float(params.get("nu", 0.499)), float(params.get("rho", 1070.0)),
+                bool(params.get("strict", True)))
+        except ValueError as exc:
+            notes.append(f"Not persisted: {exc}")
+        else:
+            record.fitted_materials[name] = material
+            persisted = name
+            notes.append(
+                f"Persisted as `{name}` on this project. Poisson's ratio is "
+                f"{params.get('nu', 0.499)} -- a real silicone's, not the "
+                "solver's working cap of 0.45. The material describes the "
+                "material; the tiers apply their own cap for conditioning.")
+
+    _retain_report(record, f"Material fit: {name}", "tier1", built, notes,
+                   kind="material_fit")
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "material_fit",
+        "quantities": quantities,
+        "series": [],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["tier1"].to_dict(),
+        # `is_trustworthy` certifies the CURVE, not the coefficients, and this
+        # module says so directly. A caller acting on a fit is usually acting on
+        # the curve -- solving with the material -- so that is what gates here,
+        # with `well_determined` carried per coefficient for anyone quoting one.
+        "certifiable": bool(fit.is_trustworthy),
+        "persisted": persisted,
         "notes": notes,
         "retained": list(record.reports),
     })

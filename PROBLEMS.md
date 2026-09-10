@@ -215,7 +215,7 @@ are items `PRODUCT.md` lists as work still to do:
 |---|---|---|
 | `sim/pneumatic.py` | Stage 4, "the cheapest high-value item on the list" | **now yes** |
 | `sim/curvature.py` | Stage 6 curl and sweep validation | **now yes** |
-| `materials/fit.py` | Stage 2 material fitting, "the moat" | no |
+| `materials/fit.py` | Stage 2 material fitting, "the moat" | **backend yes**, no UI |
 | `sim/inverse.py` | Stage 7 inverse design | **now yes** |
 | `sim/rod.py` | Stage 5 rod tier | no |
 | `fab/shrinkage.py`, `fab/wall.py` | Stage 9, Stage 4 | **now yes** |

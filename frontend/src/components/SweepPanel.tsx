@@ -51,6 +51,7 @@ const ANALYSIS_LABELS: Record<string, string> = {
   curl_curve: 'Curl curve',
   inverse_design: 'Inverse design',
   interface_strain: 'Interface strain',
+  material_fit: 'Material fit',
 }
 
 /**

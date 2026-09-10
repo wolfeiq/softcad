@@ -68,6 +68,20 @@ class ProjectRecord:
         #: and re-added — so `last_report` is the final value and the export
         #: route can default to it without keeping a separate counter.
         self.reports: Dict[str, object] = {}
+        #: Materials fitted to measured test data on this project, by name.
+        #:
+        #: In memory only, and deliberately not in `document.to_json()`. A
+        #: fitted `Material` is a claim about a physical batch of silicone
+        #: somebody pulled, and the moment it is serialised into a project file
+        #: it can be copied into another project describing a different batch —
+        #: which is precisely the confusion `materials/fit.py` exists to end.
+        #: Persisting them properly means the measurement-ingest loop
+        #: (PROBLEMS.md D3), which does not exist yet.
+        #:
+        #: Not cleared by `invalidate_solve`: a fit describes a material, and
+        #: editing the geometry does not change what the silicone did on the
+        #: test machine.
+        self.fitted_materials: Dict[str, object] = {}
 
     def invalidate_solve(self) -> None:
         """Drop the retained solve because the document no longer matches it.

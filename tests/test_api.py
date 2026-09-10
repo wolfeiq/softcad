@@ -1175,3 +1175,162 @@ def test_interface_strain_needs_a_solve_first(tmp_path, monkeypatch):
         msg = ws.receive_json()
     assert msg["type"] == "error"
     assert "solve first" in msg["message"]
+
+
+# --- Stage 2 · material fit over the wire -------------------------------------
+
+
+def _yeoh_curve(c10=2.0e4, c20=-1.0e3, c30=4.0e2, n=24, top=2.6):
+    """A synthetic uniaxial curve from a known Yeoh law.
+
+    Generated rather than measured, because Mary has no tensile data -- which
+    is the whole reason PROBLEMS.md E says `fit.py` stays a Python API. A
+    synthetic curve is the only way to test the transport at all, and it also
+    means the recovered coefficients have a right answer to be checked against.
+    """
+    import numpy as np
+
+    L = np.linspace(1.05, top, n)
+    i1 = L ** 2 + 2.0 / L
+    s = 2.0 * (L - 1.0 / L ** 2) * (c10 + 2 * c20 * (i1 - 3) + 3 * c30 * (i1 - 3) ** 2)
+    return [float(v) for v in L], [float(v) for v in s]
+
+
+def test_a_material_fit_reaches_the_browser(tmp_path, monkeypatch):
+    """`materials/fit.py` is 819 lines, tested, and has never been reachable
+    from the app. It is the step that makes every other number mean something:
+    without it each preset carries a datasheet modulus, which describes silicone
+    at small strain while these parts run past 100%."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+
+    stretch, stress = _yeoh_curve()
+    msg = _analysis(client, project["id"], "material_fit",
+                    stretch=stretch, stress=stress, model="yeoh", name="batch A")
+    assert msg["type"] == "analysis", msg
+    assert msg["kind"] == "material_fit"
+
+    names = {q["name"] for q in msg["quantities"]}
+    assert "relative residual" in names
+    assert "Young's modulus implied by the fit" in names
+    assert "max stretch in the data" in names
+    assert {"C10", "C20", "C30"} <= names, "the coefficients themselves must ship"
+    assert all(q["basis"].strip() for q in msg["quantities"])
+
+
+def test_the_fit_recovers_the_law_it_was_generated_from(tmp_path, monkeypatch):
+    """Asserting a value, not the shape of the payload. A route that returned
+    well-formed zeros would satisfy every structural check above."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+
+    stretch, stress = _yeoh_curve(c10=2.0e4)
+    msg = _analysis(client, project["id"], "material_fit",
+                    stretch=stretch, stress=stress, model="yeoh")
+
+    c10 = next(q for q in msg["quantities"] if q["name"] == "C10")
+    assert c10["value"] == pytest.approx(2.0e4, rel=0.05)
+
+    # E = 6*C10 for an incompressible solid, not 2*C10 -- a factor of three
+    # that is easy to lose and silently triples every stiffness.
+    modulus = next(q for q in msg["quantities"]
+                   if q["name"] == "Young's modulus implied by the fit")
+    assert modulus["value"] == pytest.approx(6.0 * 2.0e4, rel=0.06)
+
+    residual = next(q for q in msg["quantities"] if q["name"] == "relative residual")
+    assert residual["value"] < 1e-6, "a noiseless fit to its own law should be exact"
+
+
+def test_an_uncovered_mode_is_named_rather_than_left_implied(tmp_path, monkeypatch):
+    """The measurement that justifies the whole trust layer: a Yeoh fit to
+    uniaxial data alone reproduces uniaxial to 1.7% and equibiaxial to 16.2%,
+    while passing every other check in the module. A caller handed coefficients
+    with a clean residual would use them for a pressurised membrane."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+
+    stretch, stress = _yeoh_curve()
+    msg = _analysis(client, project["id"], "material_fit",
+                    stretch=stretch, stress=stress, model="yeoh")
+
+    joined = " ".join(msg["notes"])
+    assert "equibiaxial" in joined and "planar" in joined
+    assert "16.2%" in joined
+    assert "extrapolation across deformation space" in joined
+
+
+def test_small_strain_data_cannot_certify_a_fit(tmp_path, monkeypatch):
+    """Below `MIN_USEFUL_STRETCH` every hyperelastic law is linear, so a fit to
+    small-strain data alone is fitting one number and inventing the rest. The
+    residual will be excellent, which is exactly the trap."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+
+    stretch, stress = _yeoh_curve(top=1.15)
+    msg = _analysis(client, project["id"], "material_fit",
+                    stretch=stretch, stress=stress, model="yeoh")
+
+    assert msg["certifiable"] is False
+    reach = next(q for q in msg["quantities"] if q["name"] == "max stretch in the data")
+    assert reach["trustworthy"] is False
+    residual = next(q for q in msg["quantities"] if q["name"] == "relative residual")
+    assert residual["trustworthy"] is True, (
+        "premise: the curve IS reproduced -- that is what makes this a trap")
+
+
+def test_persisting_puts_the_material_on_the_record(tmp_path, monkeypatch):
+    """The step that makes fitting worth doing: without it a fit is a number on
+    a screen and every solve still runs on a datasheet modulus."""
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+
+    stretch, stress = _yeoh_curve()
+    msg = _analysis(client, project["id"], "material_fit", stretch=stretch,
+                    stress=stress, model="yeoh", name="batch A", persist=True)
+
+    assert msg["persisted"] == "batch A"
+    record = fresh.get(project["id"])
+    assert "batch A" in record.fitted_materials
+    material = record.fitted_materials["batch A"]
+    assert material.E == pytest.approx(6.0 * 2.0e4, rel=0.06)
+    # a real silicone's, not the solver's working cap of 0.45
+    assert material.nu == pytest.approx(0.499)
+
+
+def test_a_fit_without_data_says_what_it_needs(tmp_path, monkeypatch):
+    """Stretch is L = 1 + strain and stress is engineering stress in pascals.
+    Both are easy to get wrong and neither is guessable from an empty request,
+    so the error states them rather than saying a field is missing."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+
+    msg = _analysis(client, project["id"], "material_fit")
+    assert msg["type"] == "error", msg
+    assert "L = 1 + strain" in msg["message"]
+    assert "ORIGINAL cross-section" in msg["message"]
+
+
+def test_an_unknown_deformation_mode_is_refused(tmp_path, monkeypatch):
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+
+    msg = _analysis(client, project["id"], "material_fit",
+                    modes={"torsion": {"stretch": [1.5], "stress": [1.0]}})
+    assert msg["type"] == "error", msg
+    assert "unknown deformation mode" in msg["message"]
+
+
+def test_the_transports_mode_list_matches_the_modules(tmp_path, monkeypatch):
+    """Duplicated so the transport can refuse a typo before a solve rather than
+    after one. Duplication is fine; drifting is not."""
+    from softcad.api.ws import FIT_MODES
+    from softcad.materials.fit import DEFORMATION_MODES
+
+    assert set(FIT_MODES) == set(DEFORMATION_MODES)
