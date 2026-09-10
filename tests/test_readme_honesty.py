@@ -106,6 +106,35 @@ def test_stubs_the_readme_names_are_marked_not_built(module: str, symbol: str):
     assert f"{tail}.py" in text, f"README never names {tail}.py as a stub"
 
 
+def test_the_stub_raises_by_the_name_the_readme_actually_writes():
+    """The README hands the reader `sc.mesh.dual_contour(...)`, not the module path.
+
+    `mesh/__init__.py` re-exported the *module* `dual_contour`, which shadowed
+    the function of the same name — so the call the README spells out raised
+    `TypeError: 'module' object is not callable` instead of the documented
+    `NotImplementedError`. The test above missed it because it reaches the
+    stub through `softcad.mesh.dual_contour`, where the module *is* the right
+    object; the package attribute is a different lookup and the one the
+    README promises.
+    """
+    import importlib
+
+    import softcad as sc
+
+    assert callable(sc.mesh.dual_contour), (
+        "sc.mesh.dual_contour is not callable — the package is re-exporting "
+        f"the module ({type(sc.mesh.dual_contour).__name__}), so the README's "
+        "own example raises TypeError rather than NotImplementedError"
+    )
+    with pytest.raises(NotImplementedError):
+        sc.mesh.dual_contour()
+
+    # and the module stays importable, so the fix cannot be to delete it
+    assert importlib.import_module("softcad.mesh.dual_contour").__name__ == (
+        "softcad.mesh.dual_contour"
+    )
+
+
 def test_the_repo_root_carries_no_tetgen_debris():
     """165KB of `_skipped.node`/`_skipped.face` sat at the root for 45 commits.
 
