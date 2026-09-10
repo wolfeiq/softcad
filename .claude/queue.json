@@ -190,10 +190,12 @@
       "kind": "fix",
       "title": "test_every_triage_verdict_has_an_action passes with the whole table deleted",
       "why": "It asserts only that the backticked verdict appears somewhere in LOOP.md. 'proceed' also appears in the calibration paragraph and 'skip' in step 2, both outside the table -- so deleting the two rows that decide whether work happens at all leaves the test green. Only rewrite and block are actually pinned. A test covering the path where it cannot fail, in my own tests.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "low",
-      "evidence": "Stripping all 4 table rows: proceed True, skip True, rewrite False, block False."
+      "evidence": "Stripping all 4 table rows: proceed True, skip True, rewrite False, block False.",
+      "obsolete_why": "closed by the same commit: the verdict table is now parsed and each verdict requires a row",
+      "superseded_by": "01eb6fc"
     },
     {
       "id": 18,
@@ -202,10 +204,12 @@
       "kind": "fix",
       "title": "workqueue.py Usage docstring omits skip, and it is the --help text",
       "why": "The docstring lists every subcommand except the new skip, and is passed as ArgumentParser(description=__doc__). An agent consulting --help to find out how to retire a task is told the command does not exist -- and the whole point of the script is that the agent never hand-edits the JSON.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "low",
-      "evidence": "docstring lines 21-27 vs subparsers 339-375"
+      "evidence": "docstring lines 21-27 vs subparsers 339-375",
+      "obsolete_why": "closed by the same commit: every subcommand is in the Usage block, and a test walks the subparsers against it",
+      "superseded_by": "01eb6fc"
     },
     {
       "id": 19,
@@ -214,10 +218,11 @@
       "kind": "fix",
       "title": "Make the triage handoff lossless: a rewrite keeps severity, evidence, source and a pointer to its replacement, and the contract carries the blocked question and the corrected why",
       "why": "One defect at one seam, merged from #15 and #16 on triage's verdict. LOOP.md's rewrite row re-queues through 'add', which has no --severity, no --evidence, defaults --source to 'plan' and omits --superseded-by; and triage.md's contract has no key for a blocked question or a corrected why. They collide on the same table row and share all three files, so splitting them means two passes of the nine-minute gate with the first landing half a row. Reproduced: a high finding with evidence 'E-A' rewritten per line 81 comes back severity=None source=plan evidence=None, with no pointer on the retired record. And --front precedes severity in the sort key, so a rewritten LOW finding outranks every queued HIGH one.",
-      "status": "in_progress",
+      "status": "done",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "add subparser takes only title/--why/--kind/--source/--front. _sorted_todo key is (PRIORITY, front, SEVERITY, seq) -- front at position 2, severity at 3. triage.md keys lack a blocked question and a corrected why."
+      "evidence": "add subparser takes only title/--why/--kind/--source/--front. _sorted_todo key is (PRIORITY, front, SEVERITY, seq) -- front at position 2, severity at 3. triage.md keys lack a blocked question and a corrected why.",
+      "commit": "01eb6fc"
     }
   ]
 }
