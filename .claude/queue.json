@@ -149,10 +149,11 @@
       "kind": "fix",
       "title": "SKIPPED BY TRIAGE prints after BLOCKED, re-breaking finding #12",
       "why": "cmd_show appends the obsolete section after the blocked one, so BLOCKED is no longer last. LOOP.md still says 'read the BLOCKED block at the bottom first' -- the sentence added by 9896bd2 to fix exactly this. Mary following it on her return reads the skipped list instead of the parked decisions, which LOOP.md itself calls the one output of a week-long run that needs a human. Escalated from the auditor's medium: it breaks something that worked, which is the brief's own definition of high. No test guards the ordering.",
-      "status": "in_progress",
+      "status": "done",
       "source": "auditor",
       "severity": "high",
-      "evidence": "git log -p -S 'at the bottom first' names only 9896bd2. show prints: counts, NEXT UP, BLOCKED, SKIPPED BY TRIAGE."
+      "evidence": "git log -p -S 'at the bottom first' names only 9896bd2. show prints: counts, NEXT UP, BLOCKED, SKIPPED BY TRIAGE.",
+      "commit": "8a6ea36"
     },
     {
       "id": 15,
