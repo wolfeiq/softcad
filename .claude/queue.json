@@ -136,10 +136,11 @@
       "kind": "fix",
       "title": "audit-finding --severity is stored but never read",
       "why": "Sort key is (kind, front, seq) only. A low finding filed Monday sorts ahead of a high finding filed Tuesday for the whole week. cmd_audit_finding also never writes front, so there is no way to promote within the fix band.",
-      "status": "in_progress",
+      "status": "done",
       "source": "auditor",
       "severity": "low",
-      "evidence": "grep severity: write, print, argparse. No read."
+      "evidence": "grep severity: write, print, argparse. No read.",
+      "commit": "4ce9ea0"
     },
     {
       "id": 14,
