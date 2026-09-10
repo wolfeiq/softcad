@@ -109,6 +109,16 @@ interface DocState {
   }) => void
   runMaterialTable: (materials?: string[]) => void
   runStrainMargin: (elongationAtBreak?: number) => void
+  runChamberFill: (params: {
+    /** gauge, kPa. Defaults server-side to what the part is already driven at. */
+    target_pressure?: number
+    /** millimetres — converted to SI at the API boundary, not here. */
+    tube_length?: number
+    tube_diameter?: number
+    source_pressure?: number
+    /** litres per minute of free air, the unit pumps are actually rated in. */
+    source_flow?: number
+  }) => void
   /** Set a provenance selector from a viewport click. */
   pickFeatureInto: (bcNodeId: string, point: [number, number, number]) => void
   cancelAnalysis: () => void
@@ -323,6 +333,14 @@ export const useDocStore = create<DocState>((set, get) => ({
           analysisProgress: { done: 0, total: count } })
     send({ type: 'run_analysis', kind: 'material_table', request_id: 'materials',
            params: materials ? { materials } : {} })
+  },
+  runChamberFill: (params) => {
+    // Two compliance samples plus the zero reference — the server's
+    // COMPLIANCE_SAMPLE_FRACTIONS, mirrored so the bar is right from the first
+    // frame rather than snapping when the first progress message lands.
+    set({ analysis: null, analysisRunning: true, errorMessage: null,
+          analysisProgress: { done: 0, total: 3 } })
+    send({ type: 'run_analysis', kind: 'chamber_fill', request_id: 'fill', params })
   },
   runStrainMargin: (elongationAtBreak) => {
     // One extra solve, at a second resolution: the peak magnitude cannot be

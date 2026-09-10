@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import warnings
+from dataclasses import replace
 
 import numpy as np
 from fastapi import WebSocket, WebSocketDisconnect
@@ -799,7 +800,22 @@ STRAIN_ALTERNATE_RESOLUTION = 16
 #: is the source; a test pins the two equal.
 DEFAULT_SWEEP_RESOLUTION = 8
 
-ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin")
+#: Pressures the chamber is solved at to measure `dV/dP`, as fractions of the
+#: requested target.
+#:
+#: **Sampled low, deliberately.** `pneumatic.cavity_compliance` documents that
+#: compliance is flat to 1.5% from 1 to 5 kPa on a hollow sphere and then
+#: **2.7x larger at 20 kPa**, where the chamber has nearly doubled. Sampling at
+#: the target itself would measure the stiffening curve rather than the
+#: chamber, and would do it while reporting a tidy single slope.
+#:
+#: Two points rather than one because `ComplianceReport.linear` needs at least
+#: two slopes to test the plateau at all — with one sample it returns False and
+#: the number is marked unverified, which is correct but useless.
+COMPLIANCE_SAMPLE_FRACTIONS = (0.25, 0.5)
+
+ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin",
+                  "chamber_fill")
 
 
 async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
@@ -825,6 +841,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         return
     if kind == "strain_margin":
         await _run_strain_margin(websocket, record, params, request_id)
+        return
+    if kind == "chamber_fill":
+        await _run_chamber_fill(websocket, record, params, request_id)
         return
 
     node_id = params["node_id"]
@@ -1241,6 +1260,225 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
         # is marked so on its own quantity.
         "certifiable": bool(report.magnitude_trustworthy)
                        and report.peak >= MIN_REPORTABLE_STRAIN,
+        "notes": notes,
+        "retained": list(record.reports),
+    })
+
+
+#: `pneumatic` is SI and the rest of this project is millimetres and kPa. Its
+#: own docstring says that is where the errors live: a chamber volume handed
+#: over in mm^3 is wrong by 10^9 and still returns a plausible-looking number
+#: of seconds. These exist so the conversion is one named thing a test can
+#: check, rather than a literal scattered through the adapter.
+MM_TO_M = 1e-3
+MM3_TO_M3 = 1e-9
+KPA_TO_PA = 1e3
+#: A pump rated in litres per minute, as free air at ambient, to m^3/s.
+LPM_TO_M3_PER_S = 1.0 / 60000.0
+
+
+async def _run_chamber_fill(websocket, record, params: dict, request_id) -> None:
+    """How fast the part actually inflates, and which part of the plumbing decides.
+
+    `sim/pneumatic.py` has had the whole model since it was written -- tube
+    resistance, the choked-flow limit, gas compressibility, soft-chamber
+    capacitance, fill and vent timing, a Reynolds regime estimator -- and none
+    of it has ever been reachable from the app. This is the transport, not new
+    physics.
+
+    **The chamber's compliance comes from the solver, not from the caller.**
+    That is the difference between this and a spreadsheet. `dV_dP` defaults to
+    zero in `fill_report`, which treats the chamber as rigid and under-predicts
+    the fill of anything soft -- by 2.7x for a chamber that doubles at 60 kPa.
+    So the part is solved at low pressures and the cavity volume differenced,
+    which is what `cavity_compliance` exists for.
+
+    **This reports a comparison, not a datasheet.** `cavity_compliance` ends
+    with "use it to compare chambers, not to quote an absolute fill time", and
+    that is not modesty: PROBLEMS.md C2 records Tier 1 at 0.09-0.13 of closed
+    form under pressure, so a compliance measured there inherits an 8-11x
+    under-prediction. `certifiable` is therefore False on Tier 1 no matter how
+    cleanly everything converges, and the note says why.
+    """
+    from ..report import (MAX_COMPLIANCE_SPREAD, TIER_ENVELOPES,
+                          compliance_quantities, elongation_note,
+                          fill_quantities, vent_quantities)
+    from ..sim.boundary import AppliedPressure
+    from ..sim.pneumatic import cavity_compliance, fill_report, vent_report
+    from ..sim.tetmesh import cavity_volume, cell_elongation
+
+    bcs = record.document.boundary_conditions()
+    pressures = [bc for bc in bcs if isinstance(bc, AppliedPressure)]
+    if not pressures:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "no pressure boundary condition -- a fill time is the time "
+                       "to pressurise a cavity, so there has to be one. Add an "
+                       "AppliedPressure to the part first.",
+        })
+        return
+
+    # Default the target to what the part is already driven at, so the analysis
+    # describes the design on screen rather than a hypothetical one.
+    target_kpa = float(params.get("target_pressure", max(
+        abs(bc.kilopascals) for bc in pressures)))
+    if target_kpa <= 0:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "target_pressure must be a positive gauge pressure in kPa",
+        })
+        return
+
+    tube_length_mm = float(params.get("tube_length", 2000.0))
+    tube_diameter_mm = float(params.get("tube_diameter", 2.0))
+    source_kpa = params.get("source_pressure")
+    source_lpm = params.get("source_flow")
+    resolution = int(params.get("resolution", DEFAULT_SWEEP_RESOLUTION))
+
+    sample_kpa = [target_kpa * f for f in COMPLIANCE_SAMPLE_FRACTIONS]
+    total = len(sample_kpa) + 1          # the samples, plus the zero reference
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": total})
+
+    loop = asyncio.get_running_loop()
+    done = 0
+
+    def progress() -> None:
+        nonlocal done
+        done += 1
+        asyncio.run_coroutine_threadsafe(
+            websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                                 "done": done, "total": total}), loop)
+
+    elongations: list = []
+
+    def measure():
+        field = record.document.compile()
+        mesh = tetrahedralize(field, resolution=resolution)
+        elongations.append(cell_elongation(mesh.vertices))
+
+        def volume_at(kilopascals: float) -> float:
+            """Cavity volume in mm^3 with every chamber held at `kilopascals`.
+
+            Every `AppliedPressure` is set to that value rather than scaled,
+            because compliance is measured at chosen pressures and a scale
+            factor would only reach them when the document happened to start at
+            the right one. Supports and gravity are untouched -- a support is
+            not a load, and scaling gravity with pressure would fold the part's
+            own weight into its compliance.
+
+            Setting every chamber equal is the single-supply assumption, which
+            is stated in the notes rather than hidden here.
+            """
+            driven = [replace(bc, kilopascals=kilopascals)
+                      if isinstance(bc, AppliedPressure) else bc for bc in bcs]
+            solver = XPBDSolver(mesh, driven, quality=DEFAULT_QUALITY)
+            solver.field = field
+            result = solver.solve_to_rest(max_steps=int(params.get("max_steps", 60)))
+            progress()
+            return float(cavity_volume(result.positions, mesh.tets))
+
+        return cavity_compliance(volume_at, sample_kpa)
+
+    compliance, solver_notes = await asyncio.to_thread(_capturing_solver_notes, measure)
+
+    rest_mm3 = compliance.reference_volume
+    if rest_mm3 <= 0:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "this part has no enclosed cavity, so there is nothing to "
+                       "fill. `cavity_volume` returns 0 for a solid part, which is "
+                       "a fact about the part rather than a solver failure.",
+        })
+        return
+
+    fill = fill_report(
+        volume=rest_mm3 * MM3_TO_M3,
+        target_gauge_pressure=target_kpa * KPA_TO_PA,
+        tube_length=tube_length_mm * MM_TO_M,
+        tube_diameter=tube_diameter_mm * MM_TO_M,
+        source_gauge_pressure=(float(source_kpa) * KPA_TO_PA
+                               if source_kpa is not None else None),
+        source_flow=(float(source_lpm) * LPM_TO_M3_PER_S
+                     if source_lpm is not None else None),
+        dV_dP=compliance.compliance,
+    )
+    vent = vent_report(
+        volume=rest_mm3 * MM3_TO_M3,
+        starting_gauge_pressure=target_kpa * KPA_TO_PA,
+        tube_length=tube_length_mm * MM_TO_M,
+        tube_diameter=tube_diameter_mm * MM_TO_M,
+        dV_dP=compliance.compliance,
+    )
+
+    built = (fill_quantities(fill) + vent_quantities(vent)
+             + compliance_quantities(compliance))
+    quantities = [q.to_dict() for q in built]
+
+    lo, hi = fill.bounds
+    notes = [
+        f"Fill is limited by the {fill.dominant}. The two bottlenecks are not "
+        f"independent -- a source at its flow limit is also pushing through the "
+        f"tube -- so the true fill sits between {1000 * lo:.0f} and "
+        f"{1000 * hi:.0f} ms rather than at either end.",
+        "Vent has no pump and is resistance-limited, so the tube that barely "
+        "matters for the fill is the whole story on the way out. Which half of "
+        "the cycle is slower is a property of the pump, not of the part.",
+    ]
+    if len(pressures) > 1:
+        notes.append(
+            f"This part has {len(pressures)} pressure boundary conditions and "
+            "they were all held at the same value, which is the assumption that "
+            "they share one supply. Chambers on separate supplies fill "
+            "independently and this figure does not describe them.")
+    if source_lpm is None:
+        notes.append(
+            "No source flow given, so only the tube term was computed and the "
+            "binding term is unknown. Measured on this project's own chamber the "
+            "source binds by roughly an order of magnitude, so a tube-only "
+            "figure is likely to be the smaller half of the answer.")
+    if not compliance.linear:
+        notes.append(
+            f"dV/dP is not flat across the sampled pressures -- spread "
+            f"{compliance.spread:.1%} against a {MAX_COMPLIANCE_SPREAD:.0%} "
+            "limit -- so it is an average over a stiffening curve and belongs to "
+            "no pressure in particular. Sample lower.")
+    if not fill.laminar:
+        notes.append(
+            f"Flow is turbulent at Re {fill.reynolds:.0f}. Hagen-Poiseuille gives "
+            "the resistance only below Re 2300, so the RC model does not apply "
+            "and the time above is not a bound on anything.")
+    if fill.choked:
+        notes.append(
+            "Flow through the restriction is choked, so mass flow has stopped "
+            "depending on downstream pressure entirely. The RC model assumes "
+            "flow proportional to dP and therefore over-predicts early flow, "
+            "making this fill look faster than it is.")
+    outside = elongation_note(max(elongations) if elongations else 0.0)
+    if outside:
+        notes.append(outside)
+    notes.append(
+        "Compliance was measured on Tier 1, whose pressure response is recorded "
+        "at 0.09-0.13 of closed form -- an 8-11x under-prediction. Halving the "
+        "modulus multiplies the measured compliance by 1.58 where exact scaling "
+        "requires 2.0. Use these times to compare two chambers, not to size a "
+        "pump against an absolute figure.")
+    notes.extend(solver_notes)
+
+    _retain_report(record, "Chamber fill", "tier1", built, notes, kind="chamber_fill")
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "chamber_fill",
+        "quantities": quantities,
+        "series": [],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["tier1"].to_dict(),
+        # Never True on Tier 1. The model can be perfectly well-posed -- laminar,
+        # unchoked, a clean plateau -- and still rest on a compliance measured by
+        # a tier that under-predicts pressure response by 8-11x. Certifying it
+        # would be the exact failure `report.py` exists to prevent.
+        "certifiable": False,
         "notes": notes,
         "retained": list(record.reports),
     })

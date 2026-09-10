@@ -191,6 +191,22 @@ TIER_ENVELOPES: Dict[str, TierEnvelope] = {
 #: with itself by a change to the solver. A test pins the two equal.
 CHARACTERISED_CELL_ELONGATION = 4.0
 
+#: `sim.pneumatic.VENTED_FRACTION` — the fraction of starting gauge pressure a
+#: chamber must fall to before it counts as vented. An RC decay reaches ambient
+#: asymptotically and never arrives, so a "time to fully vent" is infinite and
+#: any finite number quoted for it is a threshold pretending to be a
+#: measurement. Stating which threshold is therefore part of the number.
+#:
+#: `sim.pneumatic.MAX_COMPLIANCE_SPREAD` — how flat the secant slopes must be
+#: before `dV/dP` counts as a property of the chamber rather than an average
+#: over a stiffening curve.
+#:
+#: Both duplicated rather than imported, for the reason above: this module
+#: depends on nothing in `sim` so that a report cannot be made to disagree with
+#: itself by a change to the solver. Tests pin each pair equal.
+VENTED_FRACTION = 0.05
+MAX_COMPLIANCE_SPREAD = 0.05
+
 
 def elongation_note(elongation: float) -> Optional[str]:
     """The note a report must carry when its mesh is outside the envelope.
@@ -824,6 +840,66 @@ def fill_quantities(report) -> List[Quantity]:
             value=float(report.air_required),
             unit="m^3 free air",
             basis="isothermal ideal gas at ambient",
+            trustworthy=True,
+        ),
+    ]
+
+
+def vent_quantities(report) -> List[Quantity]:
+    """Quantities from a `sim.pneumatic.VentReport`.
+
+    Kept separate from `fill_quantities` because the two halves of a cycle
+    are limited by different things and a reader who merges them draws the
+    wrong conclusion about what to change. A fill is usually source-limited,
+    so the tube barely matters; a vent has no pump at all and is
+    resistance-limited, so the tube is the whole story.
+    """
+    return [
+        Quantity(
+            name="vent time",
+            value=float(report.vent_time),
+            unit="s",
+            basis=(f"blowdown to {VENTED_FRACTION:.0%} of the starting "
+                   f"{report.starting_gauge_pressure / 1000:.1f} kPa gauge; "
+                   "resistance-limited, no pump term. A decay reaches ambient "
+                   "asymptotically, so a threshold is a choice and this is it"),
+            trustworthy=bool(report.trustworthy),
+        ),
+        Quantity(
+            name="air released",
+            value=float(report.air_released),
+            unit="m^3 free air",
+            basis="isothermal ideal gas at ambient",
+            trustworthy=True,
+        ),
+    ]
+
+
+def compliance_quantities(report) -> List[Quantity]:
+    """Quantities from a `sim.pneumatic.ComplianceReport`.
+
+    `dV/dP` is only a property of the chamber where the response is linear,
+    so `linear` is what marks it — not whether the solves converged. A slope
+    that grows with pressure is geometric stiffening, and its mean belongs to
+    no pressure in particular.
+    """
+    sampled = ", ".join(f"{p:g}" for p in report.pressures)
+    return [
+        Quantity(
+            name="chamber compliance dV/dP",
+            value=float(report.compliance),
+            unit="m^3/Pa",
+            basis=(f"secant slopes at {sampled} kPa gauge, spread "
+                   f"{report.spread:.1%} against a {MAX_COMPLIANCE_SPREAD:.0%} "
+                   "plateau limit; a rigid chamber would be 0 and would "
+                   "under-predict fill time"),
+            trustworthy=bool(report.linear),
+        ),
+        Quantity(
+            name="cavity volume at rest",
+            value=float(report.reference_volume),
+            unit="mm^3",
+            basis="enclosed volume of the cavity shell at zero gauge pressure",
             trustworthy=True,
         ),
     ]

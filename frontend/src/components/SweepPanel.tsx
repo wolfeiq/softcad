@@ -46,6 +46,7 @@ const ANALYSIS_LABELS: Record<string, string> = {
   parameter_sweep: 'Parameter sweep',
   material_table: 'Material comparison',
   strain_margin: 'Strain margin',
+  chamber_fill: 'Chamber fill',
 }
 
 /**
@@ -154,6 +155,7 @@ export default function SweepPanel() {
   const cancelAnalysis = useDocStore((s) => s.cancelAnalysis)
   const runMaterialTable = useDocStore((s) => s.runMaterialTable)
   const runStrainMargin = useDocStore((s) => s.runStrainMargin)
+  const runChamberFill = useDocStore((s) => s.runChamberFill)
   const projectId = useDocStore((s) => s.projectId)
 
   const [parameter, setParameter] = useState('')
@@ -165,11 +167,24 @@ export default function SweepPanel() {
   // Break strain is a deliberate choice, not a default. It starts empty, and
   // the offered figures are only the ones this project can cite.
   const [breakStrain, setBreakStrain] = useState('')
+  // Plumbing defaults are the ones this project measured against: 2 m of 2 mm
+  // bore, a 2 L/min pump. Source fields start blank rather than at 0 — a blank
+  // is omitted from the request, and the server then says the binding term is
+  // unknown instead of asserting a pump that delivers nothing.
+  const [targetPressure, setTargetPressure] = useState('20')
+  const [tubeLength, setTubeLength] = useState('2000')
+  const [tubeDiameter, setTubeDiameter] = useState('2')
+  const [sourcePressure, setSourcePressure] = useState('')
+  const [sourceFlow, setSourceFlow] = useState('')
   const [materials, setMaterials] = useState<MaterialPreset[]>([])
   useEffect(() => {
     listMaterials().then(setMaterials).catch(() => setMaterials([]))
   }, [])
   const citable = materials.filter((m) => m.elongation_at_break != null)
+
+  // A fill time needs a cavity to fill. Checked here so the control is absent
+  // with a reason rather than present and erroring on click.
+  const hasPressure = order.some((id) => nodes[id]?.type === 'AppliedPressure')
 
   const node = selectedNodeId ? nodes[selectedNodeId] : null
   // Scalars, plus numeric vectors swept one component at a time. The
@@ -294,6 +309,75 @@ export default function SweepPanel() {
         `accurate` only — preview reaches self-inconsistent fractions of closed form and an error that
         varies with stiffness is exactly what a ranking cannot have.
       </p>
+
+      <div className="param-group-label">chamber fill</div>
+      {!hasPressure ? (
+        <p className="param-note">
+          No pressure boundary condition on this part. A fill time is the time to pressurise a
+          cavity, so there has to be one — add an AppliedPressure and this becomes available.
+        </p>
+      ) : (
+        <>
+          <label className="select-row">
+            <span>target kPa</span>
+            <input type="number" min={0.1} step={1} value={targetPressure}
+                   onChange={(e) => setTargetPressure(e.target.value)} />
+          </label>
+          <label className="select-row">
+            <span>tube mm</span>
+            <input type="number" min={1} step={100} value={tubeLength}
+                   onChange={(e) => setTubeLength(e.target.value)} />
+          </label>
+          <label className="select-row">
+            <span>bore mm</span>
+            <input type="number" min={0.1} step={0.5} value={tubeDiameter}
+                   onChange={(e) => setTubeDiameter(e.target.value)} />
+          </label>
+          <label className="select-row">
+            <span>source kPa</span>
+            <input type="number" min={0} step={10} value={sourcePressure}
+                   onChange={(e) => setSourcePressure(e.target.value)} />
+          </label>
+          <label className="select-row">
+            <span>pump L/min</span>
+            <input type="number" min={0} step={0.5} value={sourceFlow}
+                   onChange={(e) => setSourceFlow(e.target.value)} />
+          </label>
+          <button
+            disabled={running || !order.length}
+            onClick={() =>
+              runChamberFill({
+                target_pressure: Number(targetPressure),
+                tube_length: Number(tubeLength),
+                tube_diameter: Number(tubeDiameter),
+                // Omitted rather than zeroed when blank. Without a source
+                // pressure there is no choking check, and `choked: false` then
+                // means "not checked" rather than "not choked"; without a flow
+                // capacity only the tube term exists and the server says the
+                // binding term is unknown. A 0 would assert a pump that cannot
+                // deliver anything and report an infinite fill.
+                ...(sourcePressure ? { source_pressure: Number(sourcePressure) } : {}),
+                ...(sourceFlow ? { source_flow: Number(sourceFlow) } : {}),
+              })
+            }
+            title="Solves the chamber at two low pressures to measure dV/dP, then fills it through the tube"
+          >
+            {running ? 'Working…' : 'Chamber fill + vent'}
+          </button>
+          <p className="param-note">
+            Three solves: the chamber at two low pressures plus a zero reference, differenced to get
+            dV/dP. Sampled low on purpose — compliance is flat to 1.5% from 1 to 5 kPa on a hollow
+            sphere and 2.7x larger at 20 kPa, where the chamber has nearly doubled. Treating it as
+            rigid instead under-predicts the fill of anything soft by the same 2.7x.
+          </p>
+          <p className="param-note">
+            Read as a comparison between two chambers, never as a pump-sizing figure: Tier 1's
+            pressure response is measured at 0.09–0.13 of closed form, so the compliance underneath
+            these times carries an 8–11x under-prediction. The result is never marked certifiable
+            for that reason alone.
+          </p>
+        </>
+      )}
 
       <div className="param-group-label">strain</div>
       <label className="select-row">

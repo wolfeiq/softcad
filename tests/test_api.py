@@ -1,5 +1,7 @@
 """M1 backend: project CRUD over REST + the live edit loop over WebSocket."""
 
+import math
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -365,3 +367,188 @@ def test_the_dynamic_caveat_reaches_the_browser(tmp_path, monkeypatch):
     assert any("ms" in label for label in dynamic_msg["labels"])
 
     assert _animate("ramp")["notes"] == []
+
+
+# --- Stage 4 · chamber fill over the wire ------------------------------------
+#
+# `sim/pneumatic.py` has had this whole model since it was written and none of
+# it was reachable from the app. PRODUCT.md calls it "the cheapest high-value
+# item on the list". These tests are about the transport and the unit boundary,
+# not the physics -- `test_pneumatic.py` owns the physics.
+
+
+def _pressurised_shell(fresh) -> str:
+    """A project holding a hollow sphere driven by a cavity pressure.
+
+    Built server-side rather than through `add_node` over the socket: this
+    file already covers node creation, and what these tests are about is the
+    analysis transport. Building it in Python keeps them from failing for a
+    reason that has nothing to do with chamber fill.
+
+    Built at all -- rather than taken from `seeds.py` -- because no seed is
+    pressure-driven. `closing_gripper` says so in its own docstring, and the
+    validation seeds are load-driven so their deflections stay in the range
+    where beam theory applies. A fill time needs a sealed cavity, so this is
+    the smallest one whose volume has a closed form.
+
+    No support, deliberately: a sealed shell under internal pressure is in
+    equilibrium with itself, which is the one closed-form pressure case this
+    project can run on the dynamic tier (see the `outside` note in
+    `boundary.Selector`).
+    """
+    from softcad.tree.document import Document
+    from softcad.tree.nodes import (AppliedPressureNode, BooleanNode,
+                                    MaterialAssignNode, SphereNode)
+
+    doc = Document()
+    outer = doc.add(SphereNode(name="Outer", params={"radius": 10.0}), set_root=False)
+    inner = doc.add(SphereNode(name="Cavity", params={"radius": 6.0}), set_root=False)
+    shell = doc.add(
+        BooleanNode(name="Shell", params={"op": "subtract"},
+                    inputs=[doc.get_node(outer), doc.get_node(inner)]),
+        set_root=False)
+    soft = doc.add(
+        MaterialAssignNode(name="Ecoflex", params={"preset": "ecoflex_00_30"},
+                           inputs=[doc.get_node(shell)]),
+        set_root=False)
+    doc.add(
+        AppliedPressureNode(
+            name="Chamber",
+            params={
+                "kilopascals": 8.0,
+                # The cavity wall, geometrically: every node inside a radius
+                # just outside the void is the inner shell surface.
+                "selector_kind": "sphere",
+                "selector_params": {"center": [0.0, 0.0, 0.0], "radius": 7.0},
+            },
+            inputs=[doc.get_node(soft)],
+        ))
+    return fresh.create("shell", doc).id
+
+
+def _chamber_fill(client, pid: str, **params) -> dict:
+    with client.websocket_connect(f"/ws/{pid}") as ws:
+        ws.receive_json()  # document
+        ws.receive_json()  # mesh
+        ws.send_json({"type": "run_analysis", "kind": "chamber_fill",
+                      "request_id": "fill", "params": params})
+        msg = ws.receive_json()
+        while msg["type"] == "analysis_progress":
+            msg = ws.receive_json()
+        return msg
+
+
+@pytest.mark.solve
+def test_chamber_fill_reaches_the_browser(tmp_path, monkeypatch):
+    """The capability, end to end: a pressurised part in, a fill time out."""
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _pressurised_shell(fresh)
+
+    msg = _chamber_fill(client, pid, target_pressure=8.0,
+                        tube_length=2000.0, tube_diameter=2.0,
+                        source_pressure=150.0, source_flow=2.0, resolution=10)
+    assert msg["type"] == "analysis", msg
+    assert msg["kind"] == "chamber_fill"
+
+    names = {q["name"] for q in msg["quantities"]}
+    assert "fill time (lower bound)" in names
+    assert "vent time" in names
+    assert "chamber compliance dV/dP" in names
+    assert "cavity volume at rest" in names
+
+    # Every number carries its basis -- the guarantee `report.Quantity` exists
+    # for, checked here because this is a new producer of them.
+    assert all(q["basis"].strip() for q in msg["quantities"])
+
+
+@pytest.mark.solve
+def test_the_fill_is_never_certifiable_on_tier_1(tmp_path, monkeypatch):
+    """`cavity_compliance` ends with "use it to compare chambers, not to quote
+    an absolute fill time", and that is not modesty.
+
+    PROBLEMS.md C2 records Tier 1 at 0.09-0.13 of closed form under pressure,
+    so a compliance measured there inherits an 8-11x under-prediction. The model
+    on top of it can be perfectly well-posed -- laminar, unchoked, a clean
+    plateau -- and the answer still is not a number to size a pump against.
+    Certifying it would be exactly the failure the reporting layer exists to
+    prevent, so this is asserted rather than left to whether a solve converged.
+    """
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _pressurised_shell(fresh)
+
+    msg = _chamber_fill(client, pid, target_pressure=8.0,
+                        source_pressure=150.0, source_flow=2.0, resolution=10)
+    assert msg["certifiable"] is False
+    joined = " ".join(msg["notes"])
+    assert "0.09-0.13" in joined and "compare" in joined
+
+
+@pytest.mark.solve
+def test_the_cavity_volume_comes_from_the_solver_not_the_caller(tmp_path, monkeypatch):
+    """The difference between this and a spreadsheet.
+
+    A hollow sphere of radii 6 and 10 has a closed-form cavity of
+    (4/3)pi*6^3 = 904.8 mm^3. The reported rest volume must be that shape's,
+    within what a tet mesh of it can resolve -- not a number the request
+    supplied, because the request never supplied one.
+    """
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _pressurised_shell(fresh)
+
+    msg = _chamber_fill(client, pid, target_pressure=8.0, resolution=12)
+    volume = next(q for q in msg["quantities"] if q["name"] == "cavity volume at rest")
+    exact = 4.0 / 3.0 * math.pi * 6.0 ** 3
+    # A coarse tet mesh under-fills a sphere; 25% is loose enough to survive
+    # remeshing and tight enough to fail if the units or the shell were wrong.
+    assert volume["value"] == pytest.approx(exact, rel=0.25), (
+        f"cavity volume {volume['value']:.1f} mm^3 against a closed form of "
+        f"{exact:.1f} mm^3"
+    )
+
+
+@pytest.mark.solve
+def test_a_part_with_no_pressure_says_so_rather_than_solving(tmp_path, monkeypatch):
+    """A fill time is the time to pressurise a cavity. Without a pressure
+    boundary condition there is no question being asked, and the honest answer
+    is to say that rather than to solve something and report a number for it."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "solid", "seed": "loaded_finger"}).json()
+
+    msg = _chamber_fill(client, project["id"], target_pressure=8.0, resolution=8)
+    assert msg["type"] == "error", msg
+    assert "pressure boundary condition" in msg["message"]
+
+
+def test_the_si_conversions_are_what_pneumatic_expects():
+    """`pneumatic` is SI and the rest of this project is mm and kPa.
+
+    Its own docstring says this is where the errors live: a volume passed in
+    mm^3 is wrong by 10^9 and still returns a plausible-looking number of
+    seconds. `fill_report` guards the volume, but nothing guards a tube
+    diameter handed over in millimetres -- 2 mm read as 2 m is a resistance
+    10^12 too small and a fill that looks instant. So the factors are named
+    constants and this pins them.
+    """
+    from softcad.api import ws
+
+    assert ws.MM_TO_M == 1e-3
+    assert ws.MM3_TO_M3 == 1e-9
+    assert ws.KPA_TO_PA == 1e3
+    # 2 L/min of free air, the pump this project measured against
+    assert ws.LPM_TO_M3_PER_S * 2.0 == pytest.approx(2.0 / 60000.0)
+    # and the mm^3 factor must be the cube of the mm factor, which is the
+    # relationship a hand-typed literal gets wrong
+    assert ws.MM3_TO_M3 == pytest.approx(ws.MM_TO_M ** 3)
+
+
+def test_chamber_fill_is_a_retainable_report_kind():
+    """`_retain_report` refuses a kind outside `ANALYSIS_KINDS`, so an analysis
+    that forgot to register would be retained nowhere and be unexportable --
+    silently, since the analysis itself would still render."""
+    from softcad.api import ws
+
+    assert "chamber_fill" in ws.ANALYSIS_KINDS

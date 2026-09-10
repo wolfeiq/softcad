@@ -205,6 +205,30 @@ Recorded in full as the collisions section of `PRODUCT.md`. The headline:
 Swapping TetGen for fTetWild is not a dependency change: **every Tier 2 accuracy figure was
 measured on TetGen meshes** and would need re-measuring — which needs A1 fixed first.
 
+### D1b · Built physics the app cannot reach
+
+Separate from D1 because it is not a missing capability, it is a missing wire. Roughly
+4,900 lines in `sim/` and `fab/` are tested and unreachable from the UI, and several of them
+are items `PRODUCT.md` lists as work still to do:
+
+| module | `PRODUCT.md` calls it | reachable |
+|---|---|---|
+| `sim/pneumatic.py` | Stage 4, "the cheapest high-value item on the list" | **now yes** |
+| `sim/curvature.py` | Stage 6 curl and sweep validation | no |
+| `materials/fit.py` | Stage 2 material fitting, "the moat" | no |
+| `sim/inverse.py` | Stage 7 inverse design | no |
+| `sim/rod.py` | Stage 5 rod tier | no |
+| `fab/shrinkage.py`, `fab/wall.py` | Stage 9, Stage 4 | no |
+| `sim/convergence.py` | Stage 6 convergence study | no |
+| `sim/adjoint.py` | Stage 7 gradients | no |
+
+`sim/pneumatic.py` already held Darcy-Weisbach tube resistance, the choked-flow limit, gas
+compressibility, soft-chamber capacitance, fill and vent timing and a Reynolds regime
+estimator — Stage 4's whole fluid-dynamics list plus Stage 5's regime estimator, complete
+and measured. It reached the app as the `chamber_fill` analysis; the rest have not.
+
+---
+
 ### D2 · Three product stages are at zero
 
 Stage 1 (Describe), Stage 3 (Internals) and Stage 8 (Control) have no code at all. Verified
