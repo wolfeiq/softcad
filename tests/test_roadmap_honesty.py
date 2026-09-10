@@ -126,3 +126,73 @@ class TestTheTableIsScopedToLiveClaims:
         stated envelope in the document that promises one."""
         solver_tiers = {k for k in TIER_ENVELOPES if k != "geometry"}
         assert set(ROWS.values()) == solver_tiers
+
+
+# --- the build rubric itself -------------------------------------------------
+#
+# P6 asked for four rules to be added to "How this gets built" and for the
+# assume-and-proceed line above the four open questions to go. It was the only
+# item in that instruction set the build loop never applied: PROBLEMS.md A6
+# records the loop implementing "every code item it was given -- P0, P3, P4, P5
+# and all of Phases A-D -- and skipping the only item that would change how it
+# decides what to do next."
+#
+# Which is the argument for binding it here. Rule 5 of the rubric it belongs to
+# says a limit that exists only in a document "gets used past anyway"; a rule
+# about how work is chosen is exactly that kind of limit, and it has already
+# been dropped once by a process that reported itself green throughout.
+
+
+def _rubric() -> str:
+    text = ROADMAP.read_text(encoding="utf-8")
+    marker = "## How this gets built"
+    assert marker in text, "ROADMAP.md no longer has a build rubric"
+    return text[text.index(marker) :]
+
+
+@pytest.mark.parametrize(
+    "number,phrase",
+    [
+        (1, "Closed form where one exists"),
+        (2, "Invariance where none does"),
+        (3, "A second solver"),
+        (4, "Change the load and see if the ratio holds"),
+        (5, "Write the envelope into the code"),
+        (6, "A finding closes when it is written into the code"),
+        (7, "Every session leaves one thing a user can do"),
+        (8, "When an assumption would reorder the roadmap, stop and ask"),
+        (9, "every command in the README must have been run"),
+    ],
+)
+def test_the_build_rubric_carries_all_nine_rules(number: int, phrase: str):
+    """Rules 1-5 are checked alongside 6-9 deliberately.
+
+    P6's wording is "keep all five rules, add four". A regression that dropped
+    an original rule while keeping the additions would satisfy a test that only
+    looked for the new ones, and would be the more damaging direction: 1-5 are
+    the rules that caught every real bug in the project.
+    """
+    rubric = _rubric()
+    assert phrase in rubric, f"rule {number} is missing from the build rubric"
+    assert f"{number}. **" in rubric, f"rule {number} is not numbered in the rubric"
+
+
+def test_the_open_questions_are_not_answered_by_assumption():
+    """Rule 8 is a deletion as much as an addition.
+
+    The line said "I am proceeding on the stated assumption for each rather
+    than blocking", and it is why four questions that reorder the entire
+    roadmap went 110 sessions without being asked. Re-adding rule 8 while
+    leaving that line in place would put a contradiction in one document and
+    leave the loop free to follow whichever half kept it moving.
+    """
+    text = ROADMAP.read_text(encoding="utf-8")
+    heading = "## Questions that would change this order"
+    assert heading in text
+    section = text[text.index(heading) :][:1200]
+    assert "proceeding on the stated assumption" not in section, (
+        "the assume-and-proceed line is back; rule 8 says to stop and ask"
+    )
+    assert "stop-and-ask" in section, (
+        "the open questions no longer say they are stop-and-ask"
+    )

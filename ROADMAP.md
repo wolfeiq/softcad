@@ -45,8 +45,12 @@ capability.)*
 
 ## Questions that would change this order
 
-I am proceeding on the stated assumption for each rather than blocking. If an
-assumption is wrong, say so and the order changes.
+**These are stop-and-ask, not assume-and-proceed** (rule 8 under "How this
+gets built"). An assumption below is recorded so the reasoning is legible, not
+so the question can be skipped: each one reorders everything after it, and
+answering any of them is worth more than another session of re-measuring a
+ratio. If work is blocked on one, say so and wait rather than picking the
+branch that keeps the loop moving.
 
 1. **What are you building?** Gripper, wearable, locomotion, haptics?
    *Assuming: a pneumatic gripper.* This is what drives contact to the top.
@@ -8343,3 +8347,34 @@ one worth keeping:
 5. **Write the envelope into the code**, not just the docs — warn above the
    stiffness ceiling, refuse `preview` for ranking. A limit that only exists
    in a README gets used past anyway.
+
+The five rules above all answer one question: *how do I know this number is
+right?* They are good rules and they caught real bugs. They are also the whole
+explanation for why `Contact` was finished and never plumbed into the UI —
+nothing in them points at a user.
+
+The measurable result is in this file's own history. Sessions 88–110, a fifth
+of the project, are entirely about the measurement apparatus: noise floors,
+thread pinning, reproducibility, iteration caps, substep convergence, with no
+user-facing capability added. Sessions 99, 101, 102, 106, 108, 109 and 110 each
+refute a previous session's headline, and 110 kills the lead 109 created.
+Rule 4 generates questions faster than it closes them and has no stopping
+condition. So, four more:
+
+6. **A finding closes when it is written into the code.** Reopen it only when a
+   specific new capability depends on the answer. Without this, rule 4 is an
+   infinite regress — a ratio can always be re-measured at one more resolution.
+7. **Every session leaves one thing a user can do that they could not before**
+   — or says in its first line that it is a validation session. No more than
+   two validation sessions in a row.
+8. **When an assumption would reorder the roadmap, stop and ask.** The four
+   questions under "Questions that would change this order" went unanswered for
+   110 sessions because the rubric told the loop to assume rather than ask.
+   They are worth more than the last twenty sessions combined.
+9. **Before committing, every command in the README must have been run on this
+   machine.** Not "should still work" — run. This one gate is what catches a
+   README command that names an interpreter path that only exists on one OS, or
+   a documented call that raises the wrong error.
+
+**A physics claim that reaches no user is not a shipped feature.** Rules 1–5
+are the first half of that sentence. Rules 6–9 are the second.
