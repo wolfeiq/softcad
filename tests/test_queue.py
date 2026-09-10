@@ -463,3 +463,57 @@ class TestSeverityOrdersFindingsAgainstEachOther:
         _run(queue, "add", "two", "--why", "b")
         for task in queue.load()["tasks"]:
             assert "front" in task
+
+
+class TestBlockedPrintsLast:
+    """Auditor finding #14 — and the second time this has been broken.
+
+    A terminal shows the end of its output, so the last block is the one a
+    returning human actually reads, and the parked decisions are the only
+    output of an unattended week that needs one. LOOP.md tells Mary to read
+    that block first.
+
+    Finding #12 fixed the pointer. The very next commit added the obsolete
+    section *after* blocked and silently reverted it -- prose in the source
+    saying "blocked prints last" is not a guard, so these are.
+    """
+
+    def _sections(self, queue, capsys) -> list:
+        _run(queue, "show")
+        out = capsys.readouterr().out
+        order = []
+        for line in out.splitlines():
+            if line.startswith("NEXT UP"):
+                order.append("todo")
+            elif line.startswith("SKIPPED BY TRIAGE"):
+                order.append("obsolete")
+            elif line.startswith("BLOCKED"):
+                order.append("blocked")
+        return order
+
+    def test_blocked_comes_after_skipped(self, queue, capsys):
+        _run(queue, "add", "parked", "--why", "x")
+        _run(queue, "add", "stale", "--why", "y")
+        _run(queue, "block", "1", "--why", "needs Mary: buy the licence or migrate")
+        _run(queue, "skip", "2", "--why", "already done by abc123")
+
+        order = self._sections(queue, capsys)
+        assert "blocked" in order and "obsolete" in order
+        assert order.index("blocked") > order.index("obsolete")
+
+    def test_blocked_is_the_final_section(self, queue, capsys):
+        """Not merely after `obsolete` -- last outright. A third section added
+        later would otherwise slide underneath it exactly as this one did."""
+        _run(queue, "add", "parked", "--why", "x")
+        _run(queue, "add", "stale", "--why", "y")
+        _run(queue, "add", "live", "--why", "z")
+        _run(queue, "block", "1", "--why", "needs Mary")
+        _run(queue, "skip", "2", "--why", "superseded")
+
+        assert self._sections(queue, capsys)[-1] == "blocked"
+
+    def test_the_protocol_still_points_at_the_bottom(self):
+        """The pointer and the ordering are two halves of one claim. Fixing
+        either alone leaves them disagreeing, which is how this broke."""
+        text = (ROOT / ".claude" / "LOOP.md").read_text(encoding="utf-8")
+        assert "read the BLOCKED block at the bottom first" in text

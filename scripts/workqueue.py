@@ -222,11 +222,18 @@ def cmd_show(args) -> int:
         print("\nNEXT UP")
         for t in todo[: args.limit]:
             print(f"  #{t['id']} [{t['kind']}] {t['title']}")
-    if blocked:
-        print("\nBLOCKED — these need a human")
-        for t in blocked:
-            print(f"  #{t['id']} {t['title']}")
-            print(f"      {t.get('blocked_why', t['why'])}")
+    # Skipped work first, then blocked. **BLOCKED PRINTS LAST ON PURPOSE.**
+    #
+    # A terminal shows the end of the output, so the last block is the one a
+    # returning human actually reads, and the parked decisions are the only
+    # output of an unattended week that needs one. The obsolete list is
+    # informational -- work the loop decided against, already reasoned about.
+    #
+    # This ordering has been broken once already: the section below was
+    # appended after `blocked` when it was added, which silently reverted the
+    # fix for finding #12 from the immediately preceding commit and pointed
+    # LOOP.md's "read the BLOCKED block at the bottom first" at the wrong list.
+    # A test now pins it, because the prose above did not.
     if obsolete:
         print("\nSKIPPED BY TRIAGE — these stopped being the right thing to do")
         for t in obsolete:
@@ -234,6 +241,11 @@ def cmd_show(args) -> int:
             print(f"  #{t['id']} {t['title']}"
                   + (f"  (superseded by {sup})" if sup else ""))
             print(f"      {t.get('obsolete_why', '')}")
+    if blocked:
+        print("\nBLOCKED — these need a human")
+        for t in blocked:
+            print(f"  #{t['id']} {t['title']}")
+            print(f"      {t.get('blocked_why', t['why'])}")
     if not active and not todo:
         print("\nQUEUE EMPTY — pick the next item from the plan and add it.")
     return 1 if problems else 0
