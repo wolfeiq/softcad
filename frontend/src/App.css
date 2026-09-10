@@ -121,6 +121,16 @@
   color: #e0c97b;
 }
 
+/* The tier comparison sits beside the headline number but must not read as a
+   second headline — it is the caveat on the one to its left. Recessed rather
+   than coloured by sign: a green "−62%" would read as an improvement when it
+   means the tier the user trusted was wrong by that much. */
+.toolbar .solve-readout.tier-delta {
+  color: #9aa0ab;
+  background: #262a33;
+  border: 1px solid #353a45;
+}
+
 .main {
   flex: 1;
   display: grid;

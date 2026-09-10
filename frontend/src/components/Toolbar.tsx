@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { listEnvelopes, type TierEnvelope } from '../api'
-import { useDocStore, type AnimateMode, type Quality } from '../store'
+import { solveDelta, tierLabel, useDocStore, type AnimateMode, type Quality } from '../store'
 import type { ParamValue, ProjectSummary } from '../types'
 
 interface ToolbarProps {
@@ -76,6 +76,12 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
   const requestSolve = useDocStore((s) => s.requestSolve)
   const solving = useDocStore((s) => s.solving)
   const solve = useDocStore((s) => s.solve)
+  const baselineSolve = useDocStore((s) => s.baselineSolve)
+  // Selected as two slices and combined here rather than with a
+  // `useDocStore(solveDelta)` selector: `solveDelta` builds a fresh object
+  // every call, and zustand v5 reads the selector as the store snapshot, so
+  // an unstable identity re-renders on every store touch.
+  const delta = useMemo(() => solveDelta(solve, baselineSolve), [solve, baselineSolve])
   const showSolved = useDocStore((s) => s.showSolved)
   const setShowSolved = useDocStore((s) => s.setShowSolved)
   const requestAnimation = useDocStore((s) => s.requestAnimation)
@@ -404,6 +410,36 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
         <span className="solve-readout" title={`${solve.steps} steps, ${solve.quality} quality`}>
           max {solve.maxDisplacement.toFixed(2)} mm
           {!solve.converged && <span className="warn"> (not converged)</span>}
+        </span>
+      )}
+      {/* The tier that was on screen before this one, and by how much this one
+          disagrees with it. Running the accurate tier used to overwrite the
+          approximate result outright, so the fast tier the user had been
+          reading vanished at exactly the moment there was something to check
+          it against — which is what lets a preview be quietly authoritative.
+
+          Both figures are the same part under the same load, so this ratio is
+          the tier gap on THIS design, not the published envelope's gap on a
+          reference beam. That matters because the envelopes disagree with each
+          other by mode: Tier 1 reaches 0.36–0.56 of closed form in bending but
+          0.09–0.13 under pressure, and where a mixed-mode part falls between
+          them is unresolved. A measured ratio does not resolve it either — but
+          it is this part's number rather than a band borrowed from another. */}
+      {delta && (
+        <span
+          className="solve-readout tier-delta"
+          title={
+            `${tierLabel(delta.current.quality)} ${delta.current.maxDisplacement.toFixed(3)} mm ` +
+            `vs ${tierLabel(delta.baseline.quality)} ${delta.baseline.maxDisplacement.toFixed(3)} mm ` +
+            `= ${delta.ratio.toFixed(2)}x. Same geometry, same load — the baseline is dropped ` +
+            `on any edit. Absolute values from either tier are under-predictions; ` +
+            `the comparison between them is the point.`
+          }
+        >
+          vs {tierLabel(delta.baseline.quality)} {delta.baseline.maxDisplacement.toFixed(2)} mm (
+          {delta.fraction >= 0 ? '+' : '−'}
+          {Math.abs(delta.fraction * 100).toFixed(0)}%)
+          {!delta.baseline.converged && <span className="warn"> baseline not converged</span>}
         </span>
       )}
       {/* What the mesher and solver said while producing that number.

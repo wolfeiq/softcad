@@ -2,25 +2,18 @@ import { create } from 'zustand'
 import { pickFeature, wsUrl } from './api'
 import type {
   AnalysisMessage, FeatureNodeData, ParamValue, ServerMessage } from './types'
+import { retainBaseline, type SolveData } from './tierDelta'
+
+// Re-exported so components keep importing their store-adjacent helpers from
+// one place; the logic lives in `tierDelta.ts` because that file has no
+// imports of its own and can therefore be run directly.
+export { solveDelta, tierLabel, type SolveDelta } from './tierDelta'
+export type { SolveData } from './tierDelta'
 
 interface MeshData {
   vertices: Float32Array
   faces: Uint32Array
   stiffness: Float32Array | null
-}
-
-interface SolveData {
-  vertices: Float32Array
-  faces: Uint32Array
-  displacementNormalized: Float32Array
-  maxDisplacement: number
-  converged: boolean
-  steps: number
-  quality: string
-  /** What the mesher and solver said while producing this result. Empty is
-   *  the common case; a non-empty list is the tool telling the user something
-   *  about the number it just gave them. */
-  notes: string[]
 }
 
 interface AnimationData {
@@ -68,6 +61,19 @@ interface DocState {
   errorMessage: string | null
   viewMode: ViewMode
   solve: SolveData | null
+  /** The last solve of a *different* tier on this same geometry, kept so the
+   *  accurate tier can be read against the approximate one it replaced.
+   *
+   *  Running the accurate tier used to overwrite `solve` outright, which threw
+   *  away the only thing that says how wrong the fast tier was — and the fast
+   *  tier is the one the user has been looking at. Both figures describe the
+   *  same part, so the difference between them is the tier's error on THIS
+   *  design rather than the published envelope's error on a reference beam.
+   *
+   *  Cleared by every edit that invalidates `solve`. A baseline that outlived
+   *  its geometry would be worse than none: it would render as a confident
+   *  percentage comparing two different parts. */
+  baselineSolve: SolveData | null
   solving: boolean
   showSolved: boolean
   /** bumped to ask the viewport to reframe the model */
@@ -144,6 +150,7 @@ export const useDocStore = create<DocState>((set, get) => ({
   errorMessage: null,
   viewMode: 'solid',
   solve: null,
+  baselineSolve: null,
   solving: false,
   showSolved: true,
   fitToken: 0,
@@ -156,7 +163,7 @@ export const useDocStore = create<DocState>((set, get) => ({
 
   connect: (projectId: string) => {
     get().disconnect()
-    set({ projectId, status: 'connecting', errorMessage: null, mesh: null })
+    set({ projectId, status: 'connecting', errorMessage: null, mesh: null, solve: null, baselineSolve: null })
 
     const ws = new WebSocket(wsUrl(projectId))
     socket = ws
@@ -189,20 +196,27 @@ export const useDocStore = create<DocState>((set, get) => ({
       } else if (msg.type === 'solve_started') {
         set({ solving: true, errorMessage: null })
       } else if (msg.type === 'solve') {
-        set({
+        const next: SolveData = {
+          vertices: Float32Array.from(msg.vertices),
+          faces: Uint32Array.from(msg.faces),
+          displacementNormalized: Float32Array.from(msg.displacementNormalized),
+          maxDisplacement: msg.maxDisplacement,
+          converged: msg.converged,
+          steps: msg.steps,
+          quality: msg.quality,
+          notes: msg.notes ?? [],
+        }
+        set((state) => ({
           solving: false,
           showSolved: true,
-          solve: {
-            vertices: Float32Array.from(msg.vertices),
-            faces: Uint32Array.from(msg.faces),
-            displacementNormalized: Float32Array.from(msg.displacementNormalized),
-            maxDisplacement: msg.maxDisplacement,
-            converged: msg.converged,
-            steps: msg.steps,
-            quality: msg.quality,
-            notes: msg.notes ?? [],
-          },
-        })
+          solve: next,
+          // Demote the outgoing result to the baseline when it came from a
+          // different tier. Re-running the SAME tier is a repeat rather than a
+          // comparison, so it keeps whichever other tier is already held —
+          // otherwise a second click of Solve would quietly erase the contrast
+          // by making both slots the same tier.
+          baselineSolve: retainBaseline(state.solve, state.baselineSolve, next),
+        }))
       } else if (msg.type === 'animation_started') {
         set({ animating: true, errorMessage: null, animationProgress: { done: 0, total: msg.frames } })
       } else if (msg.type === 'animation_progress') {
@@ -349,6 +363,7 @@ export const useDocStore = create<DocState>((set, get) => ({
     // would show a deflection that belongs to a shape no longer displayed.
     set((state) => ({
       solve: null,
+      baselineSolve: null,
       animation: null,
       comparison: null,
       playing: false,
@@ -361,21 +376,21 @@ export const useDocStore = create<DocState>((set, get) => ({
   },
 
   addNode: (nodeType, params, inputIds, name) => {
-    set({ solve: null, animation: null, comparison: null, playing: false })
+    set({ solve: null, baselineSolve: null, animation: null, comparison: null, playing: false })
     send({ type: 'add_node', node_type: nodeType, params, input_ids: inputIds, name, set_root: true })
   },
 
   setRootNode: (nodeId) => {
-    set({ rootId: nodeId, solve: null, animation: null, comparison: null, playing: false })
+    set({ rootId: nodeId, solve: null, baselineSolve: null, animation: null, comparison: null, playing: false })
     send({ type: 'set_root', node_id: nodeId })
   },
 
   undo: () => {
-    set({ solve: null, animation: null, comparison: null, playing: false })
+    set({ solve: null, baselineSolve: null, animation: null, comparison: null, playing: false })
     send({ type: 'undo' })
   },
   redo: () => {
-    set({ solve: null, animation: null, comparison: null, playing: false })
+    set({ solve: null, baselineSolve: null, animation: null, comparison: null, playing: false })
     send({ type: 'redo' })
   },
 }))
