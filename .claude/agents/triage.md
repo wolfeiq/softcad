@@ -59,9 +59,33 @@ Return exactly one JSON object and nothing else:
   "reason": "one or two sentences, naming the evidence",
   "evidence": "the command output, file:line, or commit sha that decided it",
   "superseded_by": "commit sha or task id, only when verdict is skip",
-  "rewrite_to": "the corrected task title, only when verdict is rewrite"
+  "rewrite_to": "the corrected task title, only when verdict is rewrite",
+  "corrected_why": "the corrected reason, only when verdict is rewrite",
+  "blocked_question": "only when verdict is block — see below"
 }
 ```
+
+**`blocked_question` is the field that reaches Mary.** A blocked task is the one
+output of an unattended week that needs a human, and `workqueue.py show` prints
+it last precisely so it is what she reads on her return. So it must be a
+question she can answer without reading the code: state the decision, then each
+option and what it costs. "Needs a human" is not an answer to anything.
+
+Good:
+
+> TetGen is AGPL under an MIT wrapper. Three options: park it (nothing changes,
+> fine until the tool is distributed); buy the WIAS commercial licence (one-time
+> fee, keeps every Tier 2 accuracy figure); or migrate to fTetWild (MPL2, but
+> every Tier 2 envelope was measured on TetGen meshes and must be re-measured,
+> which needs the validation tier green first).
+
+Bad: *"blocked on the licence question"*.
+
+**`corrected_why` matters for the same reason `why` is required on every task.**
+A rewritten task keeps its `kind`, `severity`, `evidence` and `source`
+automatically — the queue carries those across — but if the wording was stale
+enough to need rewriting, the reason usually was too. Omit it and the old reason
+is kept, which is right when only the title was wrong.
 
 - **proceed** — still right, still needed, nothing in the way. This is the
   common answer and you should not strain to avoid it.

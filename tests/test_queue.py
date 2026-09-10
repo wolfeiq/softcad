@@ -517,3 +517,149 @@ class TestBlockedPrintsLast:
         either alone leaves them disagreeing, which is how this broke."""
         text = (ROOT / ".claude" / "LOOP.md").read_text(encoding="utf-8")
         assert "read the BLOCKED block at the bottom first" in text
+
+
+class TestRewriteIsLossless:
+    """Auditor findings #15 and #16, merged on triage's verdict — one defect at
+    one seam, the triage verdict handoff.
+
+    The protocol used to spell `rewrite` as `skip` then `add`. Two writes, and
+    `add` carries none of what a finding is made of.
+    """
+
+    def _finding(self, queue, title="wrong number", severity="high"):
+        _run(queue, "audit-finding", title, "--why", "a unit is off by 10^9",
+             "--severity", severity, "--evidence", "fill_report volume in mm^3")
+        return queue.load()["tasks"][-1]["id"]
+
+    def test_a_rewrite_carries_severity_evidence_and_source(self, queue):
+        """`add` writes none of these: no such flags, and `source` defaults to
+        "plan". Since `fix` sorts first, the task triage looks at is usually an
+        auditor finding — so the common rewrite destroyed the severity the sort
+        depends on and the evidence that justified the finding."""
+        old_id = self._finding(queue)
+        _run(queue, "rewrite", str(old_id), "corrected title")
+
+        new = queue.load()["tasks"][-1]
+        assert new["title"] == "corrected title"
+        assert new["severity"] == "high"
+        assert new["evidence"] == "fill_report volume in mm^3"
+        assert new["source"] == "auditor"
+        assert new["kind"] == "fix"
+        assert new["rewritten_from"] == old_id
+
+    def test_a_rewrite_keeps_its_place_rather_than_jumping_the_queue(self, queue):
+        """The old row passed `--front`, which sits ahead of severity in the
+        sort key — so a rewritten `low` finding permanently outranked every
+        queued `high` one. A rewrite corrects wording, not priority."""
+        high = self._finding(queue, "real bug", "high")
+        low = self._finding(queue, "cosmetic", "low")
+        _run(queue, "rewrite", str(low), "cosmetic, reworded")
+
+        order = [t["title"] for t in queue._sorted_todo(queue.load()["tasks"])]
+        assert order[0] == "real bug", f"a rewritten low finding jumped the queue: {order}"
+        assert queue.load()["tasks"][-1]["front"] is False
+        assert high  # the high finding is still queued, not displaced
+
+    def test_the_old_task_is_retired_with_a_pointer(self, queue):
+        old_id = self._finding(queue)
+        _run(queue, "rewrite", str(old_id), "corrected", "--reason", "named a renamed file")
+
+        old = queue.load()["tasks"][0]
+        new_id = queue.load()["tasks"][-1]["id"]
+        assert old["status"] == "obsolete"
+        assert old["superseded_by"] == f"#{new_id}"
+        assert "named a renamed file" in old["obsolete_why"]
+
+    def test_the_corrected_why_replaces_the_old_one_only_when_given(self, queue):
+        old_id = self._finding(queue)
+        _run(queue, "rewrite", str(old_id), "t1", "--why", "the real reason")
+        assert queue.load()["tasks"][-1]["why"] == "the real reason"
+
+        second = self._finding(queue, "another")
+        _run(queue, "rewrite", str(second), "t2")
+        assert queue.load()["tasks"][-1]["why"] == "a unit is off by 10^9"
+
+    def test_a_rewrite_is_one_atomic_write(self, queue, monkeypatch):
+        """The reason this is a subcommand rather than two. If `add` failed
+        after `skip` succeeded, the task was retired with no replacement — gone
+        from an unattended queue with nothing to notice."""
+        old_id = self._finding(queue)
+        before = queue.QUEUE.read_text(encoding="utf-8")
+
+        def die(*a, **k):
+            raise RuntimeError("disk full")
+
+        monkeypatch.setattr(queue.json, "dump", die)
+        with pytest.raises(RuntimeError):
+            _run(queue, "rewrite", str(old_id), "corrected")
+
+        assert queue.QUEUE.read_text(encoding="utf-8") == before
+        assert queue.load()["tasks"][0]["status"] == "todo", (
+            "the original was retired by a write that failed")
+
+    def test_a_done_task_cannot_be_rewritten(self, queue):
+        """Rewriting shipped work re-queues something that already landed."""
+        old_id = self._finding(queue)
+        _run(queue, "done", str(old_id))
+        with pytest.raises(SystemExit, match="already done"):
+            _run(queue, "rewrite", str(old_id), "corrected")
+
+
+class TestTheHandoffContractIsComplete:
+    def test_every_verdict_maps_to_one_command(self):
+        """Triage's four verdicts map onto four subcommands, one atomic write
+        each, so a verdict cannot half-apply."""
+        text = (ROOT / ".claude" / "LOOP.md").read_text(encoding="utf-8")
+        table = text[text.index("| verdict | do this |"):text.index("Each verdict is")]
+        for verdict, command in (("skip", "workqueue.py skip"),
+                                 ("rewrite", "workqueue.py rewrite"),
+                                 ("block", "workqueue.py block")):
+            assert f"`{verdict}`" in table, f"{verdict} has no row"
+            assert command in table, f"{verdict} does not call {command}"
+
+    def test_the_table_pins_all_four_verdicts_not_just_the_prose(self):
+        """Auditor finding #17: the previous test asserted only that each
+        verdict word appeared *somewhere* in LOOP.md — and `proceed` also
+        appears in the calibration paragraph, `skip` in step 2. Deleting the two
+        rows that decide whether work happens at all left it green."""
+        text = (ROOT / ".claude" / "LOOP.md").read_text(encoding="utf-8")
+        table = text[text.index("| verdict | do this |"):text.index("Each verdict is")]
+        for verdict in ("proceed", "skip", "rewrite", "block"):
+            assert f"| `{verdict}` |" in table, f"{verdict} is not a row in the table"
+
+    def test_the_contract_carries_what_the_rows_consume(self):
+        """The other end of the same seam. LOOP.md's rows read
+        `blocked_question` and `corrected_why`; if the brief never asks triage
+        to produce them, the rows interpolate nothing."""
+        brief = (ROOT / ".claude" / "agents" / "triage.md").read_text(encoding="utf-8")
+        loop = (ROOT / ".claude" / "LOOP.md").read_text(encoding="utf-8")
+        for key in ("blocked_question", "corrected_why", "rewrite_to", "superseded_by"):
+            assert key in brief, f"triage.md never defines {key}"
+            assert key in loop, f"LOOP.md never consumes {key}"
+
+    def test_the_blocked_question_must_be_answerable(self):
+        """`blocked_why` is what Mary reads first on her return. A question she
+        cannot answer without reading the code is not a question."""
+        # Whitespace-collapsed: these files are hard-wrapped at 80 columns, so
+        # asserting on a raw substring pins the line breaks rather than the
+        # prose, and any reflow breaks the test for no reason.
+        brief = " ".join(
+            (ROOT / ".claude" / "agents" / "triage.md")
+            .read_text(encoding="utf-8").split())
+        assert "state the decision, then each option and what it costs" in brief
+        assert '"Needs a human" is not an answer' in brief
+
+
+class TestTheUsageBlockIsTheHelpText:
+    def test_every_subcommand_is_documented(self):
+        """Auditor finding #18. The module docstring is passed as
+        `ArgumentParser(description=__doc__)`, so a subcommand missing from it
+        does not exist as far as `--help` is concerned — and consulting the
+        script is the whole point, since nothing is meant to hand-edit the JSON."""
+        import subprocess
+        source = SCRIPT.read_text(encoding="utf-8")
+        usage = source[source.index("Usage:"):source.index('"""', source.index("Usage:"))]
+        for command in ("show", "add", "start", "done", "block", "skip",
+                        "rewrite", "audit-finding", "validate"):
+            assert f"workqueue.py {command}" in usage, f"{command} is undocumented"

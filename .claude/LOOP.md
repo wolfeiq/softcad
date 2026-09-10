@@ -77,9 +77,23 @@ Act on its verdict:
 | verdict | do this |
 |---|---|
 | `proceed` | continue to 3b |
-| `skip` | `workqueue.py skip <id> --why "<reason>" --superseded-by "<sha>"`, then take the next task and triage that one |
-| `rewrite` | `workqueue.py skip <id> --why "superseded by a corrected version"` then `workqueue.py add "<rewrite_to>" --why "<original why, corrected>" --kind <same> --front`, and triage the new one |
-| `block` | `workqueue.py block <id> --why "<the question and the options>"`, then take the next task |
+| `skip` | `workqueue.py skip <id> --why "<reason>" --superseded-by "<superseded_by>"`, then take the next task and triage that one |
+| `rewrite` | `workqueue.py rewrite <id> "<rewrite_to>" --why "<corrected_why>" --reason "<reason>"`, then triage the new task |
+| `block` | `workqueue.py block <id> --why "<blocked_question>"`, then take the next task |
+
+Each verdict is **one command and one atomic write**, so a verdict cannot
+half-apply. That is why `rewrite` is its own subcommand rather than a `skip`
+followed by an `add`: two writes, and if the second failed the task was retired
+with no replacement — gone from the queue entirely, in an unattended loop, with
+nothing to notice.
+
+`rewrite` carries `kind`, `severity`, `evidence`, `source` and the task's place
+in the queue across by itself. Do not re-file a rewritten task through `add`:
+`add` has no `--severity` and no `--evidence` and defaults `--source` to `plan`,
+so the common case — rewriting an auditor finding, since `fix` sorts first —
+destroyed the severity the sort depends on and the evidence that justified it.
+And passing `--front` outranks severity in the sort key, which let a rewritten
+`low` finding jump every queued `high` one.
 
 **Why this is worth a subagent every cycle.** The queue is written days before
 it is executed. A task can stop being right without anyone recording it: a later

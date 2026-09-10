@@ -17,14 +17,25 @@ a laptop restart, or a crash mid-task. That matters more than it sounds:
 *state* is not. Losing the session costs one command to restart; it costs no
 work.
 
+This docstring is the `--help` text, so a subcommand missing from it does not
+exist as far as an agent consulting the script is concerned -- and consulting
+the script is the whole point, since nothing is meant to hand-edit the JSON.
+
 Usage:
     python scripts/workqueue.py show
     python scripts/workqueue.py add "title" --why "..." --kind feature [--front]
     python scripts/workqueue.py start <id>
     python scripts/workqueue.py done <id> [--commit <sha>]
-    python scripts/workqueue.py block <id> --why "..."
+    python scripts/workqueue.py block <id> --why "<the question, and the options>"
+    python scripts/workqueue.py skip <id> --why "..." [--superseded-by <sha|#id>]
+    python scripts/workqueue.py rewrite <id> "corrected title" [--why "..."]
     python scripts/workqueue.py audit-finding "title" --why "..." --severity high
+                                              [--evidence "..."]
     python scripts/workqueue.py validate
+
+Triage's four verdicts map onto exactly four of those: `proceed` -> `start`,
+`skip` -> `skip`, `rewrite` -> `rewrite`, `block` -> `block`. Each is one
+command and one atomic write, so a verdict cannot half-apply.
 """
 
 from __future__ import annotations
@@ -362,6 +373,58 @@ def cmd_skip(args) -> int:
     return 0
 
 
+def cmd_rewrite(args) -> int:
+    """Replace a task with a corrected version, carrying everything across.
+
+    **One command, one `save`, because the alternative loses tasks.** The
+    protocol used to spell this as `skip` followed by `add`: two writes, and if
+    the second failed the task was retired with no replacement -- gone from the
+    queue entirely, in an unattended loop, with nothing to notice it.
+
+    **It carries `severity`, `evidence`, `source` and `kind`.** `add` writes
+    none of the first three: it has no such flags and defaults `source` to
+    "plan". Since `fix` sorts first, the task triage looks at is usually an
+    auditor finding, so the common rewrite destroyed the severity the sort
+    depends on, the evidence the auditor gathered, and the provenance that made
+    it recognisable as a finding at all.
+
+    **And it keeps the task's place rather than jumping the queue.** The old
+    row passed `--front`, which sits ahead of severity in the sort key -- so a
+    rewritten `low` finding permanently outranked every queued `high` one. A
+    rewrite corrects a task's wording, not its priority; `seq` is inherited so
+    it sorts exactly where the original did.
+    """
+    data = load()
+    old = _find(data, args.id)
+    if old["status"] == "done":
+        raise SystemExit(
+            f"#{old['id']} is already done; rewriting it would queue work that "
+            "has shipped. File a new task instead.")
+
+    new = dict(old)
+    new["id"] = data["next_id"]
+    new["title"] = args.title
+    new["why"] = args.why or old.get("why", "")
+    new["status"] = "todo"
+    new["seq"] = old.get("seq", old["id"])
+    new["front"] = bool(old.get("front"))
+    new["rewritten_from"] = old["id"]
+    for stale in ("obsolete_why", "superseded_by", "blocked_why", "commit"):
+        new.pop(stale, None)
+
+    old["status"] = "obsolete"
+    old["obsolete_why"] = (f"rewritten as #{new['id']}: "
+                           + (args.reason or "triage judged the wording stale"))
+    old["superseded_by"] = f"#{new['id']}"
+
+    data["next_id"] += 1
+    data["tasks"].append(new)
+    save(data)
+    print(f"rewrote #{old['id']} as #{new['id']} [{new['kind']}"
+          + (f"/{new['severity']}" if new.get("severity") else "") + f"] {new['title']}")
+    return 0
+
+
 def cmd_validate(args) -> int:
     problems = validate(load())
     for p in problems:
@@ -409,6 +472,13 @@ def main(argv=None) -> int:
     p.add_argument("--superseded-by", default="",
                    help="commit sha or task id that already did this")
     p.set_defaults(func=cmd_skip)
+
+    p = sub.add_parser("rewrite")
+    p.add_argument("id", type=int)
+    p.add_argument("title", help="the corrected title")
+    p.add_argument("--why", default="", help="corrected reason; the old one is kept if omitted")
+    p.add_argument("--reason", default="", help="why the old wording was stale")
+    p.set_defaults(func=cmd_rewrite)
 
     p = sub.add_parser("validate"); p.set_defaults(func=cmd_validate)
 

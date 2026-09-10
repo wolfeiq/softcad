@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 19,
+  "next_id": 20,
   "tasks": [
     {
       "id": 1,
@@ -162,10 +162,12 @@
       "kind": "fix",
       "title": "The rewrite verdict re-queues a finding through add, losing severity, evidence and source",
       "why": "LOOP.md's rewrite row calls 'add', which writes no severity and no evidence and defaults source to 'plan'. 7 of 13 queued items are source:auditor and fix sorts first, so the task triage sees is usually a finding -- a rewrite on one destroys the severity the sort now depends on, the evidence the auditor gathered, and the provenance. The row also omits --superseded-by, so the retired task carries a generic reason with no pointer to its replacement.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "add subparser: title, --why, --kind, --source, --front. No --severity/--evidence."
+      "evidence": "add subparser: title, --why, --kind, --source, --front. No --severity/--evidence.",
+      "obsolete_why": "merged into the triage-handoff fix on triage's verdict: same seam, same three files",
+      "superseded_by": "#19"
     },
     {
       "id": 16,
@@ -174,10 +176,12 @@
       "kind": "fix",
       "title": "triage.md's output contract cannot supply what LOOP.md's block and rewrite rows need",
       "why": "The contract is {verdict, reason, evidence, superseded_by, rewrite_to}. LOOP.md's block row needs 'the question and the options' and its rewrite row needs a corrected why -- neither exists as a key, and the brief never asks triage to pose a question. blocked_why is what Mary reads first, and LOOP.md sets that bar itself. proceed and skip map cleanly; the other two do not.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "triage.md keys vs LOOP.md rows 81-82"
+      "evidence": "triage.md keys vs LOOP.md rows 81-82",
+      "obsolete_why": "merged into the triage-handoff fix on triage's verdict: same seam, same three files",
+      "superseded_by": "#19"
     },
     {
       "id": 17,
@@ -202,6 +206,18 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "docstring lines 21-27 vs subparsers 339-375"
+    },
+    {
+      "id": 19,
+      "seq": 19,
+      "front": false,
+      "kind": "fix",
+      "title": "Make the triage handoff lossless: a rewrite keeps severity, evidence, source and a pointer to its replacement, and the contract carries the blocked question and the corrected why",
+      "why": "One defect at one seam, merged from #15 and #16 on triage's verdict. LOOP.md's rewrite row re-queues through 'add', which has no --severity, no --evidence, defaults --source to 'plan' and omits --superseded-by; and triage.md's contract has no key for a blocked question or a corrected why. They collide on the same table row and share all three files, so splitting them means two passes of the nine-minute gate with the first landing half a row. Reproduced: a high finding with evidence 'E-A' rewritten per line 81 comes back severity=None source=plan evidence=None, with no pointer on the retired record. And --front precedes severity in the sort key, so a rewritten LOW finding outranks every queued HIGH one.",
+      "status": "in_progress",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "add subparser takes only title/--why/--kind/--source/--front. _sorted_todo key is (PRIORITY, front, SEVERITY, seq) -- front at position 2, severity at 3. triage.md keys lack a blocked question and a corrected why."
     }
   ]
 }
