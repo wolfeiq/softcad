@@ -102,7 +102,7 @@
       "kind": "fix",
       "title": "test_save_replaces_rather_than_truncates cannot fail against its own claim",
       "why": "Docstring claims os.replace atomicity; the body only asserts both writes parsed. A naive truncate-in-place write passes byte for byte. The interrupted-save path, the temp-file cleanup and the same-filesystem placement are all untested.",
-      "status": "todo",
+      "status": "in_progress",
       "source": "auditor",
       "severity": "medium",
       "evidence": "assertions are json.loads(before)['tasks'] and len(after)==2"

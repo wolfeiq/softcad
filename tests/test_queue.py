@@ -143,15 +143,76 @@ class TestTheWriteIsAtomic:
         with pytest.raises(SystemExit, match="not valid JSON"):
             queue.load()
 
-    def test_save_replaces_rather_than_truncates(self, queue):
-        """`os.replace` is atomic on Windows and POSIX alike, so a crash
-        mid-save leaves the previous file intact rather than an empty one."""
+    def test_a_crash_mid_save_leaves_the_previous_file_intact(self, queue, monkeypatch):
+        """The property this class is named for, actually exercised.
+
+        The first version of this test added two tasks and asserted both files
+        parsed -- which a naive `QUEUE.write_text(json.dumps(data))` passes
+        byte for byte, since it is the *interrupted* case that separates
+        truncate-in-place from write-then-replace. So the one property being
+        claimed was the one property untested, and a refactor away from
+        `os.replace` would have landed green.
+
+        Here the write is interrupted for real. Under truncate-in-place the
+        queue is now empty or half-written and the loop's only memory is gone;
+        under write-then-replace the previous file was never opened.
+        """
         _run(queue, "add", "one", "--why", "x")
-        before = queue.QUEUE.read_text(encoding="utf-8")
+        original = queue.QUEUE.read_text(encoding="utf-8")
+
+        data = queue.load()
+        data["tasks"].append({"id": 2, "seq": 2, "kind": "fix", "title": "two",
+                              "why": "y", "status": "todo", "source": "test"})
+
+        def die(*args, **kwargs):
+            raise RuntimeError("disk full")
+
+        monkeypatch.setattr(queue.json, "dump", die)
+        with pytest.raises(RuntimeError):
+            queue.save(data)
+
+        assert queue.QUEUE.read_text(encoding="utf-8") == original, (
+            "the previous queue was damaged by a failed write")
+        assert json.loads(queue.QUEUE.read_text(encoding="utf-8"))["tasks"]
+
+    def test_a_failed_save_leaves_no_temp_debris(self, queue, monkeypatch):
+        """The `except BaseException` cleanup in `save`. Without it every
+        failed write leaves a `.tmp` beside the queue, and a week of hourly
+        firings turns that into a directory nobody prunes."""
+        _run(queue, "add", "one", "--why", "x")
+
+        def die(*args, **kwargs):
+            raise RuntimeError("disk full")
+
+        monkeypatch.setattr(queue.json, "dump", die)
+        with pytest.raises(RuntimeError):
+            queue.save(queue.load())
+
+        assert list(queue.QUEUE.parent.glob("*.tmp")) == []
+
+    def test_the_temp_file_is_written_beside_the_queue(self, queue, monkeypatch):
+        """`os.replace` is only atomic within one filesystem, and on Windows it
+        raises outright across volumes. Writing the temp file to the system temp
+        dir would therefore work on a dev box whose repo happens to sit on C:
+        and fail on one where it does not."""
+        seen = {}
+        real = queue.tempfile.mkstemp
+
+        def spy(*args, **kwargs):
+            seen["dir"] = kwargs.get("dir")
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(queue.tempfile, "mkstemp", spy)
+        _run(queue, "add", "one", "--why", "x")
+
+        assert seen["dir"] is not None, "mkstemp was called without a dir"
+        assert Path(seen["dir"]) == queue.QUEUE.parent
+
+    def test_a_successful_save_is_still_readable(self, queue):
+        """The ordinary path, kept so the atomicity work cannot break it."""
+        _run(queue, "add", "one", "--why", "x")
         _run(queue, "add", "two", "--why", "y")
-        after = queue.QUEUE.read_text(encoding="utf-8")
-        assert json.loads(before)["tasks"]
-        assert len(json.loads(after)["tasks"]) == 2
+        assert len(json.loads(queue.QUEUE.read_text(encoding="utf-8"))["tasks"]) == 2
 
 
 class TestTheLoopProtocolIsCommitted:
