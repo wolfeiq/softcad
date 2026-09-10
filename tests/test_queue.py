@@ -398,3 +398,68 @@ class TestTheProtocolGatesOnTriage:
         text = (ROOT / ".claude" / "LOOP.md").read_text(encoding="utf-8")
         assert "never interrupts work in flight" in text
         assert "do not re-run triage on it" in text
+
+
+class TestSeverityOrdersFindingsAgainstEachOther:
+    """Auditor finding #13, found by the auditor auditing the commit that
+    created it.
+
+    `--severity` was a constrained choice, written onto the task, printed back,
+    and read by nothing. So a `low` finding filed on Monday sorted ahead of a
+    `high` one filed on Tuesday and stayed ahead all week -- the loop would work
+    through cosmetic findings while a wrong number waited behind them.
+    """
+
+    def test_a_later_high_finding_outranks_an_earlier_low_one(self, queue):
+        _run(queue, "audit-finding", "cosmetic", "--why", "a", "--severity", "low")
+        _run(queue, "audit-finding", "wrong number", "--why", "b", "--severity", "high")
+        order = queue._sorted_todo(queue.load()["tasks"])
+        assert [t["title"] for t in order] == ["wrong number", "cosmetic"]
+
+    def test_findings_of_equal_severity_keep_the_auditors_order(self, queue):
+        """The property the previous fix established, which must survive this
+        one: within a severity the auditor reports worst-first, and insertion
+        order is what preserves that."""
+        _run(queue, "audit-finding", "first", "--why", "a", "--severity", "high")
+        _run(queue, "audit-finding", "second", "--why", "b", "--severity", "high")
+        order = queue._sorted_todo(queue.load()["tasks"])
+        assert [t["title"] for t in order] == ["first", "second"]
+
+    def test_every_finding_still_outranks_every_feature(self, queue):
+        """Severity sorts *within* the fix band, never across it. A `low`
+        finding is still a defect in code already pushed, and a feature built
+        on top of it is a feature built on a bug."""
+        _run(queue, "add", "planned feature", "--why", "from the plan")
+        _run(queue, "audit-finding", "cosmetic", "--why", "a", "--severity", "low")
+        order = queue._sorted_todo(queue.load()["tasks"])
+        assert [t["title"] for t in order] == ["cosmetic", "planned feature"]
+
+    def test_features_keep_their_plan_order_among_themselves(self, queue):
+        """Non-findings carry no severity and share the default rank, so `seq`
+        decides. Ranking them first would let any feature jump every medium
+        finding; ranking them last would bury the plan behind one cosmetic note."""
+        for title in ("one", "two", "three"):
+            _run(queue, "add", title, "--why", "from the plan")
+        order = queue._sorted_todo(queue.load()["tasks"])
+        assert [t["title"] for t in order] == ["one", "two", "three"]
+
+    def test_the_default_rank_sits_between_high_and_low(self, queue):
+        assert queue.SEVERITY["high"] < queue.DEFAULT_SEVERITY_RANK < queue.SEVERITY["low"]
+
+    def test_an_unknown_severity_does_not_crash_the_sort(self, queue):
+        """Same class of bug as the unknown `kind` the last audit found: the
+        sort runs before `show` prints what `validate` reported."""
+        _run(queue, "audit-finding", "one", "--why", "a")
+        data = queue.load()
+        data["tasks"][0]["severity"] = "catastrophic"
+        queue.save(data)
+        assert _run(queue, "show") == 0        # not a validated field, so sound
+        assert len(queue._sorted_todo(queue.load()["tasks"])) == 1
+
+    def test_a_finding_records_front_explicitly(self, queue):
+        """A task dict whose keys depend on which command created it is the
+        kind of difference that later gets relied on by accident."""
+        _run(queue, "audit-finding", "one", "--why", "a")
+        _run(queue, "add", "two", "--why", "b")
+        for task in queue.load()["tasks"]:
+            assert "front" in task

@@ -64,6 +64,23 @@ KINDS = ("fix", "feature", "chore", "question")
 
 PRIORITY = {kind: i for i, kind in enumerate(KINDS)}
 
+#: How an auditor finding's severity orders it against other findings.
+#:
+#: `--severity` was a constrained choice, written onto the task, printed back,
+#: and read by nothing: the sort key was (kind, front, seq) only. So a `low`
+#: finding filed on Monday sorted ahead of a `high` one filed on Tuesday, and
+#: stayed ahead for the rest of the week -- the loop would work through cosmetic
+#: findings while a wrong number sat behind them. Found by the auditor auditing
+#: the commit that created it.
+SEVERITY = {"high": 0, "medium": 1, "low": 2}
+
+#: Where a task with no severity sorts. The middle rank, not the best or the
+#: worst: every non-finding shares it, so their relative order stays whatever
+#: `seq` says, and a `high` finding still outranks them while a `low` one does
+#: not. Ranking them first would let any feature jump every medium finding;
+#: ranking them last would bury the whole plan behind one cosmetic note.
+DEFAULT_SEVERITY_RANK = SEVERITY["medium"]
+
 
 def _empty() -> Dict[str, Any]:
     return {"version": 1, "next_id": 1, "tasks": []}
@@ -173,6 +190,8 @@ def _sorted_todo(tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     # last rather than crashing; `validate` still reports it.
     return sorted(todo, key=lambda t: (PRIORITY.get(t.get("kind"), len(KINDS)),
                                        0 if t.get("front") else 1,
+                                       SEVERITY.get(t.get("severity"),
+                                                    DEFAULT_SEVERITY_RANK),
                                        t.get("seq", t.get("id", 0))))
 
 
@@ -244,10 +263,17 @@ def cmd_audit_finding(args) -> int:
     data = load()
     task = {
         "id": data["next_id"],
-        # `kind: fix` is what puts this ahead of every feature; `seq` stays
-        # ascending so several findings from one audit keep the auditor's own
-        # worst-first order rather than reversing.
+        # `kind: fix` is what puts this ahead of every feature; `severity` then
+        # orders findings against each other; `seq` stays ascending so several
+        # findings of the SAME severity keep the auditor's own worst-first order
+        # rather than reversing.
         "seq": data["next_id"],
+        # Written explicitly rather than left absent. `_sorted_todo` reads it
+        # with `.get`, so absence works -- but a task dict whose keys depend on
+        # which command created it is the kind of difference that later gets
+        # relied on by accident. Severity is the promotion mechanism inside the
+        # `fix` band; `front` is for a human overriding the plan.
+        "front": False,
         "kind": "fix",
         "title": args.title,
         "why": args.why,

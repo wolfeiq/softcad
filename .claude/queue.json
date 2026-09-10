@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 14,
+  "next_id": 19,
   "tasks": [
     {
       "id": 1,
@@ -136,10 +136,70 @@
       "kind": "fix",
       "title": "audit-finding --severity is stored but never read",
       "why": "Sort key is (kind, front, seq) only. A low finding filed Monday sorts ahead of a high finding filed Tuesday for the whole week. cmd_audit_finding also never writes front, so there is no way to promote within the fix band.",
-      "status": "todo",
+      "status": "in_progress",
       "source": "auditor",
       "severity": "low",
       "evidence": "grep severity: write, print, argparse. No read."
+    },
+    {
+      "id": 14,
+      "seq": 14,
+      "front": false,
+      "kind": "fix",
+      "title": "SKIPPED BY TRIAGE prints after BLOCKED, re-breaking finding #12",
+      "why": "cmd_show appends the obsolete section after the blocked one, so BLOCKED is no longer last. LOOP.md still says 'read the BLOCKED block at the bottom first' -- the sentence added by 9896bd2 to fix exactly this. Mary following it on her return reads the skipped list instead of the parked decisions, which LOOP.md itself calls the one output of a week-long run that needs a human. Escalated from the auditor's medium: it breaks something that worked, which is the brief's own definition of high. No test guards the ordering.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "git log -p -S 'at the bottom first' names only 9896bd2. show prints: counts, NEXT UP, BLOCKED, SKIPPED BY TRIAGE."
+    },
+    {
+      "id": 15,
+      "seq": 15,
+      "front": false,
+      "kind": "fix",
+      "title": "The rewrite verdict re-queues a finding through add, losing severity, evidence and source",
+      "why": "LOOP.md's rewrite row calls 'add', which writes no severity and no evidence and defaults source to 'plan'. 7 of 13 queued items are source:auditor and fix sorts first, so the task triage sees is usually a finding -- a rewrite on one destroys the severity the sort now depends on, the evidence the auditor gathered, and the provenance. The row also omits --superseded-by, so the retired task carries a generic reason with no pointer to its replacement.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "add subparser: title, --why, --kind, --source, --front. No --severity/--evidence."
+    },
+    {
+      "id": 16,
+      "seq": 16,
+      "front": false,
+      "kind": "fix",
+      "title": "triage.md's output contract cannot supply what LOOP.md's block and rewrite rows need",
+      "why": "The contract is {verdict, reason, evidence, superseded_by, rewrite_to}. LOOP.md's block row needs 'the question and the options' and its rewrite row needs a corrected why -- neither exists as a key, and the brief never asks triage to pose a question. blocked_why is what Mary reads first, and LOOP.md sets that bar itself. proceed and skip map cleanly; the other two do not.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "triage.md keys vs LOOP.md rows 81-82"
+    },
+    {
+      "id": 17,
+      "seq": 17,
+      "front": false,
+      "kind": "fix",
+      "title": "test_every_triage_verdict_has_an_action passes with the whole table deleted",
+      "why": "It asserts only that the backticked verdict appears somewhere in LOOP.md. 'proceed' also appears in the calibration paragraph and 'skip' in step 2, both outside the table -- so deleting the two rows that decide whether work happens at all leaves the test green. Only rewrite and block are actually pinned. A test covering the path where it cannot fail, in my own tests.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "Stripping all 4 table rows: proceed True, skip True, rewrite False, block False."
+    },
+    {
+      "id": 18,
+      "seq": 18,
+      "front": false,
+      "kind": "fix",
+      "title": "workqueue.py Usage docstring omits skip, and it is the --help text",
+      "why": "The docstring lists every subcommand except the new skip, and is passed as ArgumentParser(description=__doc__). An agent consulting --help to find out how to retire a task is told the command does not exist -- and the whole point of the script is that the agent never hand-edits the JSON.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "docstring lines 21-27 vs subparsers 339-375"
     }
   ]
 }
