@@ -552,3 +552,263 @@ def test_chamber_fill_is_a_retainable_report_kind():
     from softcad.api import ws
 
     assert "chamber_fill" in ws.ANALYSIS_KINDS
+
+
+# --- Stage 6 · convergence over the wire --------------------------------------
+
+
+def _analysis(client, pid: str, kind: str, **params) -> dict:
+    with client.websocket_connect(f"/ws/{pid}") as ws:
+        ws.receive_json()  # document
+        ws.receive_json()  # mesh
+        ws.send_json({"type": "run_analysis", "kind": kind,
+                      "request_id": kind, "params": params})
+        msg = ws.receive_json()
+        while msg["type"] == "analysis_progress":
+            msg = ws.receive_json()
+        return msg
+
+
+@pytest.mark.solve
+def test_a_convergence_study_reaches_the_browser(tmp_path, monkeypatch):
+    """Every accuracy figure in this project is quoted against a closed form,
+    which works only where one exists. For a real part there is none, and this
+    is the honest substitute -- reachable from Python since it was written and
+    never from the app."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "conv", "seed": "loaded_finger"}).json()
+
+    msg = _analysis(client, project["id"], "convergence", resolutions=[5, 7, 9])
+    assert msg["type"] == "analysis", msg
+    assert msg["kind"] == "convergence"
+
+    names = {q["name"] for q in msg["quantities"]}
+    assert any("at the finest mesh" in n for n in names)
+    assert "Richardson extrapolation to zero mesh size" in names
+
+    # the study is a curve, so it ships as one
+    assert len(msg["series"]) == 1
+    series = msg["series"][0]
+    assert series["xs"] == [5.0, 7.0, 9.0]
+    assert len(series["ys"]) == 3
+    assert all(q["basis"].strip() for q in msg["quantities"])
+
+
+@pytest.mark.solve
+def test_convergence_says_a_converged_answer_is_not_a_correct_one(tmp_path, monkeypatch):
+    """The caveat is the point of the whole analysis.
+
+    A systematically wrong formulation converges beautifully to the wrong
+    number, and this project has produced several. Shipping a green
+    "converged" without that sentence would turn a discretisation check into
+    an accuracy claim, which is the one thing it is not.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "conv", "seed": "loaded_finger"}).json()
+
+    msg = _analysis(client, project["id"], "convergence", resolutions=[5, 7])
+    joined = " ".join(msg["notes"])
+    assert "not a correct one" in joined
+    assert "necessary, not sufficient" in joined
+
+
+def test_convergence_refuses_resolutions_that_do_not_increase(tmp_path, monkeypatch):
+    """The report is entirely about what happens as the mesh refines. An
+    unsorted sequence still produces `changes`, and they mean nothing -- so
+    this is refused rather than computed."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "conv", "seed": "loaded_finger"}).json()
+
+    msg = _analysis(client, project["id"], "convergence", resolutions=[10, 6])
+    assert msg["type"] == "error", msg
+    assert "strictly increase" in msg["message"]
+
+    single = _analysis(client, project["id"], "convergence", resolutions=[8])
+    assert single["type"] == "error"
+
+
+def test_convergence_refuses_a_response_it_does_not_have(tmp_path, monkeypatch):
+    """`harness.RESPONSES` is the list, and naming one outside it is a typo
+    rather than a request. Answering it with a default would silently study a
+    different quantity than the one asked for."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "conv", "seed": "loaded_finger"}).json()
+
+    msg = _analysis(client, project["id"], "convergence", response="tip_force")
+    assert msg["type"] == "error", msg
+    assert "unknown response" in msg["message"]
+
+
+def test_the_default_resolutions_are_geometric():
+    """`ConvergenceReport.order` reads the observed order on the premise that
+    each refinement halves `h`, and `extrapolated` divides by `ratio**p - 1`.
+    A default that was not geometric would make both numbers quietly weaker on
+    every run nobody bothered to configure.
+
+    Three of them, because two values give no successive differences to
+    compare, so `order` is nan and the implausible-order guard cannot fire --
+    and that guard is the one catching a sequence that reversed and made its
+    last difference small by cancellation.
+    """
+    from softcad.api.ws import DEFAULT_CONVERGENCE_RESOLUTIONS as res
+
+    assert len(res) >= 3
+    ratios = [b / a for a, b in zip(res, res[1:])]
+    assert len(set(ratios)) == 1, f"not geometric: {ratios}"
+    assert ratios[0] == 2.0
+
+
+@pytest.mark.solve
+def test_a_negative_order_is_not_marked_verified(tmp_path, monkeypatch):
+    """`plausible_order` only tests the ceiling, so a negative order passes it.
+
+    A negative observed order means the successive differences are *growing* --
+    the mesh is diverging, not converging -- and "order of convergence" is only
+    a property of a sequence that converges. Measured on this project's own
+    `loaded_finger` seed at resolutions 5/10/20: values 2.03, 2.09, 2.89, order
+    -3.76, comfortably under the ceiling of 4.
+
+    Marking that trustworthy would put a clean unmarked number next to a
+    sequence the same report calls wandering, which is the one combination this
+    reporting layer exists to prevent.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "conv", "seed": "loaded_finger"}).json()
+
+    msg = _analysis(client, project["id"], "convergence", resolutions=[5, 10, 20])
+    assert msg["certifiable"] is False
+
+    order = next((q for q in msg["quantities"]
+                  if q["name"] == "observed order of convergence"), None)
+    if order is None:
+        pytest.skip("no order reported for this sequence")
+    if order["value"] <= 0:
+        assert order["trustworthy"] is False, (
+            f"order {order['value']:.2f} is negative -- the differences are "
+            "growing -- and was marked verified anyway"
+        )
+
+
+# --- Stage 6 · curl curve over the wire ---------------------------------------
+
+
+@pytest.mark.solve
+def test_a_curl_curve_reaches_the_browser(tmp_path, monkeypatch):
+    """`sim/curvature.py` is the largest module in the project at 1415 lines
+    and has never been reachable from the app."""
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _pressurised_shell(fresh)
+
+    msg = _analysis(client, pid, "curl_curve", pressures=[4.0, 8.0], resolution=8)
+    assert msg["type"] == "analysis", msg
+    assert msg["kind"] == "curl_curve"
+
+    names = {q["name"] for q in msg["quantities"]}
+    assert "plateau spread" in names
+    assert "load-independent fraction" in names
+    assert any("sweep angle at" in n for n in names)
+
+    # both traces ship: the angle and the response that tests whether it is real
+    assert {s["name"] for s in msg["series"]} == {"sweep angle (deg)",
+                                                  "curvature per kPa"}
+    assert all(q["basis"].strip() for q in msg["quantities"])
+
+
+@pytest.mark.solve
+def test_a_curl_is_never_certifiable_without_a_symmetric_control(tmp_path, monkeypatch):
+    """`MIN_FLOOR_RATIO` exists because a curl can sit below its own artifact
+    while every other check passes.
+
+    The control is the same part with the asymmetry removed -- a different
+    document -- so the server cannot synthesise one from what it was given.
+    `noise_floor=None` therefore means nobody checked, and this project already
+    knows the cost: on the finger the machinery was built for, the signal
+    measured 0.86 of its own floor and it took five sessions to notice.
+
+    So this is asserted rather than derived from whether the sweep behaved.
+    """
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _pressurised_shell(fresh)
+
+    msg = _analysis(client, pid, "curl_curve", pressures=[4.0, 8.0], resolution=8)
+    assert msg["certifiable"] is False
+
+    joined = " ".join(msg["notes"])
+    assert "NO SYMMETRIC CONTROL WAS RUN" in joined
+    assert "unmeasured floor is not a small one" in joined
+
+    # and the sweep angle itself must never carry a clean mark
+    sweep = next(q for q in msg["quantities"] if "sweep angle at" in q["name"])
+    assert sweep["trustworthy"] is False
+
+
+@pytest.mark.solve
+def test_the_curl_curve_averages_both_cell_splits(tmp_path, monkeypatch):
+    """Two solves per pressure, not one.
+
+    Curl is signed and small compared with the deformation carrying it, which
+    is where mesh chirality wins: the raw answer on the reference finger was
+    10.5x artifact. The progress total is what pins this -- if it ever reported
+    one solve per pressure, the debiasing would have been dropped.
+    """
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _pressurised_shell(fresh)
+
+    pressures = [4.0, 8.0]
+    with client.websocket_connect(f"/ws/{pid}") as ws:
+        ws.receive_json()
+        ws.receive_json()
+        ws.send_json({"type": "run_analysis", "kind": "curl_curve",
+                      "request_id": "curl",
+                      "params": {"pressures": pressures, "resolution": 8}})
+        totals = []
+        msg = ws.receive_json()
+        while msg["type"] == "analysis_progress":
+            totals.append(msg["total"])
+            msg = ws.receive_json()
+
+    assert totals and set(totals) == {2 * len(pressures)}
+    joined = " ".join(msg["notes"])
+    assert "solved twice" in joined
+
+
+def test_a_curl_curve_needs_a_pressure_and_a_sweep(tmp_path, monkeypatch):
+    """One pressure cannot check the property that separates a curl from an
+    artifact -- that it scales with the load -- and a part with no pressure at
+    all is not a bending actuator."""
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _pressurised_shell(fresh)
+
+    one = _analysis(client, pid, "curl_curve", pressures=[10.0])
+    assert one["type"] == "error", one
+    assert "at least two positive gauge values" in one["message"]
+
+    zero = _analysis(client, pid, "curl_curve", pressures=[0.0, 10.0])
+    assert zero["type"] == "error"
+
+    unpressurised = client.post(
+        "/projects", json={"name": "solid", "seed": "loaded_finger"}).json()
+    none = _analysis(client, unpressurised["id"], "curl_curve", pressures=[4.0, 8.0])
+    assert none["type"] == "error"
+    assert "pressure boundary condition" in none["message"]
+
+
+def test_the_default_curl_sweep_can_test_load_scaling():
+    """Two checks separate a curl from an artifact and both need a sweep:
+    `plateau_spread` asks whether curvature-per-kPa is flat, and
+    `load_independent_fraction` asks whether the curl scales with the load at
+    all. A one-pressure default would make every curl look reportable."""
+    from softcad.api.ws import DEFAULT_CURL_PRESSURES as p
+
+    assert len(p) >= 2
+    assert all(v > 0 for v in p)
+    assert list(p) == sorted(p)

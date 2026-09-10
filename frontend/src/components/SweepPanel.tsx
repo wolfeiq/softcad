@@ -47,6 +47,8 @@ const ANALYSIS_LABELS: Record<string, string> = {
   material_table: 'Material comparison',
   strain_margin: 'Strain margin',
   chamber_fill: 'Chamber fill',
+  convergence: 'Convergence study',
+  curl_curve: 'Curl curve',
 }
 
 /**
@@ -156,6 +158,8 @@ export default function SweepPanel() {
   const runMaterialTable = useDocStore((s) => s.runMaterialTable)
   const runStrainMargin = useDocStore((s) => s.runStrainMargin)
   const runChamberFill = useDocStore((s) => s.runChamberFill)
+  const runConvergence = useDocStore((s) => s.runConvergence)
+  const runCurlCurve = useDocStore((s) => s.runCurlCurve)
   const projectId = useDocStore((s) => s.projectId)
 
   const [parameter, setParameter] = useState('')
@@ -176,6 +180,12 @@ export default function SweepPanel() {
   const [tubeDiameter, setTubeDiameter] = useState('2')
   const [sourcePressure, setSourcePressure] = useState('')
   const [sourceFlow, setSourceFlow] = useState('')
+  // Geometric, ratio 2 -- what the observed order and the Richardson
+  // extrapolation both assume.
+  const [convResolutions, setConvResolutions] = useState('5, 10, 20')
+  const [convResponse, setConvResponse] = useState(RESPONSES[0].key)
+  const [curlPressures, setCurlPressures] = useState('5, 10, 15')
+  const [curlAxis, setCurlAxis] = useState('x')
   const [materials, setMaterials] = useState<MaterialPreset[]>([])
   useEffect(() => {
     listMaterials().then(setMaterials).catch(() => setMaterials([]))
@@ -308,6 +318,90 @@ export default function SweepPanel() {
         material, so the tier's systematic error is common to all of them and divides out. Runs at
         `accurate` only — preview reaches self-inconsistent fractions of closed form and an error that
         varies with stiffness is exactly what a ranking cannot have.
+      </p>
+
+      <div className="param-group-label">curl curve</div>
+      {!hasPressure ? (
+        <p className="param-note">
+          No pressure boundary condition. A curl curve sweeps the pressure driving a bending
+          actuator, so there has to be one.
+        </p>
+      ) : (
+        <>
+          <label className="select-row">
+            <span>kPa sweep</span>
+            <input type="text" value={curlPressures}
+                   onChange={(e) => setCurlPressures(e.target.value)} />
+          </label>
+          <label className="select-row">
+            <span>long axis</span>
+            <select value={curlAxis} onChange={(e) => setCurlAxis(e.target.value)}>
+              <option value="x">x</option>
+              <option value="y">y</option>
+              <option value="z">z</option>
+            </select>
+          </label>
+          <button
+            disabled={running || !order.length}
+            onClick={() => runCurlCurve(
+              curlPressures.split(',').map((p) => Number(p.trim())).filter((p) => p > 0),
+              curlAxis,
+            )}
+            title="Sweeps pressure and fits an arc to the centreline at each, twice per pressure"
+          >
+            {running ? 'Sweeping…' : 'Curl curve'}
+          </button>
+          <p className="param-note">
+            <strong>Two solves per pressure.</strong> Curl is signed and small compared with the
+            deformation carrying it, which is exactly where the mesh's own handedness wins — on the
+            finger this machinery was built for, the raw answer was 10.5x artifact. Both cell splits
+            are solved and averaged, and the leftover ratio is reported.
+          </p>
+          <p className="param-note">
+            <strong>Never certifiable, and not for a fixable reason.</strong> A trustworthy curl
+            needs a symmetric control — the same part with the asymmetry removed, whose true
+            curvature is exactly zero — and that is a different document, so this cannot make one.
+            An unmeasured noise floor is not a small one: on the reference finger the signal came in
+            at 0.86 of its own floor, and that took five sessions to spot.
+          </p>
+        </>
+      )}
+
+      <div className="param-group-label">convergence</div>
+      <label className="select-row">
+        <span>watch</span>
+        <select value={convResponse} onChange={(e) => setConvResponse(e.target.value)}>
+          {RESPONSES.map((r) => (
+            <option key={r.key} value={r.key}>{r.label}</option>
+          ))}
+        </select>
+      </label>
+      <label className="select-row">
+        <span>resolutions</span>
+        <input type="text" value={convResolutions}
+               onChange={(e) => setConvResolutions(e.target.value)} />
+      </label>
+      <button
+        disabled={running || !order.length}
+        onClick={() => runConvergence(
+          convResolutions.split(',').map((r) => Number(r.trim())).filter((r) => r > 0),
+          convResponse,
+        )}
+        title="Solves the same part at each resolution and reports whether the answer settles"
+      >
+        {running ? 'Refining…' : 'Convergence study'}
+      </button>
+      <p className="param-note">
+        One solve per resolution, and the last one is the expensive one. Geometric by default
+        (ratio 2) because the observed order and the Richardson extrapolation both assume each
+        refinement halves the cell size; an uneven sequence still produces both numbers and they
+        quietly mean less, so the result says so.
+      </p>
+      <p className="param-note">
+        A converged answer is not a correct one — a systematically wrong formulation converges
+        beautifully to the wrong number. This rules out discretisation error, which is one of the
+        two things that can be wrong. Three resolutions minimum, because the guard that catches a
+        sequence reversing and cancelling needs an observed order, and two points do not have one.
       </p>
 
       <div className="param-group-label">chamber fill</div>

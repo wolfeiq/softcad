@@ -815,7 +815,7 @@ DEFAULT_SWEEP_RESOLUTION = 8
 COMPLIANCE_SAMPLE_FRACTIONS = (0.25, 0.5)
 
 ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin",
-                  "chamber_fill")
+                  "chamber_fill", "convergence", "curl_curve")
 
 
 async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
@@ -844,6 +844,12 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         return
     if kind == "chamber_fill":
         await _run_chamber_fill(websocket, record, params, request_id)
+        return
+    if kind == "convergence":
+        await _run_convergence(websocket, record, params, request_id)
+        return
+    if kind == "curl_curve":
+        await _run_curl_curve(websocket, record, params, request_id)
         return
 
     node_id = params["node_id"]
@@ -1478,6 +1484,412 @@ async def _run_chamber_fill(websocket, record, params: dict, request_id) -> None
         # unchoked, a clean plateau -- and still rest on a compliance measured by
         # a tier that under-predicts pressure response by 8-11x. Certifying it
         # would be the exact failure `report.py` exists to prevent.
+        "certifiable": False,
+        "notes": notes,
+        "retained": list(record.reports),
+    })
+
+
+#: Mesh resolutions a convergence study samples by default.
+#:
+#: **Geometric, ratio 2, because Richardson assumes it.** `ConvergenceReport.order`
+#: reads the observed order from successive differences on the premise that each
+#: refinement halves `h`, and `extrapolated` divides by `ratio**p - 1`. A
+#: non-uniform sequence still produces both numbers and they quietly mean less;
+#: the analysis says so in a note rather than leaving it to the reader.
+#:
+#: Three points is the minimum that yields an order at all -- with two there are
+#: no successive differences to compare, so `order` is nan and the
+#: implausible-order guard cannot fire. That guard is the one that catches a
+#: sequence which reversed and made its last difference small by cancellation,
+#: which is the failure mode this module exists for.
+DEFAULT_CONVERGENCE_RESOLUTIONS = (5, 10, 20)
+
+
+async def _run_convergence(websocket, record, params: dict, request_id) -> None:
+    """Refine the mesh until the answer stops moving, and report that.
+
+    Every accuracy figure in this project is quoted against a closed form,
+    which works only where one exists. For a real part there is none, and this
+    is the honest substitute -- `sim/convergence.py` has said so since it was
+    written and has never been reachable from the app.
+
+    **A converged answer is not a correct one.** A systematically wrong
+    formulation converges beautifully to the wrong number, and this project has
+    produced several. What this rules out is discretisation error, one of the
+    two things that can be wrong. `certifiable` therefore tracks convergence and
+    the notes say plainly that it is necessary rather than sufficient.
+    """
+    from ..report import TIER_ENVELOPES, elongation_note
+    from ..sim.convergence import (CONVERGED_CHANGE, ORDER_PLAUSIBILITY_CEILING,
+                                   convergence_study)
+    from ..sim.harness import RESPONSES
+    from ..sim.tetmesh import cell_elongation
+
+    response = params.get("response", "peak_displacement")
+    if response not in RESPONSES:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"unknown response {response!r}; choose one of "
+                       f"{sorted(RESPONSES)}",
+        })
+        return
+
+    resolutions = [int(r) for r in params.get(
+        "resolutions", DEFAULT_CONVERGENCE_RESOLUTIONS)]
+    if len(resolutions) < 2 or any(
+            b <= a for a, b in zip(resolutions, resolutions[1:])):
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "resolutions must be at least two values that strictly "
+                       "increase -- the whole report is about what happens as the "
+                       "mesh refines, and an unsorted sequence produces changes "
+                       "that mean nothing.",
+        })
+        return
+
+    quality = params.get("quality", "preview")
+    total = len(resolutions)
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": total})
+
+    loop = asyncio.get_running_loop()
+    done = 0
+    elongations: list = []
+    extract = RESPONSES[response]
+
+    def study():
+        def solve_at(resolution: int) -> float:
+            nonlocal done
+            field = record.document.compile()
+            mesh = tetrahedralize(field, resolution=resolution)
+            elongations.append(cell_elongation(mesh.vertices))
+            solver = XPBDSolver(mesh, record.document.boundary_conditions(),
+                                quality=quality)
+            solver.field = field
+            result = solver.solve_to_rest(max_steps=int(params.get("max_steps", 80)))
+            done += 1
+            asyncio.run_coroutine_threadsafe(
+                websocket.send_json({"type": "analysis_progress",
+                                     "request_id": request_id,
+                                     "done": done, "total": total}), loop)
+            return float(extract(mesh, result))
+
+        return convergence_study(solve_at, resolutions)
+
+    report, solver_notes = await asyncio.to_thread(_capturing_solver_notes, study)
+
+    from ..report import Quantity
+
+    built = [
+        Quantity(
+            name=f"{response} at the finest mesh",
+            value=float(report.values[-1]),
+            unit="mm",
+            basis=(f"resolution {int(report.resolutions[-1])}, last change "
+                   f"{report.changes[-1]:.2%} against a {CONVERGED_CHANGE:.0%} "
+                   "threshold"),
+            trustworthy=bool(report.converged),
+        ),
+        Quantity(
+            name="Richardson extrapolation to zero mesh size",
+            value=float(report.extrapolated),
+            unit="mm",
+            basis=("returned unchanged from the finest value unless the sequence "
+                   "is converging geometrically -- an extrapolation from a "
+                   "wandering sequence is a confident number with nothing behind it"),
+            trustworthy=bool(report.monotone and report.plausible_order),
+        ),
+    ]
+    if np.isfinite(report.order):
+        built.append(Quantity(
+            name="observed order of convergence",
+            value=float(report.order),
+            unit="",
+            basis=(f"from the last three values; linear tets should show about 2 "
+                   f"on a smooth problem, and anything above "
+                   f"{ORDER_PLAUSIBILITY_CEILING:.0f} is not refinement but a "
+                   "sequence that reversed and cancelled"),
+            # `plausible_order` alone is not enough to mark this verified. It
+            # only tests the ceiling, so a NEGATIVE order passes it -- and a
+            # negative order means the successive differences are *growing*,
+            # which is the opposite of converging. Measured on this project's
+            # own `loaded_finger` seed: values 2.03, 2.09, 2.89 give an order
+            # of -3.76, comfortably under the ceiling and meaning the mesh is
+            # diverging. An "order of convergence" is only a property of a
+            # sequence that is converging, so all three conditions hold here.
+            trustworthy=bool(report.plausible_order and report.monotone
+                             and report.order > 0),
+        ))
+    quantities = [q.to_dict() for q in built]
+
+    notes = [
+        "A converged answer is not a correct one. A systematically wrong "
+        "formulation converges beautifully to the wrong number, and this project "
+        "has produced several. What this rules out is discretisation error, which "
+        "is one of the two things that can be wrong -- necessary, not sufficient.",
+    ]
+    if not report.monotone:
+        notes.append(
+            "The successive changes are not shrinking, so this sequence is not "
+            "converging, it is wandering. Its last value carries no more "
+            "authority than its first, and a small final change on a wandering "
+            "sequence happens by luck and reads exactly like convergence.")
+    if not report.plausible_order:
+        notes.append(
+            f"The observed order is {report.order:.2f}, above the "
+            f"{ORDER_PLAUSIBILITY_CEILING:.0f} that refinement can produce. That "
+            "is not fast convergence -- it is the values turning around and making "
+            "the last difference small by cancellation. The changes were shrinking "
+            "the whole time, which is why the order is the check that catches it.")
+    ratios = [resolutions[i + 1] / resolutions[i] for i in range(len(resolutions) - 1)]
+    if len(set(round(r, 6) for r in ratios)) > 1:
+        notes.append(
+            f"The refinement ratios are not uniform ({', '.join(f'{r:.2f}' for r in ratios)}). "
+            "The observed order and the Richardson extrapolation both assume a "
+            "constant ratio, so they still compute and mean less than they appear to.")
+    outside = elongation_note(max(elongations) if elongations else 0.0)
+    if outside:
+        notes.append(outside)
+    notes.extend(solver_notes)
+
+    _retain_report(record, f"Convergence: {response}", "tier1", built, notes,
+                   kind="convergence")
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "convergence",
+        "quantities": quantities,
+        "series": [{
+            "name": f"{response} vs resolution",
+            "xs": [float(r) for r in report.resolutions],
+            "ys": [float(v) for v in report.values],
+        }],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["tier1"].to_dict(),
+        "certifiable": bool(report.converged),
+        "notes": notes,
+        "retained": list(record.reports),
+    })
+
+
+#: Pressures a curl curve samples by default, kPa gauge.
+#:
+#: Three, because the two checks that separate a curl from an artifact both
+#: need a *sweep*: `plateau_spread` asks whether curvature-per-kPa is flat, and
+#: `load_independent_fraction` asks whether the curl scales with the load at
+#: all. Neither is computable from one solve, and `curl_report` says so -- a
+#: single-load report "cannot check the one property that separates a curl from
+#: an artifact: that it scales with the load".
+#:
+#: Each pressure costs TWO solves, not one: `mirror.solve_debiased` runs both
+#: cell-split handednesses and averages the chirality out. That is not
+#: optional. On the finger this project built the machinery for, the raw answer
+#: was 10.5x artifact -- 0.288 mm of chirality carrying 0.027 mm of real curl --
+#: and no amount of refining or reloading would have helped.
+DEFAULT_CURL_PRESSURES = (5.0, 10.0, 15.0)
+
+
+async def _run_curl_curve(websocket, record, params: dict, request_id) -> None:
+    """How far the actuator sweeps, and whether that number is a curl at all.
+
+    `sim/curvature.py` is 1415 lines, the largest module in the project, and
+    has never been reachable from the app. It exists because curl is signed and
+    small compared with the deformation carrying it, which is the regime where
+    a confident wrong answer is easiest to produce.
+
+    **Never certifiable, and the reason is structural.** `curl_report` takes a
+    `noise_floor` -- the curvature a *symmetric control* produces, whose true
+    value is exactly zero -- and marks the report untrustworthy when the signal
+    is under `MIN_FLOOR_RATIO` times it. A control is a different part, with the
+    asymmetry removed, so the server cannot synthesise one from the document it
+    was given. `noise_floor=None` therefore means nobody checked, and this
+    project already knows what that costs: on the finger this was built for the
+    ratio was 0.86, meaning the signal sat *below* its own noise floor, and it
+    took five sessions to notice.
+    """
+    from ..report import TIER_ENVELOPES, Quantity, elongation_note
+    from ..sim.boundary import AppliedPressure
+    from ..sim.curvature import (MAX_LOAD_INDEPENDENT, MAX_PLATEAU_SPREAD,
+                                 actuator_curve, load_independent_fraction,
+                                 plateau_spread)
+    from ..sim.mirror import solve_debiased
+    from ..sim.tetmesh import cell_elongation
+
+    bcs = record.document.boundary_conditions()
+    if not any(isinstance(bc, AppliedPressure) for bc in bcs):
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "no pressure boundary condition -- a curl curve sweeps the "
+                       "pressure driving a bending actuator, so there has to be "
+                       "one. Add an AppliedPressure to the part first.",
+        })
+        return
+
+    pressures = [float(p) for p in params.get("pressures", DEFAULT_CURL_PRESSURES)]
+    if len(pressures) < 2 or any(p <= 0 for p in pressures):
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "pressures must be at least two positive gauge values -- a "
+                       "zero-pressure curl is zero by definition, and one pressure "
+                       "cannot check that the curl scales with the load.",
+        })
+        return
+
+    axis = params.get("axis", "x")
+    plane = params.get("plane", "xz")
+    resolution = int(params.get("resolution", 14))
+
+    # Two solves per pressure: the normal split and the mirrored one.
+    total = 2 * len(pressures)
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": total})
+
+    loop = asyncio.get_running_loop()
+    done = 0
+    elongations: list = []
+
+    def sweep():
+        field = record.document.compile()
+
+        def solve_at(kilopascals: float):
+            nonlocal done
+            driven = [replace(bc, kilopascals=kilopascals)
+                      if isinstance(bc, AppliedPressure) else bc for bc in bcs]
+            mesh, averaged = solve_debiased(
+                field, driven, resolution=resolution,
+                axis=params.get("mirror_axis", "z"),
+                max_steps=int(params.get("max_steps", 120)))
+            elongations.append(cell_elongation(mesh.vertices))
+            done += 2
+            asyncio.run_coroutine_threadsafe(
+                websocket.send_json({"type": "analysis_progress",
+                                     "request_id": request_id,
+                                     "done": done, "total": total}), loop)
+            return mesh.vertices, averaged.displacement, averaged.bias
+
+        return actuator_curve(solve_at, pressures, axis=axis, plane=plane,
+                              bins=int(params.get("bins", 12)))
+
+    curve, solver_notes = await asyncio.to_thread(_capturing_solver_notes, sweep)
+
+    curvatures = [abs(r.curvature) for r in curve.reports]
+    spread = plateau_spread(pressures, curve.response)
+    independent = load_independent_fraction(pressures, curvatures)
+    worst_bias = max((r.bias_ratio for r in curve.reports
+                      if np.isfinite(r.bias_ratio)), default=float("nan"))
+    finest = curve.reports[-1]
+
+    built = [
+        Quantity(
+            name=f"sweep angle at {pressures[-1]:g} kPa",
+            value=float(finest.sweep_degrees),
+            unit="deg",
+            basis=(f"arc fit over {int(params.get('bins', 12))} centreline bins, "
+                   f"chirality averaged out across both cell splits; no symmetric "
+                   f"control was run, so the noise floor is unmeasured"),
+            trustworthy=False,
+        ),
+        Quantity(
+            name="curvature per kPa, flattest span",
+            value=float(curve.linear_fraction),
+            unit="ratio",
+            basis=("1.0 is a perfectly linear response; below that the actuator is "
+                   "stiffening geometrically or the solver is losing accuracy with "
+                   "load, and one pressure cannot tell those apart"),
+            trustworthy=bool(curve.linear_fraction > 0),
+        ),
+        Quantity(
+            name="plateau spread",
+            value=float(spread),
+            unit="ratio",
+            basis=(f"spread of curvature-per-kPa across the sweep, against a "
+                   f"{MAX_PLATEAU_SPREAD:.2f} limit; agreement that sweeps through "
+                   "the right answer as the load varies is two errors cancelling"),
+            trustworthy=bool(spread <= MAX_PLATEAU_SPREAD),
+        ),
+        Quantity(
+            name="load-independent fraction",
+            value=float(independent),
+            unit="ratio",
+            basis=(f"share of the response that fails to scale with the load, "
+                   f"against a {MAX_LOAD_INDEPENDENT:.2f} limit; a curl that does "
+                   "not scale with the load is not a curl"),
+            trustworthy=bool(independent <= MAX_LOAD_INDEPENDENT),
+        ),
+    ]
+    if np.isfinite(worst_bias):
+        built.append(Quantity(
+            name="worst discretisation bias ratio",
+            value=float(worst_bias),
+            unit="ratio",
+            basis=("artifact removed by mirror-averaging, over the signal left "
+                   "behind. Above 1 the raw answer was mostly mesh chirality -- "
+                   "measured at 10.5 on the finger this machinery was built for"),
+            trustworthy=bool(worst_bias < 1.0),
+        ))
+    quantities = [q.to_dict() for q in built]
+
+    notes = [
+        "NO SYMMETRIC CONTROL WAS RUN, so the noise floor is unmeasured and none "
+        "of these curvatures may be quoted. A control is the same part with the "
+        "asymmetry removed -- a different document -- so the server cannot make "
+        "one from what it was given. This is not a formality: on the finger this "
+        "module was built for the signal measured 0.86 of its own floor, meaning "
+        "the curl was smaller than the artifact, and that took five sessions to "
+        "notice. An unmeasured floor is not a small one.",
+        "Every pressure was solved twice, once per cell-split handedness, and the "
+        "two averaged. Curl is signed and small compared with the deformation "
+        "carrying it, which is exactly where mesh chirality wins: the raw answer "
+        "on the reference finger was 10.5x artifact.",
+    ]
+    if spread > MAX_PLATEAU_SPREAD:
+        notes.append(
+            f"Curvature per kPa is not flat across the sweep -- spread {spread:.3f} "
+            f"against a {MAX_PLATEAU_SPREAD:.2f} limit. Either the actuator is "
+            "stiffening geometrically or the solver is degrading with load, and "
+            "this sweep cannot distinguish them.")
+    if independent > MAX_LOAD_INDEPENDENT:
+        notes.append(
+            f"{independent:.1%} of the response does not scale with the load, over "
+            f"a {MAX_LOAD_INDEPENDENT:.0%} limit. A curl that does not scale with "
+            "the load is not a curl -- it is an offset that survived the averaging.")
+    unfittable = [f"{p:g} kPa" for p, r in zip(pressures, curve.reports)
+                  if not r.trustworthy]
+    if unfittable:
+        notes.append(
+            f"The arc fit is not clear of the centreline scatter at {', '.join(unfittable)}. "
+            "A circle fit does not fail on a too-shallow arc, it returns a confident "
+            "wrong radius -- measured at 24x the true sagitta -- so those pressures "
+            "are refused rather than reported.")
+    notes.append(
+        "For context on any sweep angle above: PROBLEMS.md C1 records the best "
+        "curvature measured in this project at 0.204 deg/mm against the ~3.0 a "
+        "PneuNet needs, and notes the shortfall is not cleanly attributable -- "
+        "linear tets cannot represent bending in a thin wall, so an unknown share "
+        "of it is the solver rather than the design.")
+    outside = elongation_note(max(elongations) if elongations else 0.0)
+    if outside:
+        notes.append(outside)
+    notes.extend(solver_notes)
+
+    _retain_report(record, "Curl curve", "tier1", built, notes, kind="curl_curve")
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "curl_curve",
+        "quantities": quantities,
+        "series": [
+            {"name": "sweep angle (deg)", "xs": list(pressures),
+             "ys": [float(r.sweep_degrees) for r in curve.reports]},
+            {"name": "curvature per kPa", "xs": list(pressures),
+             "ys": [float(v) if np.isfinite(v) else 0.0 for v in curve.response]},
+        ],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["tier1"].to_dict(),
+        # False regardless of how cleanly the sweep behaves, because the floor
+        # was never measured. `MIN_FLOOR_RATIO` exists precisely because a curl
+        # can sit below its own artifact while every other check passes.
         "certifiable": False,
         "notes": notes,
         "retained": list(record.reports),

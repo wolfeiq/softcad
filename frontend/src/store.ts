@@ -109,6 +109,8 @@ interface DocState {
   }) => void
   runMaterialTable: (materials?: string[]) => void
   runStrainMargin: (elongationAtBreak?: number) => void
+  runConvergence: (resolutions: number[], response: string) => void
+  runCurlCurve: (pressures: number[], axis: string) => void
   runChamberFill: (params: {
     /** gauge, kPa. Defaults server-side to what the part is already driven at. */
     target_pressure?: number
@@ -341,6 +343,21 @@ export const useDocStore = create<DocState>((set, get) => ({
     set({ analysis: null, analysisRunning: true, errorMessage: null,
           analysisProgress: { done: 0, total: 3 } })
     send({ type: 'run_analysis', kind: 'chamber_fill', request_id: 'fill', params })
+  },
+  runCurlCurve: (pressures, axis) => {
+    // Two solves per pressure — mirror.solve_debiased runs both cell-split
+    // handednesses. Counting one would leave the bar at half and looking stuck.
+    set({ analysis: null, analysisRunning: true, errorMessage: null,
+          analysisProgress: { done: 0, total: 2 * pressures.length } })
+    send({ type: 'run_analysis', kind: 'curl_curve', request_id: 'curl',
+           params: { pressures, axis } })
+  },
+  runConvergence: (resolutions, response) => {
+    // One solve per resolution, so the bar is exact from the first frame.
+    set({ analysis: null, analysisRunning: true, errorMessage: null,
+          analysisProgress: { done: 0, total: resolutions.length } })
+    send({ type: 'run_analysis', kind: 'convergence', request_id: 'convergence',
+           params: { resolutions, response } })
   },
   runStrainMargin: (elongationAtBreak) => {
     // One extra solve, at a second resolution: the peak magnitude cannot be

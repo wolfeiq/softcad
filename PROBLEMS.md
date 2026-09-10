@@ -214,18 +214,26 @@ are items `PRODUCT.md` lists as work still to do:
 | module | `PRODUCT.md` calls it | reachable |
 |---|---|---|
 | `sim/pneumatic.py` | Stage 4, "the cheapest high-value item on the list" | **now yes** |
-| `sim/curvature.py` | Stage 6 curl and sweep validation | no |
+| `sim/curvature.py` | Stage 6 curl and sweep validation | **now yes** |
 | `materials/fit.py` | Stage 2 material fitting, "the moat" | no |
 | `sim/inverse.py` | Stage 7 inverse design | no |
 | `sim/rod.py` | Stage 5 rod tier | no |
 | `fab/shrinkage.py`, `fab/wall.py` | Stage 9, Stage 4 | no |
-| `sim/convergence.py` | Stage 6 convergence study | no |
+| `sim/convergence.py` | Stage 6 convergence study | **now yes** |
 | `sim/adjoint.py` | Stage 7 gradients | no |
 
 `sim/pneumatic.py` already held Darcy-Weisbach tube resistance, the choked-flow limit, gas
 compressibility, soft-chamber capacitance, fill and vent timing and a Reynolds regime
 estimator — Stage 4's whole fluid-dynamics list plus Stage 5's regime estimator, complete
-and measured. It reached the app as the `chamber_fill` analysis; the rest have not.
+and measured. It reached the app as the `chamber_fill` analysis, `sim/convergence.py` as
+`convergence`, and `sim/curvature.py` as `curl_curve`; the rest have not.
+
+**The first thing the convergence study said was about this repo.** Run on the project's own
+`loaded_finger` validation seed, peak displacement at resolutions 5/10/20 gives 2.03, 2.09
+and 2.89 mm -- changes of 2.9% then 27.7%, growing rather than shrinking, at an observed
+order of -3.76. That quantity is **not mesh-converged at Tier 1**, and nothing before now
+could have said so from the app. It belongs next to C3, which already records peak strain
+failing to converge and reversing under refinement.
 
 ---
 
