@@ -1,0 +1,222 @@
+# PROBLEMS.md — what is not working
+
+State of the repo at `174521e`, 2026-09-10.
+
+Ordered by whether it is *broken*, *unfinished*, *known-wrong*, or *deferred on
+purpose*. The last category is here so it stops being rediscovered as a bug.
+
+Nothing in this file is a plan. `instructions_mary.md` holds the build order and
+`PRODUCT.md` holds the target architecture.
+
+---
+
+## A · Broken right now
+
+Things that are supposed to work and do not.
+
+### A1 · The solve tier has never completed a run — **the important one**
+
+The physics-validation tier has not produced a single successful result since CI was
+created. Three runs, three non-results:
+
+| Run | Outcome |
+|---|---|
+| 2026-09-09 nightly | killed by its own 180-minute cap at **48%** |
+| 2026-09-10 nightly | cancelled at 3h00m40s |
+| 2026-09-10 manual (`34474280908`) | in progress — **shard 1 has already failed** |
+
+Raising the timeout could never have fixed it: 48% in 174 minutes extrapolates to about
+**six hours**, which is GitHub's hard per-job ceiling. The suite roughly doubled when the
+M-P plan landed and the cap never moved.
+
+Both nightlies recorded failures nobody could name. pytest writes its summary — and its
+`--junitxml` — only at session end, and both runs were SIGTERMed before reaching it, so the
+**four `F` marks** visible in the progress dots pointed at names that existed nowhere.
+
+**Fixed as of `174521e`:** the tier is split across four runners and `tests/conftest.py`
+appends each failure to `SOLVE_FAILURE_LOG` the instant it happens. That makes the failures
+*visible*. It does not repair them.
+
+**Still open:** the failures themselves. At least one shard is red. The names are pending
+the run completing — GitHub does not release job logs until the whole run finishes.
+
+Until this is green, every accuracy figure in `ROADMAP.md` and `report.TIER_ENVELOPES` is
+resting on a tier that has not run to completion in its current form.
+
+### A2 · The build loop has been stopped for two days
+
+Last commit `baf5bf5`, 2026-09-09 00:52. It had been committing roughly hourly for four
+days before that. Cause unknown — it may have been stopped deliberately, or it may have
+fallen over. Nothing has been built since.
+
+### A3 · Interactive is seconds, not frames
+
+`README.md` states it plainly: *"still seconds rather than the milliseconds the architecture
+sketch hoped for — the colored projection serializes into many small kernels, so the
+remaining win is a better coloring or a GPU, not a different algorithm."* `api/ws.py` treats
+solve as request/response *because* it takes seconds rather than the ~16 ms a drag frame
+allows.
+
+So grab-and-drag, poking, and squeezing — the interaction model `PRODUCT.md` describes as
+the most proven capability on the list — are not possible at any frame rate today.
+
+### A4 · `dynamic` animation is a time control that does not measure time
+
+`sim/animate.py` ships a `dynamic` mode whose own docstring says frames *"are not equilibria
+and the settling time depends on the damping chosen, so read it for character, not for
+numbers."* It is a time-domain control whose timing comes from a numerical damping constant
+rather than from the material.
+
+There is no viscoelasticity anywhere in the codebase — zero occurrences of Prony,
+viscoelastic or Mullins — so nothing about rate can be physical yet. `PRODUCT.md` names this
+exact failure ("shipping a speed slider on a quasi-static solve would be a lie the interface
+tells"); it is already shipped.
+
+### A5 · Accurate overwrites approximate instead of showing the delta
+
+`frontend/src/store.ts` replaces the solve result outright, so running the accurate tier
+discards the approximate picture rather than diffing against it. The fidelity *indicator*
+exists (Phase B added the `TIER_ENVELOPES` strip, and the quality selector names its tier);
+the *comparison* does not.
+
+This is the cheapest unbuilt item in the repo — a second slot in the store and a diff view,
+no physics involved — and it is the specific mechanism that stops the interactive tier from
+being quietly authoritative.
+
+### A6 · P6 was never applied
+
+`ROADMAP.md:8331` still carries the original five-rule rubric. None of the four additions
+from `instructions_mary.md` landed: no exit condition for a finding, no per-session shipping
+obligation, no "stop and ask when an assumption would reorder the roadmap", no
+README-commands-must-have-been-run gate.
+
+The loop implemented every *code* item it was given — P0, P3, P4, P5 and all of Phases A–D —
+and skipped the only item that would change how it decides what to do next.
+
+---
+
+## B · Built as far as a stub, and no further
+
+Declared in `README.md`, so these are honest rather than hidden — but they are not built.
+
+- **2D sketch constraint solving.** `softcad/sketch/constraints.py` — `ConstraintSolver`
+  raises `NotImplementedError`. Deferred deliberately (see D2), but it means sketching is
+  literal coordinates plus fillets, with no dimensions or constraints.
+- **Dual contouring.** `softcad/mesh/dual_contour.py` — raises `NotImplementedError`. The
+  interactive preview is marching cubes throughout, so sharp features are not preserved.
+
+Both are re-exported from their packages, so `sc.mesh.dual_contour(...)` exists and raises
+rather than being absent.
+
+---
+
+## C · Working as designed, and the design is known to be wrong
+
+These are measured, documented, and warned about in code. They are listed because a user who
+does not read the warnings will be misled.
+
+### C1 · Curl does not work
+
+Best measured actuator curvature is **0.204 deg/mm** at 20 kPa. A PneuNet needs about
+**3.0** — roughly 15x short. `library.gripper()` raises a `RuntimeWarning` saying that at
+default dimensions it sweeps ~12° against the ~90° needed, and that closing would require a
+**441 mm** finger.
+
+Worse than the shortfall is that it is **not cleanly attributable**: linear tets cannot
+represent bending in a thin wall, so an unknown share of the 15x is solver rather than
+design. A user cannot tell "your design is impossible" from "our solver cannot see it."
+
+### C2 · Absolute numbers are not trustworthy; rankings are
+
+| Tier | Fraction of closed form |
+|---|---|
+| Tier 1, bending | 0.36–0.56 |
+| Tier 1, **under pressure** | **0.09–0.13** (under-predicts ~8–11x, and incoherent) |
+| Tier 2, bending | 0.71–0.75 |
+| Tier 2, pressure vs Lamé | 0.955 |
+| Tier 2 P2 | 0.873 |
+
+Where a mixed-mode part sits between the bending and pressure figures **has not been
+resolved**, so the headline `maxDisplacement` is wrong by a factor nobody has pinned down.
+It is also the most quotable thing on screen.
+
+### C3 · Peak strain magnitude does not converge on Tier 1
+
+6.8% change at resolution 12, and it *reverses* under refinement. The p95 is worse at 9.7%.
+The peak's **location** and its **scaling with load** do converge and are useful; the
+magnitude is not.
+
+### C4 · Minimum wall gives a conditional pass and a conclusive failure
+
+`fab/wall.minimum_wall` documents its own blind spot: it reported **11.7 mm** on a part
+containing a 0.25 mm fin — 47x thicker than reality, smooth and plausible — and that answer
+was stable across two refinements before collapsing. A failure means something; a pass means
+"no evidence was found."
+
+---
+
+## D · Architectural debt
+
+Recorded in full as the collisions section of `PRODUCT.md`. The headline:
+
+### D1 · All three "cannot be added later" commitments are unmet
+
+| Commitment | Status |
+|---|---|
+| Differentiable by default | **No.** `modulus_gradient` gives `dJ/dk` for material stiffness only. Geometry studies go through `harness.sweep_document`, which clones and **re-solves** — finite differences, not gradients. No gradient reaches a geometry parameter. |
+| Tier-1 licences only | **No.** `tetgen` (`pyproject.toml:21`, `sim/tier2.py:473`) is all of Tier 2's meshing, and `PRODUCT.md` classes it AGPL. |
+| Surrogate infrastructure | **No.** Zero surrogate, neural or offline-data-generation code. |
+
+Swapping TetGen for fTetWild is not a dependency change: **every Tier 2 accuracy figure was
+measured on TetGen meshes** and would need re-measuring — which needs A1 fixed first.
+
+### D2 · Three product stages are at zero
+
+Stage 1 (Describe), Stage 3 (Internals) and Stage 8 (Control) have no code at all. Verified
+by search: no tendons, fibre winding, electrodes, SMA, sensors, glands, buoyancy, MJCF or
+MuJoCo anywhere.
+
+### D3 · The compounding moat does not exist
+
+`PRODUCT.md` closes by arguing the measurement-ingest loop is the only thing that compounds
+and the only defence against a competitor with the same stack. There is no ingest, no
+predicted-versus-actual, no batch tracking, and no batch variance carried anywhere. Every
+other gap is catch-up-able; this one is a clock that has not started.
+
+### D4 · The backend is single-tenant by construction
+
+Module-level `store = ProjectStore()` (`api/store.py`), in-memory per-record undo stacks,
+`allow_origins=["*"]` (`api/app.py`, whose own comment says to tighten it before any real
+deployment), no auth. Fine locally; blocks anything hosted.
+
+---
+
+## E · Deferred on purpose
+
+Not defects. Listed so they are not re-opened as bugs.
+
+- **Sketch constraints (Phase A4).** `python-solvespace` is a separate project and nothing
+  in the current build order needs it.
+- **Grip envelope and payload in kg (P1).** `grip.grip_envelope`'s own docstring records a
+  case where *every* size reported `holding`, including a 30 mm bar in a 24 mm gap, because
+  `payload_capacity` answers "does this contact slip", not "did the gripper close." Do not
+  ship an absolute payload figure.
+- **Curl as an absolute number.** See C1. If it ships at all it should be a ratio between
+  two of the user's own designs, gated on `curvature.designs_are_distinguishable`.
+- **A material-fitting UI.** `materials/fit.py` is correct to stay a Python API until
+  someone has tensile data to fit.
+- **STEP export.** No permissive library exists; everything routes through OpenCASCADE.
+
+---
+
+## The short version
+
+One thing is actually broken and urgent: **the validation tier has never finished a run**,
+and at least one shard is failing right now. Everything in section C rests on it.
+
+One thing is stalled: **the loop stopped two days ago.**
+
+One thing was skipped: **P6** — the loop did all the work about the code and none of the
+work about how it chooses work.
+
+Everything else is either declared, deferred, or a decision waiting on you.
