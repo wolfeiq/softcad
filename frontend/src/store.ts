@@ -111,6 +111,16 @@ interface DocState {
   runStrainMargin: (elongationAtBreak?: number) => void
   runConvergence: (resolutions: number[], response: string) => void
   runCurlCurve: (pressures: number[], axis: string) => void
+  runInverseDesign: (params: {
+    node_id: string
+    parameter: string
+    component?: number
+    response: string
+    target: number
+    /** [low, high]. Both ends are solved first; a target they do not straddle
+     *  is refused rather than answered with an endpoint. */
+    bounds: [number, number]
+  }) => void
   runChamberFill: (params: {
     /** gauge, kPa. Defaults server-side to what the part is already driven at. */
     target_pressure?: number
@@ -343,6 +353,14 @@ export const useDocStore = create<DocState>((set, get) => ({
     set({ analysis: null, analysisRunning: true, errorMessage: null,
           analysisProgress: { done: 0, total: 3 } })
     send({ type: 'run_analysis', kind: 'chamber_fill', request_id: 'fill', params })
+  },
+  runInverseDesign: (params) => {
+    // Bisection halves the bracket each step and stops early once it is
+    // tighter than the noise supports, so the server's cap is an upper bound
+    // rather than a plan. The bar therefore usually finishes short.
+    set({ analysis: null, analysisRunning: true, errorMessage: null,
+          analysisProgress: { done: 0, total: 24 } })
+    send({ type: 'run_analysis', kind: 'inverse_design', request_id: 'inverse', params })
   },
   runCurlCurve: (pressures, axis) => {
     // Two solves per pressure — mirror.solve_debiased runs both cell-split

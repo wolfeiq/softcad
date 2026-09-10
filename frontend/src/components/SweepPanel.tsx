@@ -49,6 +49,7 @@ const ANALYSIS_LABELS: Record<string, string> = {
   chamber_fill: 'Chamber fill',
   convergence: 'Convergence study',
   curl_curve: 'Curl curve',
+  inverse_design: 'Inverse design',
 }
 
 /**
@@ -160,6 +161,7 @@ export default function SweepPanel() {
   const runChamberFill = useDocStore((s) => s.runChamberFill)
   const runConvergence = useDocStore((s) => s.runConvergence)
   const runCurlCurve = useDocStore((s) => s.runCurlCurve)
+  const runInverseDesign = useDocStore((s) => s.runInverseDesign)
   const projectId = useDocStore((s) => s.projectId)
 
   const [parameter, setParameter] = useState('')
@@ -186,6 +188,9 @@ export default function SweepPanel() {
   const [convResponse, setConvResponse] = useState(RESPONSES[0].key)
   const [curlPressures, setCurlPressures] = useState('5, 10, 15')
   const [curlAxis, setCurlAxis] = useState('x')
+  const [invTarget, setInvTarget] = useState('')
+  const [invLow, setInvLow] = useState('8')
+  const [invHigh, setInvHigh] = useState('22')
   const [materials, setMaterials] = useState<MaterialPreset[]>([])
   useEffect(() => {
     listMaterials().then(setMaterials).catch(() => setMaterials([]))
@@ -319,6 +324,57 @@ export default function SweepPanel() {
         `accurate` only — preview reaches self-inconsistent fractions of closed form and an error that
         varies with stiffness is exactly what a ranking cannot have.
       </p>
+
+      <div className="param-group-label">inverse design</div>
+      {!node || !numericParams.length ? (
+        <p className="param-note">
+          Select a feature with a numeric parameter. Inverse design searches one parameter for
+          the value that hits a target, so it needs to know which one.
+        </p>
+      ) : (
+        <>
+          <label className="select-row">
+            <span>target</span>
+            <input type="number" step={0.5} value={invTarget}
+                   onChange={(e) => setInvTarget(e.target.value)} />
+          </label>
+          <label className="select-row">
+            <span>search from</span>
+            <input type="number" step={1} value={invLow}
+                   onChange={(e) => setInvLow(e.target.value)} />
+          </label>
+          <label className="select-row">
+            <span>to</span>
+            <input type="number" step={1} value={invHigh}
+                   onChange={(e) => setInvHigh(e.target.value)} />
+          </label>
+          <button
+            disabled={running || !chosen || !invTarget}
+            onClick={() => runInverseDesign({
+              node_id: selectedNodeId as string,
+              parameter: chosen,
+              ...(componentIndex !== undefined ? { component: componentIndex } : {}),
+              response,
+              target: Number(invTarget),
+              bounds: [Number(invLow), Number(invHigh)],
+            })}
+            title="Bisects the parameter for the value whose response equals the target"
+          >
+            {running ? 'Searching…' : `Solve for ${chosen || 'parameter'}`}
+          </button>
+          <p className="param-note">
+            Both ends of the bracket are solved first. A target they do not straddle is refused,
+            and the message says what range the design <em>can</em> reach — which is the useful
+            half of that answer.
+          </p>
+          <p className="param-note">
+            <strong>Marked unverified unless a noise floor is supplied.</strong> A root quoted
+            without a tolerance implies one it has not earned. Run a parameter sweep over the same
+            parameter first; its noise floor is measured in exactly the terms this needs. An
+            unmeasured uncertainty is not a small one.
+          </p>
+        </>
+      )}
 
       <div className="param-group-label">curl curve</div>
       {!hasPressure ? (

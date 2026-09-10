@@ -20,9 +20,12 @@ from pydantic import BaseModel
 
 from ..fab import (
     DoseCalibration,
+    compensate,
+    compensation,
     detect_undercuts,
     grayscale_doses,
     material_labels,
+    minimum_wall,
     parting_plane,
     registration_pins,
     sample_volume,
@@ -411,3 +414,111 @@ def export_report(project_id: str, fmt: str, kind: str = None):
     return Response(content=report.to_markdown(), media_type="text/markdown",
                     headers={"Content-Disposition":
                              f'attachment; filename="{stem}.md"'})
+
+
+class WallRequest(BaseModel):
+    """`process_minimum` is optional because a measurement and a verdict are
+    different questions. Without one this reports the thinnest wall found;
+    with one it also answers whether the part clears that process -- and a
+    True there means far less than it looks."""
+    resolution: int = 64
+    process_minimum: Optional[float] = None
+
+
+class ShrinkageRequest(BaseModel):
+    #: Fraction, not percent. 0.01 is 1%.
+    shrinkage: float
+    #: "linear" or "volumetric" -- a datasheet quotes one or the other and they
+    #: differ by roughly 3x, which is the whole reason this is not a bare number.
+    kind: str = "linear"
+    resolution: int = 96
+
+
+@router.post("/{project_id}/wall")
+def check_minimum_wall(project_id: str, body: WallRequest):
+    """The thinnest wall this sampling could find, and what that is worth.
+
+    `fab/wall.py` has been reachable only from Python. It is the Stage 4
+    minimum-wall rule, and the reason it is a route rather than an analysis is
+    that it needs no solve -- it is a property of the geometry.
+
+    **A failure means something; a pass means "no evidence was found".** The
+    module documents its own blind spot: it reported 11.7 mm on a part
+    containing a 0.25 mm fin -- 47x thicker than reality, smooth and plausible
+    -- and that answer was stable across two refinements before collapsing. No
+    resolution closes the gap, because proving no wall thinner than `P` exists
+    would require resolving every size below `P`. So `certifies` travels with
+    the number, and so does `resolvable_below`, which is the size under which
+    this sampling sees nothing at all.
+    """
+    field = _compile(project_id)
+    try:
+        report = minimum_wall(field, resolution=body.resolution)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    payload = {
+        "minWall": None if not np.isfinite(report.min_wall) else float(report.min_wall),
+        "spacing": float(report.spacing),
+        "resolvableBelow": float(report.resolvable_below),
+        "measurable": bool(report.measurable),
+        "ridgeSamples": int(report.ridge_samples),
+        "resolution": int(report.resolution),
+        "location": [float(v) for v in np.asarray(report.location).ravel()],
+        "caveat": (
+            "A failure here is conclusive; a pass is not. A wall thinner than "
+            f"{report.resolvable_below:.4g} mm is invisible to this sampling, and "
+            "its absence is indistinguishable from a thick part -- measured, a "
+            "0.25 mm fin on a 12 mm block passed a 2 mm minimum at 0.86 mm "
+            "spacing. Read a pass as 'nothing thinner was found, down to "
+            f"{report.resolvable_below:.4g} mm'."
+        ),
+    }
+    if body.process_minimum is not None:
+        payload["processMinimum"] = float(body.process_minimum)
+        payload["certifies"] = bool(report.certifies(float(body.process_minimum)))
+    return payload
+
+
+@router.post("/{project_id}/shrinkage")
+def export_shrinkage_compensated(project_id: str, body: ShrinkageRequest):
+    """The part enlarged so the cured casting lands on the drawn geometry.
+
+    Stage 9. `fab/shrinkage.py` has been Python-only, which meant the mold
+    route was the one people could reach and it takes the *nominal* part --
+    `fab/__init__` says plainly "pass the compensated part to `two_part_mold`,
+    not the drawn one", and from the app there was no way to make one.
+
+    **Linear against volumetric is the trap this route exists to close.** A
+    datasheet quotes one or the other, they differ by roughly 3x, and a 3%
+    volumetric shrinkage read as linear over-compensates by about 2%. The
+    factor is returned alongside the STL so the number can be checked against
+    the datasheet it came from rather than trusted.
+
+    **Scaled about the part's own centre.** Scaling a field about the origin
+    translates anything not centred there -- a chamber drawn at z=35 and scaled
+    1.01 lands at 35.35, having grown *and* moved relative to the parting plane
+    and the registration pins.
+    """
+    field = _compile(project_id)
+    try:
+        factors = compensation(body.shrinkage, body.kind)
+        enlarged = compensate(field, body.shrinkage, body.kind)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    resolution = (body.resolution,) * 3
+    data = _stl_bytes(enlarged, resolution)
+    return Response(
+        content=data,
+        media_type="model/stl",
+        headers={
+            "Content-Disposition":
+                f'attachment; filename="{project_id}_compensated.stl"',
+            # The factor rides on the response so it can be checked against the
+            # datasheet, rather than being an invisible property of the file.
+            "X-Shrinkage-Kind": body.kind,
+            "X-Linear-Shrinkage": f"{factors.linear:.6f}",
+            "X-Scale-Factor": f"{factors.factor:.6f}",
+        },
+    )

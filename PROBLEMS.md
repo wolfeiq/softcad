@@ -216,9 +216,9 @@ are items `PRODUCT.md` lists as work still to do:
 | `sim/pneumatic.py` | Stage 4, "the cheapest high-value item on the list" | **now yes** |
 | `sim/curvature.py` | Stage 6 curl and sweep validation | **now yes** |
 | `materials/fit.py` | Stage 2 material fitting, "the moat" | no |
-| `sim/inverse.py` | Stage 7 inverse design | no |
+| `sim/inverse.py` | Stage 7 inverse design | **now yes** |
 | `sim/rod.py` | Stage 5 rod tier | no |
-| `fab/shrinkage.py`, `fab/wall.py` | Stage 9, Stage 4 | no |
+| `fab/shrinkage.py`, `fab/wall.py` | Stage 9, Stage 4 | **now yes** |
 | `sim/convergence.py` | Stage 6 convergence study | **now yes** |
 | `sim/adjoint.py` | Stage 7 gradients | no |
 
@@ -226,7 +226,15 @@ are items `PRODUCT.md` lists as work still to do:
 compressibility, soft-chamber capacitance, fill and vent timing and a Reynolds regime
 estimator — Stage 4's whole fluid-dynamics list plus Stage 5's regime estimator, complete
 and measured. It reached the app as the `chamber_fill` analysis, `sim/convergence.py` as
-`convergence`, and `sim/curvature.py` as `curl_curve`; the rest have not.
+`convergence`, `sim/curvature.py` as `curl_curve`, and `sim/inverse.py` as
+`inverse_design`. `fab/wall.py` and `fab/shrinkage.py` are export routes rather than
+analyses, since neither needs a solve. `materials/fit.py`, `sim/rod.py` and `sim/adjoint.py`
+have not.
+
+The shrinkage one closed a gap that was worse than unreachable: `fab/__init__` says to pass
+the *compensated* part to `two_part_mold` rather than the drawn one, and the mold route was
+reachable from the app while the compensation was not -- so the documented instruction could
+not be followed from the UI at all.
 
 **The first thing the convergence study said was about this repo.** Run on the project's own
 `loaded_finger` validation seed, peak displacement at resolutions 5/10/20 gives 2.03, 2.09

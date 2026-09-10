@@ -815,7 +815,7 @@ DEFAULT_SWEEP_RESOLUTION = 8
 COMPLIANCE_SAMPLE_FRACTIONS = (0.25, 0.5)
 
 ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin",
-                  "chamber_fill", "convergence", "curl_curve")
+                  "chamber_fill", "convergence", "curl_curve", "inverse_design")
 
 
 async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
@@ -850,6 +850,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         return
     if kind == "curl_curve":
         await _run_curl_curve(websocket, record, params, request_id)
+        return
+    if kind == "inverse_design":
+        await _run_inverse_design(websocket, record, params, request_id)
         return
 
     node_id = params["node_id"]
@@ -1891,6 +1894,170 @@ async def _run_curl_curve(websocket, record, params: dict, request_id) -> None:
         # was never measured. `MIN_FLOOR_RATIO` exists precisely because a curl
         # can sit below its own artifact while every other check passes.
         "certifiable": False,
+        "notes": notes,
+        "retained": list(record.reports),
+    })
+
+
+async def _run_inverse_design(websocket, record, params: dict, request_id) -> None:
+    """Solve for the parameter that hits a target, instead of sweeping to find it.
+
+    `sim/inverse.py` has been reachable only from Python. This is the question a
+    designer actually has -- "what wall thickness gives me 30 mm of tip
+    deflection" -- where a sweep answers the one they had to ask instead.
+
+    **One parameter, by bisection.** `solve_for_targets` handles several at once
+    by Levenberg-Marquardt, and it needs a starting guess, has local minima, and
+    reports a Jacobian condition number that decides whether the parameters were
+    separated or merely traded off. Bisection needs a bracket and nothing else,
+    and it cannot land in a local minimum. The multi-parameter route stays a
+    Python API until there is a UI that can honestly present conditioning.
+
+    **Without a measured noise floor this is never trustworthy**, and that is
+    `InverseResult.trustworthy`'s own rule rather than a choice made here: a root
+    quoted without a tolerance implies one it has not earned. The floor comes
+    from a parameter sweep over the same parameter, so the honest workflow is
+    sweep first, then invert -- and the notes say so rather than leaving the
+    caller to wonder why a clean-looking answer is marked.
+    """
+    from ..report import TIER_ENVELOPES, elongation_note, inverse_quantities
+    from ..sim.harness import RESPONSES, response_probe
+    from ..sim.inverse import solve_for_target
+    from ..sim.tetmesh import cell_elongation
+
+    try:
+        node_id = params["node_id"]
+        parameter = params["parameter"]
+        target = float(params["target"])
+        bounds = params["bounds"]
+        lo, hi = float(bounds[0]), float(bounds[1])
+    except (KeyError, TypeError, ValueError, IndexError):
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "inverse design needs node_id, parameter, target and "
+                       "bounds [low, high]. Both ends of the bracket are solved "
+                       "first, and a target they do not straddle has no answer.",
+        })
+        return
+
+    response = params.get("response", "peak_displacement")
+    if response not in RESPONSES:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"unknown response {response!r}; choose one of "
+                       f"{sorted(RESPONSES)}",
+        })
+        return
+
+    resolution = int(params.get("resolution", DEFAULT_SWEEP_RESOLUTION))
+    max_evaluations = int(params.get("max_evaluations", 24))
+    noise = params.get("response_noise")
+
+    # Bisection halves the bracket each step and stops early once it is tighter
+    # than the noise allows, so the count is an upper bound rather than a plan.
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": max_evaluations})
+
+    loop = asyncio.get_running_loop()
+    done = 0
+    elongations: list = []
+
+    def search():
+        probe = response_probe(
+            record.document, node_id, parameter, response=response,
+            resolution=resolution, quality=params.get("quality", "preview"),
+            max_steps=int(params.get("max_steps", 80)),
+            component=params.get("component"))
+
+        def solve_at(value: float) -> float:
+            nonlocal done
+            out = probe(value)
+            done += 1
+            asyncio.run_coroutine_threadsafe(
+                websocket.send_json({"type": "analysis_progress",
+                                     "request_id": request_id,
+                                     "done": min(done, max_evaluations),
+                                     "total": max_evaluations}), loop)
+            return out
+
+        return solve_for_target(
+            solve_at, target, (lo, hi), parameter=parameter,
+            response_noise=float(noise) if noise is not None else None,
+            tolerance=float(params.get("tolerance", 0.01)),
+            max_evaluations=max_evaluations)
+
+    try:
+        result, solver_notes = await asyncio.to_thread(_capturing_solver_notes, search)
+    except ValueError as exc:
+        # An unreachable target is the common one, and `solve_for_target` says
+        # what range *is* achievable -- which is the useful half of the answer
+        # and would be lost by reporting a generic failure.
+        await websocket.send_json({
+            "type": "error", "request_id": request_id, "message": str(exc),
+        })
+        return
+
+    # The mesh the search actually ran on, for the envelope note.
+    try:
+        elongations.append(cell_elongation(
+            tetrahedralize(record.document.compile(), resolution=resolution).vertices))
+    except Exception:                                    # pragma: no cover
+        pass
+
+    built = inverse_quantities(result)
+    quantities = [q.to_dict() for q in built]
+
+    notes = [
+        f"Bisection over [{lo:g}, {hi:g}], {result.evaluations} solves. Both ends "
+        "were evaluated first: a target the bracket does not straddle is refused "
+        "rather than answered with an endpoint dressed as a solution.",
+        f"Achieved {result.achieved:.6g} against a target of {target:.6g}. The "
+        "achieved value is what was measured; the parameter is inferred from it.",
+    ]
+    if noise is None:
+        notes.append(
+            "NO RESPONSE NOISE WAS GIVEN, so this root is quoted without a "
+            "tolerance and is marked unverified for that reason alone. Run a "
+            "parameter sweep over the same parameter first and pass its noise "
+            "floor: an unmeasured uncertainty is not a small one. Pass the "
+            "largest local disagreement rather than the value at the root -- "
+            "discretisation error is a bias, not scatter, so the search sits "
+            "consistently to one side of the true parameter rather than "
+            "wandering around it.")
+    if not result.monotone:
+        notes.append(
+            "The response turned around inside the bracket, so bisection's "
+            "single-root assumption does not hold and there may be another "
+            "parameter value hitting this target. The one returned is a root, "
+            "not the root.")
+    if result.noise_limited:
+        notes.append(
+            "The search stopped because further bisection would have narrowed "
+            "the bracket past what the noise supports, not because it ran out of "
+            "evaluations. That is the correct place to stop -- narrowing beyond "
+            "it buys precision the solve cannot back.")
+    notes.append(
+        "One parameter, by bisection. Several at once is `solve_for_targets` in "
+        "Python: it needs a starting guess, can land in a local minimum, and "
+        "reports a Jacobian condition number deciding whether the parameters "
+        "were separated or only traded off. Two confident numbers come back "
+        "either way, which is why it is not offered here yet.")
+    outside = elongation_note(max(elongations) if elongations else 0.0)
+    if outside:
+        notes.append(outside)
+    notes.extend(solver_notes)
+
+    _retain_report(record, f"Inverse design: {parameter}", "tier1", built, notes,
+                   kind="inverse_design")
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "inverse_design",
+        "quantities": quantities,
+        "series": [],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["tier1"].to_dict(),
+        "certifiable": bool(result.trustworthy),
         "notes": notes,
         "retained": list(record.reports),
     })

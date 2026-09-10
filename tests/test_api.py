@@ -812,3 +812,143 @@ def test_the_default_curl_sweep_can_test_load_scaling():
     assert len(p) >= 2
     assert all(v > 0 for v in p)
     assert list(p) == sorted(p)
+
+
+# --- Stage 7 · inverse design over the wire -----------------------------------
+
+
+def _thick_box(fresh) -> tuple:
+    """A cantilever whose section thickness is a sweepable vector component.
+
+    `size[0]` on a Box is the thickness the whole project checks against beam
+    theory, and it is the one inverse-design case with an analytic shape to its
+    response -- deflection falls as thickness cubed, so the response is steeply
+    monotone and bisection has something real to bite on.
+    """
+    from softcad.tree.document import Document
+    from softcad.tree.nodes import (AppliedLoadNode, BoxNode, FixedSupportNode,
+                                    MaterialAssignNode)
+
+    doc = Document()
+    beam = doc.add(BoxNode(name="Beam", params={"size": [14.0, 10.0, 60.0],
+                                                "center": [0.0, 0.0, 30.0]}),
+                   set_root=False)
+    soft = doc.add(MaterialAssignNode(name="Ecoflex", params={"preset": "ecoflex_00_30"},
+                                      inputs=[doc.get_node(beam)]), set_root=False)
+    held = doc.add(FixedSupportNode(
+        name="Base",
+        params={"selector_kind": "half_space",
+                "selector_params": {"axis": "z", "value": 4.0, "side": "below"}},
+        inputs=[doc.get_node(soft)]), set_root=False)
+    doc.add(AppliedLoadNode(
+        name="Tip",
+        params={"selector_kind": "half_space",
+                "selector_params": {"axis": "z", "value": 54.0, "side": "above"},
+                "force": [0.02, 0.0, 0.0]},
+        inputs=[doc.get_node(held)]))
+    record = fresh.create("beam", doc)
+    return record.id, beam
+
+
+@pytest.mark.solve
+def test_inverse_design_reaches_the_browser(tmp_path, monkeypatch):
+    """The question a designer actually has, where a sweep answers the one they
+    had to ask instead."""
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid, beam = _thick_box(fresh)
+
+    # Measured on this beam at resolution 6: thickness 8/14/22 mm gives peak
+    # displacements of 15.08/4.61/1.58 mm, so 5.0 sits comfortably inside the
+    # bracket. Chosen from a measurement rather than guessed -- a target outside
+    # the achievable range makes this test skip, and a skipped test verifies
+    # nothing while still reading green.
+    msg = _analysis(client, pid, "inverse_design", node_id=beam, parameter="size",
+                    component=0, target=5.0, bounds=[8.0, 22.0], resolution=6,
+                    max_evaluations=8)
+    assert msg["type"] == "analysis", msg
+
+    assert msg["kind"] == "inverse_design"
+    assert msg["quantities"], msg
+    assert all(q["basis"].strip() for q in msg["quantities"])
+    joined = " ".join(msg["notes"])
+    assert "Bisection over" in joined
+
+    # 5.0 mm sits between the 4.61 measured at 14 mm and the 15.08 at 8 mm, so
+    # the recovered thickness has to land just under 14. Asserting the value
+    # and not merely the shape of the payload: a search that returned an
+    # endpoint, or the midpoint of its bracket, would satisfy everything above.
+    found = msg["quantities"][0]["value"]
+    assert 11.0 < found < 14.5, f"recovered thickness {found:.2f} mm is not near 14"
+
+
+@pytest.mark.solve
+def test_an_unreachable_target_says_what_is_reachable(tmp_path, monkeypatch):
+    """`solve_for_target` refuses rather than returning an endpoint dressed as a
+    solution, and the message carries the achievable range.
+
+    That range is the useful half of the answer -- "this design cannot get
+    there, and here is how far it goes" is actionable where a bare failure is
+    not -- so it must survive the trip to the browser rather than being
+    flattened into a generic error.
+    """
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid, beam = _thick_box(fresh)
+
+    msg = _analysis(client, pid, "inverse_design", node_id=beam, parameter="size",
+                    component=0, target=1e6, bounds=[8.0, 22.0], resolution=6,
+                    max_evaluations=6)
+    assert msg["type"] == "error", msg
+    assert "not achievable" in msg["message"]
+    assert "the response spans only" in msg["message"]
+
+
+@pytest.mark.solve
+def test_a_root_without_a_noise_floor_is_never_certifiable(tmp_path, monkeypatch):
+    """`InverseResult.trustworthy` returns False on a non-finite
+    `response_noise`, and the reason is worth carrying to the user: a root
+    quoted without a tolerance implies one it has not earned.
+
+    The note also has to say where a floor comes from -- a parameter sweep over
+    the same parameter -- or the mark is a dead end rather than an instruction.
+    """
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid, beam = _thick_box(fresh)
+
+    msg = _analysis(client, pid, "inverse_design", node_id=beam, parameter="size",
+                    component=0, target=5.0, bounds=[8.0, 22.0], resolution=6,
+                    max_evaluations=8)
+    assert msg["type"] == "analysis", msg
+    assert msg["certifiable"] is False
+    joined = " ".join(msg["notes"])
+    assert "NO RESPONSE NOISE WAS GIVEN" in joined
+    assert "parameter sweep" in joined
+    assert "unmeasured uncertainty is not a small one" in joined
+
+
+def test_inverse_design_needs_a_bracket(tmp_path, monkeypatch):
+    """Both ends are solved before anything else, so the request must carry
+    them. Defaulting a bracket would pick a search range on the caller's behalf
+    and report whatever it happened to contain."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "inv", "seed": "loaded_finger"}).json()
+
+    msg = _analysis(client, project["id"], "inverse_design", parameter="size",
+                    target=1.0)
+    assert msg["type"] == "error", msg
+    assert "bounds" in msg["message"]
+
+
+def test_inverse_design_refuses_a_response_it_does_not_have(tmp_path, monkeypatch):
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "inv", "seed": "loaded_finger"}).json()
+
+    msg = _analysis(client, project["id"], "inverse_design", node_id="x",
+                    parameter="size", target=1.0, bounds=[1.0, 2.0],
+                    response="tip_force")
+    assert msg["type"] == "error", msg
+    assert "unknown response" in msg["message"]

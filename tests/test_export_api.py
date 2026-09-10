@@ -3,6 +3,8 @@
 import io
 import zipfile
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from softcad.api.app import app
@@ -125,3 +127,119 @@ def test_export_of_a_missing_project_is_a_404(tmp_path, monkeypatch):
     _fresh_store(tmp_path, monkeypatch)
     client = TestClient(app)
     assert client.get("/export/does-not-exist/stl").status_code == 404
+
+
+# --- Stage 4 / Stage 9 · wall and shrinkage over HTTP -------------------------
+
+
+@pytest.mark.solve
+def test_the_minimum_wall_route_carries_its_own_blind_spot(tmp_path, monkeypatch):
+    """`fab/wall.py` has been Python-only. It is a property of the geometry, so
+    it is a route rather than an analysis -- no solve is involved.
+
+    The caveat is not decoration. The module documents reporting 11.7 mm on a
+    part containing a 0.25 mm fin: 47x thicker than reality, smooth, plausible,
+    and stable across two refinements before collapsing. A bare number here
+    would be exactly that failure delivered over HTTP.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _project(client, seed="gripper_finger")
+
+    r = client.post(f"/export/{pid}/wall", json={"resolution": 48})
+    assert r.status_code == 200, r.text
+    body = r.json()
+
+    assert body["minWall"] > 0
+    assert body["resolvableBelow"] > 0
+    assert body["ridgeSamples"] > 0
+    assert "A failure here is conclusive; a pass is not" in body["caveat"]
+    # no verdict was asked for, so none is offered
+    assert "certifies" not in body
+
+
+@pytest.mark.solve
+def test_a_process_minimum_under_the_sampling_floor_cannot_certify(tmp_path, monkeypatch):
+    """The second condition in `certifies`, and the one that is easy to forget.
+
+    A check that cannot see a feature at the limit it is checking against has
+    not performed the check -- it has only confirmed that it found nothing,
+    which a coarse grid does very reliably. Measured here: a gripper finger at
+    resolution 48 samples at 1.03 mm and so resolves nothing below 2.06 mm, and
+    its thinnest found wall is 5.5 mm. Against a 2.0 mm process minimum that is
+    comfortably thick and still must NOT certify, because 2.0 sits below the
+    floor.
+
+    A test that only checked `minWall > process_minimum` would pass while the
+    product shipped the wrong answer.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _project(client, seed="gripper_finger")
+
+    r = client.post(f"/export/{pid}/wall",
+                    json={"resolution": 48, "process_minimum": 2.0})
+    body = r.json()
+    assert body["minWall"] > body["processMinimum"], "premise: the part is thick enough"
+    assert body["processMinimum"] < body["resolvableBelow"], (
+        "premise: the process minimum is below what this sampling can see")
+    assert body["certifies"] is False, (
+        "certified a process minimum finer than the grid could resolve")
+
+
+def test_the_wall_route_refuses_a_resolution_that_cannot_see_a_ridge(tmp_path, monkeypatch):
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _project(client, seed="gripper_finger")
+
+    r = client.post(f"/export/{pid}/wall", json={"resolution": 4})
+    assert r.status_code == 400
+    assert "medial ridge" in r.json()["detail"]
+
+
+@pytest.mark.solve
+def test_shrinkage_compensation_is_exportable_and_says_which_kind(tmp_path, monkeypatch):
+    """Stage 9. `fab/__init__` says plainly to pass the compensated part to
+    `two_part_mold` rather than the drawn one -- and until now the mold route
+    was reachable from the app while the compensation was not, so there was no
+    way to follow that instruction.
+
+    **Linear against volumetric is the trap.** They differ by roughly 3x: 3%
+    volumetric is about 1.01% linear. A datasheet quotes one or the other, and
+    reading one as the other over-compensates by about 2% in every dimension.
+    The factor rides on the response so it can be checked against the datasheet
+    it came from rather than trusted.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _project(client, seed="gripper_finger")
+
+    vol = client.post(f"/export/{pid}/shrinkage",
+                      json={"shrinkage": 0.03, "kind": "volumetric", "resolution": 48})
+    assert vol.status_code == 200, vol.text
+    assert vol.headers["content-type"] == "model/stl"
+    assert len(vol.content) > 1000
+    assert vol.headers["x-shrinkage-kind"] == "volumetric"
+
+    lin = client.post(f"/export/{pid}/shrinkage",
+                      json={"shrinkage": 0.03, "kind": "linear", "resolution": 48})
+    assert lin.status_code == 200
+
+    volumetric_linear = float(vol.headers["x-linear-shrinkage"])
+    linear_linear = float(lin.headers["x-linear-shrinkage"])
+    # the same 3% means very different things, and the headers must show it
+    assert linear_linear == pytest.approx(0.03)
+    assert volumetric_linear == pytest.approx(0.03 / 3, rel=0.05)
+    assert float(vol.headers["x-scale-factor"]) < float(lin.headers["x-scale-factor"])
+
+
+def test_shrinkage_refuses_a_kind_it_does_not_know(tmp_path, monkeypatch):
+    """Defaulting an unknown kind to one of the two would silently pick a
+    compensation 3x off, and the STL would look entirely correct."""
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _project(client, seed="gripper_finger")
+
+    r = client.post(f"/export/{pid}/shrinkage",
+                    json={"shrinkage": 0.03, "kind": "areal", "resolution": 32})
+    assert r.status_code == 400
