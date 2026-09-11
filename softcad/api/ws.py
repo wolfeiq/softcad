@@ -331,7 +331,16 @@ async def _send_animation(websocket: WebSocket, record: ProjectRecord, msg: dict
         )
 
     try:
-        animation = await asyncio.to_thread(
+        # The thirteenth site, and the one 6bfa531 wrongly said was already
+        # the last: that commit wrapped the comparison and claimed it was
+        # "the one solve site of thirteen" left bare. It was one of two. This
+        # path prints a millimetre figure per frame, so the warning it was
+        # dropping — "the solve will under-stiffen it and report too much
+        # deflection (measured 5x too much at 26 MPa)" — is about the only
+        # number it produces. Three presets ship above that ceiling:
+        # smooth_sil_950 at 1.4 MPa, tpu_95a at 26 MPa, pla at 3.5 GPa.
+        animation, solver_notes = await asyncio.to_thread(
+            _capturing_solver_notes,
             _run_animation, field, bcs, mode, frames, resolution, report
         )
     except (ValueError, KeyError) as exc:
@@ -360,7 +369,13 @@ async def _send_animation(websocket: WebSocket, record: ProjectRecord, msg: dict
             # rule that a warning reaching no user is not a warning, and a
             # per-frame millisecond figure is a far more quotable number than
             # anything the solve path prints.
-            "notes": animation.notes,
+            #
+            # The animation's own caveats first, then the solver's: the mode
+            # caveat says what the whole animation cannot be read for, and a
+            # ceiling warning qualifies the numbers inside it. Reading them the
+            # other way round puts a per-solve measurement above the statement
+            # that the clock is not the material's.
+            "notes": list(animation.notes) + solver_notes,
             "peakDisplacement": round(peak, 3),
         }
     )
@@ -542,6 +557,40 @@ def _run_tier2(field, bcs, target_elements: int, max_iterations: int = TIER2_MAX
 #: the analysis result is still the thing on screen.
 SOLVER_NOTE_LIMIT = 6
 
+#: Warning categories that never become a user-facing note.
+#:
+#: `_capturing_solver_notes` keeps everything raised in the worker thread, and
+#: everything includes our dependencies' API churn. Measured: a preset-only
+#: material comparison -- no fitted law, nothing wrong with the part -- arrived
+#: in the browser carrying *"Setting the shape on a NumPy array has been
+#: deprecated in NumPy 2.5"*, raised by scikit-image inside `marching_cubes`.
+#:
+#: The notes list is where this tool says the mesh is graded badly, or the
+#: modulus is above the tier's ceiling, or the clock is not the material's. A
+#: user who learns it also carries library chatter stops reading it, and then
+#: the ceiling warning is lost to the same indifference it was written to
+#: overcome.
+#:
+#: **Filtered by category rather than by source file**, which is the part worth
+#: stating. Filtering on the warning's filename looks more precise and is
+#: wrong: `warnings.warn(..., stacklevel=2)` attributes a warning to its
+#: CALLER, so this project's own uncovered-modes `RuntimeWarning` is reported
+#: against `concurrent/futures/thread.py` when raised through `to_thread`.
+#: Filename-filtering would drop it. Category survives any stacklevel.
+#:
+#: The categories here are the ones that describe *code* -- an API that will
+#: change, an import that resolved oddly, a file left open. A note describes
+#: the user's *part*. `RuntimeWarning` and `MeshQualityWarning` are kept
+#: precisely because a numeric warning during a solve is about the part even
+#: when numpy raised it.
+SILENT_NOTE_CATEGORIES = (
+    DeprecationWarning,
+    PendingDeprecationWarning,
+    FutureWarning,
+    ImportWarning,
+    ResourceWarning,
+)
+
 
 def _group_solver_warnings(caught) -> list:
     """Collapse repeats of one check into a single line naming its range.
@@ -562,12 +611,19 @@ def _group_solver_warnings(caught) -> list:
     to de-duplication by text, so this is additive rather than a replacement.
     First-seen order is preserved either way, because the order the checks
     fired in is information.
+
+    `SILENT_NOTE_CATEGORIES` is dropped here rather than at the `warnings`
+    filter, deliberately: the server log should keep every one of them. The
+    question this function answers is not what was raised, it is what the user
+    is told, and those are different lists.
     """
     notes: list = []
     groups: dict = {}
 
     for entry in caught:
         message = entry.message
+        if isinstance(message, SILENT_NOTE_CATEGORIES):
+            continue
         kind = getattr(message, "kind", None)
         text = str(message)
 

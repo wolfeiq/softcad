@@ -245,3 +245,80 @@ class TestTheRealMesherEmitsStructuredWarnings:
                        if getattr(w.message, "kind", None) == diagnostics.MESH_GRADING)
         assert grading.value == pytest.approx(
             volume_concentration(mesh.vertices, mesh.tets), abs=1e-9)
+
+
+class TestOnlyTheProjectsOwnWarningsBecomeNotes:
+    """A note describes the user's part. A `DeprecationWarning` describes our
+    dependencies, and shipping one to a browser devalues the channel the
+    ceiling warning rides in.
+
+    Auditor finding #58. Found by an assertion that a clean two-preset
+    comparison has nothing to say: it arrived carrying scikit-image's
+    "Setting the shape on a NumPy array has been deprecated in NumPy 2.5",
+    raised inside `marching_cubes` during meshing.
+    """
+
+    def test_a_dependency_deprecation_does_not_reach_the_user(self):
+        from softcad.api.ws import _capturing_solver_notes
+
+        def meshing_like_skimage():
+            warnings.warn("Setting the shape on a NumPy array has been "
+                          "deprecated in NumPy 2.5.", DeprecationWarning)
+            return "result"
+
+        value, notes = _capturing_solver_notes(meshing_like_skimage)
+        assert value == "result"
+        assert notes == [], f"a dependency's API churn reached the user: {notes}"
+
+    def test_a_warning_about_the_part_still_does(self):
+        """The other half, and the one that makes the test above mean
+        something: filtering everything would pass it just as well."""
+        from softcad.api.ws import _capturing_solver_notes
+
+        def solve_past_the_ceiling():
+            warnings.warn("material modulus 26.0 MPa is above Tier 1's ~1 MPa "
+                          "ceiling: the solve will under-stiffen it",
+                          RuntimeWarning)
+            return "result"
+
+        _, notes = _capturing_solver_notes(solve_past_the_ceiling)
+        assert len(notes) == 1
+        assert "ceiling" in notes[0]
+
+    def test_the_filter_survives_a_stacklevel_that_blames_another_file(self):
+        """Why this filters on category and not on the warning's filename.
+
+        `warnings.warn(..., stacklevel=2)` attributes a warning to its CALLER.
+        This project's uncovered-modes `RuntimeWarning` is raised that way and
+        is reported against `concurrent/futures/thread.py` when it travels
+        through `asyncio.to_thread` -- so a filename-based filter would drop a
+        real caveat about the user's material while keeping nothing useful.
+        """
+        from softcad.api.ws import _capturing_solver_notes
+
+        def raise_with_stacklevel():
+            warnings.warn("fitted to ['uniaxial'] only: a pressurised chamber "
+                          "wall is a membrane", RuntimeWarning, stacklevel=3)
+            return None
+
+        def through_a_helper():
+            return raise_with_stacklevel()
+
+        _, notes = _capturing_solver_notes(through_a_helper)
+        assert len(notes) == 1, (
+            "a project warning blamed on another file must still reach the user")
+        assert "uniaxial" in notes[0]
+
+    def test_every_silenced_category_describes_code_rather_than_a_part(self):
+        """A guard on the list itself. Adding `RuntimeWarning` or
+        `MeshQualityWarning` here would silence the mesher and the solver,
+        which is the opposite of what this channel is for."""
+        from softcad.api.ws import SILENT_NOTE_CATEGORIES
+        from softcad.sim.diagnostics import MeshQualityWarning
+
+        assert RuntimeWarning not in SILENT_NOTE_CATEGORIES
+        assert UserWarning not in SILENT_NOTE_CATEGORIES
+        assert MeshQualityWarning not in SILENT_NOTE_CATEGORIES
+        for category in SILENT_NOTE_CATEGORIES:
+            assert issubclass(category, Warning)
+            assert not issubclass(category, MeshQualityWarning)

@@ -344,6 +344,17 @@ def test_the_dynamic_caveat_reaches_the_browser(tmp_path, monkeypatch):
     `ramp` is asserted in the same test on purpose. The distinction is the
     point — a caveat on both modes would say the trustworthy one is as
     untrustworthy as the other, and that difference is why both exist.
+
+    **It no longer asserts `ramp`'s notes are empty, and that is a finding
+    rather than a concession.** It could assert that only while the solve ran
+    unwrapped and its warnings were discarded (#60). Wrapped, `ramp` on the
+    seed part returns two real warnings, because `loaded_finger` carries the
+    3.5 GPa rigid mount Stage 3 added: *"material modulus 3500.0 MPa is above
+    Tier 1's ~1 MPa ceiling"* and a spatial-coherence warning about the peak.
+    Those are true of the part in either mode and have nothing to do with the
+    clock. What must stay one-sided is the MODE caveat, so that is what is
+    asserted — emptiness was a proxy for it that stopped being available the
+    moment the warnings started arriving.
     """
     _fresh_store(tmp_path, monkeypatch)
     client = TestClient(app)
@@ -369,7 +380,84 @@ def test_the_dynamic_caveat_reaches_the_browser(tmp_path, monkeypatch):
     # which clock those milliseconds belong to
     assert any("ms" in label for label in dynamic_msg["labels"])
 
-    assert _animate("ramp")["notes"] == []
+    ramp_notes = _animate("ramp")["notes"]
+    ramp_joined = " ".join(ramp_notes)
+    assert "damping" not in ramp_joined, (
+        f"ramp frames are true equilibria and carry no clock: {ramp_notes}")
+    assert "not physical" not in ramp_joined
+    # and the solver's warnings about the part reach BOTH modes, since the part
+    # is the same one — this is what emptiness used to stand in for, and it is
+    # the half that proves the wrap in #60 is live on this path
+    assert any("ceiling" in n for n in ramp_notes), (
+        f"the seed part is 3.5 GPa in Tier 1 and ramp said nothing: {ramp_notes}")
+    assert any("ceiling" in n for n in dynamic_msg["notes"])
+
+
+@pytest.mark.solve  # a real animation solve
+def test_a_stiff_material_warns_the_browser_it_is_past_the_tier_ceiling(
+        tmp_path, monkeypatch):
+    """The other bare solve site, and the count that named it wrong.
+
+    `6bfa531` wrapped the material comparison in `_capturing_solver_notes` and
+    said it was "the one solve site of thirteen" left bare. It was one of two:
+    `_send_animation` ran `_run_animation` bare, so Tier 1's stiffness-ceiling
+    warning -- *"the solve will under-stiffen it and report too much deflection
+    (measured 5x too much at 26 MPa)"* -- reached the server log and stopped.
+    That is a warning about the only number this path produces: the transport
+    prints a millimetre figure per frame.
+
+    `tpu_95a` is chosen because it is 26 MPa, the modulus the warning quotes
+    its own measurement at, and 26x Tier 1's 1 MPa ceiling. Nothing about the
+    part is unusual -- the point is that a preset shipped in the library puts
+    the solve outside the band it was characterised in, and until now said so
+    to nobody. `ramp` rather than `dynamic`, so the assertion cannot pass on
+    the dynamic-clock caveat that mode carries anyway.
+    """
+    from softcad.tree.document import Document
+    from softcad.tree.nodes import (AppliedLoadNode, BoxNode, FixedSupportNode,
+                                    MaterialAssignNode)
+
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+
+    doc = Document()
+    beam = doc.add(BoxNode(name="Beam", params={"size": [14.0, 10.0, 60.0],
+                                                "center": [0.0, 0.0, 30.0]}),
+                   set_root=False)
+    stiff = doc.add(MaterialAssignNode(name="TPU", params={"preset": "tpu_95a"},
+                                       inputs=[doc.get_node(beam)]), set_root=False)
+    held = doc.add(FixedSupportNode(
+        name="Base",
+        params={"selector_kind": "half_space",
+                "selector_params": {"axis": "z", "value": 4.0, "side": "below"}},
+        inputs=[doc.get_node(stiff)]), set_root=False)
+    doc.add(AppliedLoadNode(
+        name="Tip",
+        params={"selector_kind": "half_space",
+                "selector_params": {"axis": "z", "value": 54.0, "side": "above"},
+                "force": [0.02, 0.0, 0.0]},
+        inputs=[doc.get_node(held)]))
+    record = fresh.create("stiff", doc)
+
+    from softcad.materials.model import preset
+    assert preset("tpu_95a").E > 1.0e6, "premise: the preset must be past the ceiling"
+
+    with client.websocket_connect(f"/ws/{record.id}") as ws:
+        ws.receive_json()  # document
+        ws.receive_json()  # mesh
+        ws.send_json({"type": "animate", "mode": "ramp", "frames": 2, "resolution": 5})
+        msg = ws.receive_json()
+        while msg["type"] in ("animation_started", "animation_progress"):
+            msg = ws.receive_json()
+        assert msg["type"] == "animation", msg
+
+    joined = " ".join(msg["notes"])
+    assert "ceiling" in joined, (
+        f"the stiffness-ceiling warning did not reach the browser: {msg['notes']}")
+    assert "MPa" in joined and "under-stiffen" in joined
+    # and the animation still reports the deflection the warning is about, so
+    # the two are read together rather than the note replacing the number
+    assert msg["peakDisplacement"] >= 0.0
 
 
 # --- Stage 4 · chamber fill over the wire ------------------------------------
@@ -1470,6 +1558,11 @@ def test_the_animated_comparison_carries_its_notes_and_its_trust_mark(
     wrapped in `_capturing_solver_notes`. This repo's rule, quoted inside that
     very function: *a warning that reaches no user is not a warning.*
 
+    The count in the previous paragraph was wrong when it was written and is
+    corrected here: the comparison was one of TWO bare sites, not the last one.
+    `_send_animation` was the other, and `test_a_stiff_material_warns_the_
+    browser_it_is_past_the_tier_ceiling` below covers it. Auditor finding #60.
+
     **The fixture has to earn all three, and two of its numbers are load-bearing.**
     `c10=3e5` puts the fitted law at E = 6*c10 = 1.8 MPa, above Tier 1's 1 MPa
     ceiling — that is what makes the solver warn at all. The fixture the
@@ -1537,17 +1630,14 @@ def test_a_trustworthy_comparison_still_certifies(tmp_path, monkeypatch):
     a `certifiable` that is always False is as useless as one always True, and
     the presets alone must not trip it.
 
-    It does NOT assert `notes == []`, and the reason is a defect this test
-    found rather than a weakening. `_capturing_solver_notes` runs under
-    `warnings.simplefilter("always")` and keeps every warning raised in the
-    worker thread, including ones from outside this project: a preset-only
-    comparison arrives carrying scikit-image's "Setting the shape on a NumPy
-    array has been deprecated in NumPy 2.5". That reaches the browser as a note
-    about the user's part. It is not this task's to fix -- the same leak is on
-    all twelve solve sites that were already wrapped, so filtering it belongs
-    in one change that covers them together, and it is filed as its own queue
-    finding. What is asserted here is the claim this test exists for: nothing
-    in a preset-only run says the result cannot be trusted.
+    It asserts `notes == []` again. It could not when it was written: every
+    warning raised in the worker thread became a note, so this comparison
+    arrived carrying scikit-image's "Setting the shape on a NumPy array has
+    been deprecated in NumPy 2.5" -- library chatter presented as a remark
+    about the user's part. That was filed as #58 and fixed by
+    `SILENT_NOTE_CATEGORIES`, so the strong assertion is available now and is
+    the one worth making: a clean run of two datasheet presets has nothing
+    whatever to say, and any note at all means something did.
     """
     _fresh_store(tmp_path, monkeypatch)
     client = TestClient(app)
@@ -1566,12 +1656,8 @@ def test_a_trustworthy_comparison_still_certifies(tmp_path, monkeypatch):
 
     assert msg["type"] == "material_comparison", msg
     assert msg["certifiable"] is True
-    joined = " ".join(msg["notes"])
-    assert "fit checks" not in joined, (
-        f"no fitted material is in this set, so nothing may say one failed: {msg['notes']}")
-    assert "fitted material" not in joined
-    assert "ceiling" not in joined, (
-        "both presets are far below Tier 1's ceiling, so nothing may warn about it")
+    assert msg["notes"] == [], (
+        f"a clean two-preset comparison has nothing to say: {msg['notes']}")
 
 
 def test_the_persist_note_no_longer_claims_every_solve_uses_the_fit(
