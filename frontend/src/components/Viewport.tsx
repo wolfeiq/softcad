@@ -3,6 +3,16 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls, GizmoHelper, GizmoViewport, Grid, Html } from '@react-three/drei'
 import * as THREE from 'three'
 import { useDocStore } from '../store'
+import { diffLayout, rescaleToSharedPeak, shouldDrawDiff } from '../tierDiff'
+
+/** What `TierSurface` needs from a solve, which is less than a `SolveData`. */
+interface SolveLike {
+  quality: string
+  maxDisplacement: number
+  vertices: Float32Array
+  faces: Uint32Array
+  displacementNormalized: Float32Array
+}
 
 // Viridis stops: perceptually uniform and colorblind-safe, so a stiffness
 // ramp reads correctly as an ordered scale rather than as arbitrary hues.
@@ -47,6 +57,82 @@ function deformationColor(t: number): [number, number, number] {
   const a = stops[i]
   const b = stops[i + 1]
   return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]
+}
+
+/** One solved surface, drawn at an x-offset and coloured against a shared peak.
+ *
+ * The shared peak is the point. `displacementNormalized` is each surface's own
+ * peak, so drawing both straight from it paints the under-predicting tier
+ * exactly like the stiffer one — Tier 1 reaches 0.36-0.56 of closed form and
+ * Tier 2 0.58-0.73, and per-surface normalisation hides precisely the gap the
+ * toolbar readout quantifies.
+ */
+function TierSurface({
+  surface, offsetX, sharedPeak,
+}: {
+  surface: SolveLike
+  offsetX: number
+  sharedPeak: number
+}) {
+  const geometry = useMemo(() => {
+    if (surface.vertices.length === 0) return null
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(surface.vertices, 3))
+    geo.setIndex(new THREE.BufferAttribute(surface.faces, 1))
+
+    const colors = new Float32Array(surface.displacementNormalized.length * 3)
+    const c = new THREE.Color()
+    for (let i = 0; i < surface.displacementNormalized.length; i++) {
+      const scalar = rescaleToSharedPeak(
+        surface.displacementNormalized[i], surface.maxDisplacement, sharedPeak)
+      const [r, g, b] = deformationColor(scalar)
+      c.setRGB(r, g, b, THREE.SRGBColorSpace)
+      colors[i * 3] = c.r
+      colors[i * 3 + 1] = c.g
+      colors[i * 3 + 2] = c.b
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+    geo.computeVertexNormals()
+    return geo
+  }, [surface, sharedPeak])
+
+  if (!geometry) return null
+  return (
+    <group position={[offsetX, 0, 0]}>
+      <mesh geometry={geometry}>
+        <meshStandardMaterial vertexColors side={THREE.DoubleSide} roughness={0.55} metalness={0.05} />
+      </mesh>
+    </group>
+  )
+}
+
+/** The retained tier beside the current one, on one scale.
+ *
+ * **Side by side, not superimposed**, for the reason recorded above: two
+ * surfaces in the same place z-fight and read as rendering corruption. And not
+ * a coloured per-vertex difference either — that is undefined for the pair
+ * `baselineSolve` holds. Both Tier 1 qualities mesh the part identically (191
+ * nodes on `loaded_finger`), but Tier 2 goes through tetgen and produced 42705
+ * elements on that same part, so there is no vertex correspondence to difference
+ * across five of the six tier pairs.
+ */
+function TierDiffView() {
+  const solve = useDocStore((s) => s.solve)
+  const baseline = useDocStore((s) => s.baselineSolve)
+
+  const layout = useMemo(
+    () => (solve && baseline ? diffLayout(baseline, solve) : null),
+    [solve, baseline])
+
+  if (!solve || !baseline || !layout) return null
+  return (
+    <>
+      <TierSurface surface={baseline} offsetX={layout.offsets[0]}
+                   sharedPeak={layout.sharedPeak} />
+      <TierSurface surface={solve} offsetX={layout.offsets[1]}
+                   sharedPeak={layout.sharedPeak} />
+    </>
+  )
 }
 
 function SolvedView() {
@@ -559,6 +645,7 @@ function Scene() {
   const showSolved = useDocStore((s) => s.showSolved)
   const animation = useDocStore((s) => s.animation)
   const comparison = useDocStore((s) => s.comparison)
+  const baselineSolve = useDocStore((s) => s.baselineSolve)
 
   // Only one *kind* of view is drawn at a time. Two surfaces in the same
   // place overlap closely enough to z-fight, which reads as rendering
@@ -567,6 +654,11 @@ function Scene() {
   // them.
   if (comparison) return <ComparisonView />
   if (animation) return <AnimationView />
+  // A retained result from a DIFFERENT tier turns the solved view into a
+  // comparison. `shouldDrawDiff` refuses a same-tier pair: that is the same
+  // answer twice, and drawing it side by side invites the reader to find a
+  // difference that is not there.
+  if (showSolved && shouldDrawDiff(baselineSolve, solve)) return <TierDiffView />
   return showSolved && solve ? <SolvedView /> : <MeshView />
 }
 

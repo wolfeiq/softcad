@@ -103,8 +103,17 @@ geometry edit drops the baseline, since one outliving its geometry would render 
 percentage comparing two different parts. The rule lives in `tierDelta.ts`, which imports
 nothing so `npm run check` can execute it rather than only typechecking it.
 
-**Still open:** the diff *view*. The viewport still draws one surface; showing both deformed
-shapes at once needs a second geometry and a decision about how to overlay them.
+**Closed.** The viewport now draws the retained tier beside the current one, on one shared
+deflection scale. Not superimposed: `Viewport.tsx` had already recorded that two surfaces in
+the same place z-fight and read as rendering corruption, which is why the material comparison
+lays its copies out side by side. And not a coloured per-vertex difference, which is
+*undefined* for the pair `baselineSolve` holds -- both Tier 1 qualities mesh the seed part
+identically at 191 nodes, but Tier 2 goes through tetgen and produced 42705 elements on the
+same part, so five of the six tier pairs have no vertex correspondence.
+
+The shared scale is the part that matters: `displacementNormalized` is each surface's own
+peak, so drawing both straight from it paints the under-predicting tier exactly like the
+stiffer one and hides the gap the readout quantifies.
 
 ### A6 · P6 was never applied
 

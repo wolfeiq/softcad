@@ -149,3 +149,58 @@ class TestScreenAndReportDrawTheSameThing:
 
     def test_the_caption_says_which_space_it_is_drawn_in(self):
         assert "log-log" in self._panel()
+
+
+class TestTheTierDiffViewIsBoundToTheStore:
+    """A5's second half. The rendering cannot be checked -- no browser driver,
+    no frontend test runner -- so what is bound here is everything the drawing
+    depends on: that the viewport reads the retained pair, that it routes to the
+    side-by-side, and that the decisions live where `npm run check` executes
+    them.
+
+    This is not end-to-end coverage of the feature and does not pretend to be.
+    """
+
+    def _viewport(self) -> str:
+        return (FRONTEND / "components" / "Viewport.tsx").read_text(encoding="utf-8")
+
+    def test_the_viewport_reads_the_retained_baseline(self):
+        """`baselineSolve` is the store slot A5's first half added. If the
+        viewport never reads it, the second half is not wired to the first."""
+        source = self._viewport()
+        assert "s.baselineSolve" in source
+        assert "TierDiffView" in source
+
+    def test_the_diff_is_gated_on_shouldDrawDiff(self):
+        """Not on `baselineSolve` being truthy. A same-tier pair is the same
+        answer twice, and drawing it side by side invites the reader to find a
+        difference that is not there."""
+        source = self._viewport()
+        assert "shouldDrawDiff(baselineSolve, solve)" in source
+        assert source.index("shouldDrawDiff(baselineSolve") < source.index("<SolvedView />")
+
+    def test_the_layout_logic_is_not_inside_the_component(self):
+        """The frontend has no test runner, so logic inside a component is
+        reachable only by `tsc`. `tierDiff.ts` imports nothing, which is what
+        lets `npm run check` execute it -- the same reason `tierDelta.ts` was
+        split out."""
+        module = (FRONTEND / "tierDiff.ts").read_text(encoding="utf-8")
+        statements = re.findall(r"^\s*import\s", module, re.M)
+        assert not statements, (
+            f"tierDiff.ts has {len(statements)} import statement(s), so node "
+            "cannot run it standalone")
+        for symbol in ("diffLayout", "shouldDrawDiff", "rescaleToSharedPeak"):
+            assert f"export function {symbol}" in module
+
+    def test_the_checks_run_in_npm_check(self):
+        package = (FRONTEND.parent / "package.json").read_text(encoding="utf-8")
+        assert "tierDiff.check.ts" in package, (
+            "the checks exist but nothing runs them")
+
+    def test_the_shared_scale_is_used_not_the_stored_normalisation(self):
+        """`displacementNormalized` is each surface's OWN peak. Drawing both
+        straight from it paints the under-predicting tier exactly like the
+        stiffer one and hides the gap the toolbar readout quantifies."""
+        source = self._viewport()
+        assert "rescaleToSharedPeak" in source
+        assert "sharedPeak" in source

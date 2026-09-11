@@ -1,0 +1,108 @@
+/** Laying the retained tier beside the current one.
+ *
+ * Split out of `Viewport.tsx` with no imports of its own, for the reason
+ * `tierDelta.ts` was: the frontend has no test runner, so logic inside a
+ * component is reachable only by `tsc`. Here `npm run check` executes it.
+ *
+ * **Why side by side rather than superimposed.** `Viewport.tsx` settled this
+ * before this file existed: "Two surfaces in the same place overlap closely
+ * enough to z-fight, which reads as rendering corruption rather than as a
+ * comparison — which is why the material comparison lays its copies out side
+ * by side instead of superimposing them."
+ *
+ * **And why not a coloured per-vertex difference.** It is not merely unchosen,
+ * it is undefined for the pair `baselineSolve` exists to hold. Both Tier 1
+ * qualities mesh the same part identically — 191 nodes and 358 faces on
+ * `loaded_finger`, bit-for-bit, since the client sends no resolution override —
+ * but Tier 2 routes through tetgen and produced 42705 elements on that same
+ * part, and `tier2` and `tier2_p2` differ from each other again. Five of the
+ * six tier pairs have no vertex correspondence at all, and `retainBaseline`
+ * keeps only a *different* tier, so the pair a user actually produces is
+ * usually the incomparable one.
+ */
+
+export interface DiffSurface {
+  /** Which tier produced it, for the label. */
+  quality: string
+  /** Peak displacement in mm — the number the toolbar readout quotes. */
+  maxDisplacement: number
+  /** Flat xyz triples of the deformed surface. */
+  vertices: ArrayLike<number>
+}
+
+export interface DiffLayout {
+  /** x-offset for the baseline surface and for the current one. */
+  offsets: [number, number]
+  /** Peak across BOTH surfaces, so one colour means one millimetre count. */
+  sharedPeak: number
+}
+
+/** Widest x-extent across both surfaces.
+ *
+ * Measured across both rather than per surface, for the reason the material
+ * comparison already gives: spacing each by its own deformed width "would put
+ * the softest part in a wider slot and read as a layout difference rather than
+ * a material one". Here it would read as a tier difference, which is worse —
+ * that is the thing being compared.
+ */
+export function spanOf(surfaces: DiffSurface[]): number {
+  let lo = Infinity
+  let hi = -Infinity
+  for (const surface of surfaces) {
+    for (let i = 0; i < surface.vertices.length; i += 3) {
+      const x = surface.vertices[i]
+      if (x < lo) lo = x
+      if (x > hi) hi = x
+    }
+  }
+  const width = hi - lo
+  return Number.isFinite(width) && width > 0 ? width : 1
+}
+
+/** Where to draw each surface, and the scale they share.
+ *
+ * `sharedPeak` is the crux and it is not a detail. Tier 1 under-predicts
+ * deflection — 0.36–0.56 of closed form against Tier 2's 0.58–0.73 — so
+ * normalising each surface against its own peak paints them identically and
+ * hides the exact gap the toolbar readout quantifies. One scale across both
+ * means one colour is one millimetre count, and the softer-looking surface is
+ * softer.
+ */
+export function diffLayout(baseline: DiffSurface, current: DiffSurface): DiffLayout {
+  const spacing = Math.max(spanOf([baseline, current]) * 1.35, 1)
+  return {
+    offsets: [-spacing / 2, spacing / 2],
+    sharedPeak: Math.max(baseline.maxDisplacement, current.maxDisplacement, 0),
+  }
+}
+
+/** Whether a side-by-side is worth drawing at all.
+ *
+ * Refuses a pair from the same tier. `retainBaseline` already keeps only a
+ * different tier, so this should not arise — but two surfaces of the same tier
+ * at the same settings are the same answer twice, and drawing them side by side
+ * would invite the reader to find a difference that is not there.
+ */
+export function shouldDrawDiff(
+  baseline: DiffSurface | null,
+  current: DiffSurface | null,
+): boolean {
+  if (!baseline || !current) return false
+  if (baseline.quality === current.quality) return false
+  return baseline.vertices.length > 0 && current.vertices.length > 0
+}
+
+/** Normalised colour scalar for one vertex against the shared peak.
+ *
+ * The stored `displacementNormalized` is each surface's own peak, so it cannot
+ * be used directly — that is precisely the per-surface normalisation this view
+ * exists to avoid. Rescaled by the ratio of peaks instead.
+ */
+export function rescaleToSharedPeak(
+  normalized: number,
+  ownPeak: number,
+  sharedPeak: number,
+): number {
+  if (!(sharedPeak > 0)) return 0
+  return (normalized * ownPeak) / sharedPeak
+}
