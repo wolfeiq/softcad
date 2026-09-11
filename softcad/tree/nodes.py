@@ -489,17 +489,24 @@ class RigidInclusionNode(FeatureNode):
     the insert and the body's own material everywhere else.
 
     **Why the material is combined explicitly rather than left to `union`.**
-    `ops.union` already merges materials, by `blend = (b(p) < a(p))` — the
-    smaller signed distance wins, which is "whichever operand the point is
-    DEEPEST INSIDE", not "whichever surface is nearer". For an insert that is
-    fully contained in the body, that rule hands the body's material to every
-    interior point of the insert, and the loss is total: containment means
-    `d(p, insert_boundary) <= d(p, body_boundary)` everywhere inside, so
-    `phi_insert >= phi_body` everywhere inside, so the insert's material never
-    wins anywhere. Not a shell, not depth-dependent, not worse when buried —
-    a flush insert loses its material exactly as completely as a deep one.
-    `combine` with a containment step gives the material the design states,
-    which is the difference this whole feature is about.
+    The original reason is gone and the guard is still needed, so both halves
+    are worth stating.
+
+    When this node was written, `ops.union` merged materials by "whichever
+    operand the point is deepest inside", which handed a contained insert the
+    body's material at every interior point. #78 and 987af3f replaced that
+    with nearest-surface in every region, so a plain `union` now gives a
+    buried insert its own modulus and this docstring's original justification
+    no longer describes the code.
+
+    What `combine` still buys is the COINCIDENT-FACE case. Where an insert
+    shares a face with the body the two SDFs are exactly equal — not equal to
+    within noise, equal over a pyramid of one sixth the insert's volume — so
+    there is no nearer surface and `union` falls through to its first operand.
+    A flush insert is therefore ~17% soft by volume under `union`, measured
+    0.1675 against an analytic 1/6, and 0% soft here, because containment
+    against the insert's own geometry has an answer where comparing two
+    distances does not.
 
     The insert is unioned rather than subtracted-then-added because it is part
     of the body: it displaces soft material, it does not leave a void. The

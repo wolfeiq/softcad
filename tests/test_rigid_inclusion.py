@@ -168,8 +168,8 @@ class TestTheDeclarationIsNotALabel:
         Every probe in the two tests above is a strict interior point, so
         three rules that differ only on the boundary and outside were
         indistinguishable to them. Meanwhile the exterior is not a don't-care:
-        `sim/interface.py` samples modulus per VERTEX, and a mesh vertex sits
-        on the surface and lands numerically just outside it. Returning the
+        `sim/interface.py` samples modulus per VERTEX, and a surface vertex
+        lands AT phi == 0, which `inside = phi < 0` excludes. Returning the
         first operand's material there made 97.7% of the stiff half's surface
         vertices read soft, and `interface_strain` flag 4164 elements as
         spanning a stiffness change instead of 864.
@@ -184,7 +184,9 @@ class TestTheDeclarationIsNotALabel:
             material_field.uniform(preset("pla")))
         joined = ops.union(soft, rigid)
 
-        # 0.2mm beyond each outer face — where marching-cubes vertices land
+        # Well clear of both, to pin the exterior region itself. The boundary
+        # case that actually produced the regression is phi == 0 exactly, and
+        # it is asserted separately below — no vertex lands 0.2mm out.
         outside_rigid = np.array([[20.2, 0.0, 0.0], [10.0, 10.2, 0.0]])
         outside_soft = np.array([[-20.2, 0.0, 0.0], [-10.0, -10.2, 0.0]])
         E_rigid = np.asarray(joined.material.youngs_modulus(outside_rigid))
@@ -193,6 +195,34 @@ class TestTheDeclarationIsNotALabel:
             f"just outside the PLA box must read PLA, got {E_rigid}")
         assert np.allclose(E_soft, 6.89e4, rtol=0.01), (
             f"just outside the Ecoflex box must read Ecoflex, got {E_soft}")
+
+    def test_a_point_exactly_on_a_surface_takes_that_surface_s_material(self):
+        """The boundary case that actually caused the regression, which the
+        first round of these tests missed by probing 0.2mm out.
+
+        Measured: of 9860 marching-cubes vertices in the stiff half of the
+        abutting pair at resolution 64, NONE has phi > 0 and 97.69% have
+        phi == 0.0 exactly. So the failing population was never "just outside"
+        — it was exactly on the surface, excluded by the strict `phi < 0`
+        that defines "inside". A rule that is right for phi = +0.2 and wrong
+        for phi = 0 would still corrupt every vertex-sampled analysis.
+        """
+        from softcad.fields import ops, primitives
+        from softcad.materials import field as material_field
+        from softcad.materials.model import preset
+
+        soft = primitives.box((20.0, 20.0, 20.0), center=(-10.0, 0.0, 0.0)).with_material(
+            material_field.uniform(preset("ecoflex_00_30")))
+        rigid = primitives.box((20.0, 20.0, 20.0), center=(10.0, 0.0, 0.0)).with_material(
+            material_field.uniform(preset("pla")))
+        joined = ops.union(soft, rigid)
+
+        on_rigid = np.array([[20.0, 0.0, 0.0], [10.0, 10.0, 0.0]])
+        assert np.allclose(np.asarray(rigid(on_rigid)), 0.0, atol=1e-6), (
+            "premise: these probes must be exactly on the PLA surface")
+        E = np.asarray(joined.material.youngs_modulus(on_rigid))
+        assert np.allclose(E, 3.5e9, rtol=0.01), (
+            f"a vertex on the PLA surface must read PLA, got {E}")
 
     def test_a_coincident_face_is_a_real_tie_and_the_first_operand_wins(self):
         """Documents a limit rather than asserting a virtue.
@@ -229,6 +259,38 @@ class TestTheDeclarationIsNotALabel:
         flipped = float(np.asarray(ops.union(insert, beam).material.youngs_modulus(tied))[0])
         assert first_wins == pytest.approx(6.89e4, rel=0.01)
         assert flipped == pytest.approx(3.5e9, rel=0.01)
+
+    def test_rigid_inclusion_resolves_the_flush_case_union_cannot(self):
+        """Two docstrings offer `RigidInclusion` as the answer for a flush
+        insert. Nothing asserted it until now.
+
+        `union` has no fact to work with on a coincident face — the distances
+        are exactly equal — so it falls to operand order and leaves a sixth of
+        the insert soft. Containment against the insert's own geometry has an
+        answer there, and this pins that it does, because the claim is load
+        bearing: it is the reason the tie above is documented as a limit
+        rather than treated as a defect.
+        """
+        beam = BoxNode(name="Beam", params={"size": [14.0, 10.0, 60.0],
+                                            "center": [0.0, 0.0, 30.0]})
+        doc = Document()
+        b = doc.add(beam, set_root=False)
+        soft = doc.add(MaterialAssignNode(name="Soft", params={"preset": "ecoflex_00_30"},
+                                          inputs=[doc.get_node(b)]), set_root=False)
+        # x=+7 face coincident with the beam's
+        ins = doc.add(BoxNode(name="Insert", params={"size": [8.0, 8.0, 8.0],
+                                                     "center": [3.0, 0.0, 8.0]}), set_root=False)
+        doc.add(RigidInclusionNode(name="Flush", params={"preset": "pla", "kind": "endcap"},
+                                   inputs=[doc.get_node(soft), doc.get_node(ins)]))
+
+        rng = np.random.default_rng(0)
+        pts = np.column_stack([
+            rng.uniform(-1.0, 7.0, 4000), rng.uniform(-4.0, 4.0, 4000),
+            rng.uniform(4.0, 12.0, 4000)])
+        E = np.asarray(doc.compile().material.youngs_modulus(pts))
+        soft_fraction = float(np.mean(E < 1.0e6))
+        assert soft_fraction == 0.0, (
+            f"a declared flush insert must be rigid throughout, {soft_fraction:.4f} soft")
 
     def test_the_material_of_an_overlap_does_not_depend_on_operand_order(self):
         """Commutativity has to be asserted where the rule actually differs.

@@ -40,8 +40,13 @@ def _combined_material(
 
 
 def union(a: Field, b: Field) -> Field:
-    """Hard min. Material goes to the operand the point is IN, and where it is
-    in both, to the one whose surface is nearer.
+    """Hard min. Material goes to the operand whose SURFACE is nearer, in
+    every region — which reduces to "the one the point is inside" when it is
+    inside exactly one, and needs the comparison to flip sign between inside
+    and outside because distance is `-phi` inside and `+phi` outside.
+
+    Stated as one rule on purpose. Describing it as three regions plus a
+    don't-care is what produced the regression below.
 
     The second clause is the whole of this function's history. The rule was
     `b(p) < a(p)` — the smaller signed distance wins, i.e. whichever operand
@@ -58,11 +63,20 @@ def union(a: Field, b: Field) -> Field:
     material is sampled at tet centroids, which are interior. That is true of
     the centroids and false of the VERTICES: `sim/interface.py` samples per
     vertex deliberately, and so do `_stiffness_per_vertex` and the exporter.
-    A vertex sits ON the surface and lands numerically just outside it, so
-    97.7% of the stiff half's surface vertices reported the soft operand's
-    modulus, and `interface_strain` flagged 4164 elements as spanning a
-    stiffness change where it should flag 864. Fixing a 50000x error in the
-    interior by introducing one on the boundary is not a fix.
+
+    **And the mechanism is the strict inequality, not a numerical excursion.**
+    A surface vertex does not land *near* zero, it lands *at* zero: measured
+    on the abutting pair at resolution 64, of 9860 marching-cubes vertices in
+    the stiff half, none has `phi > 0` and 97.69% have `phi == 0.0` exactly.
+    `inside_b = pb < 0.0` excludes them, so every one fell to the exterior
+    branch and took operand `a`'s material — and `interface_strain` flagged
+    4164 elements as spanning a stiffness change where it should flag 864.
+    An earlier draft of this paragraph said vertices land "numerically just
+    outside", which would send a maintainer looking for an epsilon to widen.
+    There is no epsilon here; there is a sign convention, and the exterior
+    branch has to be right because that is where a surface point goes.
+    Fixing a 50000x error in the interior by introducing one on the boundary
+    is not a fix.
 
     **Why not the one-line `b(p) < 0`**, which is correct in every interior
     region and shorter: it makes the material order-dependent while the
@@ -106,10 +120,19 @@ def union(a: Field, b: Field) -> Field:
 
 
 def intersect(a: Field, b: Field) -> Field:
-    # Unchanged, and correct for the same reason `union`'s second clause is:
-    # every point of an intersection is inside BOTH operands by construction,
-    # so "the nearer surface wins" is the only case there is and needs no
-    # containment guard.
+    # Unchanged, and NOT for the reason an earlier comment here gave. That
+    # comment said every point of an intersection is inside both operands by
+    # construction, so nearest-surface is the only case — which is the exact
+    # error this file just spent two commits removing: true of the region,
+    # false of the points the material is evaluated at. A tet mesh of an
+    # intersection has vertices outside both operands, and there `(b > a)`
+    # hands the point the FARTHER surface's material.
+    #
+    # Left alone deliberately, as a latent defect with its own queue entry
+    # rather than a change smuggled into a docstring fix: interior points are
+    # unaffected, and altering it moves `interface_strain` on intersections
+    # (measured 12180 elements to 19488), which wants its own regression
+    # tests and its own commit.
     blend = lambda p: (b(p) > a(p)).astype(jnp.float32)
     return Field(lambda p: jnp.maximum(a(p), b(p)), material=_combined_material(a, b, blend))
 
