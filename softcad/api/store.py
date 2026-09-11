@@ -54,6 +54,15 @@ class FittedMaterial:
     trustworthy: bool = True
     #: `MaterialFit.relative_residual`, so a caller can say how badly.
     relative_residual: float = 0.0
+    #: `MaterialFit.failure_reason` -- WHICH check failed, in a sentence.
+    #:
+    #: Without it a consumer can only assume, and the assumption it reached for
+    #: was the residual: a law that failed on stretch range or restart consensus
+    #: was told its residual was too high, quoting a number plainly inside the
+    #: limit it was said to exceed. The six failures have different fixes -- pull
+    #: the sample further, change the model, raise `starts`, fit fewer terms --
+    #: so naming the wrong one sends the caller to change the wrong thing.
+    failure_reason: str = ""
 
     @property
     def uncovered(self) -> tuple:

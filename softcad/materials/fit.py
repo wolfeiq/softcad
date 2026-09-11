@@ -171,16 +171,60 @@ class MaterialFit:
         accidental guard; the honest replacement is that this flag was never
         a coefficient guarantee.
         """
+        return self.failure_reason is None
+
+    @property
+    def failure_reason(self) -> Optional[str]:
+        """Which check failed, as a sentence, or `None` if none did.
+
+        **`is_trustworthy` has six exits and the error message had two.** It
+        picked its reason with a ternary on `max_stretch`, so every one of the
+        four Ogden-only failures was reported as a residual failure. Measured:
+        a two-term Ogden fit to a clean neo-Hookean curve reproduces it to
+        `relative_residual = 9.3e-11` and fails on a redundant term — and was
+        told "relative residual 0.000 exceeds 0.05, so the law does not follow
+        the data". A fit reproducing its data to one part in 10^10, told it does
+        not follow the data, while the real defect (a term the data does not
+        support) went unmentioned and has a completely different fix.
+
+        Ordered as the checks are, so the first real failure is the one named.
+        """
         if self.max_stretch < MIN_USEFUL_STRETCH:
-            return False
+            return (
+                f"the data reaches only stretch {self.max_stretch:.3g}, under "
+                f"{MIN_USEFUL_STRETCH}. Every hyperelastic law is linear near "
+                "the origin, so a fit to small-strain data alone is fitting one "
+                "number and inventing the rest of the curve — and these parts "
+                "run past 100% strain. Pull the sample further")
         if self.relative_residual >= MAX_RELATIVE_RESIDUAL:
-            return False
+            return (
+                f"relative residual {self.relative_residual:.4g} exceeds "
+                f"{MAX_RELATIVE_RESIDUAL}, so the law does not follow the data. "
+                "Try a different model rather than more data")
         if self.start_agreement is not None:
             if self.start_agreement < MIN_START_AGREEMENT:
-                return False
-            if self.degenerate_terms or self.at_bounds or self.redundant_terms:
-                return False
-        return True
+                return (
+                    f"only {self.start_agreement:.0%} of random restarts reached "
+                    f"this residual, under {MIN_START_AGREEMENT:.0%}. The search "
+                    "has local minima the residual cannot distinguish, so these "
+                    "coefficients are one of several fits that look equally "
+                    "good. Raise `starts`")
+            if self.degenerate_terms:
+                return (
+                    "two term exponents collapsed together, so the model is "
+                    "carrying parameters the data does not support. Fit fewer "
+                    "terms")
+            if self.at_bounds:
+                return (
+                    "a parameter is sitting on its bound, which means the "
+                    "optimiser wanted to keep going and the data stopped "
+                    "identifying it. Widen the bounds or fit fewer terms")
+            if self.redundant_terms:
+                return (
+                    "a term carries essentially no weight, so its exponent is "
+                    "arbitrary and the model has more terms than the data "
+                    "supports. Fit fewer terms")
+        return None
 
     def covers(self, mode: str) -> bool:
         """Whether `mode` was among the data this was fitted to.
@@ -796,13 +840,14 @@ def material_from_fit(
         )
 
     if strict and not fit.is_trustworthy:
-        reason = (
-            f"data reached only stretch {fit.max_stretch:.2f} (< {MIN_USEFUL_STRETCH}), "
-            "so the curve's shape was never exercised"
-            if fit.max_stretch < MIN_USEFUL_STRETCH
-            else f"relative residual {fit.relative_residual:.3f} exceeds "
-                 f"{MAX_RELATIVE_RESIDUAL}, so the law does not follow the data"
-        )
+        # `failure_reason` rather than a ternary on `max_stretch`. That ternary
+        # reported all four Ogden-only failures as residual failures: a fit
+        # reproducing its data to 9.3e-11 with a redundant term was told
+        # "relative residual 0.000 exceeds 0.05, so the law does not follow the
+        # data". The reasons have different fixes -- pull the sample further,
+        # change the model, raise `starts`, fit fewer terms -- so naming the
+        # wrong one sends the caller to change the wrong thing.
+        reason = fit.failure_reason
         raise ValueError(
             f"refusing to build a Material from an untrustworthy fit: {reason}. "
             "The resulting Material would be indistinguishable from a good one "

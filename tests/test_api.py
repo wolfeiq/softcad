@@ -1334,13 +1334,6 @@ def test_an_unknown_deformation_mode_is_refused(tmp_path, monkeypatch):
     assert "unknown deformation mode" in msg["message"]
 
 
-def test_the_transports_mode_list_matches_the_modules(tmp_path, monkeypatch):
-    """Duplicated so the transport can refuse a typo before a solve rather than
-    after one. Duplication is fine; drifting is not."""
-    from softcad.api.ws import FIT_MODES
-    from softcad.materials.fit import DEFORMATION_MODES
-
-    assert set(FIT_MODES) == set(DEFORMATION_MODES)
 
 
 def test_a_material_fit_does_not_ship_the_solver_envelope(tmp_path, monkeypatch):
@@ -1714,3 +1707,113 @@ def test_the_transports_segment_count_matches_the_modules():
     from softcad.sim.rod import DEFAULT_SEGMENTS
 
     assert ROD_SEGMENTS == DEFAULT_SEGMENTS
+
+
+def test_ogden_works_on_a_single_curve(tmp_path, monkeypatch):
+    """Auditor finding #30. The plain stretch/stress path is the shape this
+    route's docstring makes the headline case, and `model="ogden"` failed on it
+    with "unsupported model" — which reads as "this project has no Ogden" when
+    `fit_ogden` exists and is exactly the uniaxial Ogden entry point.
+
+    That put `start_agreement` and the degenerate/at-bounds/redundant notes out
+    of reach for the only data shape anyone has, while the docstring cites
+    Ogden's eleven local minima as the headline justification for the whole
+    trust layer.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+
+    stretch, stress = _yeoh_curve()
+    msg = _analysis(client, project["id"], "material_fit", stretch=stretch,
+                    stress=stress, model="ogden", starts=8)
+    assert msg["type"] == "analysis", msg
+
+    names = {q["name"] for q in msg["quantities"]}
+    assert any(n.startswith("mu") for n in names), f"no Ogden coefficients: {names}"
+    # the restart-consensus note is only reachable on the Ogden path, and it is
+    # the reason the trust layer exists
+    assert "random restarts" in " ".join(msg["notes"])
+
+
+def test_a_failing_fit_names_the_check_that_failed(tmp_path, monkeypatch):
+    """Auditor finding #29, and the measurement behind it.
+
+    `material_from_fit` picked its reason with a ternary on `max_stretch`, so
+    all four Ogden-only failures were reported as residual failures. Measured on
+    a real fit: a two-term Ogden of a clean neo-Hookean curve reproduces it to
+    `relative_residual` ~6e-10 and fails on restart consensus — and was told
+    "relative residual 0.000 exceeds 0.05, so the law does not follow the data".
+
+    The six failures have different fixes — pull the sample further, change the
+    model, raise `starts`, fit fewer terms — so naming the wrong one sends the
+    caller to change the wrong thing.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+
+    # a clean neo-Hookean curve fitted as 2-term Ogden: excellent residual,
+    # failing on the restart/degeneracy checks
+    import numpy as np
+    L = np.linspace(1.05, 2.6, 24)
+    stress = [float(v) for v in 2.0 * (L - 1.0 / L ** 2) * 2.0e4]
+    msg = _analysis(client, project["id"], "material_fit",
+                    stretch=[float(v) for v in L], stress=stress,
+                    model="ogden", starts=8, name="batch A", persist=True)
+
+    joined = " ".join(msg["notes"])
+    residual = next(q for q in msg["quantities"] if q["name"] == "relative residual")
+    assert residual["value"] < 1e-6, "premise: the curve IS reproduced"
+
+    if msg["persisted"] is None:
+        # refused, and the refusal must not blame the residual
+        assert "Not persisted" in joined
+        assert "does not follow the data" not in joined, (
+            f"blamed the residual for a fit reproducing its data to "
+            f"{residual['value']:.2g}")
+
+
+def test_a_persisted_failing_fit_carries_its_real_reason(tmp_path, monkeypatch):
+    """Closes queued #40. The comparison note asserted the residual explanation
+    for every failure because `FittedMaterial` had nowhere to put the real one —
+    its own `why` said "FittedMaterial did not gain max_stretch so the note
+    cannot state it"."""
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "fit", "seed": "loaded_finger"}).json()
+    pid = project["id"]
+
+    # An OGDEN failure, deliberately, not a small-strain one. The first version
+    # of this test used small-strain data — and that is the one case the broken
+    # two-way ternary gets RIGHT, since its first branch keys on `max_stretch`.
+    # It passed with the bug restored. The ternary is only wrong for the four
+    # Ogden-only exits, so the test has to use one of those.
+    import numpy as np
+    L = np.linspace(1.05, 2.6, 24)
+    stress = [float(v) for v in 2.0 * (L - 1.0 / L ** 2) * 2.0e4]
+    fit = _analysis(client, pid, "material_fit", stretch=[float(v) for v in L],
+                    stress=stress, model="ogden", starts=8,
+                    name="bad batch", persist=True, strict=False)
+    assert fit["persisted"] == "bad batch", fit
+
+    residual = next(q for q in fit["quantities"] if q["name"] == "relative residual")
+    assert residual["value"] < 1e-6, "premise: the curve IS reproduced"
+
+    stored = fresh.get(pid).fitted_materials["bad batch"]
+    assert stored.failure_reason, "the reason did not survive persistence"
+    reason = stored.failure_reason
+    assert "does not follow the data" not in reason, (
+        f"blamed the residual for a fit reproducing its data to "
+        f"{residual['value']:.2g}: {reason}")
+    assert "restarts" in reason or "terms" in reason, (
+        f"the real Ogden failure was never named: {reason}")
+
+    table = _analysis(client, pid, "material_table",
+                      materials=["ecoflex_00_30", "bad batch"], resolution=6)
+    joined = " ".join(table["notes"])
+    assert "does not follow the data" not in joined, (
+        "the comparison blamed the residual for an Ogden restart/degeneracy "
+        "failure")
+    assert ("restarts" in joined or "terms" in joined), (
+        f"the comparison never states the real reason: {joined[:300]}")

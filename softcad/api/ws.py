@@ -1090,12 +1090,17 @@ def _resolve_materials(record, names):
         used.append(name)
         if not fitted.trustworthy:
             untrusted.append(name)
+            # The reason, not an assumed one. This asserted the residual
+            # explanation for every failure, so a law that failed on stretch
+            # range or restart consensus was told its residual was too high --
+            # quoting a number plainly inside the limit it was said to exceed.
+            because = (fitted.failure_reason
+                       or f"relative residual {fitted.relative_residual:.4g}")
             notes.append(
-                f"`{name}` was persisted despite failing its own fit checks "
-                f"(relative residual {fitted.relative_residual:.4g}). The law "
-                "does not follow the data it was fitted to, so a ranking "
-                "against it ranks against a curve that is not the material's. "
-                "This analysis cannot be certified while it is in the set.")
+                f"`{name}` was persisted despite failing its own fit checks: "
+                f"{because}. A ranking against it ranks against a curve that is "
+                "not the material's, so this analysis cannot be certified while "
+                "it is in the set.")
         if fitted.uncovered:
             notes.append(
                 f"`{name}` is a fitted law, and it was not fitted to "
@@ -2300,12 +2305,6 @@ async def _run_interface_strain(websocket, record, params: dict, request_id) -> 
     })
 
 
-#: Deformation modes `fit_modes` accepts, mirrored so the transport can refuse
-#: a typo before a solve rather than after one. `materials.fit.DEFORMATION_MODES`
-#: is the source; a test pins the two equal.
-FIT_MODES = ("uniaxial", "equibiaxial", "planar")
-
-
 async def _run_material_fit(websocket, record, params: dict, request_id) -> None:
     """Fit a hyperelastic law to measured test data -- Stage 2, the moat.
 
@@ -2335,7 +2334,7 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
     there is none. This is the route for the day there is.
     """
     from ..materials.fit import (DEFORMATION_MODES, MAX_RELATIVE_RESIDUAL,
-                                 MIN_USEFUL_STRETCH, fit_modes, fit_uniaxial,
+                                 MIN_USEFUL_STRETCH, fit_modes,
                                  material_from_fit)
     from ..report import Quantity, TIER_ENVELOPES
 
@@ -2389,8 +2388,22 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
                 int(params.get("ogden_terms", 2)),
                 int(params.get("starts", 24)), int(params.get("seed", 0)))
         elif all(c is not None for c in curve):
+            # Through `fit_modes`, not `fit_uniaxial`. `fit_uniaxial` supports
+            # neo_hookean and yeoh only, so `model="ogden"` on the plain
+            # stretch/stress path -- the shape this route's docstring makes the
+            # headline case -- failed with "unsupported model", which reads as
+            # "this project has no Ogden" when it has `fit_ogden`. Worse, it put
+            # `start_agreement` and the degenerate/at-bounds/redundant notes out
+            # of reach for the only data shape anyone actually has, while the
+            # docstring cites Ogden's eleven local minima as the headline
+            # justification for the whole trust layer.
+            #
+            # `fit_modes` with one mode is the same least-squares solve for the
+            # linear laws and routes Ogden to the same search `fit_ogden` wraps.
             fit = await asyncio.to_thread(
-                fit_uniaxial, list(curve[0]), list(curve[1]), model, name)
+                fit_modes, {"uniaxial": (list(curve[0]), list(curve[1]))},
+                model, name, int(params.get("ogden_terms", 2)),
+                int(params.get("starts", 24)), int(params.get("seed", 0)))
         else:
             await websocket.send_json({
                 "type": "error", "request_id": request_id,
@@ -2513,7 +2526,8 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
             record.fitted_materials[name] = FittedMaterial(
                 material=material, modes=tuple(fit.modes),
                 trustworthy=bool(fit.is_trustworthy),
-                relative_residual=float(fit.relative_residual))
+                relative_residual=float(fit.relative_residual),
+                failure_reason=fit.failure_reason or "")
             if not fit.is_trustworthy:
                 notes.append(
                     f"PERSISTED DESPITE FAILING ITS OWN CHECKS, because "

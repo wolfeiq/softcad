@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 49,
+  "next_id": 50,
   "tasks": [
     {
       "id": 1,
@@ -341,10 +341,12 @@
       "kind": "fix",
       "title": "FIT_MODES is dead and the test pinning it guards nothing",
       "why": "Its comment claims the transport validates against it, but _run_material_fit imports DEFORMATION_MODES from materials.fit and validates against that. FIT_MODES has no reader outside the test, so the test pins two constants whose drift would have zero observable effect -- it reads as the guard the comment describes while verifying nothing. The comment is doubly wrong: a fit runs no solve, so there is no 'before a solve' to be early for.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "grep FIT_MODES: definition plus two test lines only"
+      "evidence": "grep FIT_MODES: definition plus two test lines only",
+      "obsolete_why": "rewritten as #49: triage merged #28/#29/#30: all three land in one function, and #30 is what makes #29 routine rather than theoretical -- opening the Ogden path is what puts users on the branch whose message misnames its cause",
+      "superseded_by": "#49"
     },
     {
       "id": 29,
@@ -353,10 +355,12 @@
       "kind": "fix",
       "title": "'Not persisted' can tell the user a residual of 0.012 exceeds 0.05",
       "why": "The route relays material_from_fit's ValueError verbatim, and that message picks its reason with a two-way ternary on max_stretch only -- so every non-stretch failure is reported as a residual failure. is_trustworthy has four more ways to be False on the Ogden path, all reachable here via modes+ogden. The user is told the law does not follow the data, quoting a number plainly inside the limit it is said to exceed, when the real cause is restart consensus -- a different problem with a different fix.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "MaterialFit(relative_residual=0.012, max_stretch=2.6, start_agreement=0.10) -> 'relative residual 0.012 exceeds 0.05'"
+      "evidence": "MaterialFit(relative_residual=0.012, max_stretch=2.6, start_agreement=0.10) -> 'relative residual 0.012 exceeds 0.05'",
+      "obsolete_why": "merged into the material-fit route fix on triage's verdict: one function, and #30 creates #29",
+      "superseded_by": "#49"
     },
     {
       "id": 30,
@@ -365,10 +369,12 @@
       "kind": "fix",
       "title": "model='ogden' is refused on the single-curve path the route documents as its main shape",
       "why": "The route reads ogden_terms, starts and seed from params and its docstring makes Ogden's eleven local minima the headline justification for the whole trust layer -- but those params are passed only on the modes branch. A plain stretch/stress request with model='ogden' fails with 'unsupported model', which reads as 'this project has no Ogden' when fit_ogden exists and is exactly the uniaxial Ogden entry point. start_agreement and the degenerate/at-bounds notes are therefore unreachable for the only data shape anyone will have.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "fit_uniaxial(..., 'ogden') -> ValueError: unsupported model. fit.py:601 fit_ogden is never called by ws.py"
+      "evidence": "fit_uniaxial(..., 'ogden') -> ValueError: unsupported model. fit.py:601 fit_ogden is never called by ws.py",
+      "obsolete_why": "merged into the material-fit route fix on triage's verdict: one function, and #30 creates #29",
+      "superseded_by": "#49"
     },
     {
       "id": 31,
@@ -595,6 +601,19 @@
       "evidence": "Re-implemented rewrite as two saves; the test's exact patch passes both assertions.",
       "rewritten_from": 22,
       "commit": "161e014"
+    },
+    {
+      "id": 49,
+      "seq": 28,
+      "front": false,
+      "kind": "fix",
+      "title": "The material-fit route: Ogden on a single curve, and a failure that names its real cause",
+      "why": "(1) model='ogden' is refused on the single stretch/stress path the route's docstring makes the headline case: it calls fit_uniaxial, which supports neo_hookean and yeoh only, so start_agreement and the degenerate/at-bounds/redundant notes are unreachable for the one data shape anyone has. Route through fit_modes({'uniaxial': (...)}, model, name, ogden_terms, starts, seed) -- the params are already read. (2) That path lands on the bad message: material_from_fit picks its reason with a two-way ternary on max_stretch, so all four Ogden-only failures report as residual failures. Measured: a fit with residual 9.3e-11 and a redundant term is told 'relative residual 0.000 exceeds 0.05, so the law does not follow the data'. Fix at source in materials/fit.py by classifying all six is_trustworthy exits; the route only relays. (3) The classification rides on FittedMaterial beside trustworthy/relative_residual so the comparison note stops asserting the residual reason for a law that failed on stretch range or restart consensus -- that is queued #40, closed by the same commit. (4) Delete FIT_MODES and its pin: nothing reads it, the transport validates against the imported DEFORMATION_MODES, and the real refusal is already covered. Do not wire it in -- the error already prints the module's own list, so a second copy is one more thing to drift.",
+      "status": "in_progress",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "grep FIT_MODES: definition plus two test lines only",
+      "rewritten_from": 28
     }
   ]
 }
