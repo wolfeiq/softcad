@@ -489,15 +489,17 @@ class RigidInclusionNode(FeatureNode):
     the insert and the body's own material everywhere else.
 
     **Why the material is combined explicitly rather than left to `union`.**
-    `ops.union` already merges materials, by the rule "whichever operand's
-    surface is closer" — and that rule is wrong for an insert, in the exact
-    case this node exists for. Inside an insert buried in a body, the BODY's
-    surface is usually the nearer one: a point 1mm inside a 6mm insert that
-    sits 20mm deep reads -1 against the insert and -20 against the body, so
-    union hands it the soft material. The insert would carry its own modulus
-    only in a shell near its own surface, and a deeply-embedded one would not
-    be rigid at all. `combine` with a containment step gives the material the
-    design states, which is the difference this whole feature is about.
+    `ops.union` already merges materials, by `blend = (b(p) < a(p))` — the
+    smaller signed distance wins, which is "whichever operand the point is
+    DEEPEST INSIDE", not "whichever surface is nearer". For an insert that is
+    fully contained in the body, that rule hands the body's material to every
+    interior point of the insert, and the loss is total: containment means
+    `d(p, insert_boundary) <= d(p, body_boundary)` everywhere inside, so
+    `phi_insert >= phi_body` everywhere inside, so the insert's material never
+    wins anywhere. Not a shell, not depth-dependent, not worse when buried —
+    a flush insert loses its material exactly as completely as a deep one.
+    `combine` with a containment step gives the material the design states,
+    which is the difference this whole feature is about.
 
     The insert is unioned rather than subtracted-then-added because it is part
     of the body: it displaces soft material, it does not leave a void. The

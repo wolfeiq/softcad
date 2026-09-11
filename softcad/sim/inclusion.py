@@ -83,16 +83,25 @@ def inclusion_mask(
 ) -> Optional[np.ndarray]:
     """`(n,)` bool: is each point inside ANY declared inclusion?
 
-    `None` in, `None` out, and that distinction is load-bearing downstream:
-    `None` means "this mesh was built without inclusion information", which is
-    not the same as "this mesh has no inclusions". Every consumer must treat
-    the first as "behave exactly as before" — a mesh built by a path that does
-    not thread inclusions through must not start reporting that every element
-    is soft, because that is a claim it has no basis for.
+    `None` ONLY for `None` in. The distinction is load-bearing downstream and
+    the first version of this function destroyed it: `if not inclusions` also
+    catches the empty list, so "asked, and this document declares none" — the
+    common case, since `Document.inclusions()` returns `[]` for every part
+    without an insert — came back indistinguishable from "never asked". The
+    all-False branch the consumers' comments are written against was then
+    unreachable from the normal path.
+
+    So: `None` in means "built without inclusion information", and every
+    consumer must treat it as "behave exactly as before", because a path that
+    does not thread inclusions through has not established that every element
+    is soft and must not claim it. An empty sequence in means the question was
+    asked and the answer is none, which is a fact, and it is returned as one.
     """
-    if not inclusions:
+    if inclusions is None:
         return None
     points = np.asarray(points)
+    if not inclusions:
+        return np.zeros(len(points), dtype=bool)
     mask = np.zeros(len(points), dtype=bool)
     for inclusion in inclusions:
         mask |= inclusion.contains(points)

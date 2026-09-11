@@ -137,9 +137,10 @@ class TetMesh:
     #: has no basis for. Consumers must treat `None` as "behave as before"
     #: rather than as an all-False array.
     #:
-    #: Defaulted so the four existing construction sites keep working —
-    #: tetmesh, tier2, compare and export all build a `TetMesh` positionally
-    #: or by keyword without this.
+    #: Defaulted so the three existing construction sites keep working —
+    #: this module, `tier2` and `compare`, all of which build a `TetMesh` by
+    #: keyword. (`fab/usd.py` also names a TetMesh; it is `UsdGeom.TetMesh`,
+    #: an unrelated pxr schema class, and is not a fourth site.)
     inclusion: Optional[np.ndarray] = None
 
     @property

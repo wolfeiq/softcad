@@ -1159,6 +1159,18 @@ class XPBDSolver:
         # `interface.py`'s subject, not this check's.
         if self.mesh.inclusion is not None and len(E):
             soft = E[~self.mesh.inclusion]
+            # EVERY element inside an inclusion is not "nothing to judge", it
+            # is a part with no soft material in it at all — an overmolded
+            # rigid core whose skin is thinner than one grid cell masks 100%
+            # of elements at every resolution. Narrowing to an empty array and
+            # taking `0.0` for its peak puts the sentinel on the SAFE side of
+            # the threshold, so the check silently stops firing on the stiffest
+            # part it will ever see: measured 0.76 mm against a closed form of
+            # 0.000146 mm, 5200x too much, converged=True, not one warning.
+            # Fall back to the whole set, where the warning is not merely still
+            # right but more so.
+            if not len(soft):
+                soft = E
         else:
             soft = E
         peak = float(np.max(soft)) if len(soft) else 0.0

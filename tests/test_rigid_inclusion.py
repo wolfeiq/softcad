@@ -147,10 +147,18 @@ class TestTheMeshCarriesTheDeclaration:
         mesh = tetrahedralize(doc.compile(), resolution=6)
         assert mesh.inclusion is None
 
-    def test_inclusion_mask_is_None_for_an_empty_declaration_list(self):
+    def test_never_asked_and_none_declared_are_different_answers(self):
+        """The distinction the module is built around, asserted rather than
+        described. The first version of `inclusion_mask` collapsed them --
+        `if not inclusions` catches the empty list too -- so the all-False
+        branch every consumer's comment is written against was unreachable
+        from the normal path, `Document.inclusions()` returning `[]` for any
+        part without an insert."""
         points = np.zeros((4, 3))
-        assert inclusion_mask(None, points) is None
-        assert inclusion_mask([], points) is None
+        assert inclusion_mask(None, points) is None, "never asked"
+        answered = inclusion_mask([], points)
+        assert answered is not None, "asked, and the answer is none"
+        assert answered.dtype == bool and not answered.any()
 
     def test_the_document_scopes_inclusions_to_the_active_branch(self):
         """Same rule as boundary conditions: rolling the tree back to a
@@ -202,6 +210,43 @@ class TestTheSolverStopsAccusingTheUser:
         found = self._ceiling_warnings(blind)
         assert len(found) == 1, "the unaware mesh must still warn"
         assert "3500.0 MPa" in found[0]
+
+    def test_a_part_that_is_all_inclusion_still_warns(self):
+        """The case that had no test, and the regression it let through.
+
+        Narrowing the ceiling check to the soft elements makes `soft` EMPTY
+        when every element is inside an inclusion, and `max` of nothing was
+        taken as 0.0 — on the safe side of the threshold, so the check stopped
+        firing on the stiffest part it will ever see. Reachable without any
+        degenerate geometry: an overmolded rigid core whose soft skin is
+        thinner than one grid cell masks 100% of elements at every resolution.
+
+        Measured on the mesh below before the fallback: Tier 1 returned
+        0.7624 mm with `converged=True` against a closed form of 0.000146 mm
+        for the all-PLA beam — 5200x too much, and not one warning. The
+        sentinel for "nothing to judge" must never be a value that passes.
+        """
+        doc = Document()
+        body = doc.add(BoxNode(name="Body", params={"size": [14.0, 10.0, 60.0],
+                                                    "center": [0.0, 0.0, 30.0]}), set_root=False)
+        skin = doc.add(MaterialAssignNode(name="Skin", params={"preset": "ecoflex_00_30"},
+                                          inputs=[doc.get_node(body)]), set_root=False)
+        # 0.5mm of skin all round: under one cell at every solve resolution
+        core = doc.add(BoxNode(name="Core", params={"size": [13.0, 9.0, 59.0],
+                                                    "center": [0.0, 0.0, 30.0]}), set_root=False)
+        doc.add(RigidInclusionNode(name="Core", params={"preset": "pla", "kind": "stiffener"},
+                                   inputs=[doc.get_node(skin), doc.get_node(core)]))
+        mesh = tetrahedralize(doc.compile(), resolution=6, inclusions=doc.inclusions())
+
+        assert mesh.inclusion is not None
+        assert mesh.inclusion.all(), (
+            "premise: this part must mask every element, or the test is not "
+            "exercising the empty-soft case")
+        found = self._ceiling_warnings(mesh)
+        assert len(found) == 1, (
+            "a part made entirely of declared rigid material is the LAST thing "
+            "Tier 1 should solve quietly")
+        assert "3500.0 MPa" in found[0], found[0]
 
     def test_soft_material_past_the_ceiling_still_warns_with_inclusions_present(self):
         """Narrowing the population must not disable the check. A soft body
