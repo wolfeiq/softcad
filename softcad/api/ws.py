@@ -821,7 +821,7 @@ COMPLIANCE_SAMPLE_FRACTIONS = (0.25, 0.5)
 
 ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin",
                   "chamber_fill", "convergence", "curl_curve", "inverse_design",
-                  "interface_strain", "material_fit")
+                  "interface_strain", "material_fit", "rod")
 
 
 async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
@@ -865,6 +865,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         return
     if kind == "material_fit":
         await _run_material_fit(websocket, record, params, request_id)
+        return
+    if kind == "rod":
+        await _run_rod(websocket, record, params, request_id)
         return
 
     node_id = params["node_id"]
@@ -2556,6 +2559,172 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
         # with `well_determined` carried per coefficient for anyone quoting one.
         "certifiable": bool(fit.is_trustworthy),
         "persisted": persisted,
+        "notes": notes,
+        "retained": list(record.reports),
+    })
+
+
+#: Nodes the rod reduction uses by default.
+#:
+#: `rod.DEFAULT_SEGMENTS` is 24, giving 25 nodes -- the count the analytic
+#: cantilever test measures at, so the envelope's band describes this
+#: discretisation and not some other one. Mirrored here rather than imported
+#: so a change to either is visible as a change; a test pins them equal.
+ROD_SEGMENTS = 24
+
+
+async def _run_rod(websocket, record, params: dict, request_id) -> None:
+    """Solve the part as a 1D Cosserat rod instead of a 3D continuum.
+
+    `sim/rod.py` is 339 tested lines and has never been reachable from the app.
+    For a tentacle or a bending finger -- anything whose length dominates its
+    cross-section -- a 3D tet solve spends nearly all its effort resolving a
+    cross-section that barely deforms, and a rod carries the same bending
+    physics in a handful of elements.
+
+    **An analysis rather than a quality tier, and that is not a detail.** The
+    quality selector's four entries are all solves on a tet mesh of the same
+    part, sharing one payload the viewport draws as an indexed mesh. A rod
+    returns a 25-node centreline with no faces and no tets: the viewport would
+    draw nothing, `record.last_solve` would carry no `mesh.tets` for
+    `strain_margin` or `interface_strain` to run on, and -- worst -- an
+    unrecognised quality string is classified as Tier 2 by both the server and
+    the toolbar, so a rod result would have silently inherited Tier 2's
+    accuracy band. It has its own.
+
+    **This is a mode, chosen explicitly, never an automatic optimisation.** The
+    reduction is valid only while the cross-section stays roughly rigid, and
+    only the user knows whether theirs does. Switching to it silently would
+    discard exactly the behaviour some parts are designed around.
+    """
+    from ..report import TIER_ENVELOPES, Quantity
+    from ..sim.rod import solve_as_rod
+
+    axis = params.get("axis", "z")
+    if axis not in ("x", "y", "z"):
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"unknown axis {axis!r}; the reduction needs to be told "
+                       "which way the part is long, and it does not find a "
+                       "curved centreline -- use x, y or z.",
+        })
+        return
+
+    bcs = record.document.boundary_conditions()
+    if not bcs:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "add a support and something driving it — a rod with no "
+                       "boundary conditions has no equilibrium to find.",
+        })
+        return
+
+    segments = int(params.get("segments", ROD_SEGMENTS))
+    total = 1
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": total})
+
+    def run():
+        field = record.document.compile()
+        return solve_as_rod(field, bcs, axis=axis, segments=segments,
+                            max_steps=int(params.get("max_steps", 400)))
+
+    try:
+        (centreline, properties, result), solver_notes = await asyncio.to_thread(
+            _capturing_solver_notes, run)
+    except ValueError as exc:
+        # `reduce_to_rod` refuses a support narrower than two nodes, among
+        # others. Its messages say what to change, so they are forwarded.
+        await websocket.send_json({
+            "type": "error", "request_id": request_id, "message": str(exc)})
+        return
+
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": total, "total": total})
+
+    arc = np.linalg.norm(np.diff(result.rest, axis=0), axis=1)
+    arc_length = np.concatenate([[0.0], np.cumsum(arc)])
+    deflection = np.linalg.norm(result.displacement, axis=1)
+
+    built = [
+        Quantity(
+            name="tip deflection",
+            value=float(result.tip_displacement),
+            unit="mm",
+            basis=(f"{len(result.positions)}-node Cosserat rod, {result.iterations} "
+                   "solver steps; the tier's band is the analytic cantilever at "
+                   "this node count"),
+            trustworthy=bool(result.converged),
+        ),
+        Quantity(
+            name="peak deflection",
+            value=float(result.max_displacement),
+            unit="mm",
+            basis="largest nodal displacement along the centreline",
+            trustworthy=bool(result.converged),
+        ),
+        Quantity(
+            name="bending stiffness EI",
+            value=float(properties.bending_stiffness),
+            unit="N*m^2",
+            basis=("reduced from the 3D part, cross-section averaged along the "
+                   "length and about ONE bending direction"),
+            # Reduced, not measured. Nothing here checks the averaged section
+            # against the real one, and a part whose section varies is
+            # represented by a number belonging to no station along it.
+            trustworthy=None,
+        ),
+    ]
+    quantities = [q.to_dict() for q in built]
+
+    notes = [
+        "Rod mode is a MODE, chosen explicitly, never an automatic "
+        "optimisation. The reduction holds only while the cross-section stays "
+        "roughly rigid, and only you know whether yours does -- a bellows that "
+        "balloons or a chamber that bulges is precisely the behaviour it "
+        "discards.",
+        "Twist is not modelled at all. A part meant to twist should use a 3D "
+        "tier rather than take a rod result that silently ignores its primary "
+        "mode.",
+        f"Solved in {result.iterations} steps. Accuracy tracks iteration count "
+        "rather than converging to a fixed error: on a 41-node analytic "
+        "cantilever, 80 iterations gave 1.85x the true deflection, 300 gave "
+        "1.05x and 900 gave 0.99x. An under-iterated rod reads as a softer "
+        "material, not as an error.",
+    ]
+    notes.append(
+        "ROD MODE IS NOT THE FAST TIER, whatever its premise suggests. It exists "
+        "because a 3D tet solve of a slender part spends nearly all its effort "
+        "on a cross-section that barely deforms -- but the reduction trades "
+        "element count for iteration count, and the iterations are a "
+        "Gauss-Seidel sweep scaling with the SQUARE of the node count. Measured "
+        "here over the wire: about 200 s for a 120 mm tentacle at 25 nodes, "
+        "against roughly 50-100 ms for a Tier 1 preview of the same part. Use "
+        "it for the bending physics, not to save time.")
+    if not result.converged:
+        notes.append(
+            "The solve did not reach rest, so this deflection is a snapshot of "
+            "a part still moving. Given how this tier's error behaves, it is "
+            "under-stiff rather than merely imprecise.")
+    notes.extend(solver_notes)
+
+    _retain_report(record, "Rod deflection", "rod", built, notes, kind="rod")
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "rod",
+        "quantities": quantities,
+        # Deflection along the length, which is the shape of the answer a rod
+        # gives and the one the viewport cannot draw -- it renders an indexed
+        # mesh, and a rod has no faces.
+        "series": [{
+            "name": "deflection along the centreline",
+            "xs": [float(v) for v in arc_length],
+            "ys": [float(v) for v in deflection],
+        }],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["rod"].to_dict(),
+        "certifiable": bool(result.converged),
         "notes": notes,
         "retained": list(record.reports),
     })

@@ -52,6 +52,7 @@ const ANALYSIS_LABELS: Record<string, string> = {
   inverse_design: 'Inverse design',
   interface_strain: 'Interface strain',
   material_fit: 'Material fit',
+  rod: 'Rod deflection',
 }
 
 /**

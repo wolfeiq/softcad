@@ -154,9 +154,23 @@ def test_every_tier_envelope_is_self_consistent():
     entry with no caveats, would render as a confident envelope."""
     for key, envelope in TIER_ENVELOPES.items():
         low, high = envelope.fraction_of_closed_form
-        assert 0.0 < low <= high <= 1.0, key
+        # `<= 1.0` was an unstated extra. The docstring guards "a band whose
+        # low exceeds its high, or an entry with no caveats" -- the upper cap
+        # was a property of the three tiers that existed when this was written,
+        # all of which under-predict because linear tets shear-lock. A rod does
+        # not shear-lock: its error is iteration count, and under-iterated it
+        # reads 1.85x the true deflection, which `sim/rod.py` measures. A cap
+        # at 1.0 would force a band that lies about which way the tier is wrong.
+        assert 0.0 < low <= high, key
         assert envelope.caveats, key
         assert envelope.basis.strip(), key
+        # A tier that can exceed closed form has to say why, in its own
+        # caveats. Dropping the cap without this would let any future band
+        # claim to beat the analytic answer with nothing behind it.
+        if high > 1.0:
+            joined = " ".join(envelope.caveats).lower()
+            assert "iteration" in joined or "over-predict" in joined, (
+                f"{key} claims a band above closed form and never explains how")
 
 
 def test_strain_adapter_takes_its_flags_from_the_measurement(strained):

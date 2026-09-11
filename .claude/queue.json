@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 46,
+  "next_id": 48,
   "tasks": [
     {
       "id": 1,
@@ -21,8 +21,10 @@
       "kind": "feature",
       "title": "Expose sim/rod.py as a selectable quality tier",
       "why": "Stage 5 Cosserat rod tier. 339 lines, Python-only. Slots into the existing quality selector alongside preview/accurate/tier2.",
-      "status": "todo",
-      "source": "plan"
+      "status": "obsolete",
+      "source": "plan",
+      "obsolete_why": "rewritten as #47: triage: a rod solve returns a 25-node centreline with no faces or tets, so the viewport would draw nothing and record.last_solve would carry no mesh.tets for downstream analyses; an unrecognised quality string also lands silently in Tier 2's envelope",
+      "superseded_by": "#47"
     },
     {
       "id": 3,
@@ -549,6 +551,29 @@
       "status": "done",
       "source": "plan",
       "commit": "f119ed1"
+    },
+    {
+      "id": 46,
+      "seq": 46,
+      "front": false,
+      "kind": "fix",
+      "title": "cadence counts only fix toward the streak, so a chore resets it",
+      "why": "Rule 7 is about validation sessions -- cycles that ship no capability a user did not have before -- and a chore is one. The streak predicate tests kind=='fix' only, so alternating fix/chore/fix/chore never triggers FEATURE DUE while shipping nothing. Found on the tool's first real use: the last two cycles were a fix and the chore that added the tool, and it reported 'cadence is fine'. The predicate should count any non-feature, or the rule can be satisfied by relabelling.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "cadence after f119ed1: last two are [fix #34, chore #45], reports 'Cadence is fine' with four features untouched"
+    },
+    {
+      "id": 47,
+      "seq": 2,
+      "front": false,
+      "kind": "feature",
+      "title": "Expose sim/rod.py as a rod_deflection analysis with its own measured envelope, not a quality tier",
+      "why": "Stage 5 Cosserat rod tier, 339 tested lines, still unreachable (PROBLEMS.md D1b). Ship it through ANALYSIS_KINDS like chamber_fill/convergence/curl_curve/inverse_design: one _run_rod handler, a Quantity adapter, deflection-against-arc-length series the existing SweepPanel Trace renders, a label, and a new 'rod' TIER_ENVELOPES entry with solver=True -- which test_roadmap_honesty then forces into ROADMAP's capability table. The measurement exists: tests/test_rod.py asserts tip deflection within 0.2 of the analytic cantilever at 25 nodes. Caveats that must travel: no twist, one bending direction, averaged cross-section, axis-aligned straight centreline only, and accuracy tracking iteration count (1.85x true deflection at 80 iterations, 1.05x at 300, 0.99x at 900). Measure the runtime before advertising it fast -- the 25-node test is marked 39s against README's <100ms Tier 1 preview claim.",
+      "status": "in_progress",
+      "source": "plan",
+      "rewritten_from": 2
     }
   ]
 }

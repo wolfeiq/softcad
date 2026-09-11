@@ -167,6 +167,39 @@ TIER_ENVELOPES: Dict[str, TierEnvelope] = {
     # a volume, a wall thickness, an undercut fraction — still has to name an
     # envelope, rather than `tier` becoming optional and "no report without a
     # stated envelope" quietly ceasing to hold for a whole class of results.
+    "rod": TierEnvelope(
+        name="Rod mode (Cosserat, 1D)",
+        # `test_rod_matches_analytic_cantilever_deflection` asserts the tip
+        # within 0.2 of the analytic cantilever at 25 nodes, so the band is
+        # what that test permits rather than a figure anyone typed. Wider than
+        # Tier 2's, and on the right side of 1.0 rather than under it: a rod
+        # carries bending in a handful of elements instead of faking it by
+        # shearing linear tets, so it does not share their systematic
+        # under-prediction. Its error is iteration count instead, which is a
+        # dial rather than a property of the discretisation.
+        fraction_of_closed_form=(0.80, 1.20),
+        basis="the analytic cantilever at 25 nodes, tip deflection",
+        caveats=(
+            "TWIST IS NOT MODELLED. Capturing it needs a per-node material "
+            "frame. A part meant to twist should use a 3D tier rather than get "
+            "a rod result that silently ignores its primary mode",
+            "one bending direction: inertia is computed about a single axis, so "
+            "a section that bends differently in two planes is not represented",
+            "the cross-section is averaged along the length and assumed roughly "
+            "rigid — a bellows that balloons or a chamber that bulges is exactly "
+            "the behaviour this reduction discards",
+            "straight, axis-aligned centrelines only; the reduction takes an "
+            "explicit axis and does not find a curved one",
+            "NOT the fast tier despite the premise: the reduction trades "
+            "element count for iteration count, and the iterations scale with "
+            "the SQUARE of the node count. Measured about 200 s for a 120 mm "
+            "tentacle at 25 nodes against 50-100 ms for a Tier 1 preview",
+            "accuracy tracks iteration count rather than converging to a fixed "
+            "error: measured on a 41-node analytic cantilever, 80 iterations "
+            "gave 1.85x the true deflection, 300 gave 1.05x and 900 gave 0.99x. "
+            "An under-iterated rod reads as a softer material, not as an error",
+        ),
+    ),
     #: A hyperelastic law fitted to measured test data. No solver in the path
     #: and no geometry either, so neither `tier1` nor `geometry` describes it:
     #: a fit shipped under `tier1` told the reader its result was 0.36-0.56 of

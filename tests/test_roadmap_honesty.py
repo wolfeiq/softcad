@@ -39,6 +39,11 @@ ROWS = {
     "Tier 1 (XPBD)": "tier1",
     "Tier 2 (hyperelastic)": "tier2",
     "Tier 2 with `order=2`": "tier2_p2",
+    # The row predates the envelope: it read "Cosserat, matches analytic
+    # cantilever | 1-D only" and stated no band, so nothing bound it to
+    # anything. Adding `rod` to TIER_ENVELOPES with solver=True is what forced
+    # it here -- which is the binding working in the direction it was built for.
+    "Rods": "rod",
 }
 
 #: `0.58-0.73x closed form`, or a single `0.873x closed form`. Emphasis is

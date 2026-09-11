@@ -324,7 +324,10 @@ def test_the_accuracy_envelope_is_reachable_from_the_browser():
         assert got["high"] == pytest.approx(high)
         # every tier under-predicts; an envelope claiming otherwise would be
         # the bug this whole project exists to catch
-        assert 0.0 < got["low"] <= got["high"] <= 1.0, key
+        # No upper cap: see `test_every_tier_envelope_is_self_consistent`. A
+        # rod can exceed closed form when under-iterated, and a band capped at
+        # 1.0 would misreport which way that tier is wrong.
+        assert 0.0 < got["low"] <= got["high"], key
 
 
 @pytest.mark.solve
@@ -1579,3 +1582,135 @@ def test_a_fit_cannot_be_persisted_under_a_preset_name(tmp_path, monkeypatch):
                    stress=stress, model="yeoh",
                    name="ecoflex_00_30-batch-1", persist=True)
     assert ok["persisted"] == "ecoflex_00_30-batch-1"
+
+
+# --- Stage 5 · rod mode over the wire -----------------------------------------
+
+
+def _slender(fresh):
+    """A tentacle: length dominating its cross-section, which is the only
+    regime the rod reduction is valid in."""
+    from softcad.tree.document import Document
+    from softcad.tree.nodes import (AppliedLoadNode, BoxNode, FixedSupportNode,
+                                    MaterialAssignNode)
+
+    doc = Document()
+    rod = doc.add(BoxNode(name="Tentacle", params={"size": [10.0, 10.0, 120.0],
+                                                   "center": [0.0, 0.0, 60.0]}),
+                  set_root=False)
+    soft = doc.add(MaterialAssignNode(name="Ecoflex", params={"preset": "ecoflex_00_30"},
+                                      inputs=[doc.get_node(rod)]), set_root=False)
+    held = doc.add(FixedSupportNode(
+        name="Base",
+        params={"selector_kind": "half_space",
+                "selector_params": {"axis": "z", "value": 12.0, "side": "below"}},
+        inputs=[doc.get_node(soft)]), set_root=False)
+    doc.add(AppliedLoadNode(
+        name="Tip",
+        params={"selector_kind": "half_space",
+                "selector_params": {"axis": "z", "value": 110.0, "side": "above"},
+                "force": [0.01, 0.0, 0.0]},
+        inputs=[doc.get_node(held)]))
+    return fresh.create("tentacle", doc).id
+
+
+@pytest.mark.solve
+def test_rod_mode_reaches_the_browser(tmp_path, monkeypatch):
+    """339 tested lines, Python-only until now.
+
+    Shipped as an analysis rather than a quality tier because a rod returns a
+    centreline with no faces and no tets: the viewport draws an indexed mesh,
+    so it would render nothing, and `record.last_solve` would carry no
+    `mesh.tets` for `strain_margin` or `interface_strain` to run on.
+    """
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _slender(fresh)
+
+    msg = _analysis(client, pid, "rod", axis="z")
+    assert msg["type"] == "analysis", msg
+    assert msg["kind"] == "rod"
+
+    names = {q["name"] for q in msg["quantities"]}
+    assert {"tip deflection", "peak deflection", "bending stiffness EI"} <= names
+    assert all(q["basis"].strip() for q in msg["quantities"])
+
+    # deflection along the length is the shape of answer a rod gives, and the
+    # one the viewport cannot draw
+    assert len(msg["series"]) == 1
+    series = msg["series"][0]
+    assert len(series["xs"]) == len(series["ys"]) > 2
+    assert series["xs"][0] == 0.0 and series["xs"][-1] > series["xs"][0], (
+        "arc length must run from the root along the centreline")
+
+
+@pytest.mark.solve
+def test_rod_mode_does_not_inherit_tier_2s_envelope(tmp_path, monkeypatch):
+    """The reason this is not a quality string.
+
+    Both the server and the toolbar classify a quality as tier1 when it is
+    `preview` or `accurate` and tier2 otherwise, so an unrecognised `rod`
+    quality would have been reported under Tier 2's measured band — an
+    accuracy claim for a solver that was never measured against it.
+    """
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _slender(fresh)
+
+    msg = _analysis(client, pid, "rod", axis="z")
+    envelope = msg["envelope"]
+    assert "Rod" in envelope["name"], envelope["name"]
+    assert "0.58" not in envelope["summary"], "shipping Tier 2's band"
+
+    joined = " ".join(envelope["caveats"])
+    assert "TWIST IS NOT MODELLED" in joined
+    assert "1.85x" in joined, "the iteration-count measurement must travel"
+
+
+@pytest.mark.solve
+def test_rod_mode_says_it_is_a_mode_and_not_an_optimisation(tmp_path, monkeypatch):
+    """`sim/rod.py` is explicit that switching silently "would quietly discard
+    exactly the behaviour some parts are designed around (a bellows that
+    balloons, a chamber that bulges)". That has to reach the user who chose it,
+    not stay in a docstring."""
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _slender(fresh)
+
+    joined = " ".join(_analysis(client, pid, "rod", axis="z")["notes"])
+    assert "never an automatic optimisation" in joined
+    assert "balloons" in joined
+    assert "Twist is not modelled" in joined
+
+
+def test_rod_mode_refuses_an_axis_it_cannot_use(tmp_path, monkeypatch):
+    """The reduction takes an explicit axis and does not find a curved
+    centreline, so a bad axis is a question it cannot answer rather than a
+    default it should pick."""
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _slender(fresh)
+
+    msg = _analysis(client, pid, "rod", axis="diagonal")
+    assert msg["type"] == "error", msg
+    assert "which way the part is long" in msg["message"]
+
+
+def test_rod_mode_needs_boundary_conditions(tmp_path, monkeypatch):
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "bare", "seed": "gripper_finger"}).json()
+
+    msg = _analysis(client, project["id"], "rod", axis="z")
+    assert msg["type"] == "error", msg
+    assert "no equilibrium to find" in msg["message"]
+
+
+def test_the_transports_segment_count_matches_the_modules():
+    """The envelope's band is measured at 25 nodes, so the default segment
+    count is part of what the band describes. Duplicated so a change to either
+    is visible as a change."""
+    from softcad.api.ws import ROD_SEGMENTS
+    from softcad.sim.rod import DEFAULT_SEGMENTS
+
+    assert ROD_SEGMENTS == DEFAULT_SEGMENTS
