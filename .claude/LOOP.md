@@ -63,6 +63,32 @@ to the app over writing new physics; a user-facing capability over
 infrastructure. That last one is rule 7 of the build rubric and it exists
 because sessions 88–110 of this project added no user-facing capability at all.
 
+### 3a·i. Rule 7: a feature every third cycle, at minimum
+
+**"A defect over a feature" is not unconditional, and taken as such it starves
+the plan.** The auditor audits every commit, including commits that fix its own
+findings, so infrastructure work regenerates faster than it closes. Measured
+after fourteen cycles: 13 of 14 completed tasks were fixes, 16 of 20 queued
+were auditor findings, none were high severity, and all four plan features were
+untouched. That is the same shape as sessions 88–110 — a fifth of the project
+spent on measurement apparatus, no user-facing capability — which is the
+history rule 7 was written against.
+
+So, before picking up a `fix`:
+
+```bash
+python scripts/workqueue.py cadence
+```
+
+It reports the last few completed tasks. If the **two most recent are both
+fixes**, take the highest-priority `feature` instead — unless a `high`-severity
+finding is open, which still outranks everything. Low and medium findings wait;
+they are real and they are not urgent, and a week of them with nothing shipped
+is a worse outcome than a known cosmetic defect.
+
+Rule 7's other half applies too: a cycle that ships no user-facing capability
+should say so in its first line, rather than reading like progress.
+
 ### 3a. Ask triage whether it is still the right task
 
 Before claiming anything, hand the top task to the triage agent:

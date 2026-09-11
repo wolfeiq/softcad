@@ -743,3 +743,82 @@ class TestOnlyATodoTaskCanBeRewritten:
         new = queue.load()["tasks"][-1]
         assert new["title"] == "corrected title"
         assert new["severity"] == "high" and new["evidence"] == "E"
+
+
+class TestRuleSevenIsEnforced:
+    """Rule 7 of the build rubric: "no more than two validation sessions in a
+    row". A `fix` is a validation session in everything but name — it ships no
+    capability a user did not have before.
+
+    The measurement that forced this: after fourteen cycles, 13 of 14 completed
+    tasks were fixes, 16 of 20 queued were auditor findings, none were high
+    severity, and all four plan features were untouched. The auditor audits
+    every commit including commits that fix its own findings, so without a
+    bound the plan starves behind an unbounded stream of medium and low
+    findings — the same shape as sessions 88-110, which is the history rule 7
+    was written against.
+    """
+
+    def _done(self, queue, kind, title):
+        _run(queue, "add" if kind != "fix" else "audit-finding", title,
+             "--why", "x", *(["--kind", kind] if kind != "fix" else []))
+        task_id = queue.load()["tasks"][-1]["id"]
+        _run(queue, "start", str(task_id))
+        _run(queue, "done", str(task_id))
+
+    def test_two_fixes_in_a_row_make_a_feature_due(self, queue, capsys):
+        _run(queue, "add", "a planned feature", "--why", "from the plan")
+        self._done(queue, "fix", "first fix")
+        self._done(queue, "fix", "second fix")
+
+        _run(queue, "cadence")
+        out = capsys.readouterr().out
+        assert "FEATURE DUE" in out
+        assert "a planned feature" in out
+
+    def test_a_feature_in_the_last_two_resets_the_streak(self, queue, capsys):
+        _run(queue, "add", "a planned feature", "--why", "from the plan")
+        self._done(queue, "fix", "a fix")
+        self._done(queue, "feature", "something shipped")
+
+        _run(queue, "cadence")
+        assert "FEATURE DUE" not in capsys.readouterr().out
+
+    def test_a_high_finding_outranks_the_cadence_rule(self, queue, capsys):
+        """A wrong number a user would act on is worth more than shipping on
+        schedule. The bound exists to stop LOW and MEDIUM findings starving the
+        plan, not to let a real defect wait."""
+        _run(queue, "add", "a planned feature", "--why", "from the plan")
+        self._done(queue, "fix", "first fix")
+        self._done(queue, "fix", "second fix")
+        _run(queue, "audit-finding", "a wrong number", "--why", "y",
+             "--severity", "high")
+
+        _run(queue, "cadence")
+        out = capsys.readouterr().out
+        assert "HIGH finding is open" in out
+        assert "FEATURE DUE" not in out
+
+    def test_cadence_says_so_when_no_feature_is_queued(self, queue, capsys):
+        self._done(queue, "fix", "first fix")
+        self._done(queue, "fix", "second fix")
+        _run(queue, "cadence")
+        out = capsys.readouterr().out
+        assert "FEATURE DUE" in out
+        assert "no feature queued" in out
+
+    def test_the_protocol_tells_the_loop_to_check_cadence(self):
+        """The tool is useless if the protocol never runs it, and the loop
+        cannot see its own history without being told to look."""
+        text = (ROOT / ".claude" / "LOOP.md").read_text(encoding="utf-8")
+        assert "workqueue.py cadence" in text
+        # and it must be checked BEFORE picking up a fix, not after
+        assert text.index("workqueue.py cadence") < text.index("### 3b.")
+
+    def test_the_bound_is_stated_where_it_is_enforced(self):
+        from softcad import report  # noqa: F401  (import sanity, not the point)
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import workqueue
+        assert workqueue.MAX_CONSECUTIVE_FIXES == 2
+        sys.path.remove(str(ROOT / "scripts"))

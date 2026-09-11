@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 39,
+  "next_id": 46,
   "tasks": [
     {
       "id": 1,
@@ -466,6 +466,88 @@
       "evidence": "pyproject.toml marker definition vs the two unmarked _analysis material_table tests",
       "obsolete_why": "closed by the same commit: both comparison-backed tests are marked solve and the README counts corrected",
       "superseded_by": "b861239"
+    },
+    {
+      "id": 39,
+      "seq": 39,
+      "front": false,
+      "kind": "fix",
+      "title": "The comparison ratio is still marked trustworthy when a fitted material failed its checks",
+      "why": "Only the message-level certifiable was gated. The per-quantity mark -- which this repo treats as authoritative, and which the table's own note calls 'the result, not the millimetres' -- is still computed from convergence alone, so the ratio row for a failing law ships trustworthy=true, mark=''. Measured: 'bad batch vs softest' value=7.708 trustworthy=True mark='' while the same message carries certifiable=False. It reaches the exported report too, where an unmarked row is by definition presentable without a caveat. This is the half of #34 that was not fixed.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "report.py trustworthy=all(x.converged for x in results); both solves converged"
+    },
+    {
+      "id": 40,
+      "seq": 40,
+      "front": false,
+      "kind": "fix",
+      "title": "The untrusted-fit note asserts the one failure reason that is false in the case it ships with",
+      "why": "The note says 'The law does not follow the data it was fitted to (relative residual 4.284e-16)'. is_trustworthy has three failure modes and material_from_fit distinguishes them; residual is only one. For the max_stretch mode -- the one my own new test deliberately uses -- the residual is 4e-16 and the law follows the data exactly. The real defect, that the data never left the linear regime so the curve's shape was never exercised while these parts run past 100% strain, is never stated where the user can see it, and FittedMaterial did not gain max_stretch so the note cannot state it. My test asserts the wrong text and pins it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "test data: max_stretch 1.15 < 1.3, relative_residual 4.28e-16 << 0.05, is_trustworthy False"
+    },
+    {
+      "id": 41,
+      "seq": 41,
+      "front": false,
+      "kind": "fix",
+      "title": "The animated comparison discards untrusted and has no channel to report it",
+      "why": "_send_material_comparison unpacks the third value as _untrusted and never reads it. The material_comparison payload has no certifiable field, so the only channel is the note -- which goes out on comparison_started, whose TS interface has no notes field and whose store branch reads only materials.length and frames. On the path that animates the part and prints a per-material peak deflection, a failing law produces no user-visible signal at all. Contradicts two strings this commit adds: 'anything that substitutes this material has to look at it' and 'any comparison naming it will refuse to certify'.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "ws.py _untrusted unused; the two neighbouring store.ts branches both do notes: msg.notes ?? [] and this one does not"
+    },
+    {
+      "id": 42,
+      "seq": 42,
+      "front": false,
+      "kind": "fix",
+      "title": "The preset collision guard checks keys but not display names",
+      "why": "It tests name in PRESETS, i.e. 'ecoflex_00_30'. Every place a user reads a material name uses Material.name, which is 'Ecoflex 00-30'. Persisting as 'Ecoflex 00-30' passes the guard, and the comparison then emits byte-identical quantity names: two rows reading 'Ecoflex 00-30 peak deflection' with nothing distinguishing the fit from the datasheet material. It does not shadow resolution, so this is impersonation in the readout only -- but the readout is where the commit's claim is cashed.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "preset('ecoflex_00_30').name == 'Ecoflex 00-30'; report.py builds the quantity name from r.material.name"
+    },
+    {
+      "id": 43,
+      "seq": 43,
+      "front": false,
+      "kind": "fix",
+      "title": "FittedMaterial's trust fields default open instead of closed",
+      "why": "trustworthy: bool = True and relative_residual: float = 0.0 means a FittedMaterial built without the marks reads as verified with a perfect residual. That inverts the rule this repo states for the same concept in report.py: 'Only an explicit True passes. None means nobody checked, and an unchecked number is not a verified one.' One construction site today always passes both, so nothing is wrong yet -- the defect is that the next one, a fixture or the measurement-ingest path, silently gets a trust mark nothing verified, which is the precise failure this commit exists to close.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "store.py trustworthy: bool = True against report.py 'return self.trustworthy is True'"
+    },
+    {
+      "id": 44,
+      "seq": 44,
+      "front": false,
+      "kind": "fix",
+      "title": "_resolve_materials' docstring still documents a two-tuple",
+      "why": "Its summary line says '(materials, notes)' while the function returns three values. Both call sites were updated and nothing else calls it, so nothing is broken -- but a summary stating the wrong return arity is how the next caller gets the unpack wrong, and this project weights these strings heavily.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "ws.py docstring vs 'return resolved, notes, untrusted'"
+    },
+    {
+      "id": 45,
+      "seq": 45,
+      "front": true,
+      "kind": "chore",
+      "title": "Enforce rubric rule 7 in LOOP.md: features cannot starve behind low-severity audit findings",
+      "why": "Measured: 13 of 14 done tasks are fixes, 16 of 20 todo are auditor findings, zero are high severity, and four plan features are untouched. The auditor audits every commit including fixes of its own findings, so infrastructure regenerates faster than it closes -- the exact pattern PROBLEMS.md records for sessions 88-110, a fifth of the project with no user-facing capability. Rule 7 of the rubric already forbids it ('no more than two validation sessions in a row') and LOOP.md never enforces it. Add the rule to step 3: after two consecutive fix-only cycles take a feature next, unless a high-severity finding is open. This is enforcement of an approved rule, not a new decision.",
+      "status": "in_progress",
+      "source": "plan"
     }
   ]
 }

@@ -31,7 +31,11 @@ Usage:
     python scripts/workqueue.py rewrite <id> "corrected title" [--why "..."]
     python scripts/workqueue.py audit-finding "title" --why "..." --severity high
                                               [--evidence "..."]
+    python scripts/workqueue.py cadence
     python scripts/workqueue.py validate
+
+`cadence` answers "is a feature due?" -- rule 7 of the build rubric, which the
+loop cannot apply without being told to look at its own history.
 
 Triage's four verdicts map onto exactly four of those: `proceed` -> `start`,
 `skip` -> `skip`, `rewrite` -> `rewrite`, `block` -> `block`. Each is one
@@ -449,6 +453,56 @@ def cmd_rewrite(args) -> int:
     return 0
 
 
+#: Consecutive `fix` cycles after which the loop must take a feature.
+#:
+#: Rule 7 of the build rubric: "no more than two validation sessions in a row".
+#: A fix is a validation session in everything but name -- it ships no
+#: capability a user did not have before -- and the auditor audits every commit,
+#: including commits that fix its own findings, so without this the plan starves
+#: behind an unbounded stream of medium and low findings. Measured after
+#: fourteen cycles: 13 of 14 completed tasks were fixes.
+MAX_CONSECUTIVE_FIXES = 2
+
+
+def cmd_cadence(args) -> int:
+    """What the last few cycles shipped, and whether a feature is now due.
+
+    Exists because "prefer a defect over a feature" is a good rule that starves
+    the plan when applied without a bound, and the loop cannot see its own
+    history without being told to look.
+    """
+    data = load()
+    done = [t for t in data["tasks"] if t.get("status") == "done"]
+    recent = done[-MAX_CONSECUTIVE_FIXES:]
+
+    print(f"last {len(recent)} completed:")
+    for t in recent:
+        print(f"  #{t['id']} [{t['kind']}] {t['title'][:64]}")
+
+    high = [t for t in data["tasks"]
+            if t.get("status") == "todo" and t.get("kind") == "fix"
+            and t.get("severity") == "high"]
+    streak = (len(recent) >= MAX_CONSECUTIVE_FIXES
+              and all(t.get("kind") == "fix" for t in recent))
+
+    if high:
+        print(f"\nA HIGH finding is open (#{high[0]['id']}). It outranks the "
+              "cadence rule — take it.")
+        return 0
+    if streak:
+        features = [t for t in _sorted_todo(data["tasks"])
+                    if t.get("kind") == "feature"]
+        print(f"\nFEATURE DUE: the last {MAX_CONSECUTIVE_FIXES} cycles were both "
+              "fixes, and no high finding is open.")
+        if features:
+            print(f"  take #{features[0]['id']}: {features[0]['title'][:70]}")
+        else:
+            print("  no feature queued — add one from the plan.")
+        return 0
+    print("\nCadence is fine; take the top of the queue.")
+    return 0
+
+
 def cmd_validate(args) -> int:
     problems = validate(load())
     for p in problems:
@@ -503,6 +557,8 @@ def main(argv=None) -> int:
     p.add_argument("--why", default="", help="corrected reason; the old one is kept if omitted")
     p.add_argument("--reason", default="", help="why the old wording was stale")
     p.set_defaults(func=cmd_rewrite)
+
+    p = sub.add_parser("cadence"); p.set_defaults(func=cmd_cadence)
 
     p = sub.add_parser("validate"); p.set_defaults(func=cmd_validate)
 
