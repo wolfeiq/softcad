@@ -500,10 +500,12 @@
       "kind": "fix",
       "title": "The untrusted-fit note asserts the one failure reason that is false in the case it ships with",
       "why": "The note says 'The law does not follow the data it was fitted to (relative residual 4.284e-16)'. is_trustworthy has three failure modes and material_from_fit distinguishes them; residual is only one. For the max_stretch mode -- the one my own new test deliberately uses -- the residual is 4e-16 and the law follows the data exactly. The real defect, that the data never left the linear regime so the curve's shape was never exercised while these parts run past 100% strain, is never stated where the user can see it, and FittedMaterial did not gain max_stretch so the note cannot state it. My test asserts the wrong text and pins it.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "test data: max_stretch 1.15 < 1.3, relative_residual 4.28e-16 << 0.05, is_trustworthy False"
+      "evidence": "test data: max_stretch 1.15 < 1.3, relative_residual 4.28e-16 << 0.05, is_trustworthy False",
+      "obsolete_why": "closed by the same commit: failure_reason rides on FittedMaterial, so the comparison note states the real cause",
+      "superseded_by": "f7e6bb3"
     },
     {
       "id": 41,
@@ -609,11 +611,12 @@
       "kind": "fix",
       "title": "The material-fit route: Ogden on a single curve, and a failure that names its real cause",
       "why": "(1) model='ogden' is refused on the single stretch/stress path the route's docstring makes the headline case: it calls fit_uniaxial, which supports neo_hookean and yeoh only, so start_agreement and the degenerate/at-bounds/redundant notes are unreachable for the one data shape anyone has. Route through fit_modes({'uniaxial': (...)}, model, name, ogden_terms, starts, seed) -- the params are already read. (2) That path lands on the bad message: material_from_fit picks its reason with a two-way ternary on max_stretch, so all four Ogden-only failures report as residual failures. Measured: a fit with residual 9.3e-11 and a redundant term is told 'relative residual 0.000 exceeds 0.05, so the law does not follow the data'. Fix at source in materials/fit.py by classifying all six is_trustworthy exits; the route only relays. (3) The classification rides on FittedMaterial beside trustworthy/relative_residual so the comparison note stops asserting the residual reason for a law that failed on stretch range or restart consensus -- that is queued #40, closed by the same commit. (4) Delete FIT_MODES and its pin: nothing reads it, the transport validates against the imported DEFORMATION_MODES, and the real refusal is already covered. Do not wire it in -- the error already prints the module's own list, so a second copy is one more thing to drift.",
-      "status": "in_progress",
+      "status": "done",
       "source": "auditor",
       "severity": "medium",
       "evidence": "grep FIT_MODES: definition plus two test lines only",
-      "rewritten_from": 28
+      "rewritten_from": 28,
+      "commit": "f7e6bb3"
     }
   ]
 }
