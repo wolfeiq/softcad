@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 71,
+  "next_id": 73,
   "tasks": [
     {
       "id": 1,
@@ -877,6 +877,30 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "Killed runs this session: bu2xmu6t9 (66%, no failures), bxbdafn1t (72%, no failures), bcy3svsnl (during chunk 3, chunks 1-2 green). Machine state at the second kill: 16088 MB total, 6222 MB free, largest process 601 MB (Memory Compression), no stray python processes. Successful shapes: 3 chunks = 416 + 477 + 404; after this cycle's additions, 3 chunks with the third split = 416 + 477 + 124 + 285 = 1302."
+    },
+    {
+      "id": 71,
+      "seq": 71,
+      "front": false,
+      "kind": "fix",
+      "title": "The node-notes channel bypasses SILENT_NOTE_CATEGORIES, so #58's fix covers one of two paths",
+      "why": "55ad89c installed the category filter in _group_solver_warnings only, and that is not the only path turning caught warnings into browser notes. _node_notes (ws.py:231) -> Document.node_notes() -> compile_node (softcad/tree/document.py:90-95) captures with simplefilter('always') and does `notes = [str(w.message) for w in caught]` with no category test; those strings ride on the `document` payload (ws.py:255) and ParamPanel renders them per node. jax and numpy are both live in the compile path, so the very DeprecationWarning that motivated #58 still reaches the user when it is raised during a compile rather than a solve. Worse, the comment header I wrote states it absolutely -- 'Warning categories that never become a user-facing note' -- and that is true of one channel. Either apply the filter in compile_node too (it is the same one-line isinstance test) or narrow the header to say which channel it governs. Preference for the first: two channels with different rules about what a note is will drift, and the reason #58 existed is that library chatter devalues the channel it rides in. [audit of 55ad89c]",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "softcad/tree/document.py:93 `notes = [str(w.message) for w in caught]` -- every category, no filter -- against softcad/api/ws.py:625 `if isinstance(message, SILENT_NOTE_CATEGORIES): continue`. The numpy 2.5 warning that motivated #58 is a DeprecationWarning (confirmed: setting .shape on an ndarray under numpy 2.5.2 raises DeprecationWarning), so the identical warning raised in a compile passes straight into node notes."
+    },
+    {
+      "id": 72,
+      "seq": 72,
+      "front": false,
+      "kind": "fix",
+      "title": "_capturing_solver_notes logs nothing, so the filter's stated justification and the truncation note are both false",
+      "why": "Two user-visible claims rest on a server log that does not receive any of this. (1) The comment I added at ws.py:615-618 justifies filtering inside _group_solver_warnings rather than at the warnings filter because 'the server log should keep every one of them'. It does not: _capturing_solver_notes uses warnings.catch_warnings(record=True), which replaces showwarning with a list append -- nothing is printed, nothing is logged, and unlike Document.compile_node this function never re-emits. So the load-bearing reason for the filter's placement is fiction; the placement may still be right, but not for that reason. (2) The truncation note shipped to users past SOLVER_NOTE_LIMIT ends 'The full set is in the server log.' -- it is not, and that sentence tells a user to go looking somewhere empty. This is the older of the two and predates 55ad89c. The project already solved this correctly one file over: document.py:98-101 re-emits with warn_explicit under the comment 'capturing must not be the same as swallowing'. Mirroring that in _capturing_solver_notes makes both claims true at once. [audit of 55ad89c]",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "warnings.catch_warnings(record=True) prints nothing to stderr; the captured list holds the only copy. ws.py's `_log` is used only at lines 160 and 227, both for exceptions. No logging.captureWarnings anywhere in the repo. Compare softcad/tree/document.py:98-101 `warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)` with its stated reason. The truncation text is in _capturing_solver_notes' SOLVER_NOTE_LIMIT branch."
     }
   ]
 }
