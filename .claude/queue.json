@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 53,
+  "next_id": 58,
   "tasks": [
     {
       "id": 1,
@@ -451,10 +451,12 @@
       "kind": "fix",
       "title": "The notes on comparison_started reach no user -- the browser drops them",
       "why": "ComparisonStartedMessage has no notes field and the store handler reads only materials.length and frames, so the key is silently discarded. The dropped text is the equibiaxial caveat, on the path that animates a pressurised part. This repo's own rule, quoted in _capturing_solver_notes, is 'a warning that reaches no user is not a warning'. Worse: _send_material_comparison does not wrap _run_comparison in _capturing_solver_notes at all, so the stiffness-ceiling warning a stiff fitted material raises also goes only to the server log.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "store.ts comparison_started branch vs the two neighbouring branches which both do notes: msg.notes ?? []"
+      "evidence": "store.ts comparison_started branch vs the two neighbouring branches which both do notes: msg.notes ?? []",
+      "obsolete_why": "rewritten as #53: triage: every claim in #36 still holds verbatim -- nothing has touched store.ts or types.ts since 4dfa0fe -- but #41 is the same defect at the same lines, restating #36's why and adding only the unread _untrusted and the missing certifiable, both inside _send_material_comparison. Fixing #36 alone would send #41 back to the same function and the same store branch for a second cycle. #39 is a different file and stays separate.",
+      "superseded_by": "#53"
     },
     {
       "id": 37,
@@ -517,10 +519,12 @@
       "kind": "fix",
       "title": "The animated comparison discards untrusted and has no channel to report it",
       "why": "_send_material_comparison unpacks the third value as _untrusted and never reads it. The material_comparison payload has no certifiable field, so the only channel is the note -- which goes out on comparison_started, whose TS interface has no notes field and whose store branch reads only materials.length and frames. On the path that animates the part and prints a per-material peak deflection, a failing law produces no user-visible signal at all. Contradicts two strings this commit adds: 'anything that substitutes this material has to look at it' and 'any comparison naming it will refuse to certify'.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "ws.py _untrusted unused; the two neighbouring store.ts branches both do notes: msg.notes ?? [] and this one does not"
+      "evidence": "ws.py _untrusted unused; the two neighbouring store.ts branches both do notes: msg.notes ?? [] and this one does not",
+      "obsolete_why": "merged into #53 on triage's verdict: same function (_send_material_comparison) and same store branch (comparison_started) as #36 -- its own why restates #36's, adding only the unread _untrusted and the missing certifiable field, both of which #53 now carries.",
+      "superseded_by": "#53"
     },
     {
       "id": 42,
@@ -652,6 +656,67 @@
       "source": "plan",
       "rewritten_from": 4,
       "commit": "3d2d1d0"
+    },
+    {
+      "id": 53,
+      "seq": 36,
+      "front": false,
+      "kind": "fix",
+      "title": "The animated comparison has no channel for its notes, its untrusted set, or its solver warnings",
+      "why": "Merges #36 and #41 -- one function and one store branch, so two cycles would edit the same four lines twice. Three holes on the _send_material_comparison path, all where _run_material_table already does the right thing. (1) ws.py:406-407 sends \"notes\": fitted_notes, but types.ts:121-125 ComparisonStartedMessage has no notes field and store.ts:269-274 reads only materials.length and frames, so the key is silently discarded -- and the dropped text is the equibiaxial caveat ('a pressurised chamber wall is equibiaxial', _resolve_materials), on the one path that animates a pressurised part. store.ts:233 and :265 both do notes: msg.notes ?? []. (2) ws.py:400 unpacks the third value as _untrusted and never reads it, and the material_comparison payload has no certifiable field, so a law that failed its own fit checks produces no user-visible signal on this path at all -- contradicting 'any comparison naming it will refuse to certify'. ws.py:1186 shows the shape: \"certifiable\": not unconverged and not untrusted. (3) ws.py:419-421 calls _run_comparison bare, the only solve site of 13 not wrapped in _capturing_solver_notes, so the stiffness-ceiling warning a stiff fitted material raises reaches the server log and stops -- against this repo's own rule quoted in that function, 'a warning that reaches no user is not a warning'. #39 is NOT merged: it is softcad/report.py comparison_quantities, trustworthy=all(x.converged for x in results), the per-quantity mark on the analysis table, a different file and the unfixed half of #34.",
+      "status": "in_progress",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "store.ts comparison_started branch vs the two neighbouring branches which both do notes: msg.notes ?? []",
+      "rewritten_from": 36
+    },
+    {
+      "id": 54,
+      "seq": 54,
+      "front": false,
+      "kind": "fix",
+      "title": "Update the displacement legend when the viewport switches to the shared tier scale",
+      "why": "StiffnessLegend.tsx:33-41 still labels the deformation ramp with solve.maxDisplacement -- the CURRENT solve's peak. After 3d2d1d0 the viewport no longer colours by the current solve's peak when a baseline is retained: TierSurface (Viewport.tsx:70-105) rescales every vertex against sharedPeak = max(baseline, current). Whenever the retained tier is the larger of the two, the legend's top-of-ramp number is smaller than the millimetre count the top colour actually represents, so a user reading deflection off the colour key under-reads it. The same file's comparison branch (lines 18-27) gets this exactly right -- 'A comparison's whole claim is that one scale spans every part on screen, so the legend has to say what that scale is in millimetres' -- and prints comparison.peakDisplacement. The new shared scale has the identical claim and got no such branch. [audit of 3d2d1d0, re-run after the 06:59 Windows Update reboot lost the original]",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "Reachable order: solve tier2 (11.40 mm), then solve accurate (4.82 mm). retainBaseline (tierDelta.ts) keeps the other tier, so baseline=11.40, current=4.82. diffLayout -> sharedPeak=11.40. Legend renders solve.maxDisplacement.toFixed(2) = '4.82 mm' at the red end, while the retained surface is drawn with vertices at scalar 1.0, meaning 11.40 mm. Under-read by 11.40/4.82 = 2.365x. These are the commit message's own two numbers. In the opposite order (preview then tier2) sharedPeak equals the current peak and the legend is right, so the bug is silent half the time."
+    },
+    {
+      "id": 55,
+      "seq": 55,
+      "front": false,
+      "kind": "fix",
+      "title": "Give FitCamera a branch for the side-by-side tier pair",
+      "why": "FitCamera (Viewport.tsx:253-327) frames mesh.vertices -- one copy's span -- in every case except comparison, which has an explicit branch (lines 280-300) that re-expands the box over the laid-out row precisely because 'the parts are laid out side by side, so the framed span is the whole row -- fitting to one copy would push the others off screen'. The new TierDiffView introduces exactly that layout, with the same 1.35 spacing constant, and no matching branch. solve is not in the effect's dep list (line 327) so nothing refits on solve, and pressing Fit view (fitToken) still fits to the single-copy rest mesh, so the user has no in-app way to frame the pair. [audit of 3d2d1d0, re-run after the 06:59 Windows Update reboot lost the original]",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "tierDiff.ts:72 spacing = max(spanOf([baseline,current]) * 1.35, 1), offsets +/-spacing/2. The drawn pair therefore spans 2.35x the x-extent of one copy, centred on the model centre, while the camera distance is computed from the rest mesh half-diagonal times 1.15 at fov 45. Measured the seed part: tetrahedralize(loaded_finger().compile(), resolution=8) gives bbox size (22.18, 11.89, 44.09), half-diagonal 25.4, whereas the laid-out pair has half-diagonal sqrt(52.2^2+11.9^2+44.1^2)/2 = 34.7 -- 37% larger than what the camera was fitted to, and worse for any part whose long axis is x."
+    },
+    {
+      "id": 56,
+      "seq": 56,
+      "front": false,
+      "kind": "fix",
+      "title": "Either draw the per-surface tier labels or drop the docstring that says they exist",
+      "why": "tierDiff.ts:25-26 documents the field as '/** Which tier produced it, for the label. */ quality: string', and the queue task 3d2d1d0 closes required 'each labelled with its tier and peak in mm'. Nothing renders a label: TierSurface (Viewport.tsx:70-105) renders only a <group> with a <mesh>, and quality is read in exactly one place -- the same-tier refusal at tierDiff.ts:91. tierLabel() is exported by tierDelta.ts and is not imported by Viewport.tsx. The consequence is not only a false comment: the two surfaces are drawn symmetrically about the origin with no on-screen mark, so which one is the retained tier is conveyed by nothing but left/right ordering, and the toolbar readout names tiers without naming sides. [audit of 3d2d1d0, re-run after the 06:59 Windows Update reboot lost the original]",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Viewport.tsx:478-483 shows the pattern the repo already uses for the same layout: <Html position={labelAt} center distanceFactor={140} className=\"compare-label\"><div className=\"compare-label-name\">{material.name}</div>... . grep -n 'Html|tierLabel' frontend/src/components/Viewport.tsx returns no hit inside TierSurface or TierDiffView."
+    },
+    {
+      "id": 57,
+      "seq": 57,
+      "front": false,
+      "kind": "fix",
+      "title": "shouldDrawDiff refuses the same quality, not the same tier -- the docstring and the check that names it both say tier",
+      "why": "tierDiff.ts:81 says 'Refuses a pair from the same tier', Viewport.tsx:656-659 repeats it ('shouldDrawDiff refuses a same-tier pair'), and the test docstring in tests/test_sweep_ui.py repeats it again -- but tierDiff.ts:91 compares baseline.quality === current.quality. preview and accurate are two qualities of one tier (tierDelta.ts TIER_LABELS: 'Tier 1 preview' / 'Tier 1 refined'), and 3d2d1d0's own measurement is that they mesh the part bit-identically, so a preview/accurate pair is a same-tier pair that the code draws. The check that would catch the gap is written so it cannot: it passes two 'tier2' surfaces, the one case where equal quality and equal tier coincide. [audit of 3d2d1d0, re-run after the 06:59 Windows Update reboot lost the original]",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "tierDiff.check.ts: check('two surfaces of the same tier are refused', !shouldDrawDiff(surface('tier2',0,1,1), surface('tier2',0,1,1))). Substituting the pair the assertion's name describes -- shouldDrawDiff(surface('preview',...), surface('accurate',...)) -- returns true, i.e. a same-tier pair is drawn. Verified the tier mapping is 4 qualities over 2 tiers in frontend/src/tierDelta.ts TIER_LABELS and in softcad/api/ws.py:667 (tier = 2 if quality in ('tier2','tier2_p2') else 1)."
     }
   ]
 }
