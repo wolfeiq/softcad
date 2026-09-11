@@ -179,6 +179,37 @@ class TestTheTierDiffViewIsBoundToTheStore:
         assert "shouldDrawDiff(baselineSolve, solve)" in source
         assert source.index("shouldDrawDiff(baselineSolve") < source.index("<SolvedView />")
 
+    def test_the_legend_names_the_scale_the_viewport_draws_against(self):
+        """The #54 defect lived at this call site, not inside `tierDiff.ts`.
+
+        `legendScale` is checkable from `npm run check` and was checked there,
+        but the bug was never in a function -- it was that the component asked
+        the wrong question. Reverting this one expression to
+        `solve.maxDisplacement` leaves all 26 frontend checks green and `tsc`
+        clean, because nothing in the check tier constructs the component. So
+        the assertion that the fix is wired has to be made against the source,
+        the way `test_the_diff_is_gated_on_shouldDrawDiff` already does for the
+        viewport one file over.
+
+        Reading `solve.maxDisplacement` for the ramp endpoint is the bug: the
+        viewport colours against `max(baseline, current)` whenever a retained
+        tier is beside the current one, so that expression labelled the top of
+        the ramp 4.82 mm above a colour meaning 11.40.
+        """
+        source = (FRONTEND / "components" / "StiffnessLegend.tsx").read_text(encoding="utf-8")
+        assert "legendScale(baselineSolve, solve)" in source, (
+            "the legend must ask for the shared scale, not re-derive one")
+        # The rendered expression, not any mention of it: the comment above that
+        # line explains the defect and names `solve.maxDisplacement` doing so.
+        assert "{solve.maxDisplacement.toFixed(2)}" not in source, (
+            "the ramp endpoint is back to the current solve's own peak")
+        # and it must gate on the same predicate the viewport switches on, so a
+        # correction to that predicate reaches both -- #57 is open against it
+        module = (FRONTEND / "tierDiff.ts").read_text(encoding="utf-8")
+        legend = module[module.index("export function legendScale"):]
+        assert "shouldDrawDiff(" in legend, (
+            "legendScale must gate on shouldDrawDiff, not re-derive the condition")
+
     def test_the_layout_logic_is_not_inside_the_component(self):
         """The frontend has no test runner, so logic inside a component is
         reachable only by `tsc`. `tierDiff.ts` imports nothing, which is what
