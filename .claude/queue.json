@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 50,
+  "next_id": 52,
   "tasks": [
     {
       "id": 1,
@@ -33,8 +33,9 @@
       "kind": "feature",
       "title": "Extend sim/adjoint.py so gradients reach geometry parameters",
       "why": "PROBLEMS.md D1. The implicit-function-theorem machinery exists and is wired only to material stiffness. Turns inverse_design from finite differences into one linear solve per parameter and moves D1 toward differentiable-by-default. Keep the equilibrium guard.",
-      "status": "todo",
-      "source": "plan"
+      "status": "blocked",
+      "source": "plan",
+      "blocked_why": "Gradients cannot reach a feature-tree geometry parameter, and this is not a wiring gap. Measured twice: ROADMAP.md:7794 recorded it when the adjoint was built ('remeshing is not differentiable by any route'), and re-measured now -- a 0.1% wall-thickness change takes the Tier 2 mesh from 1059 nodes to 11348, so the solution vector changes LENGTH and the implicit function theorem has nothing to apply to. Two further breaks: marching_cubes does np.array(jax.jit(field)) and raises TracerArrayConversionError on a traced parameter; and jax.grad of a primitive SDF wrt its own size is nan at every point on or inside the surface, which is where all mesh nodes are. THE DECISION IS WHAT 'DIFFERENTIABLE BY DEFAULT' SHOULD MEAN INSTEAD. Four exits. (1) PARK IT and correct D1, which currently reads as though modulus_gradient just needs extending. Cost: nothing built, D1 stays red but honestly red. One cycle. (2) DENSITY ON A FIXED GRID -- PRODUCT.md's own answer. Per-element density enters the energy exactly as the modulus scale already does, so the existing adjoint works unchanged. Cost: a second geometry representation beside the SDF tree, plus a checkerboard filter, a volume constraint, an optimiser, and a route back to a manufacturable shape. Multi-week, and it never yields d(deflection)/d(wall thickness) -- it yields 'where material should be'. (3) FROZEN-MESH SHAPE GRADIENT: mesh once, move rest positions along a design-velocity field. Two to three cycles of code, but the number it returns is the derivative at frozen connectivity and will NOT match this tool's own sweep, which remeshes -- sweep.noise_floor already puts remeshing noise at 0.29 relative. Shipping a gradient that contradicts the app's own sweep needs a stated convention, which is your call. (4) LOAD GRADIENTS instead -- pressure, force, gravity enter the energy linearly, so it is a ~40-line mirror of modulus_gradient. One cycle, low risk, genuinely useful ('how much more does it deflect per kPa' with no re-solve) -- but it is not geometry and does not move D1. ONE CORRECTION EITHER WAY: none of these speeds up inverse_design. That route runs Tier 1 XPBD and the whole adjoint is Tier 2; XPBD is constraint projection, not energy minimisation, so R=0 does not hold at its returned state and the identity does not attach there at all."
     },
     {
       "id": 4,
@@ -617,6 +618,26 @@
       "evidence": "grep FIT_MODES: definition plus two test lines only",
       "rewritten_from": 28,
       "commit": "f7e6bb3"
+    },
+    {
+      "id": 50,
+      "seq": 50,
+      "front": false,
+      "kind": "chore",
+      "title": "Correct PROBLEMS.md D1: geometry gradients are blocked by remeshing, not by missing wiring",
+      "why": "D1's row reads as though modulus_gradient just needs extending to geometry. Measured, it cannot be: a 0.1% thickness change takes the mesh from 1059 to 11348 nodes, so the solution vector changes length. ROADMAP.md:7794 already recorded this when the adjoint was built, and sim/adjoint.py's docstring already states the true scope -- PROBLEMS.md is the one document still implying a missing wire. Correcting a measured fact in a document, not choosing a direction.",
+      "status": "todo",
+      "source": "plan"
+    },
+    {
+      "id": 51,
+      "seq": 51,
+      "front": false,
+      "kind": "feature",
+      "title": "Gradients for load parameters: pressure, force and gravity, without a re-solve",
+      "why": "Triage's option 4, queued under its own title because it is NOT geometry and does not move D1. Loads enter the energy linearly through the work term, so this is a ~40-line mirror of tier2.modulus_gradient with a finite-difference check. Answers 'how much more does it deflect per kPa' in one linear solve instead of a second full solve. Tier 2 only, like the rest of the adjoint machinery.",
+      "status": "todo",
+      "source": "plan"
     }
   ]
 }
