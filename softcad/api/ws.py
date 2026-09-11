@@ -337,8 +337,12 @@ async def _send_animation(websocket: WebSocket, record: ProjectRecord, msg: dict
         # path prints a millimetre figure per frame, so the warning it was
         # dropping — "the solve will under-stiffen it and report too much
         # deflection (measured 5x too much at 26 MPa)" — is about the only
-        # number it produces. Three presets ship above that ceiling:
-        # smooth_sil_950 at 1.4 MPa, tpu_95a at 26 MPa, pla at 3.5 GPa.
+        # number it produces. SIX of the ten shipped presets are above that
+        # 1 MPa ceiling: smooth_sil_950 1.4, tpu_95a 26, petg 2100, abs 2300,
+        # pla 3500, aluminium_6061 68900 MPa. (Counted, after this comment's
+        # first draft said three — in the block that exists to correct a
+        # miscount. The check is on `max(E)` over the whole field, so one
+        # rigid node trips it for the part: see #68.)
         animation, solver_notes = await asyncio.to_thread(
             _capturing_solver_notes,
             _run_animation, field, bcs, mode, frames, resolution, report

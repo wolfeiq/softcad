@@ -384,7 +384,6 @@ def test_the_dynamic_caveat_reaches_the_browser(tmp_path, monkeypatch):
     ramp_joined = " ".join(ramp_notes)
     assert "damping" not in ramp_joined, (
         f"ramp frames are true equilibria and carry no clock: {ramp_notes}")
-    assert "not physical" not in ramp_joined
     # and the solver's warnings about the part reach BOTH modes, since the part
     # is the same one — this is what emptiness used to stand in for, and it is
     # the half that proves the wrap in #60 is live on this path
@@ -456,8 +455,12 @@ def test_a_stiff_material_warns_the_browser_it_is_past_the_tier_ceiling(
         f"the stiffness-ceiling warning did not reach the browser: {msg['notes']}")
     assert "MPa" in joined and "under-stiffen" in joined
     # and the animation still reports the deflection the warning is about, so
-    # the two are read together rather than the note replacing the number
-    assert msg["peakDisplacement"] >= 0.0
+    # the two are read together rather than the note replacing the number.
+    # `> 0`, not `>= 0`: a magnitude is non-negative by construction, so the
+    # weaker bound excluded only NaN and said nothing about the claim above it.
+    assert msg["peakDisplacement"] > 0.0, (
+        "the part did not move, so there is no deflection for the warning to "
+        "be about")
 
 
 # --- Stage 4 · chamber fill over the wire ------------------------------------

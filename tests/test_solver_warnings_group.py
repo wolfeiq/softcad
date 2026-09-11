@@ -319,6 +319,23 @@ class TestOnlyTheProjectsOwnWarningsBecomeNotes:
         assert RuntimeWarning not in SILENT_NOTE_CATEGORIES
         assert UserWarning not in SILENT_NOTE_CATEGORIES
         assert MeshQualityWarning not in SILENT_NOTE_CATEGORIES
+
+        # The direction matters and the first draft of this test had it
+        # backwards. The filter is `isinstance(message, SILENT_NOTE_CATEGORIES)`,
+        # so what silences the solver is a listed category that is a
+        # SUPERCLASS of the real warnings -- `not issubclass(category,
+        # MeshQualityWarning)` passes happily on `Warning` itself, which
+        # silences every note in the product.
         for category in SILENT_NOTE_CATEGORIES:
             assert issubclass(category, Warning)
-            assert not issubclass(category, MeshQualityWarning)
+            assert not issubclass(RuntimeWarning, category), (
+                f"{category.__name__} is a superclass of RuntimeWarning, so "
+                "listing it silences the solver")
+            assert not issubclass(MeshQualityWarning, category), (
+                f"{category.__name__} is a superclass of MeshQualityWarning, "
+                "so listing it silences the mesher")
+
+        # and the property those checks exist to protect, asserted directly
+        assert not isinstance(RuntimeWarning("ceiling"), SILENT_NOTE_CATEGORIES)
+        assert not isinstance(
+            MeshQualityWarning("grading", kind="mesh_grading"), SILENT_NOTE_CATEGORIES)
