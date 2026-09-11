@@ -40,13 +40,29 @@ def _combined_material(
 
 
 def union(a: Field, b: Field) -> Field:
-    """Hard min. Material goes to the operand whose SURFACE is nearer, in
-    every region — which reduces to "the one the point is inside" when it is
-    inside exactly one, and needs the comparison to flip sign between inside
-    and outside because distance is `-phi` inside and `+phi` outside.
+    """Hard min. Three regions, three answers, and they are genuinely
+    different — an earlier version of this docstring claimed nearest-surface
+    "in every region", which is false twice over:
 
-    Stated as one rule on purpose. Describing it as three regions plus a
-    don't-care is what produced the regression below.
+    - inside exactly one operand, that operand's material wins. Containment,
+      not proximity: at (0,0,3) with a 20mm Ecoflex box and a contained 4mm
+      PLA box, `pa = -7` and `pb = +1`, so PLA's surface is 7x nearer and the
+      point correctly reads Ecoflex, because it is outside the PLA box.
+    - outside both, the nearer surface wins. This is where surface vertices
+      land and it is not a don't-care; see below.
+    - inside both, the DEEPEST operand wins — not the nearest, because the
+      nearest surfaces there are faces the `min()` deleted.
+
+    **A fully contained operand's material is not recoverable here, by any
+    rule.** At a contained insert's centre `pa = -20, pb = -4`, so the insert
+    wins only under `pb > pa`; on `graded_finger` at z=3.5 `pa = -0.50,
+    pb = -3.50`, so the tip wins only under `pb < pa`. Both points are inside
+    both operands, so no function of `(pa, pb)` serves both, and three commits
+    were spent discovering it. A contained insert therefore compiles to the
+    OUTER material — 68.9 kPa where 3.5 GPa was written — and the fix is not a
+    cleverer comparison. It is `RigidInclusion`, which declares the insert
+    instead of inferring it and resolves containment against the insert's own
+    geometry. `#85` tracks warning the user who does not read this paragraph.
 
     The second clause is the whole of this function's history. The rule was
     `b(p) < a(p)` — the smaller signed distance wins, i.e. whichever operand
@@ -109,10 +125,15 @@ def union(a: Field, b: Field) -> Field:
         pa, pb = a(p), b(p)
         inside_a = pa < 0.0
         inside_b = pb < 0.0
-        # Inside both, and outside both, the answer is the same idea stated
-        # twice: the nearer SURFACE wins. The comparison flips because the
-        # distance is `-phi` inside and `+phi` outside.
-        nearer_b = jnp.where(inside_a & inside_b, pb > pa, pb < pa)
+        # Outside both, the nearer surface wins. INSIDE both it does not, and
+        # that asymmetry is the whole lesson of this function's history: a
+        # point inside both operands is nearest to two faces the `min()` has
+        # DELETED. On `graded_finger` the base's top face at z=4 and the tip's
+        # bottom face at z=0 are interior to the union and do not exist on the
+        # part, so ranking them produced PLA/Ecoflex/PLA along the finger's own
+        # axis — a 50000x sandwich, one slider drag from the seed the README
+        # calls verified in-browser. Deepest-inside is what the overlap wants.
+        nearer_b = pb < pa
         take_b = jnp.where(inside_a ^ inside_b, inside_b, nearer_b)
         return take_b.astype(jnp.float32)
 

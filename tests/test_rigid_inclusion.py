@@ -107,23 +107,97 @@ INSERT_CENTRE = np.array([[0.0, 0.0, 8.0]])
 
 class TestTheDeclarationIsNotALabel:
 
-    def test_both_spellings_now_give_the_insert_its_own_modulus(self):
-        """This test used to assert the opposite, and that is the point.
+    def test_a_contained_insert_compiles_to_the_outer_material_and_that_is_accepted(self):
+        """The cost #84 accepts, pinned so it is deliberate rather than lost.
 
-        It pinned `MaterialAssign` + `union` returning 68.9 kPa inside a PLA
-        insert — 50000x under what was authored — as the premise justifying a
-        declared inclusion. #78 fixed the rule that caused it, so the premise
-        is gone and the assertion is inverted rather than deleted: a test that
-        still demanded the wrong answer would defend the defect.
+        No pointwise rule can serve both overlap cases: a contained insert's
+        centre (pa=-20, pb=-4) wants `pb > pa`, and `graded_finger` at z=3.5
+        (pa=-0.50, pb=-3.50) wants `pb < pa`. Both are inside both operands.
+        #78 spent three commits looking for the rule that does both before
+        measuring that it cannot exist.
 
-        The feature's justification does not depend on this. See the module
-        docstring: the solver knowing which elements are deliberately rigid is
-        not something a material assignment can express at all.
+        So a `MaterialAssign`-authored insert buried in a body reads the
+        BODY's modulus, 50000x under what was written. That is not a defect to
+        be fixed here — it is the price of getting the overlap case right, and
+        `RigidInclusion` is the path that resolves containment by declaring it
+        rather than inferring it. #85 adds the warning for a user who reaches
+        this without reading the docstring.
+
+        This test exists so that price stays visible. If it starts failing,
+        someone has reached for the impossible pointwise rule again.
         """
         field = _beam_with_insert(declared=False).compile()
         E = float(np.asarray(field.material.youngs_modulus(INSERT_CENTRE))[0])
-        assert E == pytest.approx(3.5e9, rel=0.01), (
-            f"a nested PLA insert must keep its own modulus, got {E:.4g} Pa")
+        assert E == pytest.approx(6.89e4, rel=0.01), (
+            f"expected the outer material at a contained insert, got {E:.4g} Pa")
+
+        # and the declared path is unaffected, which is what makes the trade
+        # acceptable rather than a plain loss
+        declared = _beam_with_insert(declared=True).compile()
+        E_declared = float(np.asarray(declared.material.youngs_modulus(INSERT_CENTRE))[0])
+        assert E_declared == pytest.approx(3.5e9, rel=0.01)
+
+    def test_k_zero_agrees_with_the_limit_of_smooth_union(self):
+        """The discontinuity #79 was filed for, closed by construction.
+
+        `1 - clip(0.5 + 0.5*(pb-pa)/k, 0, 1)` tends to deepest-inside as
+        k -> 0+, so restoring that comparison makes `smooth_union(k=0)` — which
+        routes to `union` — agree with `k=1e-6` instead of differing by 50000x.
+        Not a special case: the two now agree because they are the same rule.
+
+        Asserted at a contained insert's centre and NOT on a tie surface. At
+        `graded_finger` z=2.0 the SDFs are exactly equal, where k=0 gives the
+        first operand and every k>0 gives 0.5 blend weight, so the two differ
+        there for a reason that has nothing to do with this.
+        """
+        from softcad.fields import ops, primitives
+        from softcad.materials import field as material_field
+        from softcad.materials.model import preset
+
+        body = primitives.box((14.0, 10.0, 60.0), center=(0.0, 0.0, 30.0)).with_material(
+            material_field.uniform(preset("ecoflex_00_30")))
+        insert = primitives.box((8.0, 8.0, 8.0), center=(0.0, 0.0, 8.0)).with_material(
+            material_field.uniform(preset("pla")))
+
+        at_k0 = float(np.asarray(
+            ops.smooth_union(body, insert, 0.0).material.youngs_modulus(INSERT_CENTRE))[0])
+        at_tiny = float(np.asarray(
+            ops.smooth_union(body, insert, 1e-6).material.youngs_modulus(INSERT_CENTRE))[0])
+        assert at_k0 == pytest.approx(at_tiny, rel=1e-6), (
+            f"k=0 gives {at_k0:.4g} Pa and k=1e-6 gives {at_tiny:.4g} Pa; the "
+            "blend weight's limit is the k=0 rule, so they must agree")
+
+    def test_the_material_along_graded_finger_is_monotone_at_every_k(self):
+        """The live regression this task exists for.
+
+        `987af3f` made `union` rank nearest surfaces inside an overlap, and on
+        the seed's own axis those surfaces are the base's top face and the
+        tip's bottom face — both interior to the union, neither on the part.
+        The result read PLA, Ecoflex, PLA, PLA, Ecoflex down the finger: a
+        50000x sandwich, reachable by dragging k to 0 on the M2 seed the
+        README calls verified in-browser.
+
+        Monotone is the right assertion rather than exact values: the seed
+        grades rigid base into soft tip, so modulus must fall along +z and
+        never climb, at any blend radius.
+        """
+        from softcad.api.seeds import graded_finger
+        from softcad.fields import ops
+
+        doc = graded_finger()
+        base = doc.get_node(doc._order[1])
+        tip = doc.get_node(doc._order[3])
+        fa, fb = doc.compile(base.id), doc.compile(tip.id)
+
+        zs = np.linspace(0.0, 5.0, 11)
+        pts = np.column_stack([np.zeros_like(zs), np.zeros_like(zs), zs])
+        for k in (0.0, 0.1, 3.0):
+            joined = ops.union(fa, fb) if k == 0.0 else ops.smooth_union(fa, fb, k)
+            E = np.asarray(joined.material.youngs_modulus(pts))
+            climbs = np.diff(E) > 1e-6
+            assert not climbs.any(), (
+                f"at k={k} the modulus climbs toward the soft tip at "
+                f"z={zs[1:][climbs]}: {E}")
 
     def test_abutting_shapes_each_keep_their_own_material(self):
         """The regression nothing in this repo could catch.
@@ -319,11 +393,15 @@ class TestTheDeclarationIsNotALabel:
 
         forward = float(np.asarray(ops.union(body, insert).material.youngs_modulus(centre))[0])
         reverse = float(np.asarray(ops.union(insert, body).material.youngs_modulus(centre))[0])
-        assert forward == pytest.approx(3.5e9, rel=0.01), (
-            f"the insert owns the overlap whichever way round, got {forward:.4g} Pa")
         assert reverse == pytest.approx(forward, rel=1e-6), (
             f"union's geometry is commutative and its material must be too: "
             f"{forward:.4g} Pa one way, {reverse:.4g} Pa the other")
+        # WHICH material this is belongs to the test above, not here: since #84
+        # the deepest operand wins an overlap, so a contained insert reads the
+        # body. What this pins is that the answer does not depend on which
+        # input the user happened to connect first — `b(p) < 0` would give the
+        # insert one way round and the body the other, for identical geometry.
+        assert forward == pytest.approx(6.89e4, rel=0.01)
 
     def test_a_declared_inclusion_keeps_the_modulus_it_was_given(self):
         field = _beam_with_insert(declared=True).compile()

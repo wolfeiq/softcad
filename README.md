@@ -1,6 +1,6 @@
 # softcad — a general-purpose CAD tool for soft robotics
 
-Status: **M0–M5 complete.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, both solver tiers, rod mode, mold/volume export, and the soft-robotics feature library all work and are verified — 1509 tests (1323 fast, 186 marked `slow`/`solve`), with every physics claim checked against a closed-form load case rather than against looking plausible.
+Status: **M0–M5 complete.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, both solver tiers, rod mode, mold/volume export, and the soft-robotics feature library all work and are verified — 1511 tests (1325 fast, 186 marked `slow`/`solve`), with every physics claim checked against a closed-form load case rather than against looking plausible.
 
 Two things named in the architecture below are **not built**, and are listed here so the status line above is not read as covering them:
 
