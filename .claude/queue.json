@@ -571,9 +571,10 @@
       "kind": "feature",
       "title": "Expose sim/rod.py as a rod_deflection analysis with its own measured envelope, not a quality tier",
       "why": "Stage 5 Cosserat rod tier, 339 tested lines, still unreachable (PROBLEMS.md D1b). Ship it through ANALYSIS_KINDS like chamber_fill/convergence/curl_curve/inverse_design: one _run_rod handler, a Quantity adapter, deflection-against-arc-length series the existing SweepPanel Trace renders, a label, and a new 'rod' TIER_ENVELOPES entry with solver=True -- which test_roadmap_honesty then forces into ROADMAP's capability table. The measurement exists: tests/test_rod.py asserts tip deflection within 0.2 of the analytic cantilever at 25 nodes. Caveats that must travel: no twist, one bending direction, averaged cross-section, axis-aligned straight centreline only, and accuracy tracking iteration count (1.85x true deflection at 80 iterations, 1.05x at 300, 0.99x at 900). Measure the runtime before advertising it fast -- the 25-node test is marked 39s against README's <100ms Tier 1 preview claim.",
-      "status": "in_progress",
+      "status": "done",
       "source": "plan",
-      "rewritten_from": 2
+      "rewritten_from": 2,
+      "commit": "2ea281b"
     }
   ]
 }
