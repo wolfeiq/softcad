@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 65,
+  "next_id": 68,
   "tasks": [
     {
       "id": 1,
@@ -803,6 +803,42 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "The className keys on comparison.certifiable only, never on comparison.notes.length, while the title falls back to 'Every part is drawn on one shared deflection scale' -- so a ceiling warning sits behind an unmarked chip whose default tooltip is a reassurance. App.css:301 is the amber .warn rule the animation chip uses."
+    },
+    {
+      "id": 65,
+      "seq": 65,
+      "front": false,
+      "kind": "fix",
+      "title": "Give the displacement legend an animation branch -- it now claims a shared tier scale over a playing animation",
+      "why": "Viewport.tsx:655-656 resolves comparison then animation before it ever reaches the solved/diff branch at 661-662. StiffnessLegend.tsx has a branch for comparison (line 21) but none for animation, and its solved branch fires on `solve && showSolved` alone. When both solve and animation are non-null the viewport plays AnimationView -- coloured against animation.peakDisplacement -- while the legend prints legendScale(baselineSolve, solve). Before a38cd2b that was already a mislabel (the current solve's own peak); now it prints max(baseline, current) AND the words 'displacement, shared scale', asserting one scale across two tier surfaces that are not on screen at all. That is the #54 misread with a false claim attached, so a38cd2b made this case worse rather than unchanged. tierDiff.ts says legendScale answers 'for whichever view is on screen', which it has no input capable of deciding -- the fix is either an animation branch in the legend or an argument that lets legendScale know. [audit of a38cd2b]",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Reachable order, all in store.ts: solve tier2 (11.40) -> solve accurate (4.82, retainBaseline keeps tier2) -> Animate: the animation handler sets solve: null and leaves baselineSolve untouched -> click Solve again: requestSolve (store.ts:424-427) sets only `solving`, and the solve handler (store.ts:239-249) never clears `animation`. Resulting state: solve=accurate, baselineSolve=tier2, animation non-null. Scene returns <AnimationView /> at Viewport.tsx:656; the legend renders 'displacement, shared scale' / '11.40 mm' over a ramp whose 1.0 means animation.peakDisplacement. The Solve button is disabled only on `solving` (Toolbar.tsx:320), so nothing blocks the sequence."
+    },
+    {
+      "id": 66,
+      "seq": 66,
+      "front": false,
+      "kind": "fix",
+      "title": "legendScale's docstring miscounts the refusal cases -- one of them draws no surface at all",
+      "why": "tierDiff.ts claims the fallback is right 'whenever the pair is refused, since then the viewport draws the current solve by itself'. That holds for a null baseline, a same-quality pair and an empty baseline, but not for the fifth refusal: current.vertices.length === 0. shouldDrawDiff refuses it, Scene falls to `showSolved && solve ? <SolvedView />`, and SolvedView returns null on solve.vertices.length === 0 -- the viewport draws no surface while the legend still renders a labelled ramp. No consequence today (ws.py does not produce a zero-vertex solve) but it is the one refusal branch the docstring's enumeration gets wrong, and the new checks do not cover it: the empty-surface fixture passes an empty BASELINE only. [audit of a38cd2b]",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "tierDiff.ts shouldDrawDiff: `return baseline.vertices.length > 0 && current.vertices.length > 0` vs Viewport.tsx:661-662 and SolvedView's `if (!solve || solve.vertices.length === 0) return null`. No assertion in the block added by a38cd2b passes an empty `current` to legendScale."
+    },
+    {
+      "id": 67,
+      "seq": 67,
+      "front": false,
+      "kind": "fix",
+      "title": "One assertion added by a38cd2b is x === x and cannot fail",
+      "why": "tierDiff.check.ts asserts `sharedPeakOf(tier1, tier2) === diffLayout(tier1, tier2).sharedPeak` under the name 'sharedPeakOf is what diffLayout uses, so the two cannot drift'. But diffLayout's body is now literally `sharedPeak: sharedPeakOf(baseline, current)`, so the comparison cannot fail until someone re-inlines a DIFFERENT formula -- it reads as evidence that the two agree and is instead a restatement of the delegation. Two mutants confirmed it: reverting legendScale's body fails 4 checks, none of them this one; dropping the shouldDrawDiff gate fails 2, neither of them this one. Either delete it or replace it with something that constrains the delegation -- a source assertion that diffLayout contains no second Math.max over maxDisplacement would actually pin what the name claims. Also noted: in 'the ordering that hid the bug still labels correctly' only the `&& otherOrder.shared` clause has force; the peak === 11.4 half is true for both the fixed and the broken implementation, as its own comment concedes. [audit of a38cd2b]",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "diffLayout body after a38cd2b: `return { offsets: [-spacing / 2, spacing / 2], sharedPeak: sharedPeakOf(baseline, current) }`. Mutant A (old legendScale body) -> 4 failures, not this line. Mutant B (gate removed) -> 2 failures, not this line. No mutant reaches it."
     }
   ]
 }
