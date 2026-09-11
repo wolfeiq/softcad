@@ -396,10 +396,34 @@ def cmd_rewrite(args) -> int:
     """
     data = load()
     old = _find(data, args.id)
-    if old["status"] == "done":
+    # `todo` only. The first version guarded `done` alone, and each of the
+    # other three statuses loses something different and silently:
+    #
+    #   blocked      the copy is `todo` and `blocked_why` is dropped, so the
+    #                parked question vanishes from `show` -- the obsolete
+    #                section prints `obsolete_why`, not the `blocked_why` left
+    #                on the old record -- and the loop then executes work it
+    #                had explicitly refused to decide
+    #   obsolete     `obsolete_why` and `superseded_by` are overwritten,
+    #                destroying the skip reason `cmd_skip` requires
+    #   in_progress  nothing is left `in_progress`, so step 2 stops resuming it
+    #                and the crash marker is gone
+    #
+    # Each exit names what to do instead rather than only refusing, because the
+    # loop reads this message at 3am and "no" is not an instruction.
+    instead = {
+        "done": "it has shipped; file a new task instead",
+        "obsolete": "it was already retired; file a new task instead",
+        "in_progress": f"finish it (`done {args.id}`) or park it "
+                       f"(`block {args.id} --why ...`) first",
+        "blocked": f"it is parked on a question for Mary -- reword the question "
+                   f"in place with `block {args.id} --why \"...\"`, which "
+                   "overwrites it and keeps the task visible",
+    }
+    if old["status"] != "todo":
         raise SystemExit(
-            f"#{old['id']} is already done; rewriting it would queue work that "
-            "has shipped. File a new task instead.")
+            f"#{old['id']} is {old['status']}, and only a `todo` task can be "
+            f"rewritten: {instead[old['status']]}.")
 
     new = dict(old)
     new["id"] = data["next_id"]

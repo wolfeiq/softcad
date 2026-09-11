@@ -598,12 +598,6 @@ class TestRewriteIsLossless:
         assert queue.load()["tasks"][0]["status"] == "todo", (
             "the original was retired by a write that failed")
 
-    def test_a_done_task_cannot_be_rewritten(self, queue):
-        """Rewriting shipped work re-queues something that already landed."""
-        old_id = self._finding(queue)
-        _run(queue, "done", str(old_id))
-        with pytest.raises(SystemExit, match="already done"):
-            _run(queue, "rewrite", str(old_id), "corrected")
 
 
 class TestTheHandoffContractIsComplete:
@@ -663,3 +657,89 @@ class TestTheUsageBlockIsTheHelpText:
         for command in ("show", "add", "start", "done", "block", "skip",
                         "rewrite", "audit-finding", "validate"):
             assert f"workqueue.py {command}" in usage, f"{command} is undocumented"
+
+
+class TestOnlyATodoTaskCanBeRewritten:
+    """Auditor finding #21. The first guard covered `done` alone, and each of
+    the other three statuses lost something different and silently.
+
+    Not merged with #33 ("no way to release a task claimed by mistake") on
+    triage's reasoning: this is a missing precondition on an existing command,
+    that is a missing command, and a general legal-transitions table is more
+    infrastructure than either earns.
+    """
+
+    def test_rewriting_a_blocked_task_would_hide_the_question(self, queue, capsys):
+        """The one that matters most. A blocked task is the only output of an
+        unattended week that needs a human, and LOOP.md tells Mary it stays
+        visible in `show`. Rewriting set the copy to `todo` and dropped
+        `blocked_why`, so the question vanished entirely — the obsolete section
+        prints `obsolete_why`, not the `blocked_why` left on the old record —
+        and the loop would then execute work it had explicitly refused."""
+        _run(queue, "add", "swap TetGen for fTetWild", "--why", "licence")
+        _run(queue, "block", "1", "--why",
+             "TetGen is AGPL. Park it, buy the WIAS licence, or migrate.")
+
+        with pytest.raises(SystemExit, match="is blocked"):
+            _run(queue, "rewrite", "1", "reworded")
+
+        # the question is still there afterwards
+        _run(queue, "show")
+        assert "buy the WIAS licence" in capsys.readouterr().out
+
+    def test_the_blocked_message_names_a_way_to_reword_it(self, queue):
+        """"No" is not an instruction at 3am. `block` overwrites `blocked_why`
+        on an already-blocked task, so rewording in place is a real option and
+        the message says so."""
+        _run(queue, "add", "one", "--why", "x")
+        _run(queue, "block", "1", "--why", "first phrasing")
+        with pytest.raises(SystemExit, match="block 1 --why"):
+            _run(queue, "rewrite", "1", "reworded")
+
+        # and that route works
+        _run(queue, "block", "1", "--why", "clearer phrasing, with the options")
+        task = queue.load()["tasks"][0]
+        assert task["status"] == "blocked"
+        assert task["blocked_why"] == "clearer phrasing, with the options"
+
+    def test_rewriting_an_obsolete_task_would_destroy_its_skip_reason(self, queue):
+        """`obsolete_why` and `superseded_by` are what make a retired task
+        distinguishable from one dropped by accident — the reason `cmd_skip`
+        requires a reason at all."""
+        _run(queue, "add", "one", "--why", "x")
+        _run(queue, "skip", "1", "--why", "already done", "--superseded-by", "abc1234")
+
+        with pytest.raises(SystemExit, match="is obsolete"):
+            _run(queue, "rewrite", "1", "reworded")
+
+        task = queue.load()["tasks"][0]
+        assert task["obsolete_why"] == "already done"
+        assert task["superseded_by"] == "abc1234"
+
+    def test_rewriting_the_active_task_would_clear_in_progress(self, queue):
+        """`in_progress` is what step 2 resumes and what the crash marker keys
+        on. A rewrite left nothing in progress, so a half-finished task became
+        invisible as one."""
+        _run(queue, "add", "one", "--why", "x")
+        _run(queue, "start", "1")
+
+        with pytest.raises(SystemExit, match="is in_progress"):
+            _run(queue, "rewrite", "1", "reworded")
+
+        assert queue.load()["tasks"][0]["status"] == "in_progress"
+
+    def test_a_done_task_still_cannot_be_rewritten(self, queue):
+        _run(queue, "add", "one", "--why", "x")
+        _run(queue, "done", "1")
+        with pytest.raises(SystemExit, match="is done"):
+            _run(queue, "rewrite", "1", "reworded")
+
+    def test_a_todo_task_still_can_be(self, queue):
+        """The guard must not have closed the door it exists to keep open —
+        rewriting a queued task on a triage verdict is the whole point."""
+        _run(queue, "audit-finding", "wrong number", "--why", "a",
+             "--severity", "high", "--evidence", "E")
+        _run(queue, "rewrite", "1", "corrected title")
+        new = queue.load()["tasks"][-1]
+        assert new["title"] == "corrected title"
+        assert new["severity"] == "high" and new["evidence"] == "E"
