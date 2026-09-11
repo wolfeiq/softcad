@@ -33,6 +33,7 @@ from ..sim.boundary import (
     SelfContact,
     Selector,
 )
+from ..sim.inclusion import INCLUSION_KINDS, RigidInclusion
 from ..sketch.profile import Sketch
 from .node import FeatureNode
 from .provenance import tag
@@ -480,6 +481,68 @@ class MaterialGradientNode(FeatureNode):
         return tag(geometry.with_material(material), self.id)
 
 
+class RigidInclusionNode(FeatureNode):
+    """A rigid insert placed inside the soft body, declared as one.
+
+    Two inputs, in order: the body, then the insert's geometry. The result is
+    their union, carrying a material field that is the insert's preset inside
+    the insert and the body's own material everywhere else.
+
+    **Why the material is combined explicitly rather than left to `union`.**
+    `ops.union` already merges materials, by the rule "whichever operand's
+    surface is closer" — and that rule is wrong for an insert, in the exact
+    case this node exists for. Inside an insert buried in a body, the BODY's
+    surface is usually the nearer one: a point 1mm inside a 6mm insert that
+    sits 20mm deep reads -1 against the insert and -20 against the body, so
+    union hands it the soft material. The insert would carry its own modulus
+    only in a shell near its own surface, and a deeply-embedded one would not
+    be rigid at all. `combine` with a containment step gives the material the
+    design states, which is the difference this whole feature is about.
+
+    The insert is unioned rather than subtracted-then-added because it is part
+    of the body: it displaces soft material, it does not leave a void. The
+    insert-cast flag that tells the mold there is a seat to leave for it is
+    the next Stage 3 bullet and is not here.
+    """
+
+    node_type = "RigidInclusion"
+
+    def compile(self, input_fields: List[Field]) -> Field:
+        body, insert = input_fields
+        kind = self.params.get("kind", "stiffener")
+        if kind not in INCLUSION_KINDS:
+            raise ValueError(
+                f"unknown inclusion kind {kind!r}; choices: {list(INCLUSION_KINDS)}")
+        rigid = material_field.uniform(preset(self.params["preset"]))
+        base = body.material if body.material is not None else material_field.uniform()
+        # a hard step, not a blend: an insert has a manufactured boundary, and
+        # smoothing it would re-introduce the graded band whose width
+        # `interface.py` records as "one this project chose, not one the
+        # design has"
+        inside = lambda p: (insert(p) < 0.0).astype("float32")
+        material = material_field.combine(base, rigid, inside)
+        return tag(ops.union(body, insert).with_material(material), self.id)
+
+    def inclusion(self, document) -> RigidInclusion:
+        """The declared insert, for anything that needs to ask "is this point
+        inside a deliberate rigid region?".
+
+        Compiles the insert input on its own rather than reading it off the
+        combined field, because the combined field cannot answer this:
+        `Field.provenance` is a single node id and every op in `fields/ops.py`
+        drops it, so the union that makes the part erases which half came from
+        where. Recompiling the sub-tree is how `boundary_conditions` already
+        resolves a selector against the document, and it costs one SDF.
+        """
+        insert_node = self.inputs[1]
+        return RigidInclusion(
+            field=document.compile(insert_node.id),
+            preset=self.params["preset"],
+            kind=self.params.get("kind", "stiffener"),
+            node_id=self.id,
+        )
+
+
 NODE_TYPES = {
     "Box": BoxNode,
     "Sphere": SphereNode,
@@ -494,6 +557,7 @@ NODE_TYPES = {
     "SmoothUnion": SmoothUnionNode,
     "MaterialAssign": MaterialAssignNode,
     "MaterialGradient": MaterialGradientNode,
+    "RigidInclusion": RigidInclusionNode,
     "FixedSupport": FixedSupportNode,
     "AppliedLoad": AppliedLoadNode,
     "AppliedPressure": AppliedPressureNode,

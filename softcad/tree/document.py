@@ -144,6 +144,37 @@ class Document:
             stack.extend(inp.id for inp in node.inputs)
         return collected
 
+    def inclusions(self, node_id: Optional[str] = None) -> List:
+        """Every declared rigid inclusion upstream of `node_id`.
+
+        Same shape and same reason as `boundary_conditions` above: design
+        intent that the compiled `Field` cannot carry. A union erases which
+        operand a point came from — `Field.provenance` is one node id and
+        `fields/ops.py` drops it — so the only place that still knows an
+        insert was declared is the tree, and this walks it.
+
+        Scoped to the active branch for the same reason too: rolling the tree
+        back to a feature placed before an insert should solve the shape that
+        existed then, without an inclusion that had not been added yet.
+        """
+        from .nodes import RigidInclusionNode
+
+        node_id = node_id or self._root_id
+        if node_id is None:
+            return []
+
+        collected, seen, stack = [], set(), [node_id]
+        while stack:
+            nid = stack.pop()
+            if nid in seen:
+                continue
+            seen.add(nid)
+            node = self._nodes[nid]
+            if isinstance(node, RigidInclusionNode):
+                collected.append(node.inclusion(self))
+            stack.extend(inp.id for inp in node.inputs)
+        return collected
+
     def to_json(self) -> str:
         return json.dumps(
             {

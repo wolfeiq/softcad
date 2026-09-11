@@ -1140,13 +1140,40 @@ class XPBDSolver:
             # compressible than the cap keeps its own value
             nu = np.minimum(nu, self.poisson_override)
 
-        peak = float(np.max(E)) if len(E) else 0.0
+        # The ceiling check asks "is the SOFT material too stiff for Tier 1",
+        # and before declared inclusions existed it had no way to ask that: it
+        # took max(E) over every element, so one deliberate insert made the
+        # whole part look like a modelling mistake. A rigid inclusion raises
+        # max(E) by three or four orders of magnitude BY DEFINITION — that is
+        # what the user placed — so a node meaning "this region is
+        # deliberately rigid" cannot ship while the first thing the solver
+        # does afterwards is report it as an error.
+        #
+        # `is not None` rather than a truth test: an all-False mask is a mesh
+        # that was asked and has no inclusions, `None` is a mesh that was
+        # never asked, and only the first justifies narrowing the population.
+        #
+        # Still a warning about an under-resolved SOFT body, unchanged: the
+        # insert itself really is solved too softly, and Tier 1 says nothing
+        # about stress inside it. What that costs the interface strain is
+        # `interface.py`'s subject, not this check's.
+        if self.mesh.inclusion is not None and len(E):
+            soft = E[~self.mesh.inclusion]
+        else:
+            soft = E
+        peak = float(np.max(soft)) if len(soft) else 0.0
         if peak > TIER1_STIFFNESS_CEILING:
+            declared = (0 if self.mesh.inclusion is None
+                        else int(np.count_nonzero(self.mesh.inclusion)))
+            excluded = ("" if not declared else
+                        f" ({declared} element{'s' if declared > 1 else ''} in "
+                        "declared rigid inclusions are excluded from this "
+                        "check — it is about the soft body)")
             warnings.warn(
                 f"material modulus {peak / 1e6:.1f} MPa is above Tier 1's "
                 f"~{TIER1_STIFFNESS_CEILING / 1e6:.0f} MPa ceiling: the solve will "
                 "under-stiffen it and report too much deflection (measured 5x too "
-                "much at 26 MPa). Use Tier 2 for materials this stiff.",
+                f"much at 26 MPa). Use Tier 2 for materials this stiff.{excluded}",
                 RuntimeWarning,
                 stacklevel=3,
             )

@@ -183,6 +183,22 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
       >
         + Smooth Union (last 2)
       </button>
+      {/* Body first, insert second — the order the node compiles in, and the
+          order the tree lists them. Placing it needs two features for the
+          same reason Smooth Union does: an inclusion is a relationship
+          between a body and something put inside it, not a shape. */}
+      <button
+        disabled={!lastId || order.length < 2}
+        onClick={() => {
+          const ids = order.slice(-2)
+          if (ids.length === 2) {
+            addNode('RigidInclusion', { preset: 'pla', kind: 'stiffener' }, ids)
+          }
+        }}
+        title="Declare the last feature as a rigid insert inside the one before it"
+      >
+        + Rigid Insert (last 2)
+      </button>
 
       <span className="divider" />
 

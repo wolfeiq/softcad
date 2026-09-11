@@ -706,7 +706,8 @@ def _capturing_solver_notes(fn, *args, **kwargs):
     return value, notes
 
 
-def _run_tier1(field, bcs, resolution: int, quality: str, max_steps: int):
+def _run_tier1(field, bcs, resolution: int, quality: str, max_steps: int,
+               inclusions=None):
     """Tier 1's mesh and solve, together, so both can be threaded and both
     can have their warnings captured.
 
@@ -715,7 +716,7 @@ def _run_tier1(field, bcs, resolution: int, quality: str, max_steps: int):
     user most needs told — so it belongs on the same side of the thread
     boundary as the capture.
     """
-    mesh = tetrahedralize(field, resolution=resolution)
+    mesh = tetrahedralize(field, resolution=resolution, inclusions=inclusions)
     solver = XPBDSolver(mesh, bcs, quality=quality)
     solver.field = field
     return mesh, solver.solve_to_rest(max_steps)
@@ -774,6 +775,10 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
                 resolution,
                 quality,
                 int(msg.get("max_steps", 60)),
+                # Declared rigid inclusions, read off the tree rather than the
+                # compiled field: a union erases which operand a point came
+                # from, so this is the only place that still knows.
+                record.document.inclusions(),
             )
     except (ValueError, KeyError) as exc:
         await websocket.send_json({"type": "error", "message": f"solve failed: {exc}"})

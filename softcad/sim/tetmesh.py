@@ -23,6 +23,7 @@ import warnings
 import numpy as np
 
 from . import diagnostics
+from .inclusion import inclusion_mask
 from ..mesh.marching_cubes import _auto_bounds
 
 # The 6-tet split of a unit cube. Vertices are indexed by their (i,j,k)
@@ -128,6 +129,18 @@ class TetMesh:
     youngs_modulus: np.ndarray    # (n_tets,) Pa, sampled at each tet centroid
     density: np.ndarray           # (n_tets,) kg/m^3
     poisson_ratio: np.ndarray     # (n_tets,)
+    #: (n_tets,) bool — is this element inside a DECLARED rigid inclusion?
+    #:
+    #: `None` means the mesh was built without inclusion information, which is
+    #: not the same as "no inclusions": a caller that never threads them
+    #: through would otherwise be asserting every element is soft, which it
+    #: has no basis for. Consumers must treat `None` as "behave as before"
+    #: rather than as an all-False array.
+    #:
+    #: Defaulted so the four existing construction sites keep working —
+    #: tetmesh, tier2, compare and export all build a `TetMesh` positionally
+    #: or by keyword without this.
+    inclusion: Optional[np.ndarray] = None
 
     @property
     def n_verts(self) -> int:
@@ -315,6 +328,7 @@ def tetrahedralize(
     min_cells: int = 4,
     mirror_split: Optional[str] = None,
     symmetric_split: Optional[str] = None,
+    inclusions=None,
 ) -> TetMesh:
     """Build a coarse tet mesh of `field`'s interior.
 
@@ -411,7 +425,16 @@ def tetrahedralize(
         nu = np.full(len(tets), 0.45)
 
     tets = orient_positively(vertices, tets)
-    return TetMesh(vertices=vertices, tets=tets, youngs_modulus=E, density=rho, poisson_ratio=nu)
+    # Evaluated at the same centroids the three material channels are, and
+    # from each insert's OWN sdf rather than from the combined field, which
+    # cannot answer it. Deliberately not `provenance.nearest_source`: its rule
+    # gives an overlapped point to whichever leaf it is deepest inside, and an
+    # insert is by construction the smaller body, so that would label
+    # inclusion interiors as the surrounding soft part — backwards, and
+    # silently.
+    inclusion = inclusion_mask(inclusions, centroids)
+    return TetMesh(vertices=vertices, tets=tets, youngs_modulus=E, density=rho,
+                   poisson_ratio=nu, inclusion=inclusion)
 
 
 #: Normalised element quality below which a tet is a sliver.

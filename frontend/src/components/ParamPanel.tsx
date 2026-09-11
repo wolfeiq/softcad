@@ -61,6 +61,43 @@ function MaterialAssignParams({ node, setParam }: { node: FeatureNodeData; setPa
   return <MaterialSelect label="material" value={current} materials={materials} onChange={(k) => setParam('preset', k, true)} />
 }
 
+/** The kinds PRODUCT.md Stage 3 names. Carried and validated server-side;
+ *  nothing reads it yet, and the feature does not rest on it — it is where
+ *  the interlock rules and per-type attributes will hang. */
+const INCLUSION_KINDS = ['endcap', 'pcb', 'barb', 'magnet', 'stiffener', 'ballast']
+
+function RigidInclusionParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  const materials = useMaterials()
+  const current = (node.params.preset as string) ?? 'pla'
+  const kind = (node.params.kind as string) ?? 'stiffener'
+  return (
+    <>
+      <label className="param-row">
+        <span>kind</span>
+        <select value={kind} onChange={(e) => setParam('kind', e.target.value, true)}>
+          {INCLUSION_KINDS.map((k) => (
+            <option key={k} value={k}>{k}</option>
+          ))}
+        </select>
+      </label>
+      <MaterialSelect
+        label="insert material"
+        value={current}
+        materials={materials}
+        onChange={(k) => setParam('preset', k, true)}
+      />
+      {/* Says what the declaration buys, where the user makes it. Without
+          this the node reads as a MaterialAssign with extra steps, which is
+          exactly the objection it has to answer. */}
+      <p className="param-note">
+        Declared rigid: the solver treats this region as a deliberate insert
+        rather than as over-stiff soft material, so Tier 1's stiffness ceiling
+        is judged on the soft body alone.
+      </p>
+    </>
+  )
+}
+
 function MaterialGradientParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
   const materials = useMaterials()
   const axis = (node.params.axis as string) ?? 'z'
@@ -1420,6 +1457,7 @@ const FORMS: Record<string, (props: { node: FeatureNodeData; setParam: SetParamF
   Boolean: BooleanParams,
   MaterialAssign: MaterialAssignParams,
   MaterialGradient: MaterialGradientParams,
+  RigidInclusion: RigidInclusionParams,
   FixedSupport: FixedSupportParams,
   AppliedLoad: AppliedLoadParams,
   AppliedPressure: AppliedPressureParams,
