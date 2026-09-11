@@ -546,8 +546,9 @@
       "kind": "chore",
       "title": "Enforce rubric rule 7 in LOOP.md: features cannot starve behind low-severity audit findings",
       "why": "Measured: 13 of 14 done tasks are fixes, 16 of 20 todo are auditor findings, zero are high severity, and four plan features are untouched. The auditor audits every commit including fixes of its own findings, so infrastructure regenerates faster than it closes -- the exact pattern PROBLEMS.md records for sessions 88-110, a fifth of the project with no user-facing capability. Rule 7 of the rubric already forbids it ('no more than two validation sessions in a row') and LOOP.md never enforces it. Add the rule to step 3: after two consecutive fix-only cycles take a feature next, unless a high-severity finding is open. This is enforcement of an approved rule, not a new decision.",
-      "status": "in_progress",
-      "source": "plan"
+      "status": "done",
+      "source": "plan",
+      "commit": "f119ed1"
     }
   ]
 }
