@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 60,
+  "next_id": 65,
   "tasks": [
     {
       "id": 1,
@@ -742,6 +742,66 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "Observed 2026-09-11 during the #53 gate. Run bo5arl56m failed test_a_trustworthy_comparison_still_certifies on an assertion that was then corrected. Run bu2xmu6t9 (a different invocation, after the fix) was KILLED by the OS at 72% with no test failure of its own, and `cat $SOLVE_FAILURE_LOG` returned exactly one line: 'call\ttests/test_api.py::test_a_trustworthy_comparison_still_certifies' -- the earlier run's failure, presented as the killed run's. Confirmed by clearing the file and re-running: the chunked fast suite passed 1297 tests and left the log empty. The append is in conftest.py (the pytest_runtest_makereport hook writing to SOLVE_FAILURE_LOG); no truncation exists anywhere in the repo -- `grep -rn 'SOLVE_FAILURE_LOG' .` covers conftest.py and .claude/LOOP.md only."
+    },
+    {
+      "id": 60,
+      "seq": 60,
+      "front": false,
+      "kind": "fix",
+      "title": "Wrap _run_animation in _capturing_solver_notes -- the comparison was not the only bare solve site, and the new commit says it was",
+      "why": "6bfa531's commit message and the docstring of test_the_animated_comparison_carries_its_notes_and_its_trust_mark (tests/test_api.py:1466-1468) both state the comparison was 'the one solve site of thirteen not wrapped in _capturing_solver_notes'. VERIFIED FALSE: it was one of two. _send_animation still calls asyncio.to_thread(_run_animation, ...) bare at ws.py:334-336, so on the single-part animation path the stiffness-ceiling warning -- 'the solve will under-stiffen it and report too much deflection (measured 5x too much at 26 MPa)' -- still reaches the server log and stops. That path's whole output is a deflection: Transport.tsx prints currentMm.toFixed(1) mm. And it already has a wired notes channel -- the animation message sends notes and the chip renders them in a tooltip -- so the fix is the same three lines as the comparison's, with nowhere new to put the result. A user animating a part in tpu_95a (E = 26 MPa) or smooth_sil_950 (1.4 MPa) reads a millimetre figure the solver knows is several times too large, beside an empty notes array. THIS TASK MUST ALSO correct the docstring at tests/test_api.py:1466-1468, which otherwise keeps asserting a count that was wrong when it was written. [audit of 6bfa531]",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "asyncio.to_thread sites in ws.py that run a solver: 334 (_run_animation, bare) and the twelve wrapped at 432, 699, 709, 925, 1171, 1266, 1489, 1680, 1874, 2087, 2219, 2671. 12 + 1 = the thirteen the commit counts, and the one still bare is the animation, not the comparison. Warning source is the same code either way: xpbd.py:1144-1152, peak > TIER1_STIFFNESS_CEILING = 1.0e6. Presets above it ship today: smooth_sil_950 1.4e6, tpu_95a 2.6e7, pla 3.5e9."
+    },
+    {
+      "id": 61,
+      "seq": 61,
+      "front": false,
+      "kind": "fix",
+      "title": "certifiable on material_comparison asserts trust with nothing checking convergence",
+      "why": "ws.py:475 sends certifiable = not untrusted. untrusted is non-empty only when a FITTED material on the record failed its fit checks (_resolve_materials, ws.py:1110-1116), so for every preset-only comparison -- the ordinary case -- certifiable is an unconditional True that verifies nothing. _run_material_table one screen away does the opposite: not unconverged and not untrusted (ws.py:1210), plus the note 'A ratio against an unfinished number is not a ranking.' The premise stated in 6bfa531's comment is literally true (Animation/AnimatedComparison carry no converged field) but the information exists one layer down and is discarded: ramp calls solver.solve_to_rest(max_steps=max_steps) at sim/animate.py:224 and throws the SolveResult away, whose .converged the non-animated comparison route already reads. Nothing else signals it -- solve_to_rest raises no warning when it fails to converge, so the solver-notes capture this commit added cannot cover for it. [audit of 6bfa531]",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "_run_comparison (ws.py:489) passes max_steps=25 against REST_MIN_STEPS = 24 and REST_WINDOW = 12 (xpbd.py:540-586), so each of the 2*(frames+1) ramp solves can only report rest at step 24 or 25. xpbd.py:576-580 records exactly that trap: 'On a pressurised shell every row of a substeps x iterations grid rested at exactly 25 steps -- this floor plus one -- while spanning 5.03x to 1.03x of the Lame closed form. A row 400% wrong reported rest at the earliest step it was allowed to.' The payload says certifiable: true for all of it, and Transport.tsx renders the unmarked 'softest' chip whose tooltip reads 'Every part is drawn on one shared deflection scale'."
+    },
+    {
+      "id": 62,
+      "seq": 62,
+      "front": false,
+      "kind": "fix",
+      "title": "_capturing_solver_notes' stated reason for running in the worker thread is false -- it captures other sessions' warnings",
+      "why": "ws.py:612-615 says it is 'Called inside the worker thread rather than around the await, because warnings.catch_warnings swaps global state: on the event loop it would also capture warnings from whatever short message happened to be handled while the solve ran.' On CPython 3.13 catch_warnings mutates process-global state no matter which thread enters it, so calling it in the worker prevents nothing. 6bfa531 makes it matter more: it puts the longest-running solve in the process (measured 250s) inside that window, so a warning raised anywhere -- another websocket session's mesh or solve, a background task -- is collected and shipped to THIS user as a note about THEIR part. Distinct from #58: that one is about third-party packages, and filtering by origin module would not stop softcad's own MeshQualityWarning from session B landing in session A's comparison notes, carrying the measured numbers from B's mesh. [audit of 6bfa531]",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Measured on this repo's interpreter (3.13.4): a thread inside warnings.catch_warnings(record=True) with simplefilter('always') sleeping 0.5s, while the main thread calls warnings.warn on a different message -- the captured list contains the other thread's warning. The docstring's premise is the opposite of the measured behaviour, so the comment is not merely stale: it argues for a safety the code does not have."
+    },
+    {
+      "id": 63,
+      "seq": 63,
+      "front": false,
+      "kind": "fix",
+      "title": "On the comparison's error path the untrusted-fit caveat now reaches nowhere at all",
+      "why": "Deleting notes from comparison_started (ws.py:397-416) is safe for the browser as 6bfa531 claims -- nothing read it, and the only comparison_started readers are store.ts:273 and the tests. But fitted_notes is now computed at line 400 and used only at line 476, inside the success payload. If _run_comparison raises, ws.py:437-439 sends only an error message and returns, so the caveats are on no message at all -- where before they were at least on the wire. A run whose ValueError/KeyError was CAUSED BY a stiff or untrustworthy fitted law (E = 1.8 MPa for the new test fixture, well past the tier's envelope) reports a bare failure and never says an uncertifiable fitted material was in the set. The store's error branch sets errorMessage and nothing else. [audit of 6bfa531]",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "ws.py:400 unpacks names, fitted_notes, untrusted from _resolve_materials; ws.py:437-439 is the except (ValueError, KeyError) branch that sends only type=error and returns -- fitted_notes and untrusted are both dead there. Pre-commit, the code sent notes=fitted_notes on comparison_started before the try block."
+    },
+    {
+      "id": 64,
+      "seq": 64,
+      "front": false,
+      "kind": "fix",
+      "title": "The comparison chip states a reason the flag does not carry, and gives no cue when a certifiable result has warnings",
+      "why": "Two halves, both in frontend/src/components/Transport.tsx:88-98. (a) The text is hard-coded to 'not certifiable -- untrusted fit' while certifiable is only a boolean; combined with store.ts:293-295's deliberate certifiable ?? false, a payload omitting the field renders every comparison -- including a preset-only one with no fitted material anywhere -- as having an untrusted fit. The ?? false default is the safe side for styling and the wrong side for the sentence, and types.ts:117-123 declares certifiable non-optional anyway, so the branch that comment justifies is unreachable under the declared type. (b) When certifiable is true and notes is non-empty -- precisely the stiffness-ceiling case 6bfa531 exists to surface -- the chip is byte-identical to a clean one: same class, same text, the warning visible only to a user who hovers a chip giving no reason to hover. The animation chip beside it, which that commit's own comment cites as the same rule, flips to transport-mode warn exactly when it has something to say. [audit of 6bfa531]",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "The className keys on comparison.certifiable only, never on comparison.notes.length, while the title falls back to 'Every part is drawn on one shared deflection scale' -- so a ceiling warning sits behind an unmarked chip whose default tooltip is a reassurance. App.css:301 is the amber .warn rule the animation chip uses."
     }
   ]
 }
