@@ -678,10 +678,11 @@
       "kind": "fix",
       "title": "Update the displacement legend when the viewport switches to the shared tier scale",
       "why": "StiffnessLegend.tsx:33-41 still labels the deformation ramp with solve.maxDisplacement -- the CURRENT solve's peak. After 3d2d1d0 the viewport no longer colours by the current solve's peak when a baseline is retained: TierSurface (Viewport.tsx:70-105) rescales every vertex against sharedPeak = max(baseline, current). Whenever the retained tier is the larger of the two, the legend's top-of-ramp number is smaller than the millimetre count the top colour actually represents, so a user reading deflection off the colour key under-reads it. The same file's comparison branch (lines 18-27) gets this exactly right -- 'A comparison's whole claim is that one scale spans every part on screen, so the legend has to say what that scale is in millimetres' -- and prints comparison.peakDisplacement. The new shared scale has the identical claim and got no such branch. [audit of 3d2d1d0, re-run after the 06:59 Windows Update reboot lost the original]",
-      "status": "todo",
+      "status": "done",
       "source": "auditor",
       "severity": "high",
-      "evidence": "Reachable order: solve tier2 (11.40 mm), then solve accurate (4.82 mm). retainBaseline (tierDelta.ts) keeps the other tier, so baseline=11.40, current=4.82. diffLayout -> sharedPeak=11.40. Legend renders solve.maxDisplacement.toFixed(2) = '4.82 mm' at the red end, while the retained surface is drawn with vertices at scalar 1.0, meaning 11.40 mm. Under-read by 11.40/4.82 = 2.365x. These are the commit message's own two numbers. In the opposite order (preview then tier2) sharedPeak equals the current peak and the legend is right, so the bug is silent half the time."
+      "evidence": "Reachable order: solve tier2 (11.40 mm), then solve accurate (4.82 mm). retainBaseline (tierDelta.ts) keeps the other tier, so baseline=11.40, current=4.82. diffLayout -> sharedPeak=11.40. Legend renders solve.maxDisplacement.toFixed(2) = '4.82 mm' at the red end, while the retained surface is drawn with vertices at scalar 1.0, meaning 11.40 mm. Under-read by 11.40/4.82 = 2.365x. These are the commit message's own two numbers. In the opposite order (preview then tier2) sharedPeak equals the current peak and the legend is right, so the bug is silent half the time.",
+      "commit": "a38cd2b"
     },
     {
       "id": 55,
