@@ -4,17 +4,24 @@ PRODUCT.md Stage 3's first bullet. The objection this feature has to answer is
 that a rigid region is already expressible — `MaterialAssign` with a stiff
 preset — so a "typed inclusion" is a label and not a capability.
 
-It is not a label, and the measurement that settles it is
-`test_the_old_spelling_loses_a_nested_insert_entirely` below: authored the
-existing way, a rigid insert *buried inside* a soft body comes out of the
-compile at the SOFT modulus. `ops.union` merges materials by "whichever
-operand's surface is closer", and for a point inside a small insert deep in a
-large body that is the body. So the insert is not stiff, is not rigid, and
-contributes nothing to the solve — 68.9 kPa where the user wrote PLA.
+**That objection was answered by a defect, which has since been fixed
+elsewhere, so this module's own premise has moved.** When #73 was built,
+`ops.union` merged materials by `b(p) < a(p)` — deepest-inside wins — so an
+insert fully contained in a body lost its material at every interior point,
+flush or buried: 68.9 kPa where the user wrote PLA. #78 changed that rule to
+be containment-aware, and both spellings now give the insert its own modulus.
 
-The declaration fixes that because it is not a proximity rule. It is a
-containment test against the insert's own geometry, which is the shape the
-user placed.
+What remains true, and is what the feature actually rests on:
+
+- The solver learns which elements are *deliberately* rigid, so Tier 1's
+  stiffness ceiling is judged on the soft body rather than accusing the user
+  of the insert they just placed.
+- The mesh carries that as a channel, so anything downstream can ask.
+- The mold will have somewhere to read an insert seat from, which
+  `two_part_mold` — taking geometry alone — has no way to know today.
+
+None of those follow from a material assignment, which is why the node is not
+a `MaterialAssign` with a label on it.
 """
 
 from __future__ import annotations
@@ -53,9 +60,15 @@ def _beam_with_insert(declared: bool, doc: Document = None) -> Document:
     """A soft cantilever with an 8mm cube buried near its base.
 
     Buried, not surface-mounted, and that is the case the feature is for: an
-    endcap or a PCB sits INSIDE the body. A surface-flush insert happens to
-    work under the old spelling, which is why the gap went unnoticed — the
-    seed part's rigid base is flush.
+    endcap or a PCB sits INSIDE the body.
+
+    Both spellings are correct here since #78. They were not when this file
+    was written, and the note that replaced this one claimed a flush insert
+    "happened to work" while a buried one did not — measured, flush lost its
+    material just as totally, because containment makes the comparison
+    depth-independent. Nor was the flush seed the reason it went unnoticed:
+    no seed uses `BooleanNode` at all, so nothing in the repo's own parts
+    exercised the rule.
     """
     doc = doc or Document()
     beam = doc.add(BoxNode(name="Beam", params={"size": [14.0, 10.0, 60.0],
@@ -94,18 +107,92 @@ INSERT_CENTRE = np.array([[0.0, 0.0, 8.0]])
 
 class TestTheDeclarationIsNotALabel:
 
-    def test_the_old_spelling_loses_a_nested_insert_entirely(self):
-        """The measurement the whole feature rests on.
+    def test_both_spellings_now_give_the_insert_its_own_modulus(self):
+        """This test used to assert the opposite, and that is the point.
 
-        `MaterialAssign(pla)` on a buried insert, unioned into the body, is
-        reported by the compiled field as Ecoflex. Not approximately, not
-        blended — the full soft modulus, 50000x under what was authored.
+        It pinned `MaterialAssign` + `union` returning 68.9 kPa inside a PLA
+        insert — 50000x under what was authored — as the premise justifying a
+        declared inclusion. #78 fixed the rule that caused it, so the premise
+        is gone and the assertion is inverted rather than deleted: a test that
+        still demanded the wrong answer would defend the defect.
+
+        The feature's justification does not depend on this. See the module
+        docstring: the solver knowing which elements are deliberately rigid is
+        not something a material assignment can express at all.
         """
         field = _beam_with_insert(declared=False).compile()
         E = float(np.asarray(field.material.youngs_modulus(INSERT_CENTRE))[0])
-        assert E == pytest.approx(6.89e4, rel=0.01), (
-            "premise of this feature: the old spelling silently returns the "
-            f"soft modulus inside a nested insert, got {E:.4g} Pa")
+        assert E == pytest.approx(3.5e9, rel=0.01), (
+            f"a nested PLA insert must keep its own modulus, got {E:.4g} Pa")
+
+    def test_abutting_shapes_each_keep_their_own_material(self):
+        """The regression nothing in this repo could catch.
+
+        Measured during #78's triage: the tempting one-line fix — flipping
+        union's comparison to `b(p) > a(p)` — hands a point that is inside
+        `a` ALONE the material of `b`, inverting both sides of two shapes
+        placed side by side. The whole suite passed under that rule exactly as
+        it passed under the correct one, because no test anywhere asserted
+        what a hard union of two *adjacent* materials should produce.
+
+        So this is not a test of the fix. It is a test of the thing the fix
+        could plausibly have broken, and it is the one that would have caught
+        the wrong rule before it shipped.
+        """
+        from softcad.fields import ops, primitives
+        from softcad.materials import field as material_field
+        from softcad.materials.model import preset
+
+        left = primitives.box((20.0, 20.0, 20.0), center=(-10.0, 0.0, 0.0)).with_material(
+            material_field.uniform(preset("ecoflex_00_30")))
+        right = primitives.box((20.0, 20.0, 20.0), center=(10.0, 0.0, 0.0)).with_material(
+            material_field.uniform(preset("pla")))
+        joined = ops.union(left, right)
+
+        probes = np.array([[-10.0, 0.0, 0.0], [10.0, 0.0, 0.0]])
+        E = np.asarray(joined.material.youngs_modulus(probes))
+        assert E[0] == pytest.approx(6.89e4, rel=0.01), (
+            f"the left box is Ecoflex and must stay so, got {E[0]:.4g} Pa")
+        assert E[1] == pytest.approx(3.5e9, rel=0.01), (
+            f"the right box is PLA and must stay so, got {E[1]:.4g} Pa")
+
+        flipped = ops.union(right, left)
+        F = np.asarray(flipped.material.youngs_modulus(probes))
+        assert F[0] == pytest.approx(E[0], rel=1e-6)
+        assert F[1] == pytest.approx(E[1], rel=1e-6)
+
+    def test_the_material_of_an_overlap_does_not_depend_on_operand_order(self):
+        """Commutativity has to be asserted where the rule actually differs.
+
+        The obvious place to test it is the abutting pair above, and that is
+        useless: every candidate rule — including the order-dependent
+        one-liner `b(p) < 0` — is commutative when the shapes do not overlap,
+        because each point is inside exactly one operand. Measured: the
+        one-liner passes every assertion in the abutting test, in both orders.
+
+        Order-dependence only shows where a point is inside BOTH. Under
+        `b(p) < 0` the second operand wins the whole overlap, so swapping a
+        Boolean node's two inputs changes the insert's modulus by 50000x with
+        the geometry unchanged. That is the rule this asserts against, and the
+        reason `union` settles the overlap by geometry instead.
+        """
+        from softcad.fields import ops, primitives
+        from softcad.materials import field as material_field
+        from softcad.materials.model import preset
+
+        body = primitives.box((40.0, 40.0, 40.0), center=(0.0, 0.0, 0.0)).with_material(
+            material_field.uniform(preset("ecoflex_00_30")))
+        insert = primitives.box((6.0, 6.0, 6.0), center=(0.0, 0.0, 0.0)).with_material(
+            material_field.uniform(preset("pla")))
+        centre = np.array([[0.0, 0.0, 0.0]])
+
+        forward = float(np.asarray(ops.union(body, insert).material.youngs_modulus(centre))[0])
+        reverse = float(np.asarray(ops.union(insert, body).material.youngs_modulus(centre))[0])
+        assert forward == pytest.approx(3.5e9, rel=0.01), (
+            f"the insert owns the overlap whichever way round, got {forward:.4g} Pa")
+        assert reverse == pytest.approx(forward, rel=1e-6), (
+            f"union's geometry is commutative and its material must be too: "
+            f"{forward:.4g} Pa one way, {reverse:.4g} Pa the other")
 
     def test_a_declared_inclusion_keeps_the_modulus_it_was_given(self):
         field = _beam_with_insert(declared=True).compile()

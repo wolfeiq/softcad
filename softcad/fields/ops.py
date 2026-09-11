@@ -40,12 +40,56 @@ def _combined_material(
 
 
 def union(a: Field, b: Field) -> Field:
-    # hard min: material comes from whichever operand is closer
-    blend = lambda p: (b(p) < a(p)).astype(jnp.float32)
+    """Hard min. Material goes to the operand the point is IN, and where it is
+    in both, to the one whose surface is nearer.
+
+    The second clause is the whole of this function's history. The rule was
+    `b(p) < a(p)` — the smaller signed distance wins, i.e. whichever operand
+    the point is deepest inside — described in a comment as "whichever operand
+    is closer", which is not the same thing and is what hid the defect. For an
+    insert fully contained in a body, containment gives `phi_insert >=
+    phi_body` at EVERY interior point, so the insert's material never won
+    anywhere inside it. An 8mm PLA cube in an Ecoflex beam compiled to
+    68.9 kPa where 3.5 GPa was authored: 50000x under, at any depth, flush or
+    buried, and silently.
+
+    **Why not the one-line `b(p) < 0`**, which is also correct in all four
+    regions and shorter: it makes the material order-dependent while the
+    geometry stays commutative, so reordering a Boolean node's two inputs
+    would change a modulus by 50000x with the shape unchanged. Here the
+    overlap is settled by geometry, so `union(a, b)` and `union(b, a)` agree.
+    Asserted by `test_the_material_of_an_overlap_does_not_depend_on_operand_
+    order` — and it has to be asserted on an OVERLAPPING pair, because every
+    candidate rule is commutative on shapes that merely abut.
+
+    **Why not `b(p) > a(p)`**, the tempting single-comparison flip: measured,
+    it hands a point that is inside `a` ALONE the material of `b` — blend is 1
+    wherever b is farther, including where b is nowhere near — which inverts
+    both sides of two abutting shapes. It fixes one region by breaking two,
+    and the entire suite passes either way, which is why
+    `test_abutting_shapes_each_keep_their_own_material` below exists.
+
+    Known and not fixed here: a surface-FLUSH insert stays ~18% soft by
+    volume, because coincident faces make `a(p)` and `b(p)` equal to within
+    float32 SDF noise and the sign of that noise picks the winner. Not a
+    regression — flush is 100% soft today — and the declared
+    `RigidInclusion` path resolves it by containment against the insert's own
+    geometry rather than by comparing two distances.
+    """
+    def blend(p):
+        pa, pb = a(p), b(p)
+        inside_b = pb < 0.0
+        outside_a = pa >= 0.0
+        return (inside_b & (outside_a | (pb > pa))).astype(jnp.float32)
+
     return Field(lambda p: jnp.minimum(a(p), b(p)), material=_combined_material(a, b, blend))
 
 
 def intersect(a: Field, b: Field) -> Field:
+    # Unchanged, and correct for the same reason `union`'s second clause is:
+    # every point of an intersection is inside BOTH operands by construction,
+    # so "the nearer surface wins" is the only case there is and needs no
+    # containment guard.
     blend = lambda p: (b(p) > a(p)).astype(jnp.float32)
     return Field(lambda p: jnp.maximum(a(p), b(p)), material=_combined_material(a, b, blend))
 
