@@ -161,6 +161,75 @@ class TestTheDeclarationIsNotALabel:
         assert F[0] == pytest.approx(E[0], rel=1e-6)
         assert F[1] == pytest.approx(E[1], rel=1e-6)
 
+    def test_a_point_just_outside_a_surface_reads_that_surface_s_material(self):
+        """The region the first version of this fix broke, and the tests that
+        version shipped with could not see.
+
+        Every probe in the two tests above is a strict interior point, so
+        three rules that differ only on the boundary and outside were
+        indistinguishable to them. Meanwhile the exterior is not a don't-care:
+        `sim/interface.py` samples modulus per VERTEX, and a mesh vertex sits
+        on the surface and lands numerically just outside it. Returning the
+        first operand's material there made 97.7% of the stiff half's surface
+        vertices read soft, and `interface_strain` flag 4164 elements as
+        spanning a stiffness change instead of 864.
+        """
+        from softcad.fields import ops, primitives
+        from softcad.materials import field as material_field
+        from softcad.materials.model import preset
+
+        soft = primitives.box((20.0, 20.0, 20.0), center=(-10.0, 0.0, 0.0)).with_material(
+            material_field.uniform(preset("ecoflex_00_30")))
+        rigid = primitives.box((20.0, 20.0, 20.0), center=(10.0, 0.0, 0.0)).with_material(
+            material_field.uniform(preset("pla")))
+        joined = ops.union(soft, rigid)
+
+        # 0.2mm beyond each outer face — where marching-cubes vertices land
+        outside_rigid = np.array([[20.2, 0.0, 0.0], [10.0, 10.2, 0.0]])
+        outside_soft = np.array([[-20.2, 0.0, 0.0], [-10.0, -10.2, 0.0]])
+        E_rigid = np.asarray(joined.material.youngs_modulus(outside_rigid))
+        E_soft = np.asarray(joined.material.youngs_modulus(outside_soft))
+        assert np.allclose(E_rigid, 3.5e9, rtol=0.01), (
+            f"just outside the PLA box must read PLA, got {E_rigid}")
+        assert np.allclose(E_soft, 6.89e4, rtol=0.01), (
+            f"just outside the Ecoflex box must read Ecoflex, got {E_soft}")
+
+    def test_a_coincident_face_is_a_real_tie_and_the_first_operand_wins(self):
+        """Documents a limit rather than asserting a virtue.
+
+        Where two surfaces are coincident the SDFs are exactly equal -- not
+        equal-to-within-noise, exactly equal over a pyramid of one sixth the
+        insert's volume -- so there is no geometric fact to settle the
+        material and the rule falls through to the first operand. Swapping the
+        inputs swings the modulus by 50000x.
+
+        Asserted so the behaviour is known and so nobody goes looking for a
+        float tolerance to widen, which an earlier version of union's
+        docstring wrongly implied would help. `RigidInclusion` is the answer
+        for a flush insert: it tests containment against the insert's own
+        geometry instead of comparing two distances.
+        """
+        from softcad.fields import ops, primitives
+        from softcad.materials import field as material_field
+        from softcad.materials.model import preset
+
+        beam = primitives.box((14.0, 10.0, 60.0), center=(0.0, 0.0, 30.0)).with_material(
+            material_field.uniform(preset("ecoflex_00_30")))
+        # x=+7 face coincident with the beam's
+        insert = primitives.box((8.0, 8.0, 8.0), center=(3.0, 0.0, 8.0)).with_material(
+            material_field.uniform(preset("pla")))
+        tied = np.array([[6.0, 0.0, 8.0]])
+
+        phi_beam = float(np.asarray(beam(tied))[0])
+        phi_insert = float(np.asarray(insert(tied))[0])
+        assert phi_beam == phi_insert, (
+            f"premise: this probe must be an exact tie, got {phi_beam} vs {phi_insert}")
+
+        first_wins = float(np.asarray(ops.union(beam, insert).material.youngs_modulus(tied))[0])
+        flipped = float(np.asarray(ops.union(insert, beam).material.youngs_modulus(tied))[0])
+        assert first_wins == pytest.approx(6.89e4, rel=0.01)
+        assert flipped == pytest.approx(3.5e9, rel=0.01)
+
     def test_the_material_of_an_overlap_does_not_depend_on_operand_order(self):
         """Commutativity has to be asserted where the rule actually differs.
 

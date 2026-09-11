@@ -53,14 +53,35 @@ def union(a: Field, b: Field) -> Field:
     68.9 kPa where 3.5 GPa was authored: 50000x under, at any depth, flush or
     buried, and silently.
 
-    **Why not the one-line `b(p) < 0`**, which is also correct in all four
-    regions and shorter: it makes the material order-dependent while the
+    **The exterior is not a don't-care.** The first version of this fix
+    returned `a` for every point outside both operands, on the reasoning that
+    material is sampled at tet centroids, which are interior. That is true of
+    the centroids and false of the VERTICES: `sim/interface.py` samples per
+    vertex deliberately, and so do `_stiffness_per_vertex` and the exporter.
+    A vertex sits ON the surface and lands numerically just outside it, so
+    97.7% of the stiff half's surface vertices reported the soft operand's
+    modulus, and `interface_strain` flagged 4164 elements as spanning a
+    stiffness change where it should flag 864. Fixing a 50000x error in the
+    interior by introducing one on the boundary is not a fix.
+
+    **Why not the one-line `b(p) < 0`**, which is correct in every interior
+    region and shorter: it makes the material order-dependent while the
     geometry stays commutative, so reordering a Boolean node's two inputs
-    would change a modulus by 50000x with the shape unchanged. Here the
-    overlap is settled by geometry, so `union(a, b)` and `union(b, a)` agree.
-    Asserted by `test_the_material_of_an_overlap_does_not_depend_on_operand_
-    order` — and it has to be asserted on an OVERLAPPING pair, because every
-    candidate rule is commutative on shapes that merely abut.
+    would change a modulus by 50000x with the shape unchanged. Asserted by
+    `test_the_material_of_an_overlap_does_not_depend_on_operand_order`, which
+    has to use an OVERLAPPING pair — every candidate rule is commutative on
+    shapes that merely abut, because each point is inside exactly one of them.
+
+    **Commutative except on coincident surfaces, which is not float32 noise.**
+    Where `pa == pb` exactly, the comparisons above fall through to `a`, so
+    the first operand wins and swapping the inputs swings the modulus. That is
+    a real tie, not a rounding artefact: for an insert sharing a face with the
+    body, the two SDFs are mathematically equal over a pyramid under that face
+    — one sixth of the insert's volume, measured at 16.60% against an analytic
+    16.67%. An earlier version of this docstring blamed noise, which sent the
+    reader looking for a tolerance to widen; there is nothing to widen.
+    `RigidInclusion` resolves the flush case properly, by testing containment
+    against the insert's own geometry rather than comparing two distances.
 
     **Why not `b(p) > a(p)`**, the tempting single-comparison flip: measured,
     it hands a point that is inside `a` ALONE the material of `b` — blend is 1
@@ -69,18 +90,17 @@ def union(a: Field, b: Field) -> Field:
     and the entire suite passes either way, which is why
     `test_abutting_shapes_each_keep_their_own_material` below exists.
 
-    Known and not fixed here: a surface-FLUSH insert stays ~18% soft by
-    volume, because coincident faces make `a(p)` and `b(p)` equal to within
-    float32 SDF noise and the sign of that noise picks the winner. Not a
-    regression — flush is 100% soft today — and the declared
-    `RigidInclusion` path resolves it by containment against the insert's own
-    geometry rather than by comparing two distances.
     """
     def blend(p):
         pa, pb = a(p), b(p)
+        inside_a = pa < 0.0
         inside_b = pb < 0.0
-        outside_a = pa >= 0.0
-        return (inside_b & (outside_a | (pb > pa))).astype(jnp.float32)
+        # Inside both, and outside both, the answer is the same idea stated
+        # twice: the nearer SURFACE wins. The comparison flips because the
+        # distance is `-phi` inside and `+phi` outside.
+        nearer_b = jnp.where(inside_a & inside_b, pb > pa, pb < pa)
+        take_b = jnp.where(inside_a ^ inside_b, inside_b, nearer_b)
+        return take_b.astype(jnp.float32)
 
     return Field(lambda p: jnp.minimum(a(p), b(p)), material=_combined_material(a, b, blend))
 
