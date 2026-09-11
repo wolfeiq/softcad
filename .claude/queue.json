@@ -589,11 +589,12 @@
       "kind": "fix",
       "title": "Make the three vacuous tests in tests/test_queue.py able to fail: rewrite atomicity, subcommand docs, and seq inheritance",
       "why": "Three tests pass on the only path where they cannot fail, proved by mutation. (1) test_a_rewrite_is_one_atomic_write patches json.dump to raise unconditionally, so the FIRST write dies and nothing is written -- a two-save skip-then-add cmd_rewrite passes it, and it duplicates test_a_crash_mid_save_leaves_the_previous_file_intact. The patch must let dump #1 through and kill dump #2. (2) test_every_subcommand_is_documented iterates a literal 9-name tuple while 10 subparsers are registered -- cadence is absent, so deleting its Usage line stays green. Walk the subparsers, check both directions, drop the unused import subprocess. (3) test_a_rewrite_keeps_its_place uses a high and a low finding, so severity at sort-key position 3 decides before seq at position 4 -- replacing the seq inheritance with a fresh seq stays green. Use two same-severity findings. Its 'assert high' asserts a task id is truthy and can never fail.",
-      "status": "in_progress",
+      "status": "done",
       "source": "auditor",
       "severity": "medium",
       "evidence": "Re-implemented rewrite as two saves; the test's exact patch passes both assertions.",
-      "rewritten_from": 22
+      "rewritten_from": 22,
+      "commit": "161e014"
     }
   ]
 }
