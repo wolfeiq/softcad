@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 59,
+  "next_id": 60,
   "tasks": [
     {
       "id": 1,
@@ -730,6 +730,18 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "tests/test_api.py::test_a_trustworthy_comparison_still_certifies asserted notes == [] and failed with 'Left contains one more item: Setting the shape on a NumPy array has been deprecated in NumPy 2.5...'. Reproduce: compare_materials over the wire with materials=['ecoflex_00_30','dragon_skin_30'], frames=2, resolution=5 -- the returned material_comparison carries that note and no other. Source of the warning: .venv/Lib/site-packages/skimage/measure/_marching_cubes_lewiner.py:213 `faces.shape = -1, 3` under NumPy 2.5. The pass-through is ws.py _group_solver_warnings, the `if kind is None` branch. The test now asserts its real claim instead and documents the gap in its docstring."
+    },
+    {
+      "id": 59,
+      "seq": 59,
+      "front": false,
+      "kind": "fix",
+      "title": "SOLVE_FAILURE_LOG is append-only, so a killed run reports the previous run's failures as its own",
+      "why": "LOOP.md step 4 says SOLVE_FAILURE_LOG 'is what makes a killed run still name what failed', and conftest.py appends to it the instant a test fails. Nothing truncates it: not conftest at session start, not LOOP.md's gate block, not the loop. So the file accumulates across runs and a reader cannot tell which run a line came from -- there is no timestamp, no run id, no separator, just 'call<TAB><nodeid>'. Hit for real this cycle: the gate was killed by the OS for low memory at 72% with zero failures, and the first thing the failure log showed was a test that had failed in an EARLIER run and was fixed before the killed one started. Read at face value that is a fresh regression in a test that is now green. This is exactly the unattended case the mechanism exists for -- the loop's own recovery story says a stale in_progress plus this log is how a killed night is diagnosed -- and it is the case where nobody is present to remember what ran before. Truncating at session start in conftest.py is the smallest fix; a run id or a timestamp per line would also work and keeps history across a chunked gate, which is now how the suite has to be run on this laptop.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Observed 2026-09-11 during the #53 gate. Run bo5arl56m failed test_a_trustworthy_comparison_still_certifies on an assertion that was then corrected. Run bu2xmu6t9 (a different invocation, after the fix) was KILLED by the OS at 72% with no test failure of its own, and `cat $SOLVE_FAILURE_LOG` returned exactly one line: 'call\ttests/test_api.py::test_a_trustworthy_comparison_still_certifies' -- the earlier run's failure, presented as the killed run's. Confirmed by clearing the file and re-running: the chunked fast suite passed 1297 tests and left the log empty. The append is in conftest.py (the pytest_runtest_makereport hook writing to SOLVE_FAILURE_LOG); no truncation exists anywhere in the repo -- `grep -rn 'SOLVE_FAILURE_LOG' .` covers conftest.py and .claude/LOOP.md only."
     }
   ]
 }
