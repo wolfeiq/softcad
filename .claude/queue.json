@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 86,
+  "next_id": 87,
   "tasks": [
     {
       "id": 1,
@@ -644,8 +644,10 @@
       "kind": "feature",
       "title": "Gradients for load parameters: pressure, force and gravity, without a re-solve",
       "why": "Triage's option 4, queued under its own title because it is NOT geometry and does not move D1. Loads enter the energy linearly through the work term, so this is a ~40-line mirror of tier2.modulus_gradient with a finite-difference check. Answers 'how much more does it deflect per kPa' in one linear solve instead of a second full solve. Tier 2 only, like the rest of the adjoint machinery.",
-      "status": "todo",
-      "source": "plan"
+      "status": "obsolete",
+      "source": "plan",
+      "obsolete_why": "rewritten as #86: triage: the physics premise checks out exactly -- Tier 2 assembles pressure, force and gravity as dead loads on the rest mesh, so the work term is linear in each and dR/dp is a constant vector -- but two things in the task as written are wrong. `_assemble` sums all loads into one forces array, so per-load gradients need the force loop factored out first (not a 40-line mirror), and 'Tier 2 only, like the rest of the adjoint machinery' would ship into the exact hole PROBLEMS.md D1b:231 already records, where sim/adjoint.py is the last unreachable row left. On a FEATURE-DUE cycle whose stated purpose is user-facing capability, that is the one scope this must not keep.",
+      "superseded_by": "#86"
     },
     {
       "id": 52,
@@ -1076,6 +1078,17 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "softcad/fields/ops.py `union` blend, inside-both branch after #83's revert. Probe: Document-free, primitives.box((14,10,60), center=(0,0,30)) with ecoflex_00_30, primitives.box((8,8,8), center=(0,0,8)) with pla, material read at [[0,0,8]] -> 6.89e4 (ecoflex) though pla was written. Containment grid: 12^3 reports graded_finger contained (0 base-only points); 16^3 separates it (168). _auto_bounds(graded_finger) 2115 ms; unjitted 16^3 two-field eval 1455 ms."
+    },
+    {
+      "id": 86,
+      "seq": 51,
+      "front": false,
+      "kind": "feature",
+      "title": "Load-parameter gradients that reach a user: dJ/d(pressure, force, gravity) as an analysis on the retained Tier 2 solve",
+      "why": "Exit 4 of blocked #3, scoped to land rather than to sit in Python. VERIFIED PREMISE: tier2._assemble builds every load on the REST mesh -- gravity from rest-volume node_mass, AppliedLoad as force/count, AppliedPressure as _node_area_vectors(mesh)*kPa*1e3 (tier2.py:1096-1120) -- and they enter only through `work = sum(forces_j * u)` (tier2.py:1176). So the energy is exactly linear in each load parameter, dR/dp is a constant vector independent of u, and one CG solve against K gives all three gradients at once. Nothing makes it harder than advertised: pressure is NOT a follower load at this tier (the deformed-configuration recompute is Tier 1's, xpbd.py:1491), gravity's density is a material property and not the swept parameter, and selectors re-evaluate against the same fixed mesh, so nothing re-resolves. WHAT THE ESTIMATE MISSED: `_assemble` accumulates all loads into ONE `forces` array, so a mirror of modulus_gradient yields a single lumped load-scale gradient, not the three the title promises. Factor the load loop into a per-BC contribution helper that `_assemble` calls and the gradient can call per BC -- and note tests/test_modulus_gradient.py::test_the_assembly_is_shared_with_the_solver pins the literal string `_assemble(mesh, bcs, model, coeffs, poisson_override)` inside solve_static, so that refactor must keep ONE assembly, not fork a second. WHAT REACHES A USER: there is no route to ride -- modulus_gradient reaches no user either, and PROBLEMS.md D1b:231 records `sim/adjoint.py | Stage 7 gradients | no` as one of the last unreachable rows, with pneumatic, curvature, convergence and inverse all closed by adding an ANALYSIS_KINDS entry. Do the same: a kind in ws.ANALYSIS_KINDS (ws.py:911), a `_run_*` that reuses `record.last_solve` the way `_run_strain_margin` does (ws.py:1306) so the analysis costs ZERO solves when a Tier 2 solve is retained, a `*_quantities` adapter in report.py beside sweep_quantities:1038, `_retain_report` with the tier2 envelope, and a SweepPanel group. GUARD, from the same failure #2 was rewritten for: `_assemble` is P1 only, and quality `tier2_p2` produces a P2 result with a different node count (ws.py:753, p2.py:282) -- refuse a snapshot that is not quality `tier2` with a message naming the tier, rather than mismatching vector lengths. Refuse a non-equilibrium state too: adjoint_gradient already measures it and exposes trustworthy/at_equilibrium/linear_residual, which is exactly what `certifiable` should key on. VERIFYING THE ONE-LINEAR-SOLVE CLAIM HONESTLY: the app already sweeps `kilopascals` through parameter_sweep (nodes.py:401 makes it a numeric tree param, SweepPanel offers any numeric param), so the comparator is real and measurable -- same answer, 2N full solves against one CG solve. The 0.29 figure does NOT apply here: it is a wall-thickness sweep's remeshing noise (WORKLOG.md:1021), and a load parameter does not remesh, so both finite-difference solves sit on a bit-identical mesh and the only floor is solver convergence (CONVERGED_RESIDUAL_FRACTION=1e-3 of load scale, tier2.py:903, against scipy's gtol). Use test_modulus_gradient.py's proven recipe: central differences at h=0.02 relative, which agreed to 0.04% there under the same same-mesh conditions. Report the measured agreement in the test docstring rather than asserting the saving. NOTHING HERE NEEDS MARY: no licence, no material data, no working subsystem deleted. #50 separately corrects D1's text; when this lands, D1's 'modulus_gradient gives dJ/dk for material stiffness only' is stale too and #50 should say so.",
+      "status": "todo",
+      "source": "plan",
+      "rewritten_from": 51
     }
   ]
 }
