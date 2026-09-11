@@ -4,14 +4,18 @@ PRODUCT.md Stage 3's first bullet. The objection this feature has to answer is
 that a rigid region is already expressible — `MaterialAssign` with a stiff
 preset — so a "typed inclusion" is a label and not a capability.
 
-**That objection was answered by a defect, which has since been fixed
-elsewhere, so this module's own premise has moved.** When #73 was built,
-`ops.union` merged materials by `b(p) < a(p)` — deepest-inside wins — so an
-insert fully contained in a body lost its material at every interior point,
-flush or buried: 68.9 kPa where the user wrote PLA. #78 changed that rule to
-be containment-aware, and both spellings now give the insert its own modulus.
+**The objection is answered, and the answer survived four attempts to make
+it unnecessary.** `ops.union` gives a point the material of whichever operand
+has the smaller `phi`, which inside a buried insert is the BODY — so a
+`MaterialAssign`-authored insert reads 68.9 kPa where PLA was written. #78
+tried the opposite comparison to fix that and broke the overlap case that
+ships (`graded_finger` read PLA/Ecoflex/PLA down its own axis); #84 reverted
+it after measuring that no pointwise function of two distances can serve both.
+So the undeclared spelling is still wrong for a contained insert, deliberately,
+and `test_a_contained_insert_compiles_to_the_outer_material_and_that_is_accepted`
+pins that as a price rather than an oversight.
 
-What remains true, and is what the feature actually rests on:
+What the declaration buys, none of which follows from a material assignment:
 
 - The solver learns which elements are *deliberately* rigid, so Tier 1's
   stiffness ceiling is judged on the soft body rather than accusing the user
@@ -62,13 +66,11 @@ def _beam_with_insert(declared: bool, doc: Document = None) -> Document:
     Buried, not surface-mounted, and that is the case the feature is for: an
     endcap or a PCB sits INSIDE the body.
 
-    Both spellings are correct here since #78. They were not when this file
-    was written, and the note that replaced this one claimed a flush insert
-    "happened to work" while a buried one did not — measured, flush lost its
-    material just as totally, because containment makes the comparison
-    depth-independent. Nor was the flush seed the reason it went unnoticed:
-    no seed uses `BooleanNode` at all, so nothing in the repo's own parts
-    exercised the rule.
+    The undeclared spelling is wrong here and stays wrong: `union` hands the
+    insert's interior to the body, flush or buried, because the body's `phi`
+    is the smaller one throughout. That is #84's accepted cost, not a defect
+    awaiting a fix — see the module docstring. Nothing in the repo's own parts
+    exercises it, since no seed uses `BooleanNode` at all.
     """
     doc = doc or Document()
     beam = doc.add(BoxNode(name="Beam", params={"size": [14.0, 10.0, 60.0],
@@ -110,8 +112,9 @@ class TestTheDeclarationIsNotALabel:
     def test_a_contained_insert_compiles_to_the_outer_material_and_that_is_accepted(self):
         """The cost #84 accepts, pinned so it is deliberate rather than lost.
 
-        No pointwise rule can serve both overlap cases: a contained insert's
-        centre (pa=-20, pb=-4) wants `pb > pa`, and `graded_finger` at z=3.5
+        No pointwise rule can serve both overlap cases: this fixture's insert
+        centre (pa=-5, pb=-4 — the beam's nearest face is y at 5mm) wants
+        `pb > pa`, and `graded_finger` at z=3.5
         (pa=-0.50, pb=-3.50) wants `pb < pa`. Both are inside both operands.
         #78 spent three commits looking for the rule that does both before
         measuring that it cannot exist.
@@ -189,11 +192,31 @@ class TestTheDeclarationIsNotALabel:
         tip = doc.get_node(doc._order[3])
         fa, fb = doc.compile(base.id), doc.compile(tip.id)
 
+        # Premise, because the operands are selected by POSITION. Insert a node
+        # into the seed and an index lands on a bare Box or SketchExtrude,
+        # `_combined_material` passes the single surviving material through
+        # unchanged, E is constant along z, np.diff is zero — and this test
+        # reports green while testing nothing. Every other test in this file
+        # pins its premise first; this one is the regression test for the live
+        # defect and has the most to lose by not.
+        assert fa.material is not None and fb.material is not None, (
+            "premise: both union operands must carry a material, or this test "
+            "is comparing one material against itself")
+
         zs = np.linspace(0.0, 5.0, 11)
         pts = np.column_stack([np.zeros_like(zs), np.zeros_like(zs), zs])
-        for k in (0.0, 0.1, 3.0):
+        for k in (0.0, 1e-6, 0.1, 0.5, 3.0, 10.0):
             joined = ops.union(fa, fb) if k == 0.0 else ops.smooth_union(fa, fb, k)
             E = np.asarray(joined.material.youngs_modulus(pts))
+            # Premise: the probe must actually traverse the grade. Not "spans
+            # both presets" — at k=10 the blend is wider than the part, so the
+            # probe legitimately never reaches either pure material and the
+            # span is 3.4x rather than 5e4. What must hold at every k is that
+            # the base end is stiffer than the tip end; without it a constant
+            # E would satisfy the monotonicity check below vacuously.
+            assert E[0] / E[-1] > 2.0, (
+                f"premise: at k={k} the probe does not traverse the grade "
+                f"(base {E[0]:.4g} Pa, tip {E[-1]:.4g} Pa)")
             climbs = np.diff(E) > 1e-6
             assert not climbs.any(), (
                 f"at k={k} the modulus climbs toward the soft tip at "
@@ -274,8 +297,8 @@ class TestTheDeclarationIsNotALabel:
         """The boundary case that actually caused the regression, which the
         first round of these tests missed by probing 0.2mm out.
 
-        Measured: of 9860 marching-cubes vertices in the stiff half of the
-        abutting pair at resolution 64, NONE has phi > 0 and 97.69% have
+        Measured: of 10092 marching-cubes vertices in the stiff half of the
+        abutting pair at resolution 64, NONE has phi > 0 and 97.74% have
         phi == 0.0 exactly. So the failing population was never "just outside"
         — it was exactly on the surface, excluded by the strict `phi < 0`
         that defines "inside". A rule that is right for phi = +0.2 and wrong
@@ -338,12 +361,11 @@ class TestTheDeclarationIsNotALabel:
         """Two docstrings offer `RigidInclusion` as the answer for a flush
         insert. Nothing asserted it until now.
 
-        `union` has no fact to work with on a coincident face — the distances
-        are exactly equal — so it falls to operand order and leaves a sixth of
-        the insert soft. Containment against the insert's own geometry has an
-        answer there, and this pins that it does, because the claim is load
-        bearing: it is the reason the tie above is documented as a limit
-        rather than treated as a defect.
+        `union` gives the whole insert the body's material, so "how much of it
+        is soft" is not the interesting quantity any more — all of it is. The
+        exactly-tied pyramid under a coincident face is a sixth of the volume
+        and is now only where the TIE is, not where the loss is. What this
+        pins is that the declared path is unaffected by either.
         """
         beam = BoxNode(name="Beam", params={"size": [14.0, 10.0, 60.0],
                                             "center": [0.0, 0.0, 30.0]})

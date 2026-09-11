@@ -40,103 +40,52 @@ def _combined_material(
 
 
 def union(a: Field, b: Field) -> Field:
-    """Hard min. Three regions, three answers, and they are genuinely
-    different — an earlier version of this docstring claimed nearest-surface
-    "in every region", which is false twice over:
+    """Hard min. Material goes to whichever operand has the smaller `phi`.
 
-    - inside exactly one operand, that operand's material wins. Containment,
-      not proximity: at (0,0,3) with a 20mm Ecoflex box and a contained 4mm
-      PLA box, `pa = -7` and `pb = +1`, so PLA's surface is 7x nearer and the
-      point correctly reads Ecoflex, because it is outside the PLA box.
-    - outside both, the nearer surface wins. This is where surface vertices
-      land and it is not a don't-care; see below.
-    - inside both, the DEEPEST operand wins — not the nearest, because the
-      nearest surfaces there are faces the `min()` deleted.
+    **One comparison, `pb < pa`, which reads differently in each region — and
+    that is why it is right, not a coincidence.** Signed distance is negative
+    inside and positive outside, so the same test means three things:
+
+    - outside both, smaller `phi` is the NEARER surface;
+    - inside both, smaller `phi` is the DEEPER operand;
+    - inside exactly one, that operand's `phi` is negative and the other's is
+      positive, so it wins by containment.
+
+    Worked, on the repo's own configurations: a contained 4mm PLA box in a
+    20mm Ecoflex box, probed at (0,0,3), gives `pa = -7` and `pb = +1` — PLA's
+    surface is 7x nearer and the point correctly reads Ecoflex, because it is
+    outside PLA. `graded_finger` at z=3.5 gives `pa = -0.50, pb = -3.50`, and
+    the soft tip wins. A buried 8mm PLA insert at the centre of a 14x10x60
+    Ecoflex beam gives `pa = -5, pb = -4`, and the BODY wins.
+
+    **This is the rule this file started with, and four commits went into
+    finding that out.** #78 replaced the inside-both case with nearest-surface
+    so a contained insert would keep its material; a052b58 then broke the
+    exterior; 987af3f fixed the exterior but left nearest-surface inside, which
+    made `graded_finger` read PLA/Ecoflex/PLA down its own axis because inside
+    an overlap the nearest surfaces are faces the `min()` deleted. #84 reverted
+    the last of it. The net change to behaviour across all four is nothing. The
+    net change to what is KNOWN is the paragraph below and a test set that
+    pins every one of those wrong rules.
 
     **A fully contained operand's material is not recoverable here, by any
-    rule.** At a contained insert's centre `pa = -20, pb = -4`, so the insert
+    rule.** At the buried insert's centre `pa = -5, pb = -4`, so the insert
     wins only under `pb > pa`; on `graded_finger` at z=3.5 `pa = -0.50,
     pb = -3.50`, so the tip wins only under `pb < pa`. Both points are inside
-    both operands, so no function of `(pa, pb)` serves both, and three commits
-    were spent discovering it. A contained insert therefore compiles to the
-    OUTER material — 68.9 kPa where 3.5 GPa was written — and the fix is not a
-    cleverer comparison. It is `RigidInclusion`, which declares the insert
-    instead of inferring it and resolves containment against the insert's own
-    geometry. `#85` tracks warning the user who does not read this paragraph.
+    both operands, so no function of `(pa, pb)` serves both. A contained insert
+    therefore compiles to the OUTER material — 68.9 kPa where 3.5 GPa was
+    written — and the answer is not a cleverer comparison. It is
+    `RigidInclusion`, which declares the insert instead of inferring it and
+    resolves containment against the insert's own geometry. #85 tracks warning
+    the user who does not read this.
 
-    The second clause is the whole of this function's history. The rule was
-    `b(p) < a(p)` — the smaller signed distance wins, i.e. whichever operand
-    the point is deepest inside — described in a comment as "whichever operand
-    is closer", which is not the same thing and is what hid the defect. For an
-    insert fully contained in a body, containment gives `phi_insert >=
-    phi_body` at EVERY interior point, so the insert's material never won
-    anywhere inside it. An 8mm PLA cube in an Ecoflex beam compiled to
-    68.9 kPa where 3.5 GPa was authored: 50000x under, at any depth, flush or
-    buried, and silently.
-
-    **The exterior is not a don't-care.** The first version of this fix
-    returned `a` for every point outside both operands, on the reasoning that
-    material is sampled at tet centroids, which are interior. That is true of
-    the centroids and false of the VERTICES: `sim/interface.py` samples per
-    vertex deliberately, and so do `_stiffness_per_vertex` and the exporter.
-
-    **And the mechanism is the strict inequality, not a numerical excursion.**
-    A surface vertex does not land *near* zero, it lands *at* zero: measured
-    on the abutting pair at resolution 64, of 9860 marching-cubes vertices in
-    the stiff half, none has `phi > 0` and 97.69% have `phi == 0.0` exactly.
-    `inside_b = pb < 0.0` excludes them, so every one fell to the exterior
-    branch and took operand `a`'s material — and `interface_strain` flagged
-    4164 elements as spanning a stiffness change where it should flag 864.
-    An earlier draft of this paragraph said vertices land "numerically just
-    outside", which would send a maintainer looking for an epsilon to widen.
-    There is no epsilon here; there is a sign convention, and the exterior
-    branch has to be right because that is where a surface point goes.
-    Fixing a 50000x error in the interior by introducing one on the boundary
-    is not a fix.
-
-    **Why not the one-line `b(p) < 0`**, which is correct in every interior
-    region and shorter: it makes the material order-dependent while the
-    geometry stays commutative, so reordering a Boolean node's two inputs
-    would change a modulus by 50000x with the shape unchanged. Asserted by
-    `test_the_material_of_an_overlap_does_not_depend_on_operand_order`, which
-    has to use an OVERLAPPING pair — every candidate rule is commutative on
-    shapes that merely abut, because each point is inside exactly one of them.
-
-    **Commutative except on coincident surfaces, which is not float32 noise.**
-    Where `pa == pb` exactly, the comparisons above fall through to `a`, so
-    the first operand wins and swapping the inputs swings the modulus. That is
-    a real tie, not a rounding artefact: for an insert sharing a face with the
-    body, the two SDFs are mathematically equal over a pyramid under that face
-    — one sixth of the insert's volume, measured at 16.60% against an analytic
-    16.67%. An earlier version of this docstring blamed noise, which sent the
-    reader looking for a tolerance to widen; there is nothing to widen.
-    `RigidInclusion` resolves the flush case properly, by testing containment
-    against the insert's own geometry rather than comparing two distances.
-
-    **Why not `b(p) > a(p)`**, the tempting single-comparison flip: measured,
-    it hands a point that is inside `a` ALONE the material of `b` — blend is 1
-    wherever b is farther, including where b is nowhere near — which inverts
-    both sides of two abutting shapes. It fixes one region by breaking two,
-    and the entire suite passes either way, which is why
-    `test_abutting_shapes_each_keep_their_own_material` below exists.
-
+    An earlier version of this docstring wrote the rule as a three-branch
+    `jnp.where` over `inside_a ^ inside_b`. Measured over 400k random `(pa,
+    pb)` pairs plus the zero and tie cases, that expression and `pb < pa`
+    disagree nowhere: the branches were unreachable, and no test could tell
+    them apart. Written as the one comparison it actually is.
     """
-    def blend(p):
-        pa, pb = a(p), b(p)
-        inside_a = pa < 0.0
-        inside_b = pb < 0.0
-        # Outside both, the nearer surface wins. INSIDE both it does not, and
-        # that asymmetry is the whole lesson of this function's history: a
-        # point inside both operands is nearest to two faces the `min()` has
-        # DELETED. On `graded_finger` the base's top face at z=4 and the tip's
-        # bottom face at z=0 are interior to the union and do not exist on the
-        # part, so ranking them produced PLA/Ecoflex/PLA along the finger's own
-        # axis — a 50000x sandwich, one slider drag from the seed the README
-        # calls verified in-browser. Deepest-inside is what the overlap wants.
-        nearer_b = pb < pa
-        take_b = jnp.where(inside_a ^ inside_b, inside_b, nearer_b)
-        return take_b.astype(jnp.float32)
-
+    blend = lambda p: (b(p) < a(p)).astype(jnp.float32)
     return Field(lambda p: jnp.minimum(a(p), b(p)), material=_combined_material(a, b, blend))
 
 

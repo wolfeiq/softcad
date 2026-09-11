@@ -489,29 +489,24 @@ class RigidInclusionNode(FeatureNode):
     the insert and the body's own material everywhere else.
 
     **Why the material is combined explicitly rather than left to `union`.**
-    The original reason is gone and the guard is still needed, so both halves
-    are worth stating.
+    Because `union` cannot do it, for any contained insert, by any pointwise
+    rule — which four commits established the hard way.
 
-    When this node was written, `ops.union` merged materials by "whichever
-    operand the point is deepest inside", which handed a contained insert the
-    body's material at every interior point. #78 and 987af3f replaced that
-    with nearest-surface in every region, so a plain `union` now gives a
-    buried insert its own modulus and this docstring's original justification
-    no longer describes the code.
+    `ops.union` gives a point the material of whichever operand has the
+    smaller `phi`. Inside an insert buried in a body that is the BODY: at the
+    centre of an 8mm cube in a 14x10x60 beam, `pa = -5` against `pb = -4`. So
+    a `MaterialAssign`-authored insert reads 68.9 kPa where 3.5 GPa was
+    written, at every interior point, flush or buried. #78 tried the opposite
+    comparison to fix exactly this, and it broke the overlap case that ships:
+    `graded_finger` read PLA/Ecoflex/PLA down its own axis, because inside an
+    overlap the nearest surfaces are faces the `min()` deleted. No pointwise
+    function of two distances serves both cases.
 
-    What `combine` still buys is the COINCIDENT-FACE case. Where an insert
-    shares a face with the body the two SDFs are exactly equal — not equal to
-    within noise, equal over a pyramid of one sixth the insert's volume — so
-    there is no nearer surface and `union` falls through to its first operand.
-    A flush insert is therefore ~17% soft by volume under `union`, measured
-    0.1675 against an analytic 1/6, and 0% soft here, because containment
-    against the insert's own geometry has an answer where comparing two
-    distances does not.
-
-    The insert is unioned rather than subtracted-then-added because it is part
-    of the body: it displaces soft material, it does not leave a void. The
-    insert-cast flag that tells the mold there is a seat to leave for it is
-    the next Stage 3 bullet and is not here.
+    `combine` with a containment step is not a better comparison — it is a
+    different kind of fact. It asks whether the point is inside the insert's
+    own geometry, which has an answer where ranking two distances does not.
+    That is the whole content of "typed": the insert is DECLARED, so nothing
+    has to infer it.
     """
 
     node_type = "RigidInclusion"
