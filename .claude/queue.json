@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 58,
+  "next_id": 59,
   "tasks": [
     {
       "id": 1,
@@ -664,11 +664,12 @@
       "kind": "fix",
       "title": "The animated comparison has no channel for its notes, its untrusted set, or its solver warnings",
       "why": "Merges #36 and #41 -- one function and one store branch, so two cycles would edit the same four lines twice. Three holes on the _send_material_comparison path, all where _run_material_table already does the right thing. (1) ws.py:406-407 sends \"notes\": fitted_notes, but types.ts:121-125 ComparisonStartedMessage has no notes field and store.ts:269-274 reads only materials.length and frames, so the key is silently discarded -- and the dropped text is the equibiaxial caveat ('a pressurised chamber wall is equibiaxial', _resolve_materials), on the one path that animates a pressurised part. store.ts:233 and :265 both do notes: msg.notes ?? []. (2) ws.py:400 unpacks the third value as _untrusted and never reads it, and the material_comparison payload has no certifiable field, so a law that failed its own fit checks produces no user-visible signal on this path at all -- contradicting 'any comparison naming it will refuse to certify'. ws.py:1186 shows the shape: \"certifiable\": not unconverged and not untrusted. (3) ws.py:419-421 calls _run_comparison bare, the only solve site of 13 not wrapped in _capturing_solver_notes, so the stiffness-ceiling warning a stiff fitted material raises reaches the server log and stops -- against this repo's own rule quoted in that function, 'a warning that reaches no user is not a warning'. #39 is NOT merged: it is softcad/report.py comparison_quantities, trustworthy=all(x.converged for x in results), the per-quantity mark on the analysis table, a different file and the unfixed half of #34.",
-      "status": "in_progress",
+      "status": "done",
       "source": "auditor",
       "severity": "medium",
       "evidence": "store.ts comparison_started branch vs the two neighbouring branches which both do notes: msg.notes ?? []",
-      "rewritten_from": 36
+      "rewritten_from": 36,
+      "commit": "6bfa531"
     },
     {
       "id": 54,
@@ -717,6 +718,18 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "tierDiff.check.ts: check('two surfaces of the same tier are refused', !shouldDrawDiff(surface('tier2',0,1,1), surface('tier2',0,1,1))). Substituting the pair the assertion's name describes -- shouldDrawDiff(surface('preview',...), surface('accurate',...)) -- returns true, i.e. a same-tier pair is drawn. Verified the tier mapping is 4 qualities over 2 tiers in frontend/src/tierDelta.ts TIER_LABELS and in softcad/api/ws.py:667 (tier = 2 if quality in ('tier2','tier2_p2') else 1)."
+    },
+    {
+      "id": 58,
+      "seq": 58,
+      "front": false,
+      "kind": "fix",
+      "title": "_capturing_solver_notes ships third-party deprecation warnings to the browser as solver notes",
+      "why": "warnings.simplefilter(\"always\") inside _capturing_solver_notes keeps EVERY warning raised in the worker thread, and _group_solver_warnings passes anything without a `kind` straight through as a note. Warnings from outside this project therefore reach the user as text about their part. Measured on the comparison path: a preset-only run of two datasheet silicones -- no fitted material, nothing wrong with the part -- returns the note 'Setting the shape on a NumPy array has been deprecated in NumPy 2.5. As an alternative, you can create a new view using np.reshape (with copy=False if needed).', raised by scikit-image's _marching_cubes_lewiner.py:213 during meshing. This is not new in #53: all twelve solve sites already wrapped have the same leak, and it stayed invisible because every existing assertion on notes is a substring check. It devalues the channel it rides in -- the notes list is where this tool says the mesh is graded badly or the modulus is above the tier's ceiling, and a user who learns it also carries library chatter stops reading it. The fix belongs in one place (filter by the warning's module or category before it becomes a note, keeping RuntimeWarning and MeshQualityWarning) and covers every site at once.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "tests/test_api.py::test_a_trustworthy_comparison_still_certifies asserted notes == [] and failed with 'Left contains one more item: Setting the shape on a NumPy array has been deprecated in NumPy 2.5...'. Reproduce: compare_materials over the wire with materials=['ecoflex_00_30','dragon_skin_30'], frames=2, resolution=5 -- the returned material_comparison carries that note and no other. Source of the warning: .venv/Lib/site-packages/skimage/measure/_marching_cubes_lewiner.py:213 `faces.shape = -1, 3` under NumPy 2.5. The pass-through is ws.py _group_solver_warnings, the `if kind is None` branch. The test now asserts its real claim instead and documents the gap in its docstring."
     }
   ]
 }
