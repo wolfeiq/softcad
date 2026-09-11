@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 82,
+  "next_id": 83,
   "tasks": [
     {
       "id": 1,
@@ -1021,6 +1021,18 @@
       "severity": "high",
       "evidence": "softcad/fields/ops.py `_smooth_union_weight`: `lambda p: 1.0 - jnp.clip(0.5 + 0.5 * (b(p) - a(p)) / k, 0.0, 1.0)`. Probe: Document-free, primitives.box((14,10,60), center=(0,0,30)) with ecoflex_00_30, primitives.box((8,8,8), center=(0,0,8)) with pla, material read at [[0,0,8]]. ops.union -> 3.5e9; smooth_union k=0.0 -> 3.5e9; k=1e-6 -> 6.89e4; k=0.01 -> 6.89e4; k=0.5 -> 6.89e4; k=3.0 -> 1.167e9. smooth_union reaches the fixed union only through its own `if k <= 0: return union(a, b)` guard. Call sites: tree/nodes.py SmoothUnionNode, api/seeds.py graded_finger (k=3.0), library/actuators.py, fields/sweep.py, fab/mold.py.",
       "rewritten_from": 79
+    },
+    {
+      "id": 82,
+      "seq": 82,
+      "front": false,
+      "kind": "fix",
+      "title": "A triage-authored rewrite still requires its own triage pass, costing a cycle of wall clock per rewrite",
+      "why": "LOOP.md step 3a maps the `rewrite` verdict to `workqueue.py rewrite` followed by 'then triage the new task'. That is right when a rewrite comes from elsewhere, and it is redundant in the case that actually occurs: the rewrite was AUTHORED by triage, from measurement, minutes earlier. The second pass has returned `proceed` every time it has run in this session (#53, #73, #78, and #81 pending), because the task it is checking for staleness was written by the same agent against the current tree. The cost is not nothing. Triage runs on this repo have taken 30 seconds to 40 minutes, the long ones being exactly the thorough measured ones a rewrite comes out of -- #77's took 28 minutes and #79's 36 and 41 across two invocations. An hourly loop that spends a second one re-confirming a task written in the first has fewer cycles left for building, and rule 7 exists because this project has already lost a fifth of its life to measurement apparatus over shipped capability. NOT PROPOSING THE GATE BE DROPPED. It catches the real case -- a task written days before it executes, whose premise has since changed -- and that is most of the queue. The narrow question is whether a task whose `rewritten_from` provenance shows it was authored by triage against the current HEAD needs the same pass. Options, none of them free: (1) leave it, and accept the cost as the price of a protocol that does not drift -- defensible, and it is what the loop does today; (2) skip the second pass when the rewrite's recorded commit equals current HEAD and no file it names has changed since, which is checkable in `workqueue.py` rather than by an agent's judgement; (3) have `rewrite` record a `triaged_at` commit so the second pass becomes a cheap staleness check rather than a full re-read. Filed as an observation from running the protocol, not as a licence to deviate from it. LOOP.md's own warning -- that a protocol which drifts because someone retyped it is how a week-long loop does something nobody chose -- is the reason this is a queue entry rather than a shortcut I took.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "LOOP.md step 3a verdict table, `rewrite` row: 'workqueue.py rewrite <id> ... then triage the new task'. Observed this session: #1->#20, #2->#47, #4->#52, #5->#73, #36->#53, #74->#77, #77->#78, #79->#81 were all triage-authored rewrites; every second pass run on one returned `proceed`. Triage durations measured from task notifications: 32s (#54), 38s (#73 second pass), 128s (#53 second pass), 174s (#5), 200s+ (#78 second pass), 1715s (#77), 2162s and 2455s (#79). The loop fires hourly."
     }
   ]
 }
