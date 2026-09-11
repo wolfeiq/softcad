@@ -72,8 +72,22 @@ export function diffLayout(baseline: DiffSurface, current: DiffSurface): DiffLay
   const spacing = Math.max(spanOf([baseline, current]) * 1.35, 1)
   return {
     offsets: [-spacing / 2, spacing / 2],
-    sharedPeak: Math.max(baseline.maxDisplacement, current.maxDisplacement, 0),
+    sharedPeak: sharedPeakOf(baseline, current),
   }
+}
+
+/** The millimetre count the top of the colour ramp represents.
+ *
+ * Extracted from `diffLayout` rather than left inline because two places need
+ * the same answer: the viewport, which colours by it, and the legend, which
+ * names it. They disagreed — the legend printed the current solve's own peak
+ * while the surfaces were drawn against this one — and a reader taking
+ * millimetres off the colour key under-read them by the ratio between the two
+ * tiers, 2.365x on the pair the checks below fixture. One function so they
+ * cannot drift apart again.
+ */
+export function sharedPeakOf(baseline: DiffSurface, current: DiffSurface): number {
+  return Math.max(baseline.maxDisplacement, current.maxDisplacement, 0)
 }
 
 /** Whether a side-by-side is worth drawing at all.
@@ -105,4 +119,33 @@ export function rescaleToSharedPeak(
 ): number {
   if (!(sharedPeak > 0)) return 0
   return (normalized * ownPeak) / sharedPeak
+}
+
+export interface LegendScale {
+  /** Millimetres at the top of the ramp — what the top colour actually means. */
+  peak: number
+  /** True when one scale spans both tiers, which the legend has to say. */
+  shared: boolean
+}
+
+/** What the displacement legend must print, for whichever view is on screen.
+ *
+ * Gated on `shouldDrawDiff` and not on a re-derived `baseline && current`:
+ * that predicate is what the viewport switches on, so the legend follows it
+ * automatically rather than needing a matching edit every time the rule for
+ * drawing a pair changes. Re-deriving the condition here is how the legend
+ * came to disagree with the viewport in the first place.
+ *
+ * The fallback is the current solve's own peak, which is correct whenever one
+ * surface is drawn alone — and also whenever the pair is refused, since then
+ * the viewport draws the current solve by itself.
+ */
+export function legendScale(
+  baseline: DiffSurface | null,
+  current: DiffSurface | null,
+): LegendScale {
+  if (baseline && current && shouldDrawDiff(baseline, current)) {
+    return { peak: sharedPeakOf(baseline, current), shared: true }
+  }
+  return { peak: current ? current.maxDisplacement : 0, shared: false }
 }

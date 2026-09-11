@@ -10,7 +10,8 @@
  * says so.
  */
 import {
-  diffLayout, rescaleToSharedPeak, shouldDrawDiff, spanOf, type DiffSurface,
+  diffLayout, legendScale, rescaleToSharedPeak, sharedPeakOf, shouldDrawDiff,
+  spanOf, type DiffSurface,
 } from './tierDiff.ts'
 
 let failures = 0
@@ -77,6 +78,45 @@ check('an empty surface is refused',
       !shouldDrawDiff({ quality: 'accurate', maxDisplacement: 1,
                         vertices: new Float32Array() }, tier2))
 check('a real pair is drawn', shouldDrawDiff(tier1, tier2))
+
+// --- what the legend prints ---------------------------------------------------
+//
+// The viewport colours every vertex against the shared peak; the legend names
+// the top of that ramp. They were computed in two places and disagreed, so a
+// user reading millimetres off the colour key under-read them by the ratio
+// between the tiers. These pin the two together.
+
+const pairScale = legendScale(tier2, tier1)   // retained tier2, current accurate
+check('a drawn pair labels the ramp with the shared peak, not the current solve',
+      pairScale.peak === 11.4, `peak=${pairScale.peak}, current=${tier1.maxDisplacement}`)
+check('the shared peak the legend names is the one the viewport colours by',
+      pairScale.peak === diffLayout(tier2, tier1).sharedPeak)
+check('a drawn pair says the scale is shared', pairScale.shared)
+
+// The bug was silent in this ordering, because the two numbers coincide. That
+// is why the assertion above fixtures the OTHER one.
+const otherOrder = legendScale(tier1, tier2)
+check('the ordering that hid the bug still labels correctly',
+      otherOrder.peak === 11.4 && otherOrder.shared)
+
+// A refused pair is drawn as the current solve alone, so the legend must name
+// that surface's own peak — naming a retained tier that is not on screen would
+// be the same defect pointed the other way.
+const soloScale = legendScale(surface('tier2', 0, 1, 99.0), null)
+check('with no current solve the legend claims nothing', soloScale.peak === 0)
+check('and does not call that a shared scale', !soloScale.shared)
+
+const refused = legendScale(surface('accurate', 0, 20, 99.0), tier1)
+check('a same-tier pair is refused, so the legend names the current solve alone',
+      refused.peak === tier1.maxDisplacement, `peak=${refused.peak}`)
+check('and does not call that a shared scale', !refused.shared)
+
+const noBaseline = legendScale(null, tier1)
+check('with no retained tier the legend names the current solve',
+      noBaseline.peak === 4.82 && !noBaseline.shared)
+
+check('sharedPeakOf is what diffLayout uses, so the two cannot drift',
+      sharedPeakOf(tier1, tier2) === diffLayout(tier1, tier2).sharedPeak)
 
 // --- guards -------------------------------------------------------------------
 
