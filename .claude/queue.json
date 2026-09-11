@@ -245,10 +245,11 @@
       "kind": "fix",
       "title": "cmd_rewrite un-blocks a blocked task and resurrects an obsolete one",
       "why": "The guard covers only status=='done'. Rewriting a blocked task sets the copy to todo and pops blocked_why, so the parked question disappears from show entirely -- LOOP.md guarantees a blocked task stays visible and is the first thing Mary sees, and the loop would then execute work it had explicitly refused to decide. Rewriting an obsolete task overwrites obsolete_why and superseded_by, destroying the skip reason cmd_skip requires. Rewriting the in_progress task leaves zero in_progress, so step 2 stops resuming it.",
-      "status": "in_progress",
+      "status": "done",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "block 1 then rewrite 1 -> blocked: 0, and the three TetGen options appear nowhere in show output"
+      "evidence": "block 1 then rewrite 1 -> blocked: 0, and the three TetGen options appear nowhere in show output",
+      "commit": "cf4fb83"
     },
     {
       "id": 22,
