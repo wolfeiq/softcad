@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 48,
+  "next_id": 49,
   "tasks": [
     {
       "id": 1,
@@ -260,10 +260,12 @@
       "kind": "fix",
       "title": "test_a_rewrite_is_one_atomic_write passes against the two-write implementation it forbids",
       "why": "The bug it names needs the SECOND write to fail after the first landed. The test patches json.dump to raise unconditionally, so under skip-then-add the FIRST write dies, nothing is written, and both assertions hold. It duplicates test_a_crash_mid_save_leaves_the_previous_file_intact and says nothing about one write versus two. To fail against the bug the patch must let the first dump through and kill the second.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "Re-implemented rewrite as two saves; the test's exact patch passes both assertions."
+      "evidence": "Re-implemented rewrite as two saves; the test's exact patch passes both assertions.",
+      "obsolete_why": "rewritten as #48: triage merged #22/#23/#24: all three are test-only edits in one file sharing one mutation-harness proof, and three fix cycles would exhaust the rule-7 cadence budget on three adjacent test bodies",
+      "superseded_by": "#48"
     },
     {
       "id": 23,
@@ -272,10 +274,12 @@
       "kind": "fix",
       "title": "test_every_subcommand_is_documented hardcodes the list instead of walking the subparsers",
       "why": "It iterates a literal tuple against the Usage block, so registering a tenth subcommand and forgetting the docstring -- which IS finding #18 -- leaves it green. Neither direction is checked. The commit message claims it walks the registered subparsers; it does not. A leftover unused 'import subprocess' is the residue of that version.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "Simulating a new 'retire' subparser with no Usage line: hardcoded check PASS, real subparser walk FAIL."
+      "evidence": "Simulating a new 'retire' subparser with no Usage line: hardcoded check PASS, real subparser walk FAIL.",
+      "obsolete_why": "merged into the vacuous-tests fix on triage's verdict: same file, same defect class, one mutation proof",
+      "superseded_by": "#48"
     },
     {
       "id": 24,
@@ -284,10 +288,12 @@
       "kind": "fix",
       "title": "The queue-position test pins front but not the seq inheritance it is named for",
       "why": "It uses a high and a low finding, so severity at key position 3 decides before seq at position 4 is consulted -- deleting the seq inheritance leaves it green. seq inheritance is the half cmd_rewrite's docstring singles out and the half that matters: same-severity findings keep the auditor's worst-first order by seq alone. Also 'assert high' asserts a task id is truthy, which can never fail, while its comment claims it checks the high finding is not displaced.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "With seq inheritance deleted the test still passes. A discriminating case: three high findings, rewrite the first, order must stay A,B,C."
+      "evidence": "With seq inheritance deleted the test still passes. A discriminating case: three high findings, rewrite the first, order must stay A,B,C.",
+      "obsolete_why": "merged into the vacuous-tests fix on triage's verdict: same file, same defect class, one mutation proof",
+      "superseded_by": "#48"
     },
     {
       "id": 25,
@@ -575,6 +581,19 @@
       "source": "plan",
       "rewritten_from": 2,
       "commit": "2ea281b"
+    },
+    {
+      "id": 48,
+      "seq": 22,
+      "front": false,
+      "kind": "fix",
+      "title": "Make the three vacuous tests in tests/test_queue.py able to fail: rewrite atomicity, subcommand docs, and seq inheritance",
+      "why": "Three tests pass on the only path where they cannot fail, proved by mutation. (1) test_a_rewrite_is_one_atomic_write patches json.dump to raise unconditionally, so the FIRST write dies and nothing is written -- a two-save skip-then-add cmd_rewrite passes it, and it duplicates test_a_crash_mid_save_leaves_the_previous_file_intact. The patch must let dump #1 through and kill dump #2. (2) test_every_subcommand_is_documented iterates a literal 9-name tuple while 10 subparsers are registered -- cadence is absent, so deleting its Usage line stays green. Walk the subparsers, check both directions, drop the unused import subprocess. (3) test_a_rewrite_keeps_its_place uses a high and a low finding, so severity at sort-key position 3 decides before seq at position 4 -- replacing the seq inheritance with a fresh seq stays green. Use two same-severity findings. Its 'assert high' asserts a task id is truthy and can never fail.",
+      "status": "in_progress",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Re-implemented rewrite as two saves; the test's exact patch passes both assertions.",
+      "rewritten_from": 22
     }
   ]
 }

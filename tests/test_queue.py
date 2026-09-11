@@ -12,7 +12,6 @@ in an unattended loop is silent.
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 from pathlib import Path
 
@@ -551,15 +550,30 @@ class TestRewriteIsLossless:
     def test_a_rewrite_keeps_its_place_rather_than_jumping_the_queue(self, queue):
         """The old row passed `--front`, which sits ahead of severity in the
         sort key — so a rewritten `low` finding permanently outranked every
-        queued `high` one. A rewrite corrects wording, not priority."""
-        high = self._finding(queue, "real bug", "high")
-        low = self._finding(queue, "cosmetic", "low")
-        _run(queue, "rewrite", str(low), "cosmetic, reworded")
+        queued `high` one. A rewrite corrects wording, not priority.
+
+        **All three findings share a severity, deliberately.** The first
+        version used a `high` and a `low`, so severity at sort-key position 3
+        decided the order before `seq` at position 4 was ever consulted —
+        replacing the `seq` inheritance with a fresh id left it green, proved
+        by mutation. `seq` is the half `cmd_rewrite`'s docstring singles out and
+        the half that matters: same-severity findings from one audit keep the
+        auditor's worst-first order by `seq` alone.
+
+        The old `assert high` is gone with it. It asserted that a task id was
+        truthy — ids start at 1, so it could never fail — while its comment
+        claimed it checked the high finding was not displaced.
+        """
+        self._finding(queue, "first", "high")
+        second = self._finding(queue, "second", "high")
+        self._finding(queue, "third", "high")
+
+        _run(queue, "rewrite", str(second), "second, reworded")
 
         order = [t["title"] for t in queue._sorted_todo(queue.load()["tasks"])]
-        assert order[0] == "real bug", f"a rewritten low finding jumped the queue: {order}"
+        assert order == ["first", "second, reworded", "third"], (
+            f"the rewritten finding did not keep its place: {order}")
         assert queue.load()["tasks"][-1]["front"] is False
-        assert high  # the high finding is still queued, not displaced
 
     def test_the_old_task_is_retired_with_a_pointer(self, queue):
         old_id = self._finding(queue)
@@ -581,22 +595,42 @@ class TestRewriteIsLossless:
         assert queue.load()["tasks"][-1]["why"] == "a unit is off by 10^9"
 
     def test_a_rewrite_is_one_atomic_write(self, queue, monkeypatch):
-        """The reason this is a subcommand rather than two. If `add` failed
-        after `skip` succeeded, the task was retired with no replacement — gone
-        from an unattended queue with nothing to notice."""
+        """The reason this is a subcommand rather than two.
+
+        **The failure needs the SECOND write to die after the first landed.**
+        The first version patched `json.dump` to raise unconditionally, so
+        under a two-save `skip`-then-`add` the FIRST write died, nothing was
+        written, and both assertions held — it passed against the exact
+        implementation it exists to forbid, and merely duplicated
+        `test_a_crash_mid_save_leaves_the_previous_file_intact`. Proved by
+        mutation: splitting `cmd_rewrite` into two saves left it green.
+
+        So the patch counts instead. A one-write implementation never reaches
+        the second call and completes normally; a two-write one retires the
+        task and then fails to replace it, leaving it gone from an unattended
+        queue with nothing to notice.
+        """
         old_id = self._finding(queue)
-        before = queue.QUEUE.read_text(encoding="utf-8")
+        real_dump = queue.json.dump
+        calls = {"n": 0}
 
-        def die(*a, **k):
-            raise RuntimeError("disk full")
+        def die_on_second(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] >= 2:
+                raise RuntimeError("disk full")
+            return real_dump(*args, **kwargs)
 
-        monkeypatch.setattr(queue.json, "dump", die)
-        with pytest.raises(RuntimeError):
-            _run(queue, "rewrite", str(old_id), "corrected")
+        monkeypatch.setattr(queue.json, "dump", die_on_second)
+        _run(queue, "rewrite", str(old_id), "corrected")
 
-        assert queue.QUEUE.read_text(encoding="utf-8") == before
-        assert queue.load()["tasks"][0]["status"] == "todo", (
-            "the original was retired by a write that failed")
+        assert calls["n"] == 1, (
+            f"rewrite made {calls['n']} writes; it must make exactly one, or a "
+            "failure between them retires a task with no replacement")
+
+        tasks = queue.load()["tasks"]
+        assert tasks[0]["status"] == "obsolete"
+        assert tasks[-1]["title"] == "corrected"
+        assert tasks[-1]["status"] == "todo"
 
 
 
@@ -646,17 +680,46 @@ class TestTheHandoffContractIsComplete:
 
 
 class TestTheUsageBlockIsTheHelpText:
-    def test_every_subcommand_is_documented(self):
-        """Auditor finding #18. The module docstring is passed as
-        `ArgumentParser(description=__doc__)`, so a subcommand missing from it
-        does not exist as far as `--help` is concerned — and consulting the
-        script is the whole point, since nothing is meant to hand-edit the JSON."""
-        import subprocess
+    def _usage(self) -> str:
         source = SCRIPT.read_text(encoding="utf-8")
-        usage = source[source.index("Usage:"):source.index('"""', source.index("Usage:"))]
-        for command in ("show", "add", "start", "done", "block", "skip",
-                        "rewrite", "audit-finding", "validate"):
-            assert f"workqueue.py {command}" in usage, f"{command} is undocumented"
+        return source[source.index("Usage:"):source.index(chr(34) * 3,
+                                                          source.index("Usage:"))]
+
+    def _registered(self) -> set:
+        """Every subcommand `main` actually registers, read from the source.
+
+        Walked rather than listed. The first version iterated a literal
+        nine-name tuple, so registering a tenth subcommand and forgetting the
+        docstring left it green — finding #18 reappearing under the very test
+        written to prevent it. `cadence` was already missing from that tuple
+        when this was rewritten.
+        """
+        import re
+
+        return set(re.findall(r'add_parser\("([\w-]+)"',
+                              SCRIPT.read_text(encoding="utf-8")))
+
+    def test_every_registered_subcommand_is_documented(self):
+        """The module docstring is `ArgumentParser(description=__doc__)`, so a
+        subcommand missing from it does not exist as far as `--help` is
+        concerned — and consulting the script is the whole point, since nothing
+        is meant to hand-edit the JSON."""
+        usage = self._usage()
+        registered = self._registered()
+        assert len(registered) >= 9, f"the subparser walk found only {registered}"
+        for command in sorted(registered):
+            assert f"workqueue.py {command}" in usage, (
+                f"`{command}` is registered and undocumented")
+
+    def test_the_usage_block_documents_nothing_that_does_not_exist(self):
+        """The other direction, which was never checked. A documented command
+        that no longer exists sends the loop to run something that errors."""
+        import re
+
+        registered = self._registered()
+        documented = set(re.findall(r"workqueue\.py ([\w-]+)", self._usage()))
+        assert documented <= registered, (
+            f"documented but not registered: {sorted(documented - registered)}")
 
 
 class TestOnlyATodoTaskCanBeRewritten:
