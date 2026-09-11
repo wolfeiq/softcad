@@ -648,9 +648,10 @@
       "kind": "feature",
       "title": "A5 second half: draw the retained tier beside the current one, on one shared deflection scale",
       "why": "PROBLEMS.md A5: the readout half shipped in 6ab4a22; the viewport still draws one surface. Do not re-open the overlay question -- this repo answered it twice: Viewport.tsx records that two surfaces in the same place z-fight and 'reads as rendering corruption rather than as a comparison, which is why the material comparison lays its copies out side by side', and store.ts nulls solve whenever an animation or comparison arrives for the same reason. A per-vertex difference is not merely unchosen but UNDEFINED for the pair baselineSolve exists to hold: both Tier 1 qualities share a bit-identical mesh (191 nodes, 358 faces at SOLVE_RESOLUTION=8, verified twice; the client sends no resolution override) but Tier 2 routes through tetgen and produced 42705 elements on the same part, and tier2 vs tier2_p2 differ again. Build the side-by-side: two surfaces at an x-offset, each from its own faces, each labelled with its tier and peak in mm, both normalised against the peak OF THE TWO so one colour means one millimetre count -- the shared-scale rule 3970a82 already states, and it matters more here than for materials since Tier 1 under-predicts and per-surface normalisation would paint both identically and hide the exact gap the readout quantifies. VERIFICATION, at this repo's limit: put the offset, shared-peak and refuse-when-tiers-match logic in an import-free module beside tierDelta.ts so npm run check executes it; add a wire test solving one project at preview then accurate and asserting both payloads are independently drawable with equal vertex counts; add a source-level test in the test_sweep_ui.py style binding the viewport's two-surface path to the store's retained pair. The rendering itself cannot be checked end to end -- no browser driver, no frontend test runner -- and the commit must say so rather than imply coverage it does not have.",
-      "status": "in_progress",
+      "status": "done",
       "source": "plan",
-      "rewritten_from": 4
+      "rewritten_from": 4,
+      "commit": "3d2d1d0"
     }
   ]
 }
