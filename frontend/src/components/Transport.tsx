@@ -76,8 +76,27 @@ export default function Transport() {
           </span>
         </span>
 
-        <span className="transport-mode" title="Every part is drawn on one shared deflection scale">
-          {softest ? `${softest.name} softest` : 'comparison'}
+        {/* The comparison's caveats end here, and until this commit they ended
+            nowhere: the server sent them and neither the message type nor the
+            store branch had a field to receive them. Two things can be wrong
+            with a comparison and they read differently on screen — a law that
+            failed its own fit checks makes the ranking itself uncertifiable
+            and says so in place of the softest-material readout, while a
+            solver warning qualifies a result that still stands and rides in
+            the tooltip. Same rule as the animation chip beside it: a warning
+            that reaches no user is not a warning. */}
+        <span
+          className={comparison.certifiable ? 'transport-mode' : 'transport-mode warn'}
+          title={
+            comparison.notes.join(' ') ||
+            'Every part is drawn on one shared deflection scale'
+          }
+        >
+          {!comparison.certifiable
+            ? 'not certifiable — untrusted fit'
+            : softest
+              ? `${softest.name} softest`
+              : 'comparison'}
         </span>
 
         <button className="transport-close" onClick={clearComparison} title="Close comparison">

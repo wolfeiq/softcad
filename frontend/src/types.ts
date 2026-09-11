@@ -116,6 +116,18 @@ export interface MaterialComparisonMessage {
   restVertices: number[]
   labels: string[]
   materials: ComparedMaterial[]
+  /**
+   * False when a fitted law in the set failed its own fit checks. There is no
+   * convergence half to this flag the way there is for `analysis`: an animated
+   * comparison carries no per-material converged mark.
+   */
+  certifiable: boolean
+  /**
+   * Fitted-material caveats and solver warnings, in that order. They arrive
+   * here and not on `comparison_started` because the solver's have not been
+   * raised yet when that message is sent.
+   */
+  notes: string[]
 }
 
 export interface ComparisonStartedMessage {

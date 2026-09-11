@@ -1456,6 +1456,124 @@ def test_a_fitted_material_carries_its_uncovered_modes_into_the_comparison(
     assert "equibiaxial" in joined and "16.2%" in joined
 
 
+@pytest.mark.solve  # measured 250s
+def test_the_animated_comparison_carries_its_notes_and_its_trust_mark(
+        tmp_path, monkeypatch):
+    """Three warnings on one path, and not one of them reached a browser.
+
+    `_send_material_comparison` sent `notes` on `comparison_started`, where
+    `ComparisonStartedMessage` declared no such field and the store branch read
+    only `materials` and `frames`, so the key was discarded; it unpacked the
+    untrusted set as `_untrusted` and never read it again, and sent no
+    `certifiable` mark, so a law that failed its own fit checks produced no
+    user-visible signal at all; and it was the one solve site of thirteen not
+    wrapped in `_capturing_solver_notes`. This repo's rule, quoted inside that
+    very function: *a warning that reaches no user is not a warning.*
+
+    **The fixture has to earn all three, and two of its numbers are load-bearing.**
+    `c10=3e5` puts the fitted law at E = 6*c10 = 1.8 MPa, above Tier 1's 1 MPa
+    ceiling — that is what makes the solver warn at all. The fixture the
+    neighbouring tests use is 0.6 MPa, *below* the ceiling, and with it the
+    third assertion passes against the bug. `top=1.15` is what makes the fit
+    fail its own checks, and it fails on stretch range rather than residual,
+    so the note must name that reason and not the residual.
+    """
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "compare", "seed": "loaded_finger"}).json()
+    pid = project["id"]
+
+    stretch, stress = _yeoh_curve(c10=3.0e5, top=1.15)
+    fit = _analysis(client, pid, "material_fit", stretch=stretch, stress=stress,
+                    model="yeoh", name="batch A", persist=True, strict=False)
+    assert fit["persisted"] == "batch A", fit
+    held = fresh.get(pid).fitted_materials["batch A"]
+    assert held.trustworthy is False, "premise: the fit must have failed its checks"
+    assert held.material.E > 1.0e6, "premise: it must be above Tier 1's ceiling"
+
+    with client.websocket_connect(f"/ws/{pid}") as ws:
+        ws.receive_json()  # document
+        ws.receive_json()  # mesh
+        ws.send_json({
+            "type": "compare_materials",
+            "materials": ["ecoflex_00_30", "batch A"],
+            "frames": 2,
+            "resolution": 5,
+        })
+        started = ws.receive_json()
+        assert started["type"] == "comparison_started"
+        # The key is gone rather than declared: nothing renders during the busy
+        # state but a progress bar, and the solver notes do not exist yet.
+        assert "notes" not in started, (
+            "notes on comparison_started have no reader and never had one")
+
+        msg = ws.receive_json()
+        while msg["type"] == "animation_progress":
+            msg = ws.receive_json()
+        assert msg["type"] == "material_comparison", msg
+
+    joined = " ".join(msg["notes"])
+
+    # (1) the fitted caveats — the equibiaxial one is the text the finding named,
+    # and this is the one path in the tool that animates a pressurised part
+    assert "batch A" in joined, "the comparison never names the fitted material"
+    assert "equibiaxial" in joined and "16.2%" in joined
+
+    # (2) the trust mark, and the reason stated rather than assumed
+    assert msg["certifiable"] is False, (
+        "an untrusted fitted law is in the set and the comparison certified itself")
+    assert "failing its own fit checks" in joined
+    assert "stretch 1.15" in joined, (
+        "the note must name the check that actually failed, not the residual")
+
+    # (3) the solver's own warning, which reached the log and stopped there
+    assert "ceiling" in joined and "MPa" in joined, (
+        f"the stiffness-ceiling warning did not reach the browser: {msg['notes']}")
+
+
+@pytest.mark.solve  # a real two-material comparison, same cost as the one above
+def test_a_trustworthy_comparison_still_certifies(tmp_path, monkeypatch):
+    """The other half of the flag, and the reason it is worth a second test:
+    a `certifiable` that is always False is as useless as one always True, and
+    the presets alone must not trip it.
+
+    It does NOT assert `notes == []`, and the reason is a defect this test
+    found rather than a weakening. `_capturing_solver_notes` runs under
+    `warnings.simplefilter("always")` and keeps every warning raised in the
+    worker thread, including ones from outside this project: a preset-only
+    comparison arrives carrying scikit-image's "Setting the shape on a NumPy
+    array has been deprecated in NumPy 2.5". That reaches the browser as a note
+    about the user's part. It is not this task's to fix -- the same leak is on
+    all twelve solve sites that were already wrapped, so filtering it belongs
+    in one change that covers them together, and it is filed as its own queue
+    finding. What is asserted here is the claim this test exists for: nothing
+    in a preset-only run says the result cannot be trusted.
+    """
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "compare", "seed": "loaded_finger"}).json()
+
+    with client.websocket_connect(f"/ws/{project['id']}") as ws:
+        ws.receive_json()
+        ws.receive_json()
+        ws.send_json({"type": "compare_materials",
+                      "materials": ["ecoflex_00_30", "dragon_skin_30"],
+                      "frames": 2, "resolution": 5})
+        assert ws.receive_json()["type"] == "comparison_started"
+        msg = ws.receive_json()
+        while msg["type"] == "animation_progress":
+            msg = ws.receive_json()
+
+    assert msg["type"] == "material_comparison", msg
+    assert msg["certifiable"] is True
+    joined = " ".join(msg["notes"])
+    assert "fit checks" not in joined, (
+        f"no fitted material is in this set, so nothing may say one failed: {msg['notes']}")
+    assert "fitted material" not in joined
+    assert "ceiling" not in joined, (
+        "both presets are far below Tier 1's ceiling, so nothing may warn about it")
+
+
 def test_the_persist_note_no_longer_claims_every_solve_uses_the_fit(
         tmp_path, monkeypatch):
     """Half the original claim stays untrue until the measurement-ingest loop

@@ -43,6 +43,10 @@ interface ComparisonData {
   /** peak over ALL materials — the common scale every viewport draws against */
   peakDisplacement: number
   materials: ComparedMaterialData[]
+  /** fitted-material caveats and solver warnings, for the transport chip */
+  notes: string[]
+  /** false when an untrusted fitted law is in the set */
+  certifiable: boolean
 }
 
 type Status = 'disconnected' | 'connecting' | 'connected' | 'error'
@@ -286,6 +290,10 @@ export const useDocStore = create<DocState>((set, get) => ({
             faces: Uint32Array.from(msg.faces),
             labels: msg.labels,
             peakDisplacement: msg.peakDisplacement,
+            notes: msg.notes ?? [],
+            // `?? true` would be the wrong default here, unlike `notes ?? []`:
+            // a payload that omits the flag would be presented as certified.
+            certifiable: msg.certifiable ?? false,
             materials: msg.materials.map((m) => ({
               name: m.name,
               youngsModulus: m.youngsModulus,

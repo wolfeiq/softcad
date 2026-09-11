@@ -397,15 +397,23 @@ async def _send_material_comparison(
         return
 
     requested = list(msg.get("materials") or DEFAULT_COMPARE_MATERIALS)
-    names, fitted_notes, _untrusted = _resolve_materials(record, requested)
+    names, fitted_notes, untrusted = _resolve_materials(record, requested)
     frames = int(msg.get("frames", COMPARE_FRAMES))
     resolution = int(msg.get("resolution", COMPARE_RESOLUTION))
     await websocket.send_json(
         # `requested` rather than `names`: the latter now holds Material objects
         # for any fitted entry, which do not serialise and would not be the
         # names the client asked for anyway.
-        {"type": "comparison_started", "materials": requested, "frames": frames,
-         "notes": fitted_notes}
+        #
+        # No `notes` here. This message carried them for three commits and the
+        # browser dropped every one: `ComparisonStartedMessage` never declared
+        # the field and the store branch read only `materials` and `frames`.
+        # The fix is not to declare it — nothing renders during the busy state
+        # but a progress bar, and the solver notes do not exist yet, so a
+        # `notes` key here would have to be stashed and merged when the result
+        # lands. They ride on `material_comparison` instead, where the
+        # transport already has somewhere to put them.
+        {"type": "comparison_started", "materials": requested, "frames": frames}
     )
 
     loop = asyncio.get_running_loop()
@@ -416,7 +424,13 @@ async def _send_material_comparison(
         )
 
     try:
-        comparison = await asyncio.to_thread(
+        # `_capturing_solver_notes`, like the other twelve solve sites. This was
+        # the thirteenth and the only bare one, so the stiffness-ceiling warning
+        # a stiff fitted material raises — "the solve will under-stiffen it and
+        # report too much deflection" — reached the server log and stopped
+        # there, on the one path whose entire output is deflection.
+        comparison, solver_notes = await asyncio.to_thread(
+            _capturing_solver_notes,
             _run_comparison, field, bcs, names, frames, resolution, report
         )
     except (ValueError, KeyError) as exc:
@@ -450,6 +464,16 @@ async def _send_material_comparison(
                 }
                 for material, animation in zip(comparison.materials, comparison.animations)
             ],
+            # `not untrusted` alone, and not `_run_material_table`'s
+            # `not unconverged and not untrusted`: `AnimatedComparison` and
+            # `Animation` carry no `converged` field, so copying that line
+            # verbatim would have read a convergence flag that does not exist
+            # on this path. An untrusted fitted law is the half that does
+            # apply — the law does not follow the data it was fitted to, so
+            # the deflection drawn for it is not that material's behaviour,
+            # and `_resolve_materials` has already said why in the notes.
+            "certifiable": not untrusted,
+            "notes": list(fitted_notes) + solver_notes,
         }
     )
 
