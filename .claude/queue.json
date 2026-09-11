@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 73,
+  "next_id": 77,
   "tasks": [
     {
       "id": 1,
@@ -56,8 +56,10 @@
       "kind": "feature",
       "title": "Stage 3: typed rigid inclusions and interlock generation",
       "why": "PRODUCT.md Stage 3. interface_strain landed; inclusions, interlocks and the insert-cast flag are at zero. No prior art anywhere in this stage.",
-      "status": "todo",
-      "source": "plan"
+      "status": "obsolete",
+      "source": "plan",
+      "obsolete_why": "rewritten as #73: triage: the premise holds (PROBLEMS.md:285 still reads 'still at zero'; the only Stage 3 commit is 4dfa0fe, the interface-strain bullet the why already credits), but the title names three of PRODUCT.md:106-124's eleven bullets and two of them depend on the third: two_part_mold at fab/mold.py:68 takes `part: Field` with no material or insert channel, so the insert-cast flag has nowhere to land until an inclusion exists, and interlock geometry has no soft-rigid bond data anywhere in the repo to size it against. Sliced to the one bullet that unblocks the other two.",
+      "superseded_by": "#73"
     },
     {
       "id": 6,
@@ -901,6 +903,54 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "warnings.catch_warnings(record=True) prints nothing to stderr; the captured list holds the only copy. ws.py's `_log` is used only at lines 160 and 227, both for exceptions. No logging.captureWarnings anywhere in the repo. Compare softcad/tree/document.py:98-101 `warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)` with its stated reason. The truncation text is in _capturing_solver_notes' SOLVER_NOTE_LIMIT branch."
+    },
+    {
+      "id": 73,
+      "seq": 5,
+      "front": false,
+      "kind": "feature",
+      "title": "Stage 3: a typed RigidInclusion node the solver and the mesh know is deliberately rigid",
+      "why": "PRODUCT.md Stage 3, sliced to one bullet of eleven. WHAT 'TYPED' ADDS BEYOND MaterialAssign(pla): more than a label, but the load-bearing half is 'declared not-cast-material', not the enum. Three things are wrong today with the MaterialAssign spelling, all checkable. (1) fab/mold.py:68 two_part_mold takes `part: Field` and cuts the cavity from geometry alone, so seeds.py:54's PLA base is molded as though it will be cast in silicone -- the mold has no seat for an insert. (2) fab/volume.py:135 reads E off the field and doses it, printing the rigid region as if it were the same printable family. (3) sim/interface.py infers the soft-rigid boundary from DEFAULT_CONTRAST = 3.0, which its own docstring calls 'not a physical constant -- a threshold on a continuum', over a band whose width 'comes from MaterialField's blend rather than from the design'. A declared inclusion replaces an inferred boundary with the one the design actually has. The type enum (endcap/PCB/barb/magnet/stiffener/ballast) IS mostly a label in this slice -- it is the carrier for per-type attributes and the interlock rules later -- so the slice must not rest its value on it. SCOPE, the smallest slice that reaches the app: a RigidInclusion node in tree/nodes.py NODE_TYPES that places a geometry as a declared inclusion with a preset and a type; an inclusion mask carried on TetMesh beside the three per-tet channels already at tetmesh.py:128-131; the Tier 1 stiffness-ceiling check at sim/xpbd.py:1144 made inclusion-aware so `peak = float(np.max(E))` stops reading a deliberate insert as an over-stiff soft material; interface_strain reading the declared boundary. Over the wire the same way MaterialGradient is: NODE_TYPES entry compiled generically at api/ws.py:171, a ParamPanel.tsx editor beside MaterialGradientParams at :1422, a Toolbar.tsx button beside :238. ON #68 -- PARTLY OVER-CONNECTED, and this slice must NOT claim to close it. #68 has two halves and a typed inclusion touches one: the ORDER half (the warning arrives after a two-minute solve when the modulus was known before it started) is untouched. And the SCOPE half does not need a type label at all -- materials/field.py:100 dominant_index with DOMINANT_MATERIAL_WEIGHT already says which elements are which palette material, so scoping is buildable today without this feature. The real link is weaker and worth stating honestly: scoping by contrast threshold or dominant material is a guess about intent, scoping by declaration is not. So make the ceiling check inclusion-aware because a node whose whole point is 'this region is deliberately rigid' cannot ship while the solver still warns as if it were not -- but leave #68 open on its ordering half. DEFERRED, named so they are not silently lost -- the other ten PRODUCT.md:106-124 bullets: automatic interlock generation (through-holes, undercuts, keying surfaces); delamination risk flagging at stress concentrations; insert-cast flag propagating to mold split and pour sequence; embedded sensors as typed features with routing and strain limits; sensor response modeling through calibration curves with piezoresistive nonlinearity and hysteresis; wire and tube egress with strain relief; seal and gland placement for submerged use; buoyancy elements with centre-of-buoyancy versus centre-of-mass and righting-moment readout; sealed unpressurized cavity flagging. Interface strain readout is the eleventh and is DONE (4dfa0fe). NEXT TASK after this one is the insert-cast flag, the cheapest of the deferred ten, which now has something to propagate. WARNING FOR WHOEVER QUEUES INTERLOCK GENERATION: expect a block, not a build. Sizing a through-hole or undercut needs soft-rigid bond strength per material pair, and grep finds no adhesion, bond-strength or peel data anywhere in softcad/ -- friction exists only as boundary.py:215's contact coefficient defaulting to 0.5. PROBLEMS.md D3 records there is no measurement ingest at all. That bullet needs Mary; this one does not.",
+      "status": "done",
+      "source": "plan",
+      "rewritten_from": 5,
+      "commit": "7f5fd76"
+    },
+    {
+      "id": 74,
+      "seq": 74,
+      "front": false,
+      "kind": "fix",
+      "title": "A nested rigid insert authored with MaterialAssign compiles to the SOFT modulus, 50000x under what was written",
+      "why": "Found while building #73 and NOT fixed by it -- #73 adds a correct path, it does not repair the existing one. ops.union merges materials by 'whichever operand's surface is closer' (fields/ops.py union: `blend = lambda p: (b(p) < a(p)).astype(jnp.float32)`). For a point inside a small insert buried deep in a large body the BODY's surface is nearer -- -1 against the insert against -20 against the body -- so the union hands that point the soft material. Measured on a 14x10x60 cantilever with an 8mm cube at z=8: MaterialAssign(preset='pla') on the cube, unioned into an Ecoflex body, returns E = 68900 Pa at the cube's centre where 3.5e9 was authored. The insert is not stiff, not rigid, and contributes nothing to the solve, and nothing anywhere says so. This is reachable today with no new feature: it is the obvious way to author an endcap or an embedded PCB, and PRODUCT.md Stage 3 names both. It went unnoticed because the seed part's rigid base is surface-FLUSH, the one arrangement where the proximity rule coincides with containment. WHAT TO DO IS A REAL DECISION, not a one-line fix. Changing union's material rule to containment would change every part in the repo and every measured number taken from one -- the blend rule is also what couples material blending to geometry blending for smooth_union, which materials/field.py:combine documents as deliberate. The cheap honest option is to WARN: union can detect the case (one operand's material differs by orders of magnitude and it is fully contained in the other) and say that the enclosed material will not be used, pointing at RigidInclusion. The expensive option is a containment-first rule for hard unions with smooth_union left alone. Needs a decision about which, and the measured-number blast radius makes it worth Mary's attention rather than the loop's.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "Reproduce: Document with BoxNode(size=[14,10,60], center=[0,0,30]) -> MaterialAssign(ecoflex_00_30); BoxNode(size=[8,8,8], center=[0,0,8]) -> MaterialAssign(pla); BooleanNode(op='union') over the two. `field.material.youngs_modulus([[0,0,8]])` returns 68900.0. The same document with RigidInclusionNode returns 3.5e9. Both are asserted in tests/test_rigid_inclusion.py::TestTheDeclarationIsNotALabel. The rule is fields/ops.py union/intersect; subtract already passes only `a.material`."
+    },
+    {
+      "id": 75,
+      "seq": 75,
+      "front": false,
+      "kind": "fix",
+      "title": "interface_strain still infers the soft-rigid boundary when the design now declares it",
+      "why": "#73 ships a declared inclusion that sim/interface.py does not read: it continues to find the boundary by thresholding a modulus ratio at DEFAULT_CONTRAST = 3.0, over a band whose width interface.py's own docstring calls 'one this project chose, not one the design has'. Deferred deliberately and it makes no false claim today -- a declared insert is a jump of 1e3-1e4, far past a 3x threshold, so on every part this feature can build the inferred and declared boundaries are the same elements. What reading the declaration would buy is retiring the third of interface.py's three stated wrongnesses, and it forces a contract decision this slice should not smuggle in: what to REPORT when the declared and inferred boundaries disagree. tests/test_interface_strain.py already has both an `agrees` and a `disagrees` case, so that contract is under test and renegotiating it is its own task.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "softcad/sim/interface.py derives contrast from material_field.youngs_modulus at each tet's four vertices; DEFAULT_CONTRAST = 3.0 with the docstring noting 3x sits 'well below the ~10^4 of PLA against Ecoflex'. TetMesh.inclusion exists after 7f5fd76 and interface.py does not reference it."
+    },
+    {
+      "id": 76,
+      "seq": 76,
+      "front": false,
+      "kind": "fix",
+      "title": "Only the solve path threads declared inclusions -- animate and compare still mesh blind",
+      "why": "7f5fd76 threads record.document.inclusions() into _run_tier1 only. _run_animation and the material comparison call tetrahedralize without it, so TetMesh.inclusion is None on those paths and the Tier 1 stiffness ceiling still judges a declared insert as over-stiff soft material there. The behaviour is correct in the sense that None means 'never asked' rather than a wrong claim -- that distinction is tested -- but the user-visible result is that placing an insert and pressing Solve is quiet while placing the same insert and pressing Animate accuses them. Same part, same insert, two different answers, which is worse than being wrong consistently. The fix is mechanical: animate.py's ramp/dynamic and compare.py's compare_animated / compare_materials each take a field and need an inclusions kwarg passed through from ws.py, where the record is in scope.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "softcad/api/ws.py passes inclusions at the _run_tier1 call only. tetrahedralize call sites without it: ws.py (mesh preview, export, sweep, inverse-design), sim/animate.py:213 and :254, sim/compare.py:170 and :296, sim/harness.py, sim/mirror.py, sim/xpbd.py:2118, api/export.py:200."
     }
   ]
 }
