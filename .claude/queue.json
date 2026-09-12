@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 140,
+  "next_id": 148,
   "tasks": [
     {
       "id": 1,
@@ -1803,6 +1803,102 @@
       "rewritten_from": 138,
       "commit": "8c01eb4",
       "done_seq": 40
+    },
+    {
+      "id": 140,
+      "seq": 140,
+      "front": false,
+      "kind": "fix",
+      "title": "The mass_properties message sends `retained: True` where every other handler sends a list, and the panel throws on it",
+      "why": "api/ws.py:2989 sends `\"retained\": True`. All eleven other handlers send `list(record.reports)` (ws.py:1087, 1309, 1467, 1686, 1869, 2092, 2256, 2364, 2533, 2806, 3146) and frontend/src/types.ts:229 declares the field as `string[]`. SweepPanel.tsx:240 does `(analysis?.retained ?? []).filter(...)`, and `??` only catches null and undefined, so `true` passes straight through and `true.filter` is a TypeError -- taking down the whole analysis panel, including the quantities that had just been computed. The comment above that very line says the default exists so a missing export list is 'not worth taking the results down for', which is exactly what this does. Neither new wire test asserts on `retained`, so it ships green. Send `list(record.reports)` and assert it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "ws.py:2989 against the eleven sites listed. frontend/src/types.ts:229 `retained: string[]`. SweepPanel.tsx:240. Verified by reading all twelve handlers: this is the only one that does not send a list."
+    },
+    {
+      "id": 141,
+      "seq": 141,
+      "front": false,
+      "kind": "fix",
+      "title": "The shell containment check is blind to any feature thin in TWO axes, so `contained` reports True on a clipped part",
+      "why": "measure.py:115-131 claims that if any cell in the outer shell holds part of the solid, the box clipped -- and the whole honesty story of this feature rests on that. But the shell is tested on `fraction = clip(0.5 - d/h, 0, 1)`, which is zero unless a cell CENTRE lies within half a cell of the solid. A strut thin in two axes can sit diagonally between four cell centres, at distance sqrt(2)*(0.5h - t/2) from each, and register nothing at all: the threshold is t < 0.293h. The guard then passes on a part that is clipped and `certifiable` (ws.py:2976) goes True. A slab thin in ONE axis is always caught, so the hole is specific to struts, fibres and lattice infill -- which is soft-robotics geometry, not a corner case. Test the shell on the SDF sign within half a cell diagonal (sqrt(3)/2 * h), or sample the shell more finely than the integration grid, rather than reusing a fraction built for volume.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "union(box(60,10,10), box(100,0.25,0.25, center=(20,0,0))), which reaches x=70 while tight_bounds returns hi_x=32.27. With explicit bounds ((-32,-6,-6),(32,6,6)) at resolution 64: volume exactly 6000.0000 -- the strut contributes NOTHING -- and contained=True. At 96 it is 6027.97 and contained=False, so the flag is resolution-dependent in a way nothing records. With default bounds the auditor measured a 0.15mm strut giving contained=True, volume 6007.84 at res 96 against 6031.43 at 64, a 0.39% gap that clears MASS_CONVERGED_CHANGE, so the handler reports certifiable=True with ~40mm of the part outside the box and no lower-bound note."
+    },
+    {
+      "id": 142,
+      "seq": 142,
+      "front": false,
+      "kind": "fix",
+      "title": "'A feature thinner than a cell is OVERESTIMATED' is false and runs the unsafe way -- a thin strut reads exactly zero",
+      "why": "measure.py:39-44 and the wire note at ws.py:2956 both tell the reader that a sub-cell feature is OVERESTIMATED, which a user reads as 'the mass you see is an upper bound'. That holds only for a feature thin in one axis. For one thin in two, the fraction is zero wherever the strut falls between cell centres, so it contributes nothing: the error is -100% of the feature, not positive, and the readout is silently LIGHT in the direction the note promises it cannot be. Same defect shape as four earlier findings this session -- a sentence asserting a direction the measurement contradicts. The quoted magnitude also understates by taking a whole-part ratio: '+4.18% at resolution 64' is 160mm^3 of fin on a 6160mm^3 bar, which is about +160% ON THE FEATURE. Restate both, with the sign that actually occurs and the per-feature magnitude.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "Exact box SDF, cubic cell h=1.0, square strut of side t, summing clip(0.5 - d/h, 0, 1) * h^2 over all grid offsets: t/h=0.30 gives -77.7% to +622%; t/h=0.25 gives -100.0% to +900%; t/h=0.10 gives -100.0% to +5400%. End to end: union(box(60,10,10), box(100,0.25,0.25,center=(20,0,0))) at resolution 64 over bounds ((-32,-6,-6), (32,6,6)) returns volume exactly 6000.000 against 6002.50 for the bar plus the strut inside the box. Nothing in measure.py or tests/test_measure.py records an error of this size or this sign."
+    },
+    {
+      "id": 143,
+      "seq": 143,
+      "front": false,
+      "kind": "fix",
+      "title": "The 0.05mm centre-of-mass tolerance is invented, and it rejects the more accurate answer as the part gets bigger",
+      "why": "ws.py:2942 gates `trustworthy` on `centre_gap <= 0.05` in absolute millimetres. The comment above it justifies only why the test is ABSOLUTE rather than relative -- a symmetric part has a centre of mass of exactly 0.0, so a relative gate divides by zero -- and says nothing about where 0.05 came from. It came from me. Worse, 8c01eb4's message claims the thresholds were 'taken from CONVERGED_CHANGE rather than a threshold invented here', which is true of the volume and mass gates and false of this one. A fixed millimetre gate is also scale-dependent and runs backwards: the gap grows with part size while the RELATIVE accuracy improves, so the better-resolved answer is the one marked untrustworthy. Use a dimensionless datum that is already to hand -- the cell size, or a fraction of the bounding box diagonal.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Graded bar, 1000->3000 kg/m^3, resolutions 64/96, exact centre of mass L/12 from the centre. L=6mm: fine 0.5005 against exact 0.5000, relative error 8.8e-5, gap 0.0014, trustworthy True. L=60mm: 5.0032 against 5.0000, relative 5.3e-5, gap 0.0293, True. L=600mm: 50.0031 against 50.0000, relative 5.2e-6, gap 0.2681, FALSE. The 600mm bar is the most accurate of the three by an order of magnitude and is the only one rejected."
+    },
+    {
+      "id": 144,
+      "seq": 144,
+      "front": false,
+      "kind": "fix",
+      "title": "The message can say certifiable=True while the retained report of the same numbers says it is not",
+      "why": "ws.py:2976 sets `certifiable = bool(volume_converged and fine.contained)` -- volume only. The mass gap and the centre-of-mass gap set `trustworthy=False` on their own Quantities and never enter `certifiable`. The same quantities go to `_retain_report`, and `Report.certifiable` (report.py:494) is `bool(self.quantities) and not self.unqualified`, which requires EVERY quantity to be verified. So the screen can call a result certifiable while the exported HTML and Markdown of the identical numbers print 'This report is not certifiable.' ws.py:1042 already names this mismatch as a bug this project has shipped twice, and ws.py:1307 shows the precedent that avoids it: `\"certifiable\": not unconverged and not untrusted`.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "600mm graded bar at resolutions 64/96: the message reports certifiable=True while the retained Report.certifiable is False, with unqualified = ['centre of mass x', 'centre of mass y', 'centre of mass z']."
+    },
+    {
+      "id": 145,
+      "seq": 145,
+      "front": false,
+      "kind": "fix",
+      "title": "Each per-axis centre-of-mass quantity carries the 3-vector gap as its uncertainty, not its own axis's gap",
+      "why": "ws.py:2933 computes `centre_gap` as the norm of the whole fine-minus-coarse displacement, and ws.py:2940 attaches that one scalar as the `uncertainty` of all three per-axis Quantities. `Quantity.uncertainty` is documented at report.py:385 as 'Absolute uncertainty in the same unit', and for 'centre of mass x' that unit is millimetres ALONG X. Reporting the length of a 3-D displacement there overstates it by an amount that depends on what the other two axes did, and the same scalar gates all three, so a perfectly converged x is marked untrustworthy because z moved. Carry the per-axis gap.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "600mm graded bar, 64 against 96: the reported per-axis uncertainty is 0.26811mm on all three axes, while the actual per-axis gaps are [0.1377, 0.1627, 0.1627]. The x uncertainty is overstated by 95%."
+    },
+    {
+      "id": 146,
+      "seq": 146,
+      "front": false,
+      "kind": "fix",
+      "title": "`mean density` is certified from the volume gap alone and is the only quantity with no uncertainty",
+      "why": "ws.py:2924-2931 builds the mean-density Quantity with `trustworthy=bool(volume_converged and fine.contained)` and no `uncertainty` at all. Mean density is mass over volume, so its convergence depends on the mass gap too -- and `mass_gap` is computed three lines earlier and simply not consulted. A graded part whose mass has not settled but whose volume has will ship an unmarked density. It is also the only quantity in this handler carrying no uncertainty, which makes the one derived number the one with nothing attached, in a module whose stated point is that no number travels without what bounds it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "ws.py:2916 `mass_gap = _gap(fine.mass_g, coarse.mass_g)` is used for the mass Quantity's trustworthy flag and never referenced again; ws.py:2929 gates mean density on `volume_converged` alone. Its own basis string, 'mass over volume, both from the fine grid', names both inputs while the flag reflects one."
+    },
+    {
+      "id": 147,
+      "seq": 147,
+      "front": false,
+      "kind": "fix",
+      "title": "MAX_CELLS never guards the first allocation, and the wire accepts an unbounded `resolutions`",
+      "why": "measure.py:77 documents MAX_CELLS as 'Stop growing rather than allocate past this many cells', but the check at measure.py:192 runs AFTER `_integrate` has already allocated at the current margin and only predicts the next growth -- the margin=1 allocation is never checked at all. The handler's validation imposes a floor and an ordering on `resolutions` and no ceiling, so a client-supplied resolution is the unbounded input and nothing else in the path caps it. Check the entry allocation against MAX_CELLS and give the wire a ceiling.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "For the 60x10x10 bar: resolution 600 allocates 6,263,208 cells at entry; resolution 2000 allocates 226,017,792 cells, about 5.42 GB for the `centres` array alone, against MAX_CELLS = 40,000,000 which is never consulted. The growth guard itself is correct: `_counts(lo, hi, cell) + 4*margin` is exactly the next iteration's counts."
     }
   ]
 }
