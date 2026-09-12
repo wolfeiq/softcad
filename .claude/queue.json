@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 117,
+  "next_id": 118,
   "tasks": [
     {
       "id": 1,
@@ -1510,6 +1510,18 @@
       "severity": "high",
       "evidence": "REPRODUCER, 8m13s: `pytest <chunk 1's 22 files> -m solve -k \"animated_comparison_carries_its_notes or trustworthy_comparison_still_certifies\"` -> 1 failed, 1 passed, 388 deselected. The two notes are coherence 0.9283 and 0.7476, which round to the 0.93 and 0.75 recorded in .solve-tier/chunk-1.log:42 -- the same failure. CONTROL, 6m03s: the same two tests with only tests/test_api.py on the command line -> 2 passed, the same two solves scoring 0.330 and 0.334. Chunk 1's file list is sorted(tests/test_*.py)[1::4]. PER-SOLVE DATA, failing run: material 1 gives peak 0.0 -> coherence 0.9283 (warns), then peaks 1.221625393 and 2.408236221 -> 0.2760 and 0.2727 (quiet); material 2 gives peak 0.0 -> 0.7476 (warns), then 0.158725861 and 0.316930615 -> 0.2843 and 0.2842. Every warning is a near-zero peak; every real displacement is quiet. SCALE-FREEDOM: XPBDSolver.peak_coherence called directly on one field at scales 1e0/1e-3/1e-9/1e-15 returns 1.0970 at all four; on an all-zero field with one node moved 5e-16 returns 1.0000. PEAK_COHERENCE_LIMIT = 0.5 at xpbd.py:156.",
       "rewritten_from": 112
+    },
+    {
+      "id": 117,
+      "seq": 117,
+      "front": false,
+      "kind": "fix",
+      "title": "Three live tasks cite obsolete ids because `rewrite` renumbers, and `validate` cannot see it -- fix the references and give the validator a cross-reference check",
+      "why": "THREE LIVE TASKS POINT AT OBSOLETE ONES, and the reason they do is that `rewrite` renumbers. #113 opens 'the near-zero-peak instance' citing #109; #109 is obsolete (-> #112 -> #116). #114 says 'the mis-calibration #111 is about'; #111 is obsolete (-> #115). #115 says 'the metric depends on mesh spacing (#112)' and 'if #112 lands first' -- #112 is obsolete AND was the FLOOR task, not the metric task, so that reference is wrong twice over: the metric task is #113. WHY THIS CANNOT BE FIXED BY MORE REWRITES, which is the actual finding. `workqueue.py rewrite` retires the old id and issues a new one, so every rewrite invalidates every reference to the task from elsewhere in the queue. Fixing #113's stale pointer turns #113 into #117, which breaks #116's pointer at #113, and rewriting #116 to fix that breaks #117's pointer at #116. It is circular, and one cycle of it already happened on 2026-09-12: #109 was rewritten to #112 solely to correct its evidence, and then #112 had to be rewritten to #116 because the first rewrite had left its own cross-reference aimed at itself. SO THE FIX IS TWO THINGS, IN ONE PASS. (1) Break the cycle by referring to tasks by DESCRIPTION rather than id in at least one direction -- 'the magnitude-floor task', 'the metric task' -- so the graph has no id-to-id edge that a later rewrite can rot. Ids are still fine in PROBLEMS.md and in commit messages, which are files and can be edited without renumbering anything. (2) Teach `workqueue.py validate` to check them: it currently prints 'queue is sound' with all three of these stale, because it validates structure and never reads the prose. A regex for '#[0-9]+' in title, why, evidence and reason, resolved against the live ids, would have caught every one of them -- and would have caught the self-reference in #112 at the moment it was written. ONE MORE CORRECTION TO CARRY WHILE DOING IT: #113's `why` still contains the superseded floor claim. It says the exact uniform-strain field 'is the smoothest non-trivial displacement that exists' and derives '1.76x of headroom' from its 0.2845. Measured since: constant-strain fields on that mesh span 0.1816 to 0.4941 depending on the strain state alone, a uniaxial extension along x scores 0.4941 against the 0.5 limit, and 3000 random constant-strain fields span 0.1816 to 0.4634. 0.2845 is one smooth field's score and not a floor; the headroom on the uniaxial case is 1.01x. PROBLEMS.md A1 was corrected on 2026-09-12 and #113 was not, because correcting it would have renumbered it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Resolved against .claude/queue.json: #113 (todo) references 109, obsolete, superseded_by 112; #114 (todo) references 111, obsolete, superseded_by 115; #115 (todo) references 112, obsolete, superseded_by 116, and semantically means 113. Chains: 109 -> 112 -> 116 and 111 -> 115. `python scripts/workqueue.py validate` prints 'queue is sound' with all three stale. Severity, source, seq and evidence ARE preserved correctly across every rewrite (109/112/116 all high/auditor/seq 109 with byte-identical evidence; 111/115 both low/auditor/seq 111), so the rewrite subcommand is doing its job -- the gap is cross-references and the validator's blindness to them. Floor-claim numbers, re-measured on tetrahedralize(loaded_finger().compile(), resolution=5), 126 nodes / 304 tets: 0.02*(v - mean) -> 0.2845; ux = 0.01*(x - xbar) -> 0.4941; ux = 0.01*(z - zbar) -> 0.2360; uz = 0.01*(z - zbar) -> 0.2360; 3000 random constant-strain fields -> min 0.1816, max 0.4634. Part extents x -11.09..11.09, y -5.94..5.94, z -4.09..40.01."
     }
   ]
 }

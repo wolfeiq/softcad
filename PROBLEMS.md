@@ -37,8 +37,12 @@ Both nightlies recorded failures nobody could name. pytest writes its summary �
 appends each failure to `SOLVE_FAILURE_LOG` the instant it happens. That makes the failures
 *visible*. It does not repair them.
 
-**Completed 2026-09-12, on this laptop, in 3h51m.** `scripts/solve_tier.py` runs it in four
-resumable chunks; chunks took 7454s, 4002s, 852s and 1518s. That is the first end-to-end
+**Completed 2026-09-12, on this laptop, in 3h51m of wall clock.** `scripts/solve_tier.py`
+runs it in four resumable chunks, one `subprocess.run` each, in a plain sequential loop;
+the chunks themselves recorded 7454s, 4002s, 852s and 1518s, which is 3h50m26s — the rest
+is per-chunk process startup. The figure this replaced, 3h17m, was never anything's sum;
+it also escaped into the cron prompt that drives the build loop, which is outside this
+repo and still says it. That is the first end-to-end
 result the tier has ever produced, and it cost nothing — the three GitHub attempts above
 are why the nightly was removed rather than given a bigger cap.
 
@@ -62,10 +66,11 @@ is the whole of the order-dependence.
 tests are not required: running only the two relevant tests while importing all 22 files
 gives the failure in 8m13s, at coherence 0.9283 and 0.7476 — the same 0.93 and 0.75 the
 three-hour run recorded — while the same two tests with one file imported pass. That is
-sufficiency, not exoneration. It does not show the prefix is harmless, and it cannot speak
-at all for test 22, which ran in both arms and warned in both; it is held constant, not
-cleared. Which import is responsible is still unpinned, and the floor below does not need
-to know.
+sufficiency, not exoneration: it does not show the other preceding tests are harmless. It
+does clear test 22, which ran immediately before the failing test in BOTH arms and warned
+in only one — its own peak coherence tops out at 0.3301 in the passing arm and reaches
+1.0110 in the failing one — so "test 22 ran" cannot be what produces the failure. Which
+import is responsible is still unpinned, and the floor below does not need to know.
 
 The other candidates are ruled out, though one of them not by the evidence first written
 here. The **mesh** is identical: same mesh and tet hashes at every call in both runs.
@@ -76,22 +81,36 @@ full one. The **global RNG** claim as first written — "identical at every even
 runs" — was false, and the numbers that disprove it were in the log it cited: the hash is
 constant *within* each run and differs *between* them (b6150cddb308 against 1d9fc8d6924c),
 which is just numpy seeding itself from OS entropy per process. What actually rules it out
-is that constancy within each run means the solve path draws nothing from the global
-stream, and `softcad/sim`, `softcad/api` and `softcad/geom` contain no reference to
-`np.random`, `default_rng` or `random` at all.
+is that constancy within each run means nothing on this path draws from the global stream
+between the sampled points, and that a grep across the whole of `softcad/` finds exactly
+one generator: `materials/fit.py:525`, `np.random.default_rng(seed)`, seeded per call and
+never touching the global state. (The first version of this sentence named
+`softcad/sim`, `softcad/api` and `softcad/geom` — there is no `softcad/geom`, and never has
+been, so a third of the evidence was a search that could not have run. The wider grep is
+the one quoted above.) The state hash cannot see a `get_state`/`set_state` round trip or an
+independent unseeded generator; the grep is what covers those.
 
 **The assertion is right and the warning is wrong.** The immediate fix is a magnitude floor
 on the spike check, derived from a tolerance the solver already has rather than invented —
 see #116, because a hand-picked floor would be the same defect as the band in #95.
 
-**A floor closes this failure and not the class.** Measured on the mesh this test uses, the
-exact uniform-strain field — the smoothest non-trivial displacement there is — scores
-0.2845, against 0.2727–0.2844 for the real solves. So they are already as coherent as this
-discretisation permits, with 1.76x of headroom to the 0.5 limit rather than the ~4x the
-warning's quoted "0.11-0.13" implies. The metric falls roughly with mesh spacing, so the
-same physics warns on a coarse mesh and is silent on a fine one, and its numerator is
-translation-invariant while its denominator is not, so adding rigid translation drives it
-toward zero however spiky the field is. #113 carries that; #116 is only the floor.
+**A floor closes this failure and not the class.** The metric does not measure smoothness.
+On the mesh this test uses, perfectly smooth constant-strain fields — zero second
+derivative, the smoothest things that are not rigid motion — score anywhere from 0.1816 to
+0.4941 depending only on which strain state they are: a uniaxial extension along x scores
+0.4941 against a limit of 0.5. What moves the number is the part's aspect ratio, not how
+spiky the field is. Two further measurements say the same thing: the score falls roughly
+with mesh spacing (0.2222 at resolution 6 against 0.1333 at resolution 10, on one exact
+linear field), so identical physics warns on a coarse mesh and is silent on a fine one; and
+the numerator is translation-invariant while the denominator is not, so rigid translation
+drives the score toward zero however spiky the field is (the same field plus 1mm scores
+0.1027, plus 10mm scores 0.0148). #113 carries that; #116 is only the floor.
+
+An earlier version of this paragraph called the 0.2845 of one particular uniform-strain
+field "the smoothest non-trivial displacement there is" and derived 1.76x of headroom from
+it. It is one smooth field's score, not a floor — three thousand random constant-strain
+fields on the same mesh span 0.1816 to 0.4634 — and the headroom on the uniaxial case is
+1.01x, not 1.76x.
 
 **Still open:** the floor itself is unfixed, so the tier is still order-dependent. Until it
 is green *and* order-independent, every accuracy figure in `ROADMAP.md` and
