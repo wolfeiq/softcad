@@ -37,7 +37,7 @@ Both nightlies recorded failures nobody could name. pytest writes its summary �
 appends each failure to `SOLVE_FAILURE_LOG` the instant it happens. That makes the failures
 *visible*. It does not repair them.
 
-**Completed 2026-09-12, on this laptop, in 3h17m.** `scripts/solve_tier.py` runs it in four
+**Completed 2026-09-12, on this laptop, in 3h51m.** `scripts/solve_tier.py` runs it in four
 resumable chunks; chunks took 7454s, 4002s, 852s and 1518s. That is the first end-to-end
 result the tier has ever produced, and it cost nothing — the three GitHub attempts above
 are why the nightly was removed rather than given a bigger cap.
@@ -48,7 +48,7 @@ passed on its own, which made it look like flakiness and was something worse: a 
 tier whose result depends on execution order validates nothing, because a green run means
 the order happened to be favourable.
 
-Diagnosed 2026-09-12 (queue #108 → #109). `peak_coherence` measures how far the peak
+Diagnosed 2026-09-12 (queue #108 → #116). `peak_coherence` measures how far the peak
 displacement sits from its neighbours **as a ratio**, so it is scale-free: the same field
 rescaled by 1e-15 scores identically. Its only guard is an exactly-zero field. The spike
 check runs on every frame a comparison solves, *including the undeformed one*, where the
@@ -58,17 +58,40 @@ scores. Four independent noise fields at peak ~3e-12 scored 1.01 to 1.11 against
 turns on floating-point details that shift with what else is loaded in the process, which
 is the whole of the order-dependence.
 
-It is an **import**, not a preceding test: running only the two relevant tests while
-importing chunk 1's 22 files reproduces the failure in 8m13s, at coherence 0.9283 and
-0.7476 — the same 0.93 and 0.75 the three-hour run recorded — and the same two tests with
-one file imported pass. The other three candidates are ruled out by measurement, not
-argument: the global RNG hash is identical at every event in both runs, the mesh and tet
-hashes are identical, and `warnings.filters` is unchanged in depth and contents.
+**Importing chunk 1's files is sufficient to reproduce it**, and the other 21 preceding
+tests are not required: running only the two relevant tests while importing all 22 files
+gives the failure in 8m13s, at coherence 0.9283 and 0.7476 — the same 0.93 and 0.75 the
+three-hour run recorded — while the same two tests with one file imported pass. That is
+sufficiency, not exoneration. It does not show the prefix is harmless, and it cannot speak
+at all for test 22, which ran in both arms and warned in both; it is held constant, not
+cleared. Which import is responsible is still unpinned, and the floor below does not need
+to know.
 
-**The assertion is right and the warning is wrong.** The fix is a magnitude floor on the
-spike check, derived from a tolerance the solver already has rather than invented — see
-#109, which says so at length, because a hand-picked floor would be the same defect as the
-band in #95.
+The other candidates are ruled out, though one of them not by the evidence first written
+here. The **mesh** is identical: same mesh and tet hashes at every call in both runs.
+**`warnings.filters`** holds depth 13 at every setup and teardown in both runs, with the
+same first ten entries at each setup — the instrumentation recorded contents only at setup
+and only the first ten of thirteen, so that is a depth result with partial contents, not a
+full one. The **global RNG** claim as first written — "identical at every event in both
+runs" — was false, and the numbers that disprove it were in the log it cited: the hash is
+constant *within* each run and differs *between* them (b6150cddb308 against 1d9fc8d6924c),
+which is just numpy seeding itself from OS entropy per process. What actually rules it out
+is that constancy within each run means the solve path draws nothing from the global
+stream, and `softcad/sim`, `softcad/api` and `softcad/geom` contain no reference to
+`np.random`, `default_rng` or `random` at all.
+
+**The assertion is right and the warning is wrong.** The immediate fix is a magnitude floor
+on the spike check, derived from a tolerance the solver already has rather than invented —
+see #116, because a hand-picked floor would be the same defect as the band in #95.
+
+**A floor closes this failure and not the class.** Measured on the mesh this test uses, the
+exact uniform-strain field — the smoothest non-trivial displacement there is — scores
+0.2845, against 0.2727–0.2844 for the real solves. So they are already as coherent as this
+discretisation permits, with 1.76x of headroom to the 0.5 limit rather than the ~4x the
+warning's quoted "0.11-0.13" implies. The metric falls roughly with mesh spacing, so the
+same physics warns on a coarse mesh and is silent on a fine one, and its numerator is
+translation-invariant while its denominator is not, so adding rigid translation drives it
+toward zero however spiky the field is. #113 carries that; #116 is only the floor.
 
 **Still open:** the floor itself is unfixed, so the tier is still order-dependent. Until it
 is green *and* order-independent, every accuracy figure in `ROADMAP.md` and
