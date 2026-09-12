@@ -2292,23 +2292,16 @@ async def _run_load_sensitivity(websocket, record, params: dict, request_id) -> 
                                "done": 0, "total": 1})
 
     def measure():
-        import jax.numpy as jnp
-
-        # The response is the norm of the free displacement, which is smooth
-        # in `u` and non-zero at any loaded equilibrium. A peak-node response
-        # would be neither: `max` is not differentiable where two nodes tie,
-        # and the argmax moves as the load changes, so the derivative would be
-        # of a different scalar at each step.
-        def response(u_free):
-            return jnp.sqrt(jnp.sum(u_free * u_free))
-
-        return load_gradient(snapshot.mesh, bcs, snapshot.result, response)
+        # No response argument: `load_gradient`'s default is the deflection of
+        # the node that was peak in this very solve, in millimetres. Choosing
+        # it there rather than here keeps it next to the free mask it needs.
+        return load_gradient(snapshot.mesh, bcs, snapshot.result)
 
     (gradients, contributions, report), solver_notes = await asyncio.to_thread(
         _capturing_solver_notes, measure)
 
     built = load_sensitivity_quantities(gradients, contributions, report,
-                                        "displacement norm")
+                                        "peak deflection")
     notes = list(solver_notes)
     notes.append(
         "Computed without re-solving: the loads enter the energy linearly, so one "

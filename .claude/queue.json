@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 88,
+  "next_id": 89,
   "tasks": [
     {
       "id": 1,
@@ -1102,6 +1102,18 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "softcad/api/ws.py `_run_tier2` -> solve_accurate(field, bcs, target_elements=..., order=..., model=..., coeffs=..., max_iterations=...); softcad/sim/tier2.py `def solve_accurate(field, bcs, surface_resolution: int = 64, target_elements: int = 6000, ...)`. Measured: conforming_tetmesh(surface_resolution=16, target_elements=400) on a 12x12x40 box -> 17536 tets; surface_resolution=8, target_elements=300 -> 790 tets. Wire solve of loaded_finger at quality=tier2, target_elements=400: process working set 5.4 GB, killed by the OS twice at ~10 minutes. The solve message already carries `resolution` (observed in the solve_started frame: {'type': 'solve_started', 'quality': 'tier2_p2', 'resolution': 8, 'tier': 2}) and the Tier 2 path ignores it."
+    },
+    {
+      "id": 88,
+      "seq": 88,
+      "front": false,
+      "kind": "fix",
+      "title": "A load-sensitivity derivative comes from one mesh and its discretisation error is ~3x the deflection's, with nothing measuring it per part",
+      "why": "Found auditing #86 and stated rather than fixed. The adjoint is the EXACT derivative of the model actually solved -- verified to 0.086% against a central difference on each mesh separately -- but a derivative amplifies discretisation error, and the analysis runs on whatever single mesh the retained solve used. MEASURED on a 12x12x40 beam at 8 kPa across three resolutions: peak deflection 50.38 / 53.08 / 52.20 mm against derivative 3.154 / 2.367 / 2.482 mm/kPa. Between the two finest the primal moves 1.7% and the derivative 4.9%; across the full range the primal spans 5% and the derivative 25%. No choice of response function fixes this -- switching from an L2 norm over all DOFs to a fixed peak node removed a counting artifact and left this untouched, because it is the tier's own convergence seen through a derivative. WHY IT IS NOT JUST A CAVEAT: this project already refuses to mark a single-mesh peak trustworthy. `strain_margin` runs a second resolution precisely because 'the peak magnitude cannot be quoted from a single mesh', and `interface_strain` does the same. Load sensitivity quotes a magnitude from one mesh and marks it certifiable on the adjoint's equilibrium evidence alone, which measures whether the IDENTITY holds, not whether the mesh has converged. Those are different questions and the flag currently answers only the first. THE TENSION TO RESOLVE, which is why this is filed rather than built: #86's headline property is that it costs ZERO solves, and a second-resolution check costs one -- on the wire that is the expensive 64-resolution path (#87), so it would be the dominant cost of an analysis whose selling point is being free. Options: (a) leave it, with the basis text carrying the measurement as it now does, and rely on the user running a convergence study; (b) offer the second-mesh check behind a parameter, so the zero-solve default stays and a user who wants the magnitude certified can pay for it; (c) report the RATIO between loads as the certifiable quantity and the magnitudes as indicative -- measured, the relative sensitivity dJ/dp * p/J was 0.501 / 0.357 / 0.380, which is no more stable, so this one needs checking before it is chosen. Option (b) looks right and is a small change, but it decides what `certifiable` means for this analysis, so it wants its own cycle rather than being folded into a correction.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "tests/test_load_sensitivity.py module docstring carries the three-resolution table. Reproduce: conforming_tetmesh(12x12x40 ecoflex beam, surface_resolution in (8,10,12), target_elements in (300,900,1500)), solve_static at 8 kPa, load_gradient with the default peak-node response -> 3.1540 / 2.3669 / 2.4821 mm/kPa with peak deflection 50.3828 / 53.0822 / 52.1978 mm. Precedent for the second-mesh rule: ws.py _run_strain_margin and _run_interface_strain both solve at a second resolution and say why in their docstrings; report.py's strain quantities are marked untrustworthy without it."
     }
   ]
 }

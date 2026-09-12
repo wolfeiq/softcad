@@ -335,7 +335,7 @@ export default function SweepPanel() {
       <button
         disabled={running || !order.length}
         onClick={() => runLoadSensitivity()}
-        title="How much more it deflects per kPa, per newton, per g — from the last Tier 2 solve, without solving again"
+        title="How much more it deflects per kPa, per newton, per m/s² — from the last Tier 2 solve, without solving again"
       >
         {running ? 'Working…' : 'Load sensitivity'}
       </button>
@@ -343,7 +343,14 @@ export default function SweepPanel() {
         The only analysis here that runs <em>no</em> solve. Loads enter the energy linearly, so one
         adjoint solve against the stiffness the last solve already built gives every load's
         derivative at once — where a finite-difference sweep would be 2N full solves. Measured
-        against a central difference at h=2%: 0.077% apart.
+        against a central difference at h=2%: 0.086% apart.
+      </p>
+      <p className="param-note">
+        It is the derivative of <em>this mesh's</em> answer, and a derivative carries more
+        discretisation error than the quantity it differentiates: measured across three
+        resolutions, peak deflection moved 1.7% between the two finest while its derivative moved
+        4.9%. Read the ratio between loads before the absolute magnitude, and run a convergence
+        study before trusting the magnitude itself.
       </p>
       <p className="param-note">
         Needs a <strong>Tier 2</strong> solve specifically — the adjoint is assembled at P1 and a

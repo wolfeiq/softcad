@@ -14,11 +14,26 @@ already built gives every load's derivative at once. What that replaces is a
 `2N`-solve finite-difference sweep. So the test that matters is the one that
 runs the sweep anyway and checks the two agree.
 
-Measured on the beam below, 250 nodes at 8 kPa:
+Measured on the beam below, 225 free nodes at 8 kPa, against a central
+difference of PEAK DEFLECTION IN MILLIMETRES:
 
-    adjoint  dJ/d(kPa) = 66.2758
-    central difference, h=2%   66.3269    0.077% apart
-    central difference, h=5%   66.5969    0.482% apart
+    adjoint  dJ/d(kPa) = 3.15400 mm/kPa
+    central difference, h=2%   3.15671    0.086% apart
+
+The first version of this got the units wrong and shipped. The response was
+defined on `u_free`, which `_assemble` non-dimensionalises by
+`u_scale = extent/100`, so the derivative was in units of one percent of the
+part's diagonal while being labelled "mm per kPa" — 66.28 where the truth was
+28.80 on that beam, and wrong by a factor that changes with the size of the
+part. `load_gradient` now hands its response millimetres.
+
+**This is not mesh-independent and does not claim to be.** Across three
+resolutions of the same beam, peak deflection went 50.38 / 53.08 / 52.20 mm
+while its derivative went 3.154 / 2.367 / 2.482 mm/kPa: 1.7% against 4.9%
+between the two finest. A derivative amplifies discretisation error, and no
+choice of response function changes that. What the adjoint guarantees is that
+it is the exact derivative of the model that was actually solved, which is
+what the finite-difference check above verifies — on each mesh separately.
 
 The disagreement GROWING with step size is the evidence that the adjoint is
 right rather than coincidentally close: that is finite-difference truncation
@@ -132,8 +147,6 @@ class TestTheGradientIsTheOneTheSweepWouldHaveFound:
         most consequential question a designer asks of it — whether to raise
         the pressure — and no amount of plumbing makes that worth shipping.
         """
-        import jax.numpy as jnp
-
         from softcad.sim.tier2 import (_assemble, conforming_tetmesh,
                                        load_gradient, solve_static)
 
@@ -143,35 +156,51 @@ class TestTheGradientIsTheOneTheSweepWouldHaveFound:
                                       target_elements=300, quality=True)
         base = 8.0
 
-        def response(u_free):
-            return jnp.sqrt(jnp.sum(u_free * u_free))
-
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             result = solve_static(mesh, _bcs_at(base), max_iterations=400)
             assert result.converged, "premise: the base solve must converge"
+            # No response argument: the DEFAULT is what the route uses, so
+            # this checks what a user actually gets. Passing a response here
+            # is how the first version of this test failed after the units
+            # fix — it kept an L2-norm response while the finite-difference
+            # side moved to peak deflection, and compared 28.80 mm/kPa
+            # against 3.16, which is two different quantities rather than a
+            # disagreement about one.
             gradients, contributions, report = load_gradient(
-                mesh, _bcs_at(base), result, response)
+                mesh, _bcs_at(base), result)
 
         assert len(contributions) == 1
         assert contributions[0].kind == "AppliedPressure"
         assert contributions[0].unit == "kPa"
         assert report.at_equilibrium and report.trustworthy
+        built_free = _assemble(mesh, _bcs_at(base), "auto", None, 0.45).free
+
+        # the same node the gradient's default response picked, in millimetres
+        free_mm = np.asarray(result.displacement, dtype=np.float64)[built_free]
+        peak_local = int(np.argmax(np.linalg.norm(free_mm, axis=1)))
 
         def response_at(kilopascals: float) -> float:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 solved = solve_static(mesh, _bcs_at(kilopascals), max_iterations=400)
-                built = _assemble(mesh, _bcs_at(kilopascals), "auto", None, 0.45)
-            u = np.asarray(solved.displacement, dtype=np.float64) * 1e-3
-            return float(np.sqrt(np.sum((u[built.free].ravel() / built.u_scale) ** 2)))
+            u = np.asarray(solved.displacement, dtype=np.float64)[built_free]
+            return float(np.linalg.norm(u[peak_local]))
 
         h = base * 0.02
         central = (response_at(base + h) - response_at(base - h)) / (2.0 * h)
         disagreement = abs(central - gradients[0]) / abs(central)
         assert disagreement < 0.01, (
             f"adjoint {gradients[0]:.6g} against central difference {central:.6g} "
-            f"— {disagreement:.3%} apart, measured at 0.077% when this was written")
+            f"— {disagreement:.3%} apart, measured at 0.086% when this was written")
+
+        # The units, asserted separately because getting them wrong is what
+        # shipped last time and the agreement above would not have caught it:
+        # both sides were in the same wrong unit. A peak deflection of ~50mm
+        # under 8 kPa cannot have a derivative of tens of mm per kPa.
+        assert 0.1 < gradients[0] < 20.0, (
+            f"{gradients[0]:.6g} mm/kPa is not a plausible magnitude for a part "
+            f"deflecting ~50mm at 8 kPa — check the u_scale conversion")
 
     def test_every_load_gets_its_own_derivative_in_its_own_unit(self):
         """`_assemble` sums all loads into one array, so the naive mirror of
@@ -195,6 +224,78 @@ class TestTheGradientIsTheOneTheSweepWouldHaveFound:
         assert by_kind["AppliedPressure"].scale == pytest.approx(8.0)
         assert by_kind["Gravity"].unit == "m/s^2"
         assert by_kind["Gravity"].scale == pytest.approx(9.81)
+
+    @pytest.mark.solve
+    def test_gravity_and_force_gradients_are_checked_numerically_too(self):
+        """The conversion `dJ/d(scale) / scale` was verified for pressure only.
+
+        `AppliedLoad` divides by `norm(bc.force)` and `Gravity` by
+        `bc.magnitude`, and neither was ever compared against anything — the
+        test named for the feature's central claim asserts labels and units,
+        which is the shape of the payload rather than a derivative. A load
+        that used a force COMPONENT instead of the norm, or a gravity that
+        divided by density, would have passed everything here.
+
+        Two loads at once also exercises the accumulation the `_assemble`
+        refactor put at risk: with a single load, the sum in
+        `test_the_contributions_sum_to_what_the_solver_assembles` is one array
+        added to zeros.
+        """
+        import jax.numpy as jnp
+
+        from softcad.sim import AppliedLoad, FixedSupport, Gravity, Selector
+        from softcad.sim.tier2 import (_assemble, conforming_tetmesh,
+                                       load_gradient, solve_static)
+
+        held = FixedSupport(Selector("half_space", {"axis": "z", "value": 3.0, "side": "below"}))
+        tip = Selector("half_space", {"axis": "z", "value": 30.0, "side": "above"})
+
+        def bcs_at(force_x: float, gravity: float):
+            return [held,
+                    AppliedLoad(tip, force=(force_x, 0.0, 0.0)),
+                    Gravity(magnitude=gravity, direction=(0.0, 0.0, -1.0))]
+
+        force_0, gravity_0 = 0.4, 9.81
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            mesh = conforming_tetmesh(_loaded_beam(), surface_resolution=8,
+                                      target_elements=300, quality=True)
+            result = solve_static(mesh, bcs_at(force_0, gravity_0), max_iterations=400)
+            assert result.converged, "premise: the base solve must converge"
+            gradients, contributions, report = load_gradient(
+                mesh, bcs_at(force_0, gravity_0), result)
+            free = _assemble(mesh, bcs_at(force_0, gravity_0), "auto", None, 0.45).free
+
+        kinds = [c.kind for c in contributions]
+        assert kinds == ["AppliedLoad", "Gravity"], kinds
+        assert report.at_equilibrium
+
+        free_mm = np.asarray(result.displacement, dtype=np.float64)[free]
+        peak_local = int(np.argmax(np.linalg.norm(free_mm, axis=1)))
+
+        def peak_at(force_x: float, gravity: float) -> float:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                solved = solve_static(mesh, bcs_at(force_x, gravity), max_iterations=400)
+            u = np.asarray(solved.displacement, dtype=np.float64)[free]
+            return float(np.linalg.norm(u[peak_local]))
+
+        h_force = force_0 * 0.02
+        central_force = (peak_at(force_0 + h_force, gravity_0)
+                         - peak_at(force_0 - h_force, gravity_0)) / (2.0 * h_force)
+        off = abs(central_force - gradients[0]) / abs(central_force)
+        assert off < 0.02, (
+            f"AppliedLoad: adjoint {gradients[0]:.6g} against central difference "
+            f"{central_force:.6g} mm/N — {off:.3%} apart. If this is off by the "
+            f"ratio of a force component to its norm, `scale` is using the wrong one")
+
+        h_g = gravity_0 * 0.02
+        central_g = (peak_at(force_0, gravity_0 + h_g)
+                     - peak_at(force_0, gravity_0 - h_g)) / (2.0 * h_g)
+        off = abs(central_g - gradients[1]) / abs(central_g)
+        assert off < 0.02, (
+            f"Gravity: adjoint {gradients[1]:.6g} against central difference "
+            f"{central_g:.6g} mm per m/s^2 — {off:.3%} apart")
 
     def test_the_contributions_sum_to_what_the_solver_assembles(self):
         """The refactor's whole safety property. `_Assembly`'s docstring
@@ -316,7 +417,11 @@ class TestItReachesTheApp:
 
         assert msg["type"] == "error", msg
         assert "tier2_p2" in msg["message"], "the message must name what was retained"
-        assert "tier2" in msg["message"], "and what to re-run"
+        # NOT `"tier2" in message` — that is a substring of "tier2_p2" and so
+        # is true the moment the line above passes. A message naming only the
+        # retained tier, with no remedy, would have satisfied it.
+        assert "re-solve at Tier 2" in msg["message"], (
+            "the message must say what to do, not only what is wrong")
 
     def test_an_unsolved_project_is_refused(self, tmp_path, monkeypatch):
         _fresh_store(tmp_path, monkeypatch)

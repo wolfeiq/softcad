@@ -1578,7 +1578,7 @@ def load_gradient(
     mesh: TetMesh,
     bcs: List,
     result: Tier2Result,
-    response,
+    response=None,
     model: str = "auto",
     coeffs: Optional[dict] = None,
     poisson_override: Optional[float] = DEFAULT_POISSON,
@@ -1610,7 +1610,17 @@ def load_gradient(
     Gravity's parameter is its magnitude, not the material density. Density is
     a material field and scaling it would also change nothing else here, but
     it is not what a user is asking when they ask what another g would do.
+
+    **`response` receives the free displacement in MILLIMETRES**, not in the
+    solver's scaled space. That is deliberate and it is a correction: the
+    first version passed `u_free`, which `_assemble` non-dimensionalises by
+    `u_scale = extent/100`, so the gradient came back in units of one percent
+    of the part's diagonal while being labelled "mm per kPa". On a 12x12x40
+    beam that is 2.3x too large, and the factor changes with the size of the
+    part, so it is not a constant a reader could correct for. Taking mm in
+    means the derivative that comes out is already in mm per unit.
     """
+    import jax
     import jax.numpy as jnp
 
     from .adjoint import adjoint_gradient
@@ -1624,6 +1634,35 @@ def load_gradient(
     displacement = np.asarray(result.displacement, dtype=np.float64) * MM_TO_M
     u_free = jnp.asarray(displacement[built.free].ravel() / built.u_scale)
     per_load = jnp.asarray(np.stack([c.forces for c in contributions]))
+
+    # scaled space -> millimetres. `u_scale` is in metres because `rest` is,
+    # so this is the metre scale times 1000.
+    mm_per_unit = float(built.u_scale) * 1.0e3
+
+    if response is None:
+        # Default: the deflection of the node that is peak in the RETAINED
+        # solve, held fixed. Chosen here rather than by the caller because the
+        # free mask lives here — rebuilding it outside is the divergence
+        # `_Assembly` was extracted to prevent.
+        #
+        # The whole-part L2 norm was the first default and it was wrong:
+        # `sqrt(sum(u*u))` over every free DOF grows with the node count,
+        # measured +19.9% on one beam between 225 and 527 free DOFs with both
+        # solves converged. A sensitivity that changes when you remesh is not
+        # a sensitivity. A single node tracks a physical location instead.
+        #
+        # Held fixed rather than recomputed: `max` is not differentiable where
+        # two nodes tie, and a moving argmax would differentiate a different
+        # scalar at each step of any sweep that used this.
+        free_mm = displacement[built.free] * 1.0e3
+        peak_local = int(np.argmax(np.linalg.norm(free_mm, axis=1)))
+
+        def response(values):
+            at_peak = jax.lax.dynamic_slice(values, (3 * peak_local,), (3,))
+            return jnp.sqrt(jnp.sum(at_peak * at_peak))
+
+    def physical_response(scaled):
+        return response(scaled * mm_per_unit)
 
     def energy(u, scales):
         pos, u_full = built.positions_from(u)
@@ -1639,7 +1678,7 @@ def load_gradient(
     # same budget argument as `modulus_gradient`: CG stops when it converges,
     # so a generous cap costs nothing and a tight one costs correct signalling
     report = adjoint_gradient(
-        energy, u_free, scales, response, load_scale=1.0,
+        energy, u_free, scales, physical_response, load_scale=1.0,
         max_iterations=max(4 * int(u_free.size), 1000))
     d_scales = report.gradient
 
