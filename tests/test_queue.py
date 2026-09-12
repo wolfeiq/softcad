@@ -823,6 +823,12 @@ class TestRuleSevenIsEnforced:
     """
 
     def _done(self, queue, kind, title):
+        """Complete one cycle of `kind`.
+
+        It built only `fix` and `feature` until #46, which is precisely why the
+        chore hole shipped: the predicate tested `kind == "fix"` and no test
+        could reach any other non-feature kind to disagree with it.
+        """
         _run(queue, "add" if kind != "fix" else "audit-finding", title,
              "--why", "x", *(["--kind", kind] if kind != "fix" else []))
         task_id = queue.load()["tasks"][-1]["id"]
@@ -846,6 +852,58 @@ class TestRuleSevenIsEnforced:
 
         _run(queue, "cadence")
         assert "FEATURE DUE" not in capsys.readouterr().out
+
+    def test_a_chore_counts_toward_the_streak(self, queue, capsys):
+        """Auditor finding #46, and the hole this class's own helper hid.
+
+        `_done` above only ever built `fix` and `feature`, so no test could
+        reach the `chore` path and the predicate's `kind == "fix"` looked
+        right. Rule 7 is about validation sessions — cycles that ship no
+        capability a user did not have before — and a chore is one. Alternating
+        fix/chore/fix/chore shipped nothing and never triggered.
+
+        Not hypothetical when this was written: the only non-fix in the queue
+        was one chore, and this task was a fix, so executing them in either
+        order manufactured exactly this pair.
+
+        Asserted on the printed verdict rather than on the `streak` boolean or
+        on `recent`, because that string is what LOOP.md step 3 reads to choose
+        the next task. It is the decision, not the payload.
+        """
+        _run(queue, "add", "a planned feature", "--why", "from the plan")
+        self._done(queue, "fix", "a fix")
+        self._done(queue, "chore", "tidying that ships nothing")
+
+        _run(queue, "cadence")
+        out = capsys.readouterr().out
+        assert "FEATURE DUE" in out, (
+            "a fix and a chore ship no new capability between them, which is "
+            "the whole of what rule 7 bounds")
+        assert "a planned feature" in out
+
+    def test_a_question_counts_toward_the_streak(self, queue, capsys):
+        """The other non-feature kind. Parking a decision is not shipping
+        one."""
+        _run(queue, "add", "a planned feature", "--why", "from the plan")
+        self._done(queue, "chore", "tidying")
+        self._done(queue, "question", "something parked")
+
+        _run(queue, "cadence")
+        assert "FEATURE DUE" in capsys.readouterr().out
+
+    def test_the_streak_message_names_what_the_cycles_actually_were(self, queue, capsys):
+        """The message said "the last 2 cycles were both fixes" regardless of
+        what they were, which is how a chore-shaped streak read as a fix-shaped
+        one to anybody reading the output."""
+        _run(queue, "add", "a planned feature", "--why", "from the plan")
+        self._done(queue, "fix", "a fix")
+        self._done(queue, "chore", "a chore")
+
+        _run(queue, "cadence")
+        out = capsys.readouterr().out
+        assert "shipped no new capability" in out
+        assert "fix and chore" in out, (
+            f"the verdict must name the kinds it counted, got: {out!r}")
 
     def test_a_high_finding_outranks_the_cadence_rule(self, queue, capsys):
         """A wrong number a user would act on is worth more than shipping on
@@ -879,9 +937,19 @@ class TestRuleSevenIsEnforced:
         assert text.index("workqueue.py cadence") < text.index("### 3b.")
 
     def test_the_bound_is_stated_where_it_is_enforced(self):
+        """Named for what it counts, not for one of the kinds it counts.
+
+        `MAX_CONSECUTIVE_FIXES` was part of the bug's wording: the name said
+        fixes, the predicate tested fixes, and a chore slipped through both.
+        A constant that names the wrong set is a comment that lies in the one
+        place a reader cannot skip.
+        """
         from softcad import report  # noqa: F401  (import sanity, not the point)
         import sys
         sys.path.insert(0, str(ROOT / "scripts"))
         import workqueue
-        assert workqueue.MAX_CONSECUTIVE_FIXES == 2
+        assert workqueue.MAX_CONSECUTIVE_NON_FEATURES == 2
+        assert not hasattr(workqueue, "MAX_CONSECUTIVE_FIXES"), (
+            "the old name counted one kind and the predicate now counts all "
+            "non-features; leaving it is a second source of truth")
         sys.path.remove(str(ROOT / "scripts"))

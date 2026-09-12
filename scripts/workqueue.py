@@ -461,7 +461,23 @@ def cmd_rewrite(args) -> int:
 #: including commits that fix its own findings, so without this the plan starves
 #: behind an unbounded stream of medium and low findings. Measured after
 #: fourteen cycles: 13 of 14 completed tasks were fixes.
-MAX_CONSECUTIVE_FIXES = 2
+#: How many consecutive non-feature cycles rule 7 allows before a feature is due.
+#:
+#: **Any non-feature counts, not just `fix`.** The predicate tested
+#: `kind == "fix"`, so a `chore` reset the streak and fix/chore/fix/chore never
+#: triggered while shipping nothing a user did not have before — and rule 7 is
+#: about exactly that: a validation session is one that ships no new
+#: capability, whatever the task was labelled. Caught on this tool's first real
+#: use, where the last two cycles were a fix and the chore that added the tool,
+#: and it reported "cadence is fine" with four features untouched.
+#:
+#: Severity deliberately does not enter. A high-severity fix ships a
+#: user-visible correction and is a fair argument for resetting the streak, but
+#: that case is already handled one branch earlier — an open high finding
+#: outranks the cadence rule outright. Letting high fixes reset it as well
+#: would double-count the same exception and reopen the path this bounds,
+#: since the auditor generates high findings faster than features get built.
+MAX_CONSECUTIVE_NON_FEATURES = 2
 
 
 def cmd_cadence(args) -> int:
@@ -473,7 +489,7 @@ def cmd_cadence(args) -> int:
     """
     data = load()
     done = [t for t in data["tasks"] if t.get("status") == "done"]
-    recent = done[-MAX_CONSECUTIVE_FIXES:]
+    recent = done[-MAX_CONSECUTIVE_NON_FEATURES:]
 
     print(f"last {len(recent)} completed:")
     for t in recent:
@@ -482,8 +498,8 @@ def cmd_cadence(args) -> int:
     high = [t for t in data["tasks"]
             if t.get("status") == "todo" and t.get("kind") == "fix"
             and t.get("severity") == "high"]
-    streak = (len(recent) >= MAX_CONSECUTIVE_FIXES
-              and all(t.get("kind") == "fix" for t in recent))
+    streak = (len(recent) >= MAX_CONSECUTIVE_NON_FEATURES
+              and all(t.get("kind") != "feature" for t in recent))
 
     if high:
         print(f"\nA HIGH finding is open (#{high[0]['id']}). It outranks the "
@@ -492,8 +508,9 @@ def cmd_cadence(args) -> int:
     if streak:
         features = [t for t in _sorted_todo(data["tasks"])
                     if t.get("kind") == "feature"]
-        print(f"\nFEATURE DUE: the last {MAX_CONSECUTIVE_FIXES} cycles were both "
-              "fixes, and no high finding is open.")
+        kinds = " and ".join(dict.fromkeys(t.get("kind", "?") for t in recent))
+        print(f"\nFEATURE DUE: the last {MAX_CONSECUTIVE_NON_FEATURES} cycles "
+              f"shipped no new capability ({kinds}), and no high finding is open.")
         if features:
             print(f"  take #{features[0]['id']}: {features[0]['title'][:70]}")
         else:
