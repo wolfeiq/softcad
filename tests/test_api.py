@@ -663,6 +663,81 @@ def _analysis(client, pid: str, kind: str, **params) -> dict:
         return msg
 
 
+def test_mass_properties_reach_the_browser(tmp_path, monkeypatch):
+    """A capability that stops at the Python layer is the bug most of this
+    project's recent work has been about, so the readout is asserted here
+    rather than only in tests/test_measure.py.
+
+    No `@pytest.mark.solve`: nothing solves. Two grid integrations of the seed
+    part run in about a second, which is the point of a readout — it answers
+    while you are still drawing.
+    """
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    project = client.post("/projects", json={"name": "mass", "seed": "graded_finger"}).json()
+
+    msg = _analysis(client, project["id"], "mass_properties")
+
+    assert msg["type"] == "analysis"
+    assert msg["kind"] == "mass_properties"
+    assert msg["envelope"]["name"] == "Geometry (no solve)"
+
+    named = {q["name"]: q for q in msg["quantities"]}
+    assert "volume" in named and "mass" in named and "mean density" in named
+    assert named["volume"]["unit"] == "mm^3"
+    assert named["mass"]["unit"] == "g"
+    assert named["volume"]["value"] > 0.0
+    assert named["mass"]["value"] > 0.0
+
+    # the uncertainty is the gap between the two grids, and it is what
+    # `certifiable` keys on -- a readout that certified itself because the
+    # arithmetic finished would mean nothing
+    assert named["volume"]["uncertainty"] is not None
+    assert msg["certifiable"] is True
+
+    # the centre of mass is reported per axis and carries the part's own frame
+    assert "centre of mass x" in named
+    assert named["centre of mass x"]["location"] is not None
+
+    joined = " ".join(msg["notes"]).lower()
+    assert "rest configuration" in joined, "the centre of mass is not deformation-invariant"
+    assert "cost" in joined, "the missing cost data must be stated, not silently dropped"
+
+
+def test_a_part_whose_bounds_clip_it_says_so_over_the_wire(tmp_path, monkeypatch):
+    """The failure mode the integrator exists to prevent, asserted end to end.
+
+    A 0.4mm fin reaching well past the body is invisible to both bounds sources
+    in this project, so the sampled box cuts it off. The readout must come back
+    marked uncertifiable and say why, rather than report a mass that is quietly
+    a lower bound.
+    """
+    from softcad.tree.document import Document
+    from softcad.tree.nodes import BooleanNode, BoxNode
+
+    doc = Document()
+    body = doc.add(BoxNode(name="Body", params={"size": [60.0, 10.0, 10.0],
+                                                "center": [0.0, 0.0, 0.0]}), set_root=False)
+    fin = doc.add(BoxNode(name="Fin", params={"size": [100.0, 0.4, 10.0],
+                                              "center": [20.0, 0.0, 0.0]}), set_root=False)
+    doc.add(BooleanNode(name="Finned", params={"op": "union"},
+                        inputs=[doc.get_node(body), doc.get_node(fin)]))
+
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    record = fresh.create("finned", doc)
+
+    msg = _analysis(client, record.id, "mass_properties")
+
+    assert msg["type"] == "analysis"
+    assert msg["certifiable"] is False, (
+        "the box clipped the fin, so the volume is a lower bound and nothing "
+        "here may certify it")
+    joined = " ".join(msg["notes"]).lower()
+    assert "lower bound" in joined
+    assert "bounds" in joined
+
+
 @pytest.mark.solve
 def test_a_convergence_study_reaches_the_browser(tmp_path, monkeypatch):
     """Every accuracy figure in this project is quoted against a closed form,

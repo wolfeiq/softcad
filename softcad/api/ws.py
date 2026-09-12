@@ -910,7 +910,23 @@ COMPLIANCE_SAMPLE_FRACTIONS = (0.25, 0.5)
 
 ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin",
                   "chamber_fill", "convergence", "curl_curve", "inverse_design",
-                  "interface_strain", "material_fit", "rod", "load_sensitivity")
+                  "interface_strain", "material_fit", "rod", "load_sensitivity",
+                  "mass_properties")
+
+#: The pair of grids a mass readout is integrated on. The coarse one is not
+#: decoration: the gap between them IS the reported uncertainty, and it is what
+#: `certifiable` keys on, because a geometric integral is trustworthy when it
+#: has stopped moving with resolution rather than when the arithmetic finished.
+#: 64 is `sample_volume`'s own default and 96 is the next step that reliably
+#: resolves a 1mm feature on a 60mm part.
+MASS_RESOLUTIONS = (64, 96)
+
+#: How far apart the two grids may land before the number stops being
+#: certifiable, as a fraction. Taken from `sim/convergence.CONVERGED_CHANGE`
+#: rather than invented here, so the two places in this repo that decide
+#: whether a number has converged use one threshold. The measured gaps on a
+#: uniform bar sit an order of magnitude inside it.
+MASS_CONVERGED_CHANGE = 0.02
 
 
 async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
@@ -960,6 +976,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         return
     if kind == "load_sensitivity":
         await _run_load_sensitivity(websocket, record, params, request_id)
+        return
+    if kind == "mass_properties":
+        await _run_mass_properties(websocket, record, params, request_id)
         return
 
     node_id = params["node_id"]
@@ -2795,6 +2814,180 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
 #: discretisation and not some other one. Mirrored here rather than imported
 #: so a change to either is visible as a change; a test pins them equal.
 ROD_SEGMENTS = 24
+
+
+async def _run_mass_properties(websocket, record, params: dict, request_id) -> None:
+    """What the part weighs and where it balances, with no solver in the path.
+
+    `PRODUCT.md:87` asks for a live mass, volume and density readout. Until now
+    the only mass in this repo was the lumped nodal mass inside the solvers,
+    which is never reported, so a user could export a part for casting and had
+    no way to ask what it weighs.
+
+    **Integrated twice, and the gap between the grids is the uncertainty.**
+    Every other analysis here decides `certifiable` from something the solver
+    says about itself. A geometric integral has no solver to ask, and "the
+    arithmetic completed" would be a meaningless thing to certify -- the
+    honest reading is the one `convergence` already uses, that a number is
+    trustworthy once it has stopped moving with resolution. So it runs on two
+    grids and reports `abs(fine - coarse)` as each quantity's uncertainty.
+
+    **Rest configuration only**, and the notes say so. Mass does not change
+    when a part deforms; the centre of mass does, and the deformed one is what
+    a righting moment needs. Reading this after a solve and assuming it
+    describes the deformed part would be wrong in exactly the way that matters
+    for the buoyancy readout `PRODUCT.md:119` asks for next.
+
+    **No material cost**, which the same PRODUCT.md line asks for. There is no
+    price anywhere in this repo and a figure per kilogram would be invented.
+    """
+    from ..measure import mass_properties
+    from ..report import TIER_ENVELOPES, Quantity
+
+    resolutions = params.get("resolutions") or MASS_RESOLUTIONS
+    try:
+        coarse_res, fine_res = (int(r) for r in resolutions)
+    except (TypeError, ValueError):
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "`resolutions` must be two integers, coarse then fine — "
+                       "the gap between them is what makes the number "
+                       "certifiable or not.",
+        })
+        return
+    if coarse_res < 8 or fine_res <= coarse_res:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"resolutions must rise and start at 8 or more; got "
+                       f"{coarse_res} then {fine_res}.",
+        })
+        return
+
+    bounds = params.get("bounds")
+    if bounds is not None:
+        bounds = (tuple(bounds[0]), tuple(bounds[1]))
+
+    total = 2
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": total})
+
+    def run():
+        field = record.document.compile()
+        return (mass_properties(field, resolution=coarse_res, bounds=bounds),
+                mass_properties(field, resolution=fine_res, bounds=bounds))
+
+    try:
+        (coarse, fine), solver_notes = await asyncio.to_thread(
+            _capturing_solver_notes, run)
+    except ValueError as exc:
+        # `tight_bounds` raises on a part its coarse lattice never sees -- a
+        # 60x0.3x40 plate, for one. The message says to pass bounds, so it is
+        # forwarded rather than turned into a number.
+        await websocket.send_json({
+            "type": "error", "request_id": request_id, "message": str(exc)})
+        return
+
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": total, "total": total})
+
+    def _gap(a, b):
+        return abs(float(a) - float(b))
+
+    volume_gap = _gap(fine.volume_mm3, coarse.volume_mm3)
+    volume_converged = volume_gap <= MASS_CONVERGED_CHANGE * abs(fine.volume_mm3)
+    basis = (f"cell-centred grid with a partial-cell fraction, {fine_res} cells "
+             f"along the longest axis, against {coarse_res}")
+
+    built = [
+        Quantity(
+            name="volume",
+            value=float(fine.volume_mm3),
+            unit="mm^3",
+            basis=basis,
+            uncertainty=volume_gap,
+            trustworthy=bool(volume_converged and fine.contained),
+        ),
+    ]
+
+    if fine.has_material:
+        mass_gap = _gap(fine.mass_g, coarse.mass_g)
+        built.append(Quantity(
+            name="mass",
+            value=float(fine.mass_g),
+            unit="g",
+            basis=basis + "; density from the material field at each cell centre",
+            uncertainty=mass_gap,
+            trustworthy=bool(
+                mass_gap <= MASS_CONVERGED_CHANGE * abs(fine.mass_g) and fine.contained),
+        ))
+        built.append(Quantity(
+            name="mean density",
+            value=float(fine.mean_density_kg_m3),
+            unit="kg/m^3",
+            basis="mass over volume, both from the fine grid",
+            trustworthy=bool(volume_converged and fine.contained),
+        ))
+        # The centre of mass is compared in ABSOLUTE mm, never relatively: a
+        # symmetric part in its own frame has a centre of mass of exactly 0.0,
+        # and a relative gate there divides by zero.
+        centre_gap = float(np.linalg.norm(
+            np.asarray(fine.centre_of_mass_mm) - np.asarray(coarse.centre_of_mass_mm)))
+        for axis, value in zip("xyz", fine.centre_of_mass_mm):
+            built.append(Quantity(
+                name=f"centre of mass {axis}",
+                value=float(value),
+                unit="mm",
+                basis=basis + "; density-weighted, in the document's own frame",
+                uncertainty=centre_gap,
+                trustworthy=bool(centre_gap <= 0.05 and fine.contained),
+                location=tuple(float(v) for v in fine.centre_of_mass_mm),
+            ))
+
+    quantities = [q.to_dict() for q in built]
+
+    notes = [
+        "REST CONFIGURATION. Every number here integrates the undeformed part. "
+        "Mass is the same whatever the part is doing, but the centre of mass "
+        "is not, and a solved part's balance point is not this one.",
+        "No material cost, because there is no price data in this project. It "
+        "is omitted for want of a number, not forgotten.",
+        f"Integrated on two grids, {coarse_res} and {fine_res} cells along the "
+        f"longest axis; the uncertainty on each quantity is the gap between "
+        f"them. A feature thinner than one cell is OVERESTIMATED, because a "
+        f"cell whose centre sits just outside a thin wall still counts part of "
+        f"it: a 0.4mm fin reads 4.18% high at resolution 64 and 0.27% at 160.",
+    ]
+    if not fine.contained:
+        notes.append(
+            "THE SAMPLED BOX DOES NOT CONTAIN THE PART, so every number here is "
+            "a LOWER BOUND rather than a measurement. The outer shell of the "
+            "grid still holds solid after growing the box, which means the "
+            "automatic bounds clipped something -- a thin fin or a spur is the "
+            "usual cause, and neither bounds source in this project sees a "
+            "feature finer than its own sampling lattice. Pass `bounds` that "
+            "contain the part.")
+    if not volume_converged:
+        notes.append(
+            f"The two grids disagree by {volume_gap:.4g} mm^3, more than the "
+            f"{MASS_CONVERGED_CHANGE:.0%} this project calls converged, so the "
+            "volume has not settled. Raise the resolutions.")
+    notes.extend(solver_notes)
+
+    certifiable = bool(volume_converged and fine.contained)
+    _retain_report(record, "Mass properties", "geometry", built, notes,
+                   kind="mass_properties")
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "mass_properties",
+        "quantities": quantities,
+        "series": [],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["geometry"].to_dict(),
+        "certifiable": certifiable,
+        "notes": notes,
+        "retained": True,
+    })
 
 
 async def _run_rod(websocket, record, params: dict, request_id) -> None:

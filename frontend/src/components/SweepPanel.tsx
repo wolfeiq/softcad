@@ -54,6 +54,7 @@ const ANALYSIS_LABELS: Record<string, string> = {
   material_fit: 'Material fit',
   rod: 'Rod deflection',
   load_sensitivity: 'Load sensitivity',
+  mass_properties: 'Mass properties',
 }
 
 /**
