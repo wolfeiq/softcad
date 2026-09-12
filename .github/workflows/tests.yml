@@ -39,15 +39,42 @@ name: tests
 
 on:
   push:
+    # Mainline only, and not for bookkeeping. The loop pushes after every task
+    # AND again after every queue update — LOOP.md's "push after every feature,
+    # no exceptions" — so roughly half of all pushes change only
+    # `.claude/queue.json`, which no test reads. Measured on 2026-09-11: 65
+    # commits, 35 of them queue-only, every one triggering a full fast +
+    # frontend run. A path filter halves the bill without weakening anything:
+    # if a queue edit could break a test, that test is reading the live queue
+    # and has a worse problem.
+    branches: [main]
+    paths-ignore:
+      - '.claude/**'
+      - '**.md'
   pull_request:
   # The solve job's `if:` has always named this, but it was never listed
   # here — so the tier that claimed to be runnable on demand was not, and
   # the only way to exercise it was to wait for the cron.
   workflow_dispatch:
   schedule:
-    # 03:17 UTC — an odd minute on purpose, to sit off the hour where every
-    # scheduled job on the platform lands at once.
-    - cron: "17 3 * * *"
+    # WEEKLY, not nightly, and the reason is cost rather than taste.
+    #
+    # This job is four shards each capped at 180 minutes, and GitHub bills a
+    # matrix job per shard — so a nightly run is up to TWELVE hours of
+    # billable runner time every night, about 360 hours a month. A1 records
+    # that this tier has never completed a run, so those hours were being
+    # spent on a job that has not reported a usable result once.
+    #
+    # Weekly keeps the tier alive — it is the only thing standing between this
+    # project and a confidently wrong number, and deleting it to save money
+    # would be trading the bill for the correctness the bill exists to buy —
+    # while cutting its cost sevenfold. Sunday 03:17 UTC, still an odd minute
+    # to sit off the hour where every scheduled job on the platform lands.
+    #
+    # `workflow_dispatch` above is the escape hatch: run it on demand when a
+    # commit actually warrants the validation, rather than paying for a nightly
+    # pass over commits that mostly do not.
+    - cron: "17 3 * * 0"
 
 jobs:
   fast:
