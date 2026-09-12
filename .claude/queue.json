@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 95,
+  "next_id": 101,
   "tasks": [
     {
       "id": 1,
@@ -1223,6 +1223,84 @@
       "source": "auditor",
       "severity": "high",
       "evidence": ".solve-tier/results.json and .solve-tier/chunk-1.log hold the failing run: chunk 1, 4002s, one failure. Chunks 0, 2 and 3 passed (7454s, 852s, 1518s). Isolation re-run: `pytest tests/test_api.py -m solve -k trustworthy_comparison_still` -> 1 passed in 187.31s. The test is at tests/test_api.py:1680, asserting msg['notes'] == [] on a compare_materials call with materials=['ecoflex_00_30','dragon_skin_30'], frames=2, resolution=5. The warning text comes from the spatial-coherence check in the solver, and states that sim.compare ranks by max_displacement."
+    },
+    {
+      "id": 95,
+      "seq": 95,
+      "front": false,
+      "kind": "fix",
+      "title": "seat_reachability's surface band scales with the insert, so a thin cast skin reads as an opening -- and the error runs in the unsafe direction",
+      "why": "fab/mold.py:307 tested `abs(insert_sdf) < pad` with `pad = 0.05 * span` of the INSERT's bounds. That is not a sampling tolerance, it is a skin thickness in disguise: any insert enclosed by less cast material than the band reads as breaking the part surface. The function's own docstring promises the opposite -- 'a miss is conservative in the safe direction: it reports a seat as enclosed' -- so the one direction it must not fail in is the one it fails in. A user is told to pre-seat an insert that is sealed inside the part, and finds out at the bench.",
+      "status": "done",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "sphere(4) centred at (0,0,5.6) inside sphere(10) is enclosed by a 0.4mm skin everywhere -- max part-SDF over the insert surface is -0.4002, negative at every point -- yet seat_reachability returns (('thin 0', True),). The band for that insert is 0.69mm, wider than the skin.",
+      "commit": "0f20d1d",
+      "done_seq": 32
+    },
+    {
+      "id": 96,
+      "seq": 96,
+      "front": false,
+      "kind": "fix",
+      "title": "_part_bounds has a geometry-dependent cliff and seat_reachability calls it unguarded, so a flat insert is a 500 from the mold route",
+      "why": "fab/mold.py:294 calls `_part_bounds(field)` on the INSERT with nothing around it. `_auto_bounds` grows a cubical probe grid and a high-aspect-ratio slab slips between its samples, so the failure is not a size limit but a shape cliff. It escapes api/export.py's export_mold as an unhandled 500 on a document that exported fine the day before the insert was declared -- and a flat plate is the embedded-PCB case PRODUCT.md:110 names as the target for this feature.",
+      "status": "done",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "_part_bounds(sc.box((40., 40., 1.0))) raises ValueError: could not auto-detect bounds; so does (40, 40, 0.5); (30, 30, 0.8) succeeds.",
+      "commit": "0f20d1d",
+      "done_seq": 33
+    },
+    {
+      "id": 97,
+      "seq": 97,
+      "front": false,
+      "kind": "fix",
+      "title": "seat_reachability accepts `parting` and never uses it, so it answers globally for a per-half question",
+      "why": "The signature advertises behaviour the body does not have. The seat is a lump of mold material in EACH half separately, so an insert reaching the surface on only one side of the parting surface leaves a connected seat there and an island in the other -- and the global answer calls that reachable, telling the user to pre-seat an insert one half cannot hold.",
+      "status": "done",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "sphere(10) with a 4x4x16 post centred at (0,0,-5), parting z=0: meshing both halves at 72^3 gives core 1 body, cavity 2. A 4x4x6 stud at (0,0,-8), wholly below the plane, gives 1 and 1 -- so the per-half rule must not simply require both sides to open.",
+      "commit": "0f20d1d",
+      "done_seq": 34
+    },
+    {
+      "id": 98,
+      "seq": 98,
+      "front": false,
+      "kind": "fix",
+      "title": "seat_reachability accepts `bounds` and never uses it, and falls back to halves.part when `unseated` is missing",
+      "why": "Two unused-or-wrong inputs in one signature. `bounds` is accepted and dropped, which is the natural escape hatch for the _part_bounds cliff above. And `reference = halves.unseated if halves.unseated is not None else halves.part` fails SILENTLY and in the all-clear direction: `part` already has the seats cut out of it, so every seat measures as reachable. That silent fallback is the exact failure `unseated` was added to prevent.",
+      "status": "done",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "fab/mold.py:306 (the fallback) and the unused `bounds` parameter at :293.",
+      "commit": "0f20d1d",
+      "done_seq": 35
+    },
+    {
+      "id": 99,
+      "seq": 99,
+      "front": false,
+      "kind": "feature",
+      "title": "The mold seat tests build a part that excludes the insert, while Document.compile() unions it in -- the unit fixtures do not have the shape the product produces",
+      "why": "tests/test_fab.py's seat fixtures call two_part_mold(part=sc.sphere(10), inclusions=[box]) where the box is NOT part of the part field. Every document the API produces does the opposite: RigidInclusionNode compiles to a union, so the insert's volume is inside the compiled part and the insert never has material outside it. The two shapes give opposite answers to 'is insert material outside the cast solid', and a seat check written against the unit fixture passed all five fab tests while being constant-false on every real document -- caught only by test_a_declared_insert_reaches_the_mold_export at the route level. Either build the fab fixtures by unioning the insert into the part (matching Document.compile()) or assert in each that the fixture has the same containment relationship the route produces. Check tests/test_rigid_inclusion.py for the same gap before deciding which.",
+      "status": "obsolete",
+      "source": "plan",
+      "obsolete_why": "misfiled as a feature; it is a test-fidelity defect and belongs at fix priority",
+      "superseded_by": "100"
+    },
+    {
+      "id": 100,
+      "seq": 100,
+      "front": false,
+      "kind": "fix",
+      "title": "The mold seat tests build a part that excludes the insert, while Document.compile() unions it in -- the unit fixtures do not have the shape the product produces",
+      "why": "tests/test_fab.py's seat fixtures call two_part_mold(part=sc.sphere(10), inclusions=[box]) where the box is NOT part of the part field. Every document the API produces does the opposite: RigidInclusionNode compiles to a union, so the insert's volume is inside the compiled part and the insert never has material outside it. The two shapes give opposite answers to 'is insert material outside the cast solid', and a seat check written against the unit fixture passed all five fab tests while being constant-false on every real document -- caught only by test_a_declared_insert_reaches_the_mold_export at the route level, during the #95-#98 fix. Either build the fab fixtures by unioning the insert into the part (matching Document.compile()) or assert in each that the fixture has the same containment relationship the route produces. Check tests/test_rigid_inclusion.py for the same gap before deciding which.",
+      "status": "todo",
+      "source": "the #95-#98 fix cycle"
     }
   ]
 }
