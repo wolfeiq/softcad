@@ -29,6 +29,7 @@ from ..fab import (
     parting_plane,
     registration_pins,
     sample_volume,
+    seat_reachability,
     two_part_mold,
 )
 from ..mesh import repair
@@ -49,6 +50,16 @@ class MoldRequest(BaseModel):
     pin_radius: float = 2.0
     pin_height: float = 8.0
     resolution: int = 80
+    #: Added to a declared insert's seat so the insert actually drops in.
+    #:
+    #: Mirrors `pin_radius`'s neighbour `mold.pin_clearance` at 0.15 and
+    #: carries the same status: it is the same physical fit -- a printed socket
+    #: receiving a rigid body -- and the same UNMEASURED number. It is
+    #: deliberately not derived from `fab/shrinkage.py`, which compensates the
+    #: CAST material and points the other way physically: silicone shrinks onto
+    #: an insert and grips it. Naming the coupling to the pin figure is honest;
+    #: manufacturing a tolerance out of the shrinkage model would not be.
+    seat_clearance: float = 0.15
 
 
 class VolumeRequest(BaseModel):
@@ -77,6 +88,27 @@ def _compile(project_id: str):
     if record.document.is_empty:
         raise HTTPException(400, "project has no geometry")
     return record.document.compile()
+
+
+def _compile_with_document(project_id: str):
+    """`(field, document)`, for routes that need design intent as well as shape.
+
+    `_compile` returns a `Field`, and a Field cannot say which of its volume is
+    a declared rigid insert -- a union erases which operand a point came from
+    and every op in `fields/ops.py` drops `provenance`. That erasure is why
+    `Document.inclusions()` exists at all, and why a route needing the fact has
+    to keep the document rather than the compiled shape.
+
+    Separate from `_compile` so routes that genuinely only need geometry are
+    not handed a document they might start guessing from.
+    """
+    try:
+        record = store.get(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "project not found")
+    if record.document.is_empty:
+        raise HTTPException(400, "project has no geometry")
+    return record.document.compile(), record.document
 
 
 def _stl_bytes(field, resolution) -> bytes:
@@ -266,7 +298,7 @@ def export_mold(project_id: str, body: MoldRequest):
     the report travels with the files because an unmoldable geometry still
     produces perfectly valid-looking STLs, and silently handing those over is
     how a user finds out at the casting bench instead of at the screen."""
-    field = _compile(project_id)
+    field, document = _compile_with_document(project_id)
     parting = parting_plane(body.axis, body.value)
 
     pins = None
@@ -275,15 +307,27 @@ def export_mold(project_id: str, body: MoldRequest):
             [tuple(p) for p in body.pin_positions], radius=body.pin_radius, height=body.pin_height
         )
 
-    halves = two_part_mold(field, parting, wall=body.wall, shrink=body.shrink, pins=pins)
+    # Declared inserts are placed, not cast: the cavity leaves them a seat
+    # rather than a void to fill. Read off the DOCUMENT, because the
+    # compiled field cannot say which volume was declared rigid.
+    inclusions = document.inclusions()
+    halves = two_part_mold(field, parting, wall=body.wall, shrink=body.shrink,
+                           pins=pins, inclusions=inclusions,
+                           seat_clearance=body.seat_clearance)
     report = detect_undercuts(field, parting, resolution=48)
+    seats = seat_reachability(halves, parting)
     resolution = (body.resolution,) * 3
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(f"{project_id}_core.stl", _stl_bytes(halves.core, resolution))
         archive.writestr(f"{project_id}_cavity.stl", _stl_bytes(halves.cavity, resolution))
-        archive.writestr("undercut_report.txt", report.summary() + "\n")
+        # One report, both questions. A user at the casting bench asks "can I
+        # pour this", and the answers are "will the halves release" and "can
+        # I get the inserts in" -- two files would mean reading one and
+        # missing the other.
+        archive.writestr("undercut_report.txt",
+                         report.summary() + "\n" + seats.summary() + "\n")
     buffer.seek(0)
 
     return StreamingResponse(
@@ -293,6 +337,12 @@ def export_mold(project_id: str, body: MoldRequest):
             "Content-Disposition": f'attachment; filename="{project_id}_mold.zip"',
             "X-Undercut-Fraction": f"{report.fraction:.4f}",
             "X-Moldable": "true" if report.is_moldable else "false",
+            # Beside X-Moldable and deliberately not folded into it: a
+            # floating seat does not make the mold unmoldable, it makes the
+            # insert un-pre-seatable. Conflating them would tell a user
+            # their mold is broken when what they need is a pour order.
+            "X-Inserts-Seated": str(len(halves.seats)),
+            "X-Seats-Reachable": "true" if seats.all_reachable else "false",
         },
     )
 

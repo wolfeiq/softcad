@@ -13,6 +13,7 @@ from softcad.fab import (
     material_labels,
     parting_plane,
     registration_pins,
+    seat_reachability,
     sample_volume,
     two_part_mold,
     write_slice_stack,
@@ -51,6 +52,98 @@ def test_mold_halves_are_solid_where_they_should_be():
 
     # nor outside the block
     assert _at(halves.core, (0, 0, -40)) > 0
+
+
+def _declared(field, kind="endcap", node_id=""):
+    """A `RigidInclusion` as `Document.inclusions()` hands them over.
+
+    Built here rather than taken from a seed because NO document in this repo
+    declares an inclusion — the authoring path exists (Toolbar places the node,
+    ParamPanel edits it) and nothing has used it. A fixture inferred from
+    material contrast instead would be the guessing `sim/inclusion.py` exists
+    to refuse.
+    """
+    from softcad.sim.inclusion import RigidInclusion
+
+    return RigidInclusion(field=field, preset="pla", kind=kind, node_id=node_id)
+
+
+def test_a_declared_insert_gets_a_seat_rather_than_being_cast_over():
+    """Stage 3's third bullet. Without this the cavity is cut around the whole
+    part and a rigid insert is molded as though silicone will be poured where
+    it sits — the mold has no seat and the pour has no idea one is coming."""
+    part = sc.sphere(10.0)
+    insert = sc.box((8.0, 8.0, 8.0), center=(0.0, 0.0, -8.0))
+    halves = two_part_mold(part, parting_plane("z", 0.0), wall=6.0,
+                           inclusions=[_declared(insert)])
+
+    assert len(halves.seats) == 1
+    # the insert's volume is MOLD MATERIAL now, not void: the seat holds it
+    assert _at(halves.core, (0, 0, -8)) < 0, (
+        "the insert's volume should be solid mold, so the insert has something "
+        "to sit in")
+    # and the soft part around it is still void, where silicone goes
+    assert _at(halves.core, (0, 0, -2)) > 0
+
+
+def test_the_seat_is_cut_at_nominal_size_from_the_shrunk_cavity():
+    """The ordering trap, and it looks normal when it is backwards.
+
+    `shrink` grows the cavity so the CAST material can contract into size. A
+    rigid insert does not cure-shrink, so it is subtracted at nominal size from
+    the already-grown cavity. Growing the difference instead would shrink the
+    seat while growing the void — wrong on both counts, and the mold still
+    exports cleanly.
+    """
+    part = sc.sphere(10.0)
+    insert = sc.box((8.0, 8.0, 8.0), center=(0.0, 0.0, -8.0))
+    grown = two_part_mold(part, parting_plane("z", 0.0), wall=6.0, shrink=0.5,
+                          inclusions=[_declared(insert)], seat_clearance=0.0)
+    plain = two_part_mold(part, parting_plane("z", 0.0), wall=6.0, shrink=0.0,
+                          inclusions=[_declared(insert)], seat_clearance=0.0)
+
+    # the CAVITY grew with shrink...
+    assert _at(grown.part, (0, 0, 10.2)) < _at(plain.part, (0, 0, 10.2))
+    # ...while the seat did not: the insert's own face sits where it was drawn
+    for probe in ((0, 0, -4.2), (3.9, 0, -8)):
+        assert _at(grown.part, probe) > 0 and _at(plain.part, probe) > 0, (
+            f"the seat at {probe} should be outside the cast volume in both")
+
+
+def test_an_enclosed_seat_is_reported_not_refused():
+    """A fully interior insert leaves an island: the seat has no path to the
+    block, so each half meshes as two disconnected bodies. That is not an
+    invalid mold — it is an insert that must be dropped in DURING the pour,
+    which is how an embedded PCB normally gets into a cast part.
+
+    So it reports rather than refuses, following `export_mold`'s stated
+    principle that the danger is the silent valid-looking STL and the remedy is
+    the report travelling with the files.
+    """
+    part = sc.sphere(10.0)
+    halves = two_part_mold(part, parting_plane("z", 0.0), wall=6.0,
+                           inclusions=[_declared(sc.sphere(4.0), kind="pcb")])
+    report = seat_reachability(halves)
+
+    assert not report.all_reachable
+    summary = report.summary()
+    assert "pcb" in summary, (
+        f"the report must name WHICH insert floats, not 'insert 0': {summary}")
+    # the consequence and the exits, not a bare warning
+    assert "place the insert" in summary or "pour" in summary
+    assert "parting surface" in summary
+
+
+def test_a_seat_that_breaks_the_surface_is_reachable():
+    """The other pole. Without it, a reachability check that always said
+    "enclosed" would pass the test above and be useless."""
+    part = sc.sphere(10.0)
+    insert = sc.box((8.0, 8.0, 8.0), center=(0.0, 0.0, -8.0))
+    report = seat_reachability(
+        two_part_mold(part, parting_plane("z", 0.0), wall=6.0,
+                      inclusions=[_declared(insert)]))
+    assert report.all_reachable
+    assert "before the pour" in report.summary()
 
 
 def test_mold_halves_mesh_watertight():

@@ -59,6 +59,87 @@ def test_mold_export_ships_both_halves_and_the_undercut_report(tmp_path, monkeyp
     assert resp.headers["x-moldable"] in ("true", "false")
 
 
+def _project_with_insert(fresh, buried: bool):
+    """A project whose document actually declares a rigid inclusion.
+
+    Built here because NO seed and no saved project in this repo declares one.
+    `Document.inclusions()` returns [] for every one of them — `graded_finger`'s
+    PLA base is a MaterialAssign smooth-unioned to the tip, which is a material
+    contrast and not a declaration. That distinction is the feature: inferring
+    an insert from stiffness is the guessing `sim/inclusion.py` refuses.
+
+    `buried` picks which of the two cases the route has to tell apart — an
+    insert enclosed by the cast volume, whose seat is an island, against one
+    that breaks the surface and can be pre-seated.
+    """
+    from softcad.tree.document import Document
+    from softcad.tree.nodes import (BoxNode, MaterialAssignNode,
+                                    RigidInclusionNode, SphereNode)
+
+    doc = Document()
+    body = doc.add(SphereNode(name="Body", params={"radius": 10.0}), set_root=False)
+    soft = doc.add(MaterialAssignNode(name="Soft", params={"preset": "ecoflex_00_30"},
+                                      inputs=[doc.get_node(body)]), set_root=False)
+    centre = (0.0, 0.0, 0.0) if buried else (0.0, 0.0, -8.0)
+    insert = doc.add(BoxNode(name="Insert", params={"size": [6.0, 6.0, 6.0],
+                                                    "center": list(centre)}), set_root=False)
+    doc.add(RigidInclusionNode(name="Mount",
+                               params={"preset": "pla", "kind": "pcb" if buried else "endcap"},
+                               inputs=[doc.get_node(soft), doc.get_node(insert)]))
+    return fresh.create("insert", doc).id
+
+
+def test_a_declared_insert_reaches_the_mold_export(tmp_path, monkeypatch):
+    """The assertion the plan exists for: a capability that stops at the API
+    boundary is the bug. `two_part_mold` grew an `inclusions` argument, but the
+    route compiled the document to a Field and threw the document away — so
+    nothing a user could click would ever pass one.
+    """
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _project_with_insert(fresh, buried=False)
+
+    resp = client.post(f"/export/{pid}/mold",
+                       json={"axis": "z", "value": 0.0, "wall": 8.0, "resolution": 48})
+    assert resp.status_code == 200
+    assert resp.headers["x-inserts-seated"] == "1", (
+        "the route did not see the declared inclusion")
+    assert resp.headers["x-seats-reachable"] == "true"
+
+    archive = zipfile.ZipFile(io.BytesIO(resp.content))
+    report = archive.read("undercut_report.txt").decode()
+    assert "endcap" in report, f"the report must name the insert: {report!r}"
+    assert "before the pour" in report
+
+
+def test_a_buried_insert_is_reported_as_needing_a_mid_pour_placement(tmp_path, monkeypatch):
+    """An insert enclosed by the cast volume leaves a seat with no path to the
+    block. The STLs are valid and the mold is not wrong — the insert simply
+    cannot be pre-seated, which is how an embedded PCB normally goes in.
+
+    Reported rather than refused, following `export_mold`'s own principle that
+    the danger is the silent valid-looking STL. The export must still succeed:
+    refusing would forbid the case PRODUCT.md:110 names.
+    """
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _project_with_insert(fresh, buried=True)
+
+    resp = client.post(f"/export/{pid}/mold",
+                       json={"axis": "z", "value": 0.0, "wall": 8.0, "resolution": 48})
+    assert resp.status_code == 200, "a floating seat is reported, never refused"
+    assert resp.headers["x-inserts-seated"] == "1"
+    assert resp.headers["x-seats-reachable"] == "false"
+    # and NOT conflated with moldability: the halves still release
+    assert resp.headers["x-moldable"] == "true", (
+        "a floating seat is not an undercut; telling the user their mold is "
+        "unmoldable would send them to fix the wrong thing")
+
+    report = zipfile.ZipFile(io.BytesIO(resp.content)).read("undercut_report.txt").decode()
+    assert "pcb" in report
+    assert "enclosed" in report and "pour" in report
+
+
 def test_undercut_endpoint_reports_moldability(tmp_path, monkeypatch):
     _fresh_store(tmp_path, monkeypatch)
     client = TestClient(app)
