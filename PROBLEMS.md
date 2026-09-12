@@ -14,10 +14,10 @@ Nothing in this file is a plan. `instructions_mary.md` holds the build order and
 
 Things that are supposed to work and do not.
 
-### A1 · The solve tier has never completed a run — **the important one**
+### A1 · The solve tier completed, once, locally — and found one real defect
 
-The physics-validation tier has not produced a single successful result since CI was
-created. Three runs, three non-results:
+For most of this project's life the physics-validation tier had never produced a single
+successful result. Three runs on GitHub, three non-results:
 
 | Run | Outcome |
 |---|---|
@@ -37,11 +37,42 @@ Both nightlies recorded failures nobody could name. pytest writes its summary �
 appends each failure to `SOLVE_FAILURE_LOG` the instant it happens. That makes the failures
 *visible*. It does not repair them.
 
-**Still open:** the failures themselves. At least one shard is red. The names are pending
-the run completing — GitHub does not release job logs until the whole run finishes.
+**Completed 2026-09-12, on this laptop, in 3h17m.** `scripts/solve_tier.py` runs it in four
+resumable chunks; chunks took 7454s, 4002s, 852s and 1518s. That is the first end-to-end
+result the tier has ever produced, and it cost nothing — the three GitHub attempts above
+are why the nightly was removed rather than given a bigger cap.
 
-Until this is green, every accuracy figure in `ROADMAP.md` and `report.TIER_ENVELOPES` is
-resting on a tier that has not run to completion in its current form.
+**One failure, and it was worth the three hours.**
+`tests/test_api.py::test_a_trustworthy_comparison_still_certifies` went red in chunk 1 and
+passed on its own, which made it look like flakiness and was something worse: a validation
+tier whose result depends on execution order validates nothing, because a green run means
+the order happened to be favourable.
+
+Diagnosed 2026-09-12 (queue #108 → #109). `peak_coherence` measures how far the peak
+displacement sits from its neighbours **as a ratio**, so it is scale-free: the same field
+rescaled by 1e-15 scores identically. Its only guard is an exactly-zero field. The spike
+check runs on every frame a comparison solves, *including the undeformed one*, where the
+displacement is numerical noise — and noise has no shape, so it scores whatever noise
+scores. Four independent noise fields at peak ~3e-12 scored 1.01 to 1.11 against a limit of
+0.5. Whether the undeformed frame's noise is ~1e-12 (warns) or ~5e-5 and smoother (quiet)
+turns on floating-point details that shift with what else is loaded in the process, which
+is the whole of the order-dependence.
+
+It is an **import**, not a preceding test: running only the two relevant tests while
+importing chunk 1's 22 files reproduces the failure in 8m13s, at coherence 0.9283 and
+0.7476 — the same 0.93 and 0.75 the three-hour run recorded — and the same two tests with
+one file imported pass. The other three candidates are ruled out by measurement, not
+argument: the global RNG hash is identical at every event in both runs, the mesh and tet
+hashes are identical, and `warnings.filters` is unchanged in depth and contents.
+
+**The assertion is right and the warning is wrong.** The fix is a magnitude floor on the
+spike check, derived from a tolerance the solver already has rather than invented — see
+#109, which says so at length, because a hand-picked floor would be the same defect as the
+band in #95.
+
+**Still open:** the floor itself is unfixed, so the tier is still order-dependent. Until it
+is green *and* order-independent, every accuracy figure in `ROADMAP.md` and
+`report.TIER_ENVELOPES` rests on a tier that has run to completion exactly once.
 
 ### A2 · The build loop has been stopped for two days
 
