@@ -21,6 +21,13 @@ schedules it. `LOOP.md`'s standing constraint is that two heavy numeric
 processes must not run at once, and the loop's own gate is a heavy numeric
 process. Run this when the loop is idle or paused.
 
+**ASCII only in anything this file PRINTS.** The Windows console it runs on is
+cp1252, and one arrow in a `print` raised `UnicodeEncodeError` and killed the
+runner after chunk 0 had already spent two hours. The chunk's verdict survived
+because it is written the moment it lands -- which is the argument for the state
+file -- but the crash still cost the rest of the run. Docstrings and comments
+are safe; they are never encoded to the console.
+
 Usage:
 
     python scripts/solve_tier.py            # run, skipping chunks already green
@@ -127,7 +134,7 @@ def main() -> int:
             elif result["passed"]:
                 print(f"  chunk {index}: passed in {result['seconds']}s")
             else:
-                print(f"  chunk {index}: FAILED — {len(result['failures'])} test(s)")
+                print(f"  chunk {index}: FAILED -- {len(result['failures'])} test(s)")
                 for name in result["failures"]:
                     print(f"      {name}")
         return 0
@@ -137,14 +144,14 @@ def main() -> int:
         previous = state.get(str(index))
         if previous and previous["passed"]:
             print(f"chunk {index}: already green, skipping "
-                  f"({previous['seconds']}s) — --fresh to redo", flush=True)
+                  f"({previous['seconds']}s) -- --fresh to redo", flush=True)
             continue
-        print(f"chunk {index}: {len(files)} files, running…", flush=True)
+        print(f"chunk {index}: {len(files)} files, running...", flush=True)
         result = run_chunk(index, files)
         state[str(index)] = result
         save_state(state)
         mark = "passed" if result["passed"] else f"FAILED ({len(result['failures'])})"
-        print(f"chunk {index}: {mark} in {result['seconds']}s → {result['log']}",
+        print(f"chunk {index}: {mark} in {result['seconds']}s -> {result['log']}",
               flush=True)
         for name in result["failures"]:
             print(f"    {name}", flush=True)
@@ -152,7 +159,7 @@ def main() -> int:
     failed = [i for i in range(CHUNKS)
               if not state.get(str(i), {}).get("passed", False)]
     if failed:
-        print(f"\nsolve tier RED: chunks {failed} — see .solve-tier/chunk-N.log")
+        print(f"\nsolve tier RED: chunks {failed} - see .solve-tier/chunk-N.log")
         return 1
     print("\nsolve tier green: every chunk passed")
     return 0
