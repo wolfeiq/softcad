@@ -146,6 +146,109 @@ def test_a_seat_that_breaks_the_surface_is_reachable():
     assert "before the pour" in report.summary()
 
 
+def test_a_thin_skin_over_an_insert_is_not_a_way_out():
+    """The insert is enclosed, by 0.4mm of silicone rather than by 4mm, and an
+    enclosure is an enclosure.
+
+    The first version of this check asked whether a point within `0.05 x span`
+    of the insert's SURFACE was outside the part, which is not a tolerance but
+    a skin thickness in disguise — for a sphere(4) insert the band was 0.69mm,
+    so a 0.4mm skin fell inside it and the seat reported reachable. Wrong in
+    the direction that matters: it tells someone at the bench to pre-seat an
+    insert that is sealed inside the part.
+
+    The skin is now measured rather than compared against a band, and comes
+    back as the real number: minimum `insert - cast` over the insert's
+    neighbourhood is 0.4017, against -0.4002 for the part's SDF on the insert
+    surface. Positive is enclosed, at any insert size.
+    """
+    part = sc.sphere(10.0)
+    skinned = sc.sphere(4.0, center=(0.0, 0.0, 5.6))
+    halves = two_part_mold(part, parting_plane("z", 0.0), wall=6.0,
+                           inclusions=[_declared(skinned, kind="pcb")])
+
+    report = seat_reachability(halves, parting_plane("z", 0.0))
+    assert not report.all_reachable, (
+        "an insert under a 0.4mm skin is enclosed; only a hole in the skin "
+        "would make it pre-seatable")
+
+
+def test_an_insert_is_judged_per_half_not_across_the_parting_surface():
+    """The seat is a lump of mold material in EACH half, separately.
+
+    A 4x4x16 post through the bottom of sphere(10) crosses z=0, so it breaks
+    the surface on the core's side and is buried on the cavity's. Measured by
+    meshing both halves: core 1 body, cavity 2 — the cavity's seat is an
+    island. Asked globally the post looks reachable, and the user is told to
+    pre-seat an insert one half cannot hold.
+
+    The second half of the assertion is what keeps this from being an
+    always-false check: a stud that stays on one side leaves nothing in the
+    other to float, and is genuinely pre-seatable (1 body in both halves).
+    """
+    part = sc.sphere(10.0)
+    parting = parting_plane("z", 0.0)
+
+    crossing = sc.box((4.0, 4.0, 16.0), center=(0.0, 0.0, -5.0))
+    crossed = seat_reachability(
+        two_part_mold(part, parting, wall=6.0,
+                      inclusions=[_declared(crossing, kind="post")]), parting)
+    assert not crossed.all_reachable, (
+        "the cavity half meshes as two bodies; its share of this seat floats")
+
+    one_sided = sc.box((4.0, 4.0, 6.0), center=(0.0, 0.0, -8.0))
+    kept = seat_reachability(
+        two_part_mold(part, parting, wall=6.0,
+                      inclusions=[_declared(one_sided, kind="stud")]), parting)
+    assert kept.all_reachable, (
+        "a half that holds no part of the insert has no seat to lose")
+
+
+def test_an_insert_whose_bounds_cannot_be_found_is_reported_not_raised():
+    """`_part_bounds` has a geometry-dependent cliff, and a flat plate is on
+    the wrong side of it.
+
+    `_auto_bounds` grows a cubical probe grid, and a high-aspect-ratio slab
+    slips between its samples: `box((40, 40, 1.0))` raises "could not
+    auto-detect bounds" while `box((30, 30, 0.8))` does not. Unguarded that
+    escaped `export_mold` as a 500 on a document that exported fine without the
+    insert — and a flat plate is the embedded-PCB case the feature exists for.
+
+    Reported enclosed, which is the conservative answer: place the insert
+    during the pour. `bounds` is there for a caller who needs the real one.
+    """
+    from softcad.fab.mold import _part_bounds
+
+    plate = sc.box((40.0, 40.0, 1.0))
+    with pytest.raises(ValueError):
+        _part_bounds(plate)  # the cliff this test exists for; if it is ever
+        # fixed, this test should be deleted rather than loosened
+
+    part = sc.box((60.0, 60.0, 20.0))
+    halves = two_part_mold(part, parting_plane("z", 0.0), wall=6.0,
+                           inclusions=[_declared(plate, kind="pcb")])
+    report = seat_reachability(halves, parting_plane("z", 0.0))
+    assert not report.all_reachable
+    assert "pcb" in report.summary()
+
+
+def test_seats_without_the_unseated_solid_refuse_to_answer():
+    """`halves.part` already has the seats cut out of it, so measuring against
+    it reports every seat reachable — the all-clear, silently, which is the
+    failure `unseated` was added to prevent. Louder than a wrong answer."""
+    from softcad.fab.mold import MoldHalves
+
+    part = sc.sphere(10.0)
+    halves = two_part_mold(part, parting_plane("z", 0.0), wall=6.0,
+                           inclusions=[_declared(sc.sphere(4.0), kind="pcb")])
+    stripped = MoldHalves(core=halves.core, cavity=halves.cavity,
+                          part=halves.part, block=halves.block,
+                          seats=halves.seats, unseated=None)
+
+    with pytest.raises(ValueError, match="unseated"):
+        seat_reachability(stripped, parting_plane("z", 0.0))
+
+
 def test_mold_halves_mesh_watertight():
     part = sc.sphere(10.0)
     halves = two_part_mold(part, parting_plane("z", 0.0), wall=6.0)

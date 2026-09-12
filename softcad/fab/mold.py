@@ -213,6 +213,19 @@ class UndercutReport:
         )
 
 
+def _seat_label(inclusion, index: int) -> str:
+    """Name a seat by what the user placed.
+
+    By KIND, because that is what they have to go and find on the bench.
+    `RigidInclusion` carries no label field; an earlier version reached for one
+    and fell through to "insert 0", which tells a reader with three inserts
+    nothing about which of them floats.
+    """
+    kind = getattr(inclusion, "kind", None) or "insert"
+    node = getattr(inclusion, "node_id", "") or ""
+    return f"{kind} {node[:8]}".strip() if node else f"{kind} {index}"
+
+
 @dataclass
 class SeatReport:
     """Whether each declared insert's seat is reachable from outside the mold.
@@ -263,50 +276,112 @@ def seat_reachability(halves: "MoldHalves", parting: Optional[Field] = None,
                       resolution: int = 40, bounds: Optional[Tuple] = None) -> SeatReport:
     """Which declared seats have a path out of the cast volume.
 
-    Measured on the SEAT, not on the part: a seat is reachable when some point
-    of the insert's surface is outside the cast solid, i.e. the insert breaks
-    the part's surface somewhere. A fully interior insert does not, and the
+    Measured on the SEAT, not on the part: a seat is reachable when the insert
+    reaches the cast solid's surface, so the lump of mold material that holds
+    it is continuous with the block. A fully interior insert does not, and the
     mold half then meshes as two disconnected bodies — measured on sphere(10)
     with an interior sphere(4): 2 bodies per half, both watertight, both
     exporting cleanly.
 
-    Sampled rather than solved. This is a yes/no about topology and the
-    sampling only has to find ONE escaping point, so a coarse grid over the
-    insert's own bounds is enough and a miss is conservative in the safe
-    direction: it reports a seat as enclosed, which tells the user to place
-    the insert during the pour — correct advice even when a narrow opening
-    exists.
+    THE QUANTITY IS A SKIN THICKNESS, and both signed distances are needed to
+    get it. `insert(p) - cast(p)` is how much cast material lies between the
+    two surfaces near p: 6.0 for a sphere(4) centred in a sphere(10), 0.4017
+    for the same insert pushed to a 0.4mm skin, exactly 0.0 where the insert
+    forms part of the part's own surface. The minimum over the insert's
+    neighbourhood is the thinnest skin anywhere, and `<= 0` means the insert
+    reaches the surface — rigorously, not approximately: a point `d` outside
+    the cast solid has an empty ball of radius `d` around it, so an insert
+    closer than `d` to that point has material outside the solid.
+
+    That is why there is no tolerance here to get wrong. The first version
+    asked whether a point within `0.05 x span` of the insert's surface was
+    outside the part, which is not a tolerance but a skin thickness in
+    disguise, scaled by the insert: at 0.69mm for a sphere(4) insert it
+    reported a seat under a 0.4mm skin as REACHABLE — the error running in the
+    unsafe direction, against the promise three paragraphs down.
+
+    Per HALF when `parting` is given, and that is not a refinement. The seat is
+    a lump of mold material in each half separately, so an insert that reaches
+    the surface on only one side of the parting surface leaves a connected seat
+    there and an island in the other. Measured on sphere(10): a 4x4x16 post
+    through the bottom, crossing z=0, meshes to 1 body in the core and 2 in the
+    cavity — and the global answer calls that reachable, telling the user to
+    pre-seat an insert one half cannot hold. A half holding no part of the
+    insert has no seat to lose and is not counted against it: a 4x4x6 stud
+    wholly below the plane meshes to 1 body in both halves and is genuinely
+    reachable.
+
+    Against the SHRUNK cast solid, which makes `shrink` bury a seat that would
+    otherwise open, and that is correct rather than pedantic: the cavity is
+    grown so the cast part contracts to nominal, the insert is not, so in the
+    mold the insert's face really does sit `shrink` below the cavity wall.
+    Measured at shrink=0.5 on an otherwise-reachable seat: minimum skin 0.5.
+
+    Sampled rather than solved. This is a yes/no about topology and a coarse
+    grid over the insert's own bounds is enough, because sampling can only
+    OVERSTATE the thinnest skin — a miss is conservative in the safe direction:
+    it reports a seat as enclosed, which tells the user to place the insert
+    during the pour, correct advice even when a narrow opening exists.
+
+    `bounds` is the sampling region, and passing it is the escape hatch when an
+    insert's own bounds cannot be auto-detected — see the guard below.
     """
     if not halves.seats:
         return SeatReport()
 
     checked = []
     for index, inclusion in enumerate(halves.seats):
-        # Named by KIND, because that is what the user placed and what they
-        # have to go and find on the bench. `RigidInclusion` carries no label
-        # field; an earlier version of this reached for one and fell through to
-        # "insert 0", which tells a reader with three inserts nothing about
-        # which of them floats.
-        kind = getattr(inclusion, "kind", None) or "insert"
-        node = getattr(inclusion, "node_id", "") or ""
-        label = f"{kind} {node[:8]}".strip() if node else f"{kind} {index}"
+        label = _seat_label(inclusion, index)
         field = inclusion.field
-        lo, hi = _part_bounds(field)
+        if bounds is not None:
+            lo, hi = bounds
+        else:
+            try:
+                lo, hi = _part_bounds(field)
+            except ValueError:
+                # `_auto_bounds` grows a cubical probe grid, and a high aspect
+                # ratio slab slips between its samples: box((40, 40, 1.0))
+                # raises here while box((30, 30, 0.8)) does not, so it is a
+                # geometry-dependent cliff rather than a size limit — and a
+                # flat plate is the embedded-PCB case this feature exists for.
+                # Unguarded, the exception left `export_mold` as an unhandled
+                # 500 on a document that exported fine without the insert.
+                #
+                # Reported ENCLOSED, the conservative answer: it tells the user
+                # to place the insert during the pour, which is correct advice
+                # even when an opening exists. Pass `bounds` to measure it.
+                checked.append((label, False))
+                continue
         lo = np.asarray(lo, dtype=np.float64)
         hi = np.asarray(hi, dtype=np.float64)
-        # a shell just outside the insert: if any of it is outside the part,
-        # the seat opens onto the block
+        # sample a little beyond the insert, so the grid brackets its surface
         pad = 0.05 * float(np.linalg.norm(hi - lo))
         grid = [np.linspace(lo[i] - pad, hi[i] + pad, resolution) for i in range(3)]
         pts = np.stack(np.meshgrid(*grid, indexing="ij"), axis=-1).reshape(-1, 3)
 
         # against the UNSEATED solid: `halves.part` already has this seat cut
-        # out of it, so every point of the insert's surface would read as
-        # outside and every seat as reachable
-        reference = halves.unseated if halves.unseated is not None else halves.part
-        on_insert = np.abs(np.asarray(field(pts))) < pad
-        outside_part = np.asarray(reference(pts)) > 0.0
-        checked.append((label, bool(np.any(on_insert & outside_part))))
+        # out of it, so the skin between insert and cast would read as zero
+        # everywhere and every seat as reachable. Required, not defaulted:
+        # falling back to `part` fails silently and in the all-clear direction,
+        # which is the exact failure `unseated` was added to prevent.
+        if halves.unseated is None:
+            raise ValueError(
+                "these MoldHalves carry seats but no `unseated` solid, so seat "
+                "reachability cannot be measured — `part` already has the "
+                "seats cut out of it and would report every one of them "
+                "reachable. Build the halves with `two_part_mold`.")
+        inside = np.asarray(field(pts))
+        skin = inside - np.asarray(halves.unseated(pts))
+
+        if parting is None:
+            checked.append((label, bool(skin.min() <= 0.0)))
+            continue
+        side = np.asarray(parting(pts))
+        reachable = True
+        for holds in (side < 0.0, side > 0.0):
+            if np.any((inside <= 0.0) & holds) and skin[holds].min() > 0.0:
+                reachable = False
+        checked.append((label, reachable))
 
     return SeatReport(seats=tuple(checked))
 
