@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 124,
+  "next_id": 131,
   "tasks": [
     {
       "id": 1,
@@ -1608,6 +1608,90 @@
       "rewritten_from": 116,
       "commit": "9a5eacf",
       "done_seq": 38
+    },
+    {
+      "id": 124,
+      "seq": 124,
+      "front": false,
+      "kind": "fix",
+      "title": "The load gate covers the warning but not the VALUE: compare.py re-thresholds an unloaded frame's noise coherence and warns with the same words",
+      "why": "xpbd.py:2170 and :2193 set `result.peak_coherence` unconditionally, OUTSIDE the gate added by 9a5eacf -- the gate wraps only the `_warn_if_the_peak_is_a_spike` call on the line above. So an unloaded frame still ships a noise-derived 0.53-0.89 in its SolveResult, and sim/compare.py:67-68 `Comparison._warn_if_ranking_on_a_spike` thresholds exactly that field against the same PEAK_COHERENCE_LIMIT and emits a warning carrying the same phrase, 'not a coherent feature of the field'. The defect 9a5eacf says it closed is still live one level down, in the second of the two consumers the SolveResult docstring (xpbd.py:816-818) says the field exists for. PROBLEMS.md A1's 'the spike check now runs only when something is actually driving the part' is true of one reader and not the other, and A1 is marked fixed. THE FIX: gate the value the same way the warning is gated -- have the solver record 0.0 (or leave the field at its default) when nothing is driving the part, so both consumers see the same fact. Check sim/compare.py's own animated path for whether it can ever see a ramp's frame 0 before deciding whether compare.py also needs its own guard.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Bare process, loaded_finger at resolution 5 with `_scaled(bcs, 0.0)`: peak 7.695e-06mm, `solver.peak_coherence(r.displacement)` = 0.527939, and no warning from xpbd -- the gate works. That same 0.527939 is what lands in SolveResult.peak_coherence via xpbd.py:2170. compare.py:67-68 is `spiky = [r for r in self.results if r.peak_coherence > PEAK_COHERENCE_LIMIT]`, with no equivalent gate."
+    },
+    {
+      "id": 125,
+      "seq": 125,
+      "front": false,
+      "kind": "fix",
+      "title": "The 'no floor exists' derivation compares float64 epsilon against a float32 solve -- against the working precision the two numbers are the same size",
+      "why": "xpbd.py:1520-1525 and PROBLEMS.md A1 both reject a magnitude floor on the ground that 'the mesh diagonal times machine epsilon is 1.13e-14mm, eight orders below the 7.70e-06mm one of those frames reaches'. The 1.13e-14 uses float64 epsilon; the frame that reaches 7.70e-06mm is computed by the JAX backend in SINGLE precision. Measured: diag*eps32 = 6.05e-06mm, which is 0.79x that peak, not eight orders below it. So the gap that carries the whole argument is an artifact of mixing dtypes, and 'no absolute resolvable-displacement constant exists in this solver' does not follow from the numbers offered for it. A floor of k * diag * eps(working dtype) with k about 4 suppresses both versions of the frame (2.4e-05 and 4.5e-14) and sits about 6600x below the 0.1587mm smallest genuine peak the same docstring quotes. THE LOAD GATE MAY STILL BE THE BETTER FIX -- it needs no constant and answers exactly -- but the reason recorded permanently in A1 and in the docstring for rejecting the alternative is wrong, and a future cycle reading it would rule out a floor that works. Correct the derivation; decide separately whether to keep the gate alone.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Measured: bbox diagonal 50.7673mm; diag*eps64 = 1.1273e-14mm (matches the quoted 1.13e-14); diag*eps32 = 6.0519e-06mm against the frame's 7.6953e-06mm peak. With softcad.sim.tier2 imported first (x64 on) the same frame gives 1.7624e-11mm, about 1560x the float64 figure."
+    },
+    {
+      "id": 126,
+      "seq": 126,
+      "front": false,
+      "kind": "fix",
+      "title": "The process-state dependence has a single named cause: tier2.py:129 flips jax_enable_x64 globally and irreversibly at import",
+      "why": "9a5eacf, its docstring at xpbd.py:1513-1517 and PROBLEMS.md all describe the five-order peak swing as 'floating-point detail that shifts with what else is loaded in the process', which reads as unexplained and unexplainable. It is one line. softcad/sim/tier2.py:129 calls `jax.config.update('jax_enable_x64', True)` at module import -- process-global, irreversible, and legitimate for tier2's own purpose (its comment says a static energy minimisation needs the precision to resolve a gradient that vanishes at the solution). The side effect is that every Tier 1 XPBD solve in a process that has imported tier2 runs in float64 instead of float32. THIS IS BIGGER THAN THE WARNING IT EXPLAINS. It is not confined to unloaded frames: any Tier 1 jax-backend number in a process that imported tier2 -- or tests/test_adjoint.py:21 or tests/test_ogden_energy.py:14, which do the same -- is computed at a different precision from the same call in a process that did not. That means a validation tier's numbers depend on which chunk a test lands in, which is the general form of the specific failure A1 records. A1 is now marked fixed with this mechanism still live and unnamed. At minimum name it in A1. The real question is whether Tier 1 should pin its own precision rather than inherit whatever the process last set, and that may need Mary.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Same fixture, same code, only import order differs. Bare process: positions dtype float32, peak 7.6953e-06mm, coherence 0.527939. With `import softcad.sim.tier2` first: jax.config.jax_enable_x64 True, peak 1.7624e-11mm, coherence 0.893528. Both reproduce the pairs quoted in 9a5eacf exactly. Importing softcad, softcad.api.ws, scipy or jax alone changes nothing -- all five variants returned 0.527939. Confirmed independently: a probe importing softcad.api.seeds reports float64, because seeds pulls tier2 in transitively."
+    },
+    {
+      "id": 127,
+      "seq": 127,
+      "front": false,
+      "kind": "fix",
+      "title": "The 43.65mm contact measurement is an unsupported body being launched, not deformation -- the caveat is right and its headline evidence describes something else",
+      "why": "tests/test_sim.py's contact test, the `_nothing_is_driving_the_part` docstring, PROBLEMS.md ('measured, 43.65mm on a 20mm cube') and 9a5eacf's message all present 43.65mm as an obstacle 'pushing the mesh apart' and as 'a solve that moved half the part's width'. The fixture has no FixedSupport, so what was measured is a FREE cube being accelerated away by the contact projection -- the exact condition animate.ramp raises ValueError for, 'without one the part just accelerates away'. The actual deformation, peak displacement relative to the centre of mass, is 1.1812mm. And 43.65mm is 2.18x the cube's 20mm width, not half of it. THE CAVEAT ITSELF STANDS: contact does move nodes with zero external force, and 1.18mm of real deformation proves it without needing the launch. Add a FixedSupport to the fixture so it measures deformation, and quote 1.18mm. Mine is the third measurement in this session whose headline number described a different phenomenon than the sentence around it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Reproduced exactly: max_displacement 43.65137573mm, `_external_forces().any()` False. Per-node decomposition at rest: peak 43.6514 / min 41.7866 / mean 42.7156mm; centre of mass displaced (-0.123, -0.219, -42.712)mm; peak displacement relative to the centre of mass 1.1812mm. Every node moved at least 41.8mm. Sphere penetration into the cube is at most 4mm, 10 of 343 vertices inside."
+    },
+    {
+      "id": 128,
+      "seq": 128,
+      "front": false,
+      "kind": "fix",
+      "title": "test_an_unloaded_frame_does_not_report_its_rounding_noise_as_a_spike runs a real 23s solve and is unmarked, so it joins the fast tier",
+      "why": "pyproject.toml defines the marker as 'solve: runs a real solve, so measured at 20s or more'. The new test runs a 60-step solve_to_rest and measures 22.84s, over the project's own stated threshold, and carries no marker -- so it lands in the fast tier that exists because 'a pass that never covers the commit it was started for is not verification'. It adds roughly 13% to that tier's wall time, on a gate that already gets OS-killed for memory and is run before every commit. Its immediate neighbours in the same file carry `@pytest.mark.solve  # measured 20s` and `# measured 21s`, so the convention is established and this one simply missed it. Mark it, or find a cheaper fixture that still scores above the limit -- fewer steps may do, since the defect is present from the first solve.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`pytest tests/test_sim.py -k ... --durations=10`: 22.84s call test_an_unloaded_frame_does_not_report_its_rounding_noise_as_a_spike, 0.35s the contact test, 0.14s the positive control. README's fast count went 1353 -> 1356, confirming all three landed in the fast tier."
+    },
+    {
+      "id": 129,
+      "seq": 129,
+      "front": false,
+      "kind": "fix",
+      "title": "The gate reads self.bcs for contacts while the solver projects the frozen self._contacts",
+      "why": "xpbd.py:1494 asks `self.bcs` whether a Contact or SelfContact exists, but the solver actually projects `self._contacts` and `self._self_contacts`, frozen at construction (xpbd.py:992-993) and consumed at :1626 and :1740 -- `self.fixed` is frozen the same way. `self.bcs` is a plain attribute, and the one established pattern for reassigning it (animate.py:223, `solver.bcs = _scaled(bcs, fraction)`) preserves Contact only because `_scaled`'s else-branch passes it through unchanged. A future caller that rebuilds solver.bcs without the contacts would get a gate answering 'nothing is driving the part' while `_project_contacts` keeps pushing nodes. No live path does this today. Reading the frozen lists costs nothing and cannot drift.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "xpbd.py:1494 `if any(isinstance(bc, (Contact, SelfContact)) for bc in self.bcs)` against xpbd.py:1626 `if not self._contacts: return` and :1740 `if not self._self_contacts: return`. The exactness claim was verified separately and holds: `_scaled` covers every force-bearing field of every BC class, and `_external_forces()` measures exactly 0.0 max-abs on the zeroed fixture, so `not f.any()` is sound."
+    },
+    {
+      "id": 130,
+      "seq": 130,
+      "front": false,
+      "kind": "fix",
+      "title": "Two wrong statements in the _nothing_is_driving_the_part docstring",
+      "why": "xpbd.py:1489-1491 says 'step() already calls _external_forces once per iteration, so one more call per solve_to_rest is about a tenth of a percent'. `step()` calls it once per STEP, at xpbd.py:1578, outside both the substep and the iteration loops -- at preview quality that is 16x12 = 192 iterations per call, so the stated basis overstates the existing call count by about 192x. The cost conclusion survives on the measurement (0.0136 ms/call) but the reason given for it does not. Separately, line 1485 says 'those five plus Gravity are the complete list of things that move a part', which double-counts Gravity and counts FixedSupport, which the sentence before it says cannot drive anything. boundary.py defines six BC classes, three of which bear force.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "xpbd.py:1576-1579: `def step(self): sub_dt = ...; forces = self._external_forces(); accel = ...` and only then `for _ in range(self.substeps): ... for _ in range(self.iterations):`. Timed on the loaded_finger mesh: `_external_forces` 0.0136 ms/call, `_nothing_is_driving_the_part` 0.0162 ms/call -- the quoted 0.014 ms is accurate."
     }
   ]
 }
