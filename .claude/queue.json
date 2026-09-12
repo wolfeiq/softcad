@@ -495,10 +495,11 @@
       "kind": "fix",
       "title": "The comparison ratio is still marked trustworthy when a fitted material failed its checks",
       "why": "Only the message-level certifiable was gated. The per-quantity mark -- which this repo treats as authoritative, and which the table's own note calls 'the result, not the millimetres' -- is still computed from convergence alone, so the ratio row for a failing law ships trustworthy=true, mark=''. Measured: 'bad batch vs softest' value=7.708 trustworthy=True mark='' while the same message carries certifiable=False. It reaches the exported report too, where an unmarked row is by definition presentable without a caveat. This is the half of #34 that was not fixed.",
-      "status": "todo",
+      "status": "done",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "report.py trustworthy=all(x.converged for x in results); both solves converged"
+      "evidence": "report.py trustworthy=all(x.converged for x in results); both solves converged",
+      "commit": "447106e"
     },
     {
       "id": 40,
