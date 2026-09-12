@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 132,
+  "next_id": 136,
   "tasks": [
     {
       "id": 1,
@@ -1704,6 +1704,54 @@
       "why": "EVERY audit of seat_reachability has used the same ground truth to find its defect: mesh the half solid and count connected bodies. #101/#102/#103 used it, #119 used it, and the function under test has never used it. Four repairs have now landed on the same eleven lines (93 built it, 95-98 fixed four findings, 118 rebuilt the decision rule, 119 corrected where that rule labels), and each repair was audited into the next one. That pattern is an argument that the METHOD is wrong rather than the implementation: a seat is continuous with the block exactly when it is not a separate body in the meshed half, and that is what the ground truth measures directly. IT IS NOT A DROP-IN, and the prototype that proved that is the reason this is a task rather than a patch. SeatReport is per seat, so a body count still needs per-seat attribution -- knowing the core meshes as two bodies does not say WHICH insert floats, and the report's whole value is naming it. A first prototype answered enclosed for every case including a clearly-fine through peg, because _part_bounds on halves.block returns 23.69 for a 23.0 block face, so the outermost grid slice sampled just outside the solid and the boundary-connected label set came back empty. The subtlety moves to border detection and attribution rather than disappearing. Cost measured at 0.1-0.4s for N=48-64 against the current 40^3 sampling, so it is affordable. WHAT TO DECIDE: whether to replace the grid-adjacency rule with 'label the half solid, and a seat is reachable when its lump is part of the component touching the block boundary', or to keep the current rule and accept that its correctness argument is a chain of four reasoning steps rather than one measurement. If replaced, every existing seat test becomes the specification and must keep passing unchanged -- they encode behaviour agreed over four cycles, including the union-compiled fixture, the thin skin, the two-lobe insert and the staple.",
       "status": "todo",
       "source": "the #119 cycle"
+    },
+    {
+      "id": 132,
+      "seq": 132,
+      "front": false,
+      "kind": "fix",
+      "title": "Samples landing exactly on the parting surface belong to no half, so a lobe sampled only there contributes no verdict and the other lobe carries it -- the claim that this errs toward enclosed is backwards",
+      "why": "fab/mold.py:434-437 says points with `side == 0.0` 'can only withhold an escape route, never invent one, so it errs toward ENCLOSED'. The opposite happens when a buried lobe is sampled ONLY on the plane: all of its samples are discarded, it contributes no verdict at all, and `all(verdicts)` is carried to True by whatever other lobe does reach the surface. That is X-Seats-Reachable=true for a seat that is an island -- the unsafe direction, and the same one-lobe-vouches-for-another defect that the per-component loop (#118) and then the split-before-label reordering (#119) were each written to close, arriving through a third door. Verified independently of the audit. REACHABLE ONLY OFF THE DEFAULT PATH, which is why this is medium and not high: it needs explicit `bounds` that are exactly symmetric about the parting value AND an odd `resolution`, so api/export.py:318 with its defaults cannot hit it. But `bounds` is the documented escape hatch for the `_part_bounds` cliff, so the docstring actively sends callers toward the configuration that exposes it. THE FIX is to stop discarding them: assign on-plane samples to BOTH halves (`side <= 0.0` and `side >= 0.0`), which is the conservative reading -- a point on the cut belongs to whichever half you are asking about -- or give the seat no verdict at all rather than letting its siblings answer for it. Either way the comment must go with the code.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "part=box(30,30,20); insert=union(box(4,4,26)@x=-6 through both faces, box(8,8,0.5)@x=+6 lying on z=0 and buried); bounds=((-14,-14,-14),(14,14,14)), resolution=41. Measured: the combined insert reports (('staple 0', True),) while the same plate declared alone on the same grid reports (('plate 0', False),) -- so ENCLOSED is the correct answer and the pair reports reachable. The audit counted 90 samples inside the plate, all with side == 0.0 exactly; keeping them (side<=0 / side>=0) gives verdicts [True, False, True, False] -> False."
+    },
+    {
+      "id": 133,
+      "seq": 133,
+      "front": false,
+      "kind": "fix",
+      "title": "The staple test only discriminates because its bridge protrudes out of the part, and nothing records that -- shorten it and the test passes against the bug it names",
+      "why": "tests/test_fab.py builds the staple's bridge as box((16.0, 40.0, 4.0)) in a part only 30mm deep, so it exits through both y faces. That protrusion is the only reason the cavity half's component reads True, which is what makes the core half's split the sole difference between the two labelling orders. The docstring describes the bridge only as 'lying above the parting plane' and says nothing about it needing to break the surface. Measured: at bridge y=40 or y=30 the test discriminates (new False, old True); at y=28 or y=20 it still PASSES but also passes against label-then-split, so it silently stops being a regression test for the defect it names. Three prior repairs to this function were each caught by the next audit, so a barrier that can be removed without any test going red is worth closing: assert the discriminating property directly, or state in the docstring that the bridge must protrude and why.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Same fixture, varying only the bridge's y length at resolution 40: y=40.0 -> new=False old=True; y=30.0 -> new=False old=True; y=28.0 -> new=False old=False; y=20.0 -> new=False old=False. Per-half verdicts at y=40: core [True, False], cavity [True]. At y=28: core [True, False], cavity [False]. The verdict itself is stable across grids -- new=False / old=True at resolutions 32, 40, 48 and 64 -- so the test is not pinned to a grid artifact, only to the bridge length."
+    },
+    {
+      "id": 134,
+      "seq": 134,
+      "front": false,
+      "kind": "fix",
+      "title": "'a few hundred of 40^3' on-plane samples is a number the code cannot produce -- the measured count on every default-path fixture is zero",
+      "why": "The comment at fab/mold.py:434-436 quantifies the on-plane hole as 'a few hundred of 40^3'. Measured on every insert fixture in this repo at resolutions 32, 40, 41, 48 and 64, the count is 0: `_part_bounds` returns bounds that are not bit-exactly symmetric, and `np.linspace` over an even count never contains the midpoint, so no sample coordinate equals the parting value. When the hole DOES occur -- explicit symmetric bounds with odd resolution -- it is resolution^2, i.e. 1681 at res 41, an order of magnitude from 'a few hundred'. PROVENANCE, because it is the same failure a third time: the figure came from a triage agent's measurement at resolution 41 with explicit symmetric bounds, and I transcribed it into a comment about the default 40^3 path without re-deriving it there. The number was real; the configuration it described was not the one the sentence names. Fix the comment with the fix for the sibling finding above, and say which configuration produces it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Counting on-plane samples via `(z_grid == 0.0).sum() * resolution**2` for box(4,4,26) and sphere(4) at resolutions 32, 40, 41, 48 and 64: 0 in all ten combinations. The audit's wider sweep of 11 geometries at four resolutions reports 0 in all 44 runs. _part_bounds(box((4,4,26))) returns z lo/hi = -13.20567376 / 13.20567376 with lo[2] == -hi[2] evaluating False. Explicit symmetric bounds with odd resolution: 1681 points at res 41, 1849 at res 43."
+    },
+    {
+      "id": 135,
+      "seq": 135,
+      "front": false,
+      "kind": "fix",
+      "title": "The post measurement now sits under the split-before-label claim, and both orderings agree on that case",
+      "why": "Rewriting the per-component paragraph re-broke it so that fab/mold.py:347 -- 'Measured on sphere(10): a 4x4x16 post through the bottom, crossing z=0, meshes to 1 body in the core and 2 in the cavity' -- now follows 'Labelled within each half, each piece answers for itself' and reads as the evidence for splitting before labelling. It is not: the two orderings return the same verdict on that post at every resolution tried. It is the per-half evidence from #118 and it belonged in the paragraph above. The numbers verify; only the claim they are now attached to is wrong. Move it back.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "Body counts for box((4,4,16))@z=-5 in sphere(10): core 1 / cavity 2 at n=120, 140 and 160, so the quoted measurement is sound. Verdict sweep: post-through-bottom gives new=False old=False at resolutions 32, 40, 48 and 64 -- restoring label-then-split does not change this case."
     }
   ]
 }
