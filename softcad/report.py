@@ -987,12 +987,50 @@ def compliance_quantities(report) -> List[Quantity]:
     ]
 
 
-def comparison_quantities(report, untrusted=()) -> List[Quantity]:
+def _ratio_basis(failed, untrusted) -> str:
+    """The ratio's basis, carrying the reason when there is one.
+
+    `Report.to_markdown` renders an Unverified entry as name, state and
+    basis — nothing else. So a row marked untrustworthy whose basis still
+    argues for the mesh cancelling systematic error exports as an argument
+    FOR the number, under a banner telling the reader not to quote it without
+    the qualification attached. The qualification has to be in this string or
+    it does not reach the page.
+
+    This project has paid for the same mistake once already: `fit.py` and
+    `_resolve_materials` both carry a `failure_reason` because a failure was
+    being reported with an assumed cause — "quoting a number plainly inside
+    the limit it was said to exceed".
+    """
+    basis = ("one shared mesh and one Poisson ratio, so the tier's systematic "
+             "error is common to both solves and cancels in the ratio; "
+             "anchored on the softest material")
+    if not failed:
+        return basis
+    reasons = "; ".join(
+        f"`{name}` {untrusted[name] or 'failed its own fit checks'}"
+        for name in failed)
+    return (basis + ". NOT a ratio to that material: " + reasons +
+            ". A law that does not follow the data it was fitted to makes "
+            "every ratio in the set a comparison against a curve nothing "
+            "measured, including the rows for the materials that did pass")
+
+
+def comparison_quantities(report, *, untrusted) -> List[Quantity]:
     """Quantities from a `sim.compare.Comparison`.
 
-    `untrusted` names the materials in the set that failed their own fit
-    checks. It has to be passed in, and that is a consequence of a decision
-    `store.py` made on purpose: a fitted law's trust mark rides ALONGSIDE the
+    `untrusted` maps the name of each material that failed its own fit checks
+    to the reason it failed. **Required and keyword-only**, with no default,
+    because a default is the mechanism by which this fact fails to arrive:
+    omit it and the ratio goes back to `trustworthy=True` silently, which is
+    bit-for-bit the defect this argument was added to close. This module
+    states the invariant at the top — the adapters are functions "precisely so
+    a caller cannot pick the flattering `trustworthy` flag" — and an optional
+    argument lets a caller pick it by leaving it out. Pass `{}` to claim there
+    are none; that is a claim, not an omission.
+
+    It has to be passed in at all because of a decision `store.py` made on
+    purpose: a fitted law's trust mark rides ALONGSIDE the
     `Material` rather than on it, because `Material` is a frozen dataclass
     that a preset shares, and a law which carried its own trust flag would be
     indistinguishable from a good one downstream. `Comparison` holds
@@ -1021,10 +1059,11 @@ def comparison_quantities(report, untrusted=()) -> List[Quantity]:
     results = list(report.results)
     if not results:
         return []
-    # every material in the set, because a ratio is a statement about the
-    # PAIR: anchoring on an untrusted softest poisons every row, not just
-    # that material's own
-    names = [r.material.name for r in results]
+    # Which members of THIS comparison failed. The intersection does real
+    # work: it is what names them in the basis below. An earlier version
+    # tested membership only to derive a boolean, which was equivalent to
+    # `bool(untrusted)` on every reachable input and so decided nothing.
+    failed = [r.material.name for r in results if r.material.name in untrusted]
     softest = max(r.max_displacement for r in results)
 
     quantities: List[Quantity] = []
@@ -1044,9 +1083,7 @@ def comparison_quantities(report, untrusted=()) -> List[Quantity]:
             name=f"{r.material.name} vs softest",
             value=float(softest / r.max_displacement),
             unit="x less deflection",
-            basis=("one shared mesh and one Poisson ratio, so the tier's "
-                   "systematic error is common to both solves and cancels in "
-                   "the ratio; anchored on the softest material"),
+            basis=_ratio_basis(failed, untrusted),
             # Two conditions, and they fail differently. Convergence: a ratio
             # built on a run that stopped early is a ratio to an unfinished
             # number. Trust: a ratio against a law that does not follow the
@@ -1054,8 +1091,7 @@ def comparison_quantities(report, untrusted=()) -> List[Quantity]:
             # and it is worse here than for the absolute deflections beside
             # it — those are already marked unverified, while the ratio is
             # the row this analysis calls "the result, not the millimetres".
-            trustworthy=(all(x.converged for x in results)
-                         and not any(name in untrusted for name in names)),
+            trustworthy=all(x.converged for x in results) and not failed,
         ))
     return quantities
 

@@ -276,7 +276,9 @@ def test_the_fixed_mesh_ratio_is_what_gets_reported_as_trustworthy():
     """
     from softcad.report import comparison_quantities
 
-    quantities = comparison_quantities(_comparison())
+    # `untrusted={}` is a claim that this preset-only set has none,
+    # not an omission — the adapter has no default for exactly that reason
+    quantities = comparison_quantities(_comparison(), untrusted={})
     by_name = {q.name: q for q in quantities}
 
     peaks = [q for q in quantities if "peak deflection" in q.name]
@@ -300,7 +302,7 @@ def test_a_ratio_against_an_unconverged_solve_is_not_trustworthy():
     unfinished number, which looks exactly like a ratio to a finished one."""
     from softcad.report import comparison_quantities
 
-    quantities = comparison_quantities(_comparison(converged=False))
+    quantities = comparison_quantities(_comparison(converged=False), untrusted={})
     ratios = [q for q in quantities if "vs softest" in q.name]
     assert ratios and all(q.trustworthy is False for q in ratios)
 

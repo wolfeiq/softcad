@@ -1524,6 +1524,24 @@ def test_a_persisted_fit_changes_what_a_comparison_solves(tmp_path, monkeypatch)
     assert "batch A" in joined, "the comparison never mentions the fitted material"
     assert "fitted material" in joined
 
+    # --- the other side of #39 -------------------------------------------
+    #
+    # A TRUSTED fitted material must NOT poison the ratio. Without this, the
+    # whole suite passes when `_run_material_table` is mis-wired to pass
+    # `used` instead of `untrusted` — they are adjacent variables on the same
+    # line of `_resolve_materials`, and `used` holds every fitted name whether
+    # it passed or failed. That mutation marks this row unverified for the
+    # wrong reason, and #39's own test could not see it: its only fitted
+    # material is the failing one.
+    ratios = {q["name"]: q for q in table["quantities"] if "vs softest" in q["name"]}
+    assert ratios, "no ratio rows to check"
+    for name, row in ratios.items():
+        assert row["trustworthy"] is True, (
+            f"`batch A` passed every fit check, so {name!r} is a ratio to a law "
+            f"that does follow its data: {row}")
+        assert not row["mark"].strip()
+        assert "NOT a ratio to that material" not in row["basis"]
+
 
 @pytest.mark.solve
 def test_a_fitted_material_carries_its_uncovered_modes_into_the_comparison(

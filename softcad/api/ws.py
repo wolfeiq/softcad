@@ -1156,6 +1156,9 @@ def _retain_report(record: ProjectRecord, title: str, tier: str, quantities, not
 def _resolve_materials(record, names):
     """`(materials, notes)` with any fitted material on this record substituted.
 
+    Returns `(materials, notes, untrusted)`, where `untrusted` maps a failing
+    fitted material's name to the reason it failed.
+
     `compare_materials` and `compare_animated` already accept `Material`
     objects alongside preset keys -- `preset(m) if isinstance(m, str) else m` --
     so this is a lookup, not a new resolution mechanism.
@@ -1172,7 +1175,11 @@ def _resolve_materials(record, names):
     So the honest scope is: a fit changes a comparison, and the note says so
     rather than implying it changed everything.
     """
-    resolved, notes, used, untrusted = [], [], [], []
+    # `untrusted` maps name -> why, not just the names. The reason is computed
+    # here anyway for the note below, and the consumer that marks a ratio
+    # unverified has to say WHY on the quantity or the export renders a failed
+    # row under a basis arguing the number is sound.
+    resolved, notes, used, untrusted = [], [], [], {}
     for name in names:
         fitted = record.fitted_materials.get(name)
         if fitted is None:
@@ -1181,13 +1188,13 @@ def _resolve_materials(record, names):
         resolved.append(fitted.material)
         used.append(name)
         if not fitted.trustworthy:
-            untrusted.append(name)
             # The reason, not an assumed one. This asserted the residual
             # explanation for every failure, so a law that failed on stretch
             # range or restart consensus was told its residual was too high --
             # quoting a number plainly inside the limit it was said to exceed.
             because = (fitted.failure_reason
                        or f"relative residual {fitted.relative_residual:.4g}")
+            untrusted[name] = f"was persisted despite failing its own fit checks: {because}"
             notes.append(
                 f"`{name}` was persisted despite failing its own fit checks: "
                 f"{because}. A ranking against it ranks against a curve that is "
