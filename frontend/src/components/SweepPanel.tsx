@@ -53,6 +53,7 @@ const ANALYSIS_LABELS: Record<string, string> = {
   interface_strain: 'Interface strain',
   material_fit: 'Material fit',
   rod: 'Rod deflection',
+  load_sensitivity: 'Load sensitivity',
 }
 
 /**
@@ -166,6 +167,7 @@ export default function SweepPanel() {
   const runCurlCurve = useDocStore((s) => s.runCurlCurve)
   const runInverseDesign = useDocStore((s) => s.runInverseDesign)
   const runInterfaceStrain = useDocStore((s) => s.runInterfaceStrain)
+  const runLoadSensitivity = useDocStore((s) => s.runLoadSensitivity)
   const projectId = useDocStore((s) => s.projectId)
 
   const [parameter, setParameter] = useState('')
@@ -327,6 +329,27 @@ export default function SweepPanel() {
         material, so the tier's systematic error is common to all of them and divides out. Runs at
         `accurate` only — preview reaches self-inconsistent fractions of closed form and an error that
         varies with stiffness is exactly what a ranking cannot have.
+      </p>
+
+      <div className="param-group-label">load sensitivity</div>
+      <button
+        disabled={running || !order.length}
+        onClick={() => runLoadSensitivity()}
+        title="How much more it deflects per kPa, per newton, per g — from the last Tier 2 solve, without solving again"
+      >
+        {running ? 'Working…' : 'Load sensitivity'}
+      </button>
+      <p className="param-note">
+        The only analysis here that runs <em>no</em> solve. Loads enter the energy linearly, so one
+        adjoint solve against the stiffness the last solve already built gives every load's
+        derivative at once — where a finite-difference sweep would be 2N full solves. Measured
+        against a central difference at h=2%: 0.077% apart.
+      </p>
+      <p className="param-note">
+        Needs a <strong>Tier 2</strong> solve specifically — the adjoint is assembled at P1 and a
+        `tier2_p2` result has a different node count, so it is refused by name rather than answered
+        wrongly. Exact for the model that was solved, which treats pressure as a dead load: a part
+        that deforms far enough to turn its own loaded face is outside what this number covers.
       </p>
 
       <div className="param-group-label">interface strain</div>

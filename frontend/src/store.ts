@@ -116,6 +116,7 @@ interface DocState {
   runConvergence: (resolutions: number[], response: string) => void
   runCurlCurve: (pressures: number[], axis: string) => void
   runInterfaceStrain: () => void
+  runLoadSensitivity: () => void
   runInverseDesign: (params: {
     node_id: string
     parameter: string
@@ -377,6 +378,15 @@ export const useDocStore = create<DocState>((set, get) => ({
     set({ analysis: null, analysisRunning: true, errorMessage: null,
           analysisProgress: { done: 0, total: 1 } })
     send({ type: 'run_analysis', kind: 'interface_strain', request_id: 'interface',
+           params: {} })
+  },
+  runLoadSensitivity: () => {
+    // total 1 and it means it: this is the only analysis that runs NO solve.
+    // The adjoint reuses the stiffness the retained solve already built, so
+    // the progress bar exists to say "working", not to count solves.
+    set({ analysis: null, analysisRunning: true, errorMessage: null,
+          analysisProgress: { done: 0, total: 1 } })
+    send({ type: 'run_analysis', kind: 'load_sensitivity', request_id: 'loads',
            params: {} })
   },
   runCurlCurve: (pressures, axis) => {

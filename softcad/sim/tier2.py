@@ -1039,6 +1039,91 @@ def _resolve_coefficients(model: str, coeffs: Optional[dict], mu: np.ndarray) ->
 
 
 
+@dataclass(frozen=True)
+class LoadContribution:
+    """One boundary condition's nodal forces, before they are summed.
+
+    `_assemble` adds these together and the solver never sees them apart. The
+    gradient does: the work term is `sum(forces * u)` and is therefore linear
+    in each load separately, so a per-load array is exactly what
+    `d(work)/d(parameter)` needs.
+
+    `parameter` and `unit` name what a derivative with respect to this load
+    is a derivative *of* — `kilopascals` for a pressure, the force magnitude
+    in newtons for a load, `magnitude` in m/s^2 for gravity. `scale` is that
+    parameter's authored value, which is what converts a dimensionless
+    per-load scale factor into the physical unit: the forces here are
+    `scale x (unit contribution)`, so `dJ/d(parameter) = dJ/d(scale) / scale`.
+    """
+
+    label: str
+    kind: str
+    parameter: str
+    unit: str
+    scale: float
+    forces: object
+
+
+def load_contributions(mesh: TetMesh, bcs: List, volumes=None) -> List[LoadContribution]:
+    """Per-load nodal forces, in `bcs` order, in newtons.
+
+    Split out of `_assemble` rather than duplicated beside it. The solver sums
+    these and is unchanged; `load_gradient` keeps them apart. Two copies of
+    this loop is the divergence `_Assembly`'s own docstring records has
+    already bitten this project four times — the point of the split is that
+    there is still exactly one place where a load becomes a force.
+    """
+    n = len(mesh.vertices)
+    if volumes is None:
+        volumes = np.abs(tet_volumes(mesh.vertices * MM_TO_M, mesh.tets))
+
+    node_mass = np.zeros(n)
+    tet_mass = volumes * mesh.density
+    for i in range(4):
+        np.add.at(node_mass, mesh.tets[:, i], tet_mass / 4.0)
+
+    built: List[LoadContribution] = []
+    for index, bc in enumerate(bcs):
+        forces = np.zeros((n, 3), dtype=np.float64)
+        if isinstance(bc, Gravity):
+            direction = np.asarray(bc.direction, dtype=np.float64)
+            direction /= np.linalg.norm(direction)
+            forces += node_mass[:, None] * bc.magnitude * direction
+            built.append(LoadContribution(
+                label=f"gravity {index}", kind="Gravity", parameter="magnitude",
+                unit="m/s^2", scale=float(bc.magnitude), forces=forces))
+        elif isinstance(bc, AppliedLoad):
+            selected = bc.selector.mask(mesh.vertices)
+            count = int(selected.sum())
+            if count:
+                forces[selected] += np.asarray(bc.force, dtype=np.float64) / count
+            magnitude = float(np.linalg.norm(np.asarray(bc.force, dtype=np.float64)))
+            built.append(LoadContribution(
+                label=f"load {index}", kind="AppliedLoad", parameter="force",
+                unit="N", scale=magnitude, forces=forces))
+        elif isinstance(bc, AppliedPressure):
+            selected = bc.selector.mask(mesh.vertices)
+            if selected.any():
+                # A vented or clipped cavity converges smoothly to a wrong
+                # answer -- Tier 1 has had this guard for a while and this
+                # tier did not, which let a mesh-perforated chamber through
+                # silently.
+                warn_if_cavity_is_unbalanced(
+                    bc, _node_area_vectors(mesh)[selected], source="selector or mesh"
+                )
+                # Negative because pressure pushes the solid away from the
+                # fluid, while these area vectors point out of the solid and
+                # so toward it — at a cavity wall, into the cavity. See the
+                # same note in `xpbd.py`; the wrong sign collapses pneumatic
+                # chambers instead of inflating them.
+                forces[selected] -= _node_area_vectors(mesh)[selected] * (bc.kilopascals * 1e3)
+            built.append(LoadContribution(
+                label=f"pressure {index}", kind="AppliedPressure",
+                parameter="kilopascals", unit="kPa",
+                scale=float(bc.kilopascals), forces=forces))
+    return built
+
+
 @dataclass
 class _Assembly:
     """Everything a Tier 2 solve needs, built once.
@@ -1086,38 +1171,11 @@ def _assemble(mesh: TetMesh, bcs: List, model: str,
     mu = mesh.youngs_modulus / (2.0 * (1.0 + nu))
     bulk = mesh.youngs_modulus / (3.0 * (1.0 - 2.0 * nu))
 
-    # external forces, in newtons per node
+    # external forces, in newtons per node, one array per load
+    contributions = load_contributions(mesh, bcs, volumes)
     forces = np.zeros_like(rest)
-    node_mass = np.zeros(n)
-    tet_mass = volumes * mesh.density
-    for i in range(4):
-        np.add.at(node_mass, mesh.tets[:, i], tet_mass / 4.0)
-    for bc in bcs:
-        if isinstance(bc, Gravity):
-            direction = np.asarray(bc.direction, dtype=np.float64)
-            direction /= np.linalg.norm(direction)
-            forces += node_mass[:, None] * bc.magnitude * direction
-        elif isinstance(bc, AppliedLoad):
-            selected = bc.selector.mask(mesh.vertices)
-            count = int(selected.sum())
-            if count:
-                forces[selected] += np.asarray(bc.force, dtype=np.float64) / count
-        elif isinstance(bc, AppliedPressure):
-            selected = bc.selector.mask(mesh.vertices)
-            if selected.any():
-                # A vented or clipped cavity converges smoothly to a wrong
-                # answer -- Tier 1 has had this guard for a while and this
-                # tier did not, which let a mesh-perforated chamber through
-                # silently.
-                warn_if_cavity_is_unbalanced(
-                    bc, _node_area_vectors(mesh)[selected], source="selector or mesh"
-                )
-                # Negative because pressure pushes the solid away from the
-                # fluid, while these area vectors point out of the solid and
-                # so toward it — at a cavity wall, into the cavity. See the
-                # same note in `xpbd.py`; the wrong sign collapses pneumatic
-                # chambers instead of inflating them.
-                forces[selected] -= _node_area_vectors(mesh)[selected] * (bc.kilopascals * 1e3)
+    for contribution in contributions:
+        forces += contribution.forces
 
     if model == "auto":
         model = "neo_hookean"
@@ -1514,6 +1572,88 @@ def solve_accurate(
 
         return mesh, solve_static_p2(mesh, bcs, **kwargs)
     return mesh, solve_static(mesh, bcs, **kwargs)
+
+
+def load_gradient(
+    mesh: TetMesh,
+    bcs: List,
+    result: Tier2Result,
+    response,
+    model: str = "auto",
+    coeffs: Optional[dict] = None,
+    poisson_override: Optional[float] = DEFAULT_POISSON,
+):
+    """`dJ/dp` for every load parameter at once, without re-solving.
+
+    Returns `(gradients, contributions, report)`, where `report` is the
+    `AdjointGradient` carrying the equilibrium evidence. `gradients[i]` is the
+    derivative of the response with respect to `contributions[i]`'s physical
+    parameter — kPa for a pressure, newtons for a load, m/s^2 for gravity.
+
+    **Why one linear solve covers all of them.** Loads enter the potential
+    only through `work = sum(forces * u)`, and at this tier they are DEAD
+    loads: `_assemble` builds every one on the rest mesh, so `forces` does not
+    depend on `u`. The potential is therefore exactly linear in each load
+    parameter and `dR/dp` is a constant vector. The adjoint solve against `K`
+    is shared — the same `K`, one CG run, one adjoint vector dotted against
+    each load's force array — so three gradients cost what one costs, and what
+    they replace is `2N` full Newton solves of a finite-difference sweep.
+
+    **Pressure is not a follower load here, and that is what makes this
+    honest.** A follower pressure tracks the deforming surface, which would
+    make `forces` a function of `u` and add a term this ignores. Tier 1
+    recomputes area vectors in the deformed configuration (`xpbd.py`); Tier 2
+    does not, so for THIS tier the linearity is exact rather than a small-
+    displacement approximation. A gradient is only as honest as the model it
+    differentiates, and it is differentiating the model that ships.
+
+    Gravity's parameter is its magnitude, not the material density. Density is
+    a material field and scaling it would also change nothing else here, but
+    it is not what a user is asking when they ask what another g would do.
+    """
+    import jax.numpy as jnp
+
+    from .adjoint import adjoint_gradient
+
+    built = _assemble(mesh, bcs, model, coeffs, poisson_override)
+    contributions = load_contributions(mesh, bcs, built.volumes)
+    if not contributions:
+        raise ValueError(
+            "no loads to differentiate: add a Pressure, Load or Gravity")
+
+    displacement = np.asarray(result.displacement, dtype=np.float64) * MM_TO_M
+    u_free = jnp.asarray(displacement[built.free].ravel() / built.u_scale)
+    per_load = jnp.asarray(np.stack([c.forces for c in contributions]))
+
+    def energy(u, scales):
+        pos, u_full = built.positions_from(u)
+        # `scales` are dimensionless multipliers on each load, 1.0 at the
+        # authored value. Written as a sum over loads rather than using
+        # `built.forces_j` so each one can be differentiated separately; at
+        # scales == 1 this is identical to `built.total_potential`, which
+        # `test_the_load_energy_matches_the_solvers` pins.
+        work = jnp.sum(scales[:, None, None] * per_load * u_full[None, :, :])
+        return (built.strain_energy_of(pos) - work) / built.energy_scale
+
+    scales = jnp.ones(len(contributions))
+    # same budget argument as `modulus_gradient`: CG stops when it converges,
+    # so a generous cap costs nothing and a tight one costs correct signalling
+    report = adjoint_gradient(
+        energy, u_free, scales, response, load_scale=1.0,
+        max_iterations=max(4 * int(u_free.size), 1000))
+    d_scales = report.gradient
+
+    # A scale is dimensionless; the user asked about kPa, newtons or m/s^2.
+    # forces = scale x (unit contribution), so dJ/d(parameter) = dJ/d(scale)
+    # divided by the authored value. A load authored at zero has no defined
+    # relative scale, and reporting `inf` would be worse than saying so.
+    gradients = []
+    for value, contribution in zip(np.asarray(d_scales), contributions):
+        if contribution.scale == 0.0:
+            gradients.append(float("nan"))
+        else:
+            gradients.append(float(value) / contribution.scale)
+    return gradients, contributions, report
 
 
 def modulus_gradient(

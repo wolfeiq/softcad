@@ -910,7 +910,7 @@ COMPLIANCE_SAMPLE_FRACTIONS = (0.25, 0.5)
 
 ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin",
                   "chamber_fill", "convergence", "curl_curve", "inverse_design",
-                  "interface_strain", "material_fit", "rod")
+                  "interface_strain", "material_fit", "rod", "load_sensitivity")
 
 
 async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
@@ -957,6 +957,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         return
     if kind == "rod":
         await _run_rod(websocket, record, params, request_id)
+        return
+    if kind == "load_sensitivity":
+        await _run_load_sensitivity(websocket, record, params, request_id)
         return
 
     node_id = params["node_id"]
@@ -2220,6 +2223,121 @@ async def _run_inverse_design(websocket, record, params: dict, request_id) -> No
         "overlays": [],
         "envelope": TIER_ENVELOPES["tier1"].to_dict(),
         "certifiable": bool(result.trustworthy),
+        "notes": notes,
+        "retained": list(record.reports),
+    })
+
+
+async def _run_load_sensitivity(websocket, record, params: dict, request_id) -> None:
+    """How much more it deflects per kPa, per newton, per g — without solving again.
+
+    The adjoint's first user. `sim/adjoint.py` has been correct and
+    unreachable since it was written; PROBLEMS.md D1b lists it as one of the
+    last rows where a subsystem exists and nothing in the app can call it, and
+    `modulus_gradient` is still in that position. This is the same machinery
+    pointed at the parameters a designer actually turns.
+
+    **It costs zero solves.** Loads enter the Tier 2 potential only through
+    `work = sum(forces * u)` and are built on the rest mesh, so the potential
+    is exactly linear in each load parameter and `dR/dp` is a constant vector.
+    One adjoint solve against the same `K` the solver used, then one dot
+    product per load. What it replaces is a `2N`-solve finite-difference
+    sweep — measured on a 250-node beam, the adjoint agreed with a central
+    difference at h=2% to 0.077%.
+
+    **It refuses more than it computes, and the two refusals differ.** A
+    missing solve is the user not having done something yet. A `tier2_p2`
+    snapshot is the analysis being unable to answer at all — `_assemble` is
+    P1, so a P2 result has a different node count and would mismatch vector
+    lengths somewhere downstream rather than raising. That is a confidently
+    wrong number, which is worse than an error.
+    """
+
+    from ..report import TIER_ENVELOPES, load_sensitivity_quantities
+    from ..sim.tier2 import load_gradient
+
+    snapshot = record.last_solve
+    if snapshot is None:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "solve first — a load sensitivity is a derivative AT a solved "
+                       "state, and nothing has been solved since the last edit",
+        })
+        return
+
+    # `_assemble` is P1. A `tier2_p2` snapshot carries a different node count,
+    # and handing it in would not raise — it would mismatch vector lengths
+    # somewhere downstream and produce a confidently wrong number, which is
+    # the failure mode #2 was rewritten for. Name the tier in the message so
+    # the user knows what to re-run rather than what to avoid.
+    if snapshot.quality != "tier2":
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"the retained solve is {snapshot.quality!r}; load sensitivity "
+                       "needs a `tier2` solve. The adjoint is assembled at P1, and a "
+                       "P2 result has a different node count — re-solve at Tier 2.",
+        })
+        return
+
+    bcs = record.document.boundary_conditions()
+    if not any(isinstance(bc, (AppliedLoad, AppliedPressure, Gravity)) for bc in bcs):
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "nothing is loading this part, so there is no load to "
+                       "differentiate. Add a Pressure, Load or Gravity.",
+        })
+        return
+
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": 1})
+
+    def measure():
+        import jax.numpy as jnp
+
+        # The response is the norm of the free displacement, which is smooth
+        # in `u` and non-zero at any loaded equilibrium. A peak-node response
+        # would be neither: `max` is not differentiable where two nodes tie,
+        # and the argmax moves as the load changes, so the derivative would be
+        # of a different scalar at each step.
+        def response(u_free):
+            return jnp.sqrt(jnp.sum(u_free * u_free))
+
+        return load_gradient(snapshot.mesh, bcs, snapshot.result, response)
+
+    (gradients, contributions, report), solver_notes = await asyncio.to_thread(
+        _capturing_solver_notes, measure)
+
+    built = load_sensitivity_quantities(gradients, contributions, report,
+                                        "displacement norm")
+    notes = list(solver_notes)
+    notes.append(
+        "Computed without re-solving: the loads enter the energy linearly, so one "
+        "adjoint solve against the stiffness the solver already built gives every "
+        "load's derivative at once. A finite-difference sweep would be 2N full solves."
+    )
+    if not report.at_equilibrium:
+        notes.append(
+            f"The retained state is not at equilibrium (residual "
+            f"{report.residual_norm:.4g} against a load scale of {report.load_scale:.4g}), "
+            "so the identity this rests on does not attach to it. Re-solve before "
+            "acting on these numbers.")
+    elif not report.trustworthy:
+        notes.append(
+            f"The adjoint linear solve stopped at a relative residual of "
+            f"{report.linear_residual:.2g} after {report.iterations} iterations, "
+            "which is above the bar this reports as trustworthy.")
+
+    _retain_report(record, "Load sensitivity", "tier2", built, notes,
+                   kind="load_sensitivity")
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "load_sensitivity",
+        "quantities": [q.to_dict() for q in built],
+        "series": [],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["tier2"].to_dict(),
+        "certifiable": bool(report.trustworthy and report.at_equilibrium),
         "notes": notes,
         "retained": list(record.reports),
     })

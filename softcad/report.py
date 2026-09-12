@@ -1035,6 +1035,45 @@ def comparison_quantities(report) -> List[Quantity]:
     return quantities
 
 
+def load_sensitivity_quantities(gradients, contributions, report, response_name: str) -> List[Quantity]:
+    """Quantities from `tier2.load_gradient`.
+
+    One per load, in the order the loads were authored. The `basis` says what
+    kind of derivative it is, because that is what decides whether the number
+    can be used: it is exact for the model that was solved, and the model
+    treats pressure as a DEAD load. A follower pressure would add a term this
+    does not have, and a reader who assumes otherwise will over-trust the
+    number on a part that deforms far enough to turn its own loaded face.
+
+    `trustworthy` keys on the adjoint's own evidence rather than on the solve
+    finishing. The identity this rests on holds at equilibrium; handed a state
+    that is merely the last iterate, the gradient is a confident number about
+    a configuration the part is not in.
+    """
+    trustworthy = bool(report.trustworthy and report.at_equilibrium)
+    basis = (
+        f"adjoint derivative of {response_name} at the retained Tier 2 solve, "
+        f"exact for the model solved (dead loads on the rest mesh, no follower "
+        f"pressure term). Linear solve reached {report.linear_residual:.2g} in "
+        f"{report.iterations} CG iterations"
+    )
+    if not report.at_equilibrium:
+        basis += (f"; the state handed in is NOT at equilibrium "
+                  f"(residual {report.residual_norm:.4g} against a load scale of "
+                  f"{report.load_scale:.4g}), so the identity does not attach to it")
+
+    built: List[Quantity] = []
+    for value, contribution in zip(gradients, contributions):
+        built.append(Quantity(
+            name=f"d({response_name})/d({contribution.parameter}) — {contribution.label}",
+            value=float(value),
+            unit=f"mm per {contribution.unit}",
+            basis=basis,
+            trustworthy=trustworthy,
+        ))
+    return built
+
+
 def sweep_quantities(report) -> List[Quantity]:
     """Quantities from a `sim.sweep.SweepResult`."""
     shift = float(getattr(report, "exponent_shift", float("nan")))
