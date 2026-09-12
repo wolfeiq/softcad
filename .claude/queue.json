@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 119,
+  "next_id": 123,
   "tasks": [
     {
       "id": 1,
@@ -1543,6 +1543,54 @@
       "rewritten_from": 101,
       "commit": "855671d",
       "done_seq": 37
+    },
+    {
+      "id": 119,
+      "seq": 119,
+      "front": false,
+      "kind": "fix",
+      "title": "seat_reachability labels components BEFORE splitting by the parting surface, so a lump connected only through the other half still vouches for its own sealed pieces",
+      "why": "fab/mold.py:423 runs `ndimage.label` over the whole `inside` mask and line 435 then intersects each component with a half mask (`here = lump & holds`). A component that is connected ONLY THROUGH THE OTHER HALF becomes two or more disjoint pieces inside `here`, and `_reaches_the_block` is an ANY test over their union -- so a piece that breaks the surface vouches for a piece that is sealed in. That is exactly the defect the same commit's docstring claims to have fixed ('PER COMPONENT AND PER HALF'), reproduced one level down, and it is live on the `parting is not None` branch, which is the only branch api/export.py:318 ever takes. The answer runs UNSAFE: all_reachable=True tells the user to pre-seat an insert whose seat is a floating island. THE FIX is to label inside each half rather than before the split -- `ndimage.label((inside & holds).reshape(shape))` per half, verdict per resulting component. Verified against the module's own criterion (a half that meshes as two disconnected bodies). The existing two-lobe test cannot catch this because its lobes are disjoint in 3D, so labelling before or after the split gives the same components; the regression test needs a lump whose connection passes through the other half.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "Staple insert: part=box(30,30,20); bridge=box(16,40,4)@z=6 in the upper half; legA=box(4,4,20)@(-6,0,-2) protruding out the bottom; legB=box(4,4,12)@(6,0,2) buried; insert=union of the three; parting z=0. seat_reachability returns (('staple 0', True),). Ground truth by this module's own criterion, 140^3 sampling of {core<0}: core bodies=2, cavity bodies=1 -- legB's seat is an island in the core. On the same grid: label-then-split gives verdicts [True, True] -> True (shipped); split-then-label gives [True, False, True] -> False, which matches the mesh."
+    },
+    {
+      "id": 120,
+      "seq": 120,
+      "front": false,
+      "kind": "fix",
+      "title": "The shrink/offset safety paragraph states a mechanism that does not exist -- a min-union's offset is exact, not over-far",
+      "why": "fab/mold.py:352-354 justifies `shrink` as erring safe with 'Offsetting a bound field moves its level set only approximately, but an understating field grows OVER-far, so the error buries seats rather than opening them'. The understatement a `min` union carries is INTERIOR-only -- outside the solid, `min(da, db)` is the exact distance to the union -- and a positive offset moves the boundary out into the exterior, where the field is exact. So the stated mechanism is not there. The conclusion survives for two other reasons worth writing instead: max-built fields understate OUTSIDE and therefore do over-grow, and smooth_union has |grad| <= 1. It also overstates the hazard, because the cavity is meshed from the same offset field the check reads, so the approximation cannot mislead the verdict at all. Another paragraph of mine asserting a mechanism rather than measuring one.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "offset(union(sphere(10)@z=-5, sphere(10)@z=+5), 0.5) against the exact grown solid union(sphere(10.5)@z=-5, sphere(10.5)@z=+5), 200k uniform samples in [-20,20]^3: mismatching samples = 0, identical rather than over-far. The adjacent measured claim does reproduce: box(8,8,8) protruding 0.3mm reads reachable at shrink=0 and enclosed at shrink=0.5."
+    },
+    {
+      "id": 121,
+      "seq": 121,
+      "front": false,
+      "kind": "fix",
+      "title": "The sign lemma in the docstring is false for smooth_union, which two_part_mold itself calls -- the conclusion needs a different reason",
+      "why": "fab/mold.py:311-315 states that 'min < 0 iff inside either operand ... so a rule written in signs alone holds on every field this repo can compile'. `smooth_union`, `smooth_intersect` and `smooth_subtract` (fields/ops.py:120-149) are not min/max, and their sign is NOT 'inside either operand': the blend adds material where both operands are strictly positive. two_part_mold calls smooth_union itself for blended pins, and a document can contain one anywhere. The design conclusion still stands, but for a reason the docstring does not give and should: the mold cavity is cut from the SAME field whose sign is read, so that sign is the definition of the cast solid rather than an approximation of one. Rewrite the lemma to say that, instead of a claim about min/max that a whole family of ops falsifies.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "a = sphere(5)@x=-5.5, b = sphere(5)@x=+5.5. At (0, 0, 1.5): a = +0.701, b = +0.701, union = +0.701, smooth_union(a, b, k=3) = -0.049 -- inside neither operand, yet the field reads inside."
+    },
+    {
+      "id": 122,
+      "seq": 122,
+      "front": false,
+      "kind": "fix",
+      "title": "The sampling pad is 5% of the bounding-box DIAGONAL applied to every axis, so a flat insert gets a 6x coarser step in-plane than the resolution paragraph assumes",
+      "why": "fab/mold.py:404 sets `pad = 0.05 * norm(hi - lo)` and applies it to all three axes, while `resolution` puts the same number of points on each -- so the grid step differs per axis by the insert's aspect ratio. The resolution paragraph at mold.py:359-368 talks about 'one grid step' and quotes figures measured on an isotropic sphere(4), but the geometry the `_part_bounds` guard comment at :395-401 calls 'the embedded-PCB case this feature exists for' is a flat plate, where the steps differ by 6.3x at the default resolution=40 and the coarsest is 0.87mm. The disclosed bound still holds -- it is stated per grid step -- but the default is calibrated on the wrong fixture for the target geometry, and a diagonal-driven pad spends most of the thin axis's budget outside the insert. Pad per axis, and quote the resolution limit for the PCB case rather than the sphere.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "pcb = box(30, 20, 1.6): pad = 0.05*sqrt(30^2 + 20^2 + 1.6^2) = 1.805mm, per-axis steps at resolution=40 = [0.866, 0.625, 0.138]; the pad exceeds the insert's own 1.6mm thickness, so 69% of the z samples fall outside it. Lateral-skin sweep with part=box(30+2s, 20+2s, 10), pcb=box(30,20,1.6), parting z=0: s = 0.20, 0.25 and 0.30mm all report reachable at resolution=40 and enclosed at resolution=160. On the isotropic sphere(4)-in-sphere(10) fixture the default only misreads below about 0.15mm."
     }
   ]
 }
