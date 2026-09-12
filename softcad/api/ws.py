@@ -1244,7 +1244,10 @@ async def _run_material_table(websocket, record, params: dict, request_id) -> No
         int(params.get("max_steps", 60)),
     )
 
-    built = comparison_quantities(comparison)
+    # `untrusted` travels with the materials rather than on them — see
+    # comparison_quantities. Passing it here is what stops the ratio row
+    # shipping unmarked while this same message says certifiable=False.
+    built = comparison_quantities(comparison, untrusted=untrusted)
     quantities = [q.to_dict() for q in built]
     unconverged = [r.material.name for r in comparison.results if not r.converged]
     notes = list(fitted_notes) + [

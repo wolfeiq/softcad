@@ -987,8 +987,23 @@ def compliance_quantities(report) -> List[Quantity]:
     ]
 
 
-def comparison_quantities(report) -> List[Quantity]:
+def comparison_quantities(report, untrusted=()) -> List[Quantity]:
     """Quantities from a `sim.compare.Comparison`.
+
+    `untrusted` names the materials in the set that failed their own fit
+    checks. It has to be passed in, and that is a consequence of a decision
+    `store.py` made on purpose: a fitted law's trust mark rides ALONGSIDE the
+    `Material` rather than on it, because `Material` is a frozen dataclass
+    that a preset shares, and a law which carried its own trust flag would be
+    indistinguishable from a good one downstream. `Comparison` holds
+    `Material` objects, so the fact cannot be recovered here — it is computed
+    where the materials are resolved and must travel with them.
+
+    `store.py` wrote down this exact failure before it happened: "it goes
+    into a comparison, the comparison marks its ratio trustworthy, and the
+    analysis reports itself certifiable, for a law that failed the checks
+    meant to stop exactly that." Two of those three were fixed by gating the
+    message-level `certifiable`. This is the third.
 
     The ratios are the point, and they are why this can be quantitative where
     an absolute deflection cannot. Every material solves on **one shared
@@ -1006,6 +1021,10 @@ def comparison_quantities(report) -> List[Quantity]:
     results = list(report.results)
     if not results:
         return []
+    # every material in the set, because a ratio is a statement about the
+    # PAIR: anchoring on an untrusted softest poisons every row, not just
+    # that material's own
+    names = [r.material.name for r in results]
     softest = max(r.max_displacement for r in results)
 
     quantities: List[Quantity] = []
@@ -1028,9 +1047,15 @@ def comparison_quantities(report) -> List[Quantity]:
             basis=("one shared mesh and one Poisson ratio, so the tier's "
                    "systematic error is common to both solves and cancels in "
                    "the ratio; anchored on the softest material"),
-            # Only if every solve in the comparison converged: a ratio built
-            # on a run that stopped early is a ratio to an unfinished number.
-            trustworthy=all(x.converged for x in results),
+            # Two conditions, and they fail differently. Convergence: a ratio
+            # built on a run that stopped early is a ratio to an unfinished
+            # number. Trust: a ratio against a law that does not follow the
+            # data it was fitted to is not a ratio to that material at all,
+            # and it is worse here than for the absolute deflections beside
+            # it — those are already marked unverified, while the ratio is
+            # the row this analysis calls "the result, not the millimetres".
+            trustworthy=(all(x.converged for x in results)
+                         and not any(name in untrusted for name in names)),
         ))
     return quantities
 

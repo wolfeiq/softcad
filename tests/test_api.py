@@ -1754,6 +1754,34 @@ def test_an_untrustworthy_fit_cannot_certify_a_comparison(tmp_path, monkeypatch)
     assert "failing its own fit checks" in joined
     assert "not the material's" in joined
 
+    # --- #39: the half of #34 that gating `certifiable` did not fix --------
+    #
+    # The per-quantity mark is what this repo treats as authoritative, and the
+    # RATIO is the row this analysis calls "the result, not the millimetres".
+    # It was computed from convergence alone, so it shipped trustworthy=True
+    # with an empty mark on the same message that says certifiable=False.
+    # Measured before the fix: value=7.7082, trustworthy=True, mark=''.
+    #
+    # Asserted on the quantity a user acts on rather than on the message flag,
+    # because the message flag was already correct and the row was not.
+    rows = {q["name"]: q for q in table["quantities"]}
+    ratio = next(q for name, q in rows.items()
+                 if "bad batch" in name and "vs softest" in name)
+    assert ratio["trustworthy"] is False, (
+        f"the ratio built on a failed law shipped trustworthy: {ratio}")
+    assert ratio["mark"].strip(), (
+        "an unmarked row is presentable without a caveat, which is the whole "
+        "harm — the message-level certifiable was already False and did not "
+        "stop this")
+
+    # and the OTHER material's ratio is marked too: a ratio is a statement
+    # about the pair, and this set is anchored on the softest, so an untrusted
+    # member poisons every row rather than only its own
+    anchor = next(q for name, q in rows.items()
+                  if "ecoflex" in name.lower() and "vs softest" in name)
+    assert anchor["trustworthy"] is False, (
+        "the anchor row is a ratio against the same poisoned set")
+
 
 def test_a_fit_cannot_be_persisted_under_a_preset_name(tmp_path, monkeypatch):
     """Auditor finding #35.
