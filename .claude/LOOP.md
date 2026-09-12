@@ -183,19 +183,39 @@ it describes is worse than none.
 ```bash
 git add -A
 git commit -F <message file>
-git push origin main
 ```
 
 Then mark it done and record the commit:
 
 ```bash
 python scripts/workqueue.py done <id> --commit $(git rev-parse --short HEAD)
-git add .claude/queue.json && git commit -m "queue: #<id> done" && git push origin main
+git add .claude/queue.json && git commit -m "queue: #<id> done"
 ```
 
-Push after **every** feature, not at the end of the day. An unattended loop that
-batches its pushes loses everything since the last one when the session dies,
-and the session dying is the expected failure mode rather than a surprise.
+**Commit** after every feature. **Push weekly**, or when Mary asks.
+
+The original rule here said to push after every feature, on the grounds that a
+loop batching its pushes "loses everything since the last one when the session
+dies". That reasoning is wrong, and it was costing real money. Git is
+distributed: a local commit is durable the moment it is written. Session death,
+a killed terminal and an unannounced Windows Update reboot — all three happened
+in this project's first two days — destroy none of it. The 2026-09-11 reboot
+lost nothing because the work was COMMITTED; that it had also been pushed was
+incidental.
+
+What pushing actually protects against is losing the disk. That is a real risk
+and a weekly cadence covers it.
+
+What pushing cost: `on: push` triggers CI, and this loop commits twice per cycle
+— once for the work, once for the queue — so it was firing a full CI run roughly
+every twenty minutes, about half of them for `queue.json` edits that no test
+reads. The workflow now filters those out, and pushing weekly removes the rest.
+
+So: commit exactly as before, with the same discipline and the same messages —
+the atomicity that lets a killed cycle be recognised and resumed is a property of
+the COMMIT, not of the push. Then `git push origin main` once a week, or whenever
+Mary wants to see it. If a cycle produces something she is waiting on, push it and
+say so.
 
 ### 6. Hand the diff to the auditor
 
