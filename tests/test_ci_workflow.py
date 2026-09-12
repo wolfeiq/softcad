@@ -90,7 +90,29 @@ def test_the_fast_tier_runs_on_push():
     triggers = _workflow()
     triggers = triggers[True] if True in triggers else triggers["on"]
     assert "push" in triggers
-    assert "schedule" in triggers, "the slow tier has no nightly trigger"
+
+
+def test_the_solve_tier_has_no_automatic_trigger():
+    """Mary asked for zero GitHub spend on 2026-09-12, and a `schedule:` is the
+    one trigger that fires without anybody doing anything — GitHub runs it
+    against `main` on its own clock whether or not a commit landed. Four shards
+    capped at 180 minutes each, billed per shard, is up to twelve hours a
+    firing.
+
+    The tier itself is not deleted, and `workflow_dispatch` is why: it is the
+    only thing in this project that checks a physics number against a closed
+    form. It runs when somebody asks, not on a clock.
+
+    Asserted rather than left to a comment because a cron is one line and
+    re-adding it would be invisible in a diff full of YAML."""
+    triggers = _workflow()
+    triggers = triggers[True] if True in triggers else triggers["on"]
+    assert "schedule" not in triggers, (
+        "a scheduled run bills whether or not anyone wanted it; the solve tier "
+        "is on-demand via workflow_dispatch and locally via the loop's gate")
+    assert "workflow_dispatch" in triggers, (
+        "removing the cron without leaving an on-demand trigger would strip the "
+        "validation tier rather than deferring it")
 
 
 def test_the_frontend_typecheck_is_forced():

@@ -56,25 +56,28 @@ on:
   # here — so the tier that claimed to be runnable on demand was not, and
   # the only way to exercise it was to wait for the cron.
   workflow_dispatch:
-  schedule:
-    # WEEKLY, not nightly, and the reason is cost rather than taste.
-    #
-    # This job is four shards each capped at 180 minutes, and GitHub bills a
-    # matrix job per shard — so a nightly run is up to TWELVE hours of
-    # billable runner time every night, about 360 hours a month. A1 records
-    # that this tier has never completed a run, so those hours were being
-    # spent on a job that has not reported a usable result once.
-    #
-    # Weekly keeps the tier alive — it is the only thing standing between this
-    # project and a confidently wrong number, and deleting it to save money
-    # would be trading the bill for the correctness the bill exists to buy —
-    # while cutting its cost sevenfold. Sunday 03:17 UTC, still an odd minute
-    # to sit off the hour where every scheduled job on the platform lands.
-    #
-    # `workflow_dispatch` above is the escape hatch: run it on demand when a
-    # commit actually warrants the validation, rather than paying for a nightly
-    # pass over commits that mostly do not.
-    - cron: "17 3 * * 0"
+  # NO `schedule:`. Mary asked for zero GitHub spend on 2026-09-12 and a cron
+  # is the one trigger that fires without anybody doing anything — GitHub runs
+  # it against `main` on its own clock whether or not a commit landed.
+  #
+  # What it cost: this job is four shards each capped at 180 minutes, and
+  # GitHub bills a matrix job per shard, so every firing was up to TWELVE hours
+  # of billable runner time. Nightly that was ~360 h/month; weekly it was still
+  # ~48 h/month for a tier PROBLEMS.md A1 records as never having completed a
+  # run.
+  #
+  # The tier is NOT deleted and `workflow_dispatch` above is why: it is the
+  # only thing in this project that checks a physics number against a closed
+  # form, and this session alone found a 50000x modulus error and a gradient
+  # reported in the wrong units. Run it from the Actions tab — or
+  # `gh workflow run tests.yml` — before trusting a number, after a change to
+  # the solver, or before anything ships. The capability is intact; it costs
+  # only when somebody asks for it.
+  #
+  # The local gate is what guards day to day: `pytest` chunked across four
+  # processes, run every cycle per LOOP.md step 4. That covers the fast tier in
+  # full and the solve tests a change actually touches, on Mary's laptop, for
+  # nothing.
 
 jobs:
   fast:
