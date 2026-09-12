@@ -1,74 +1,83 @@
-"""One-time backfill of `done_seq` onto tasks completed before it existed.
+"""Backfill `done_seq` onto tasks completed before the marker existed.
 
-Run once, committed with its result, and kept so the numbers in the queue can
-be traced to how they were derived rather than appearing as bare integers
-nobody can check.
+**Derived, not baked.** The first version of this script carried a hand-written
+table of four ids taken from `git log` at authoring time, and assigned the
+other 25 by id with a docstring calling them "a convention that happens to be
+mostly true". Two things were wrong with that. The convention was wrong for
+more records than it admitted — five inverted pairs across #10 and #21, not
+the single one it named — and the archaeology it called too expensive to do
+properly is the twenty lines below. A permanent integer in the queue that
+nobody can re-derive is worse than one that costs a second to recompute.
 
-**What is measured and what is not.** `cadence` reads `done[-2:]`, so only the
-tail of the completion order is ever consulted. The last four completions are
-derived from git — each carries the `commit` that closed it, and
-`git log --reverse` on main gives their true order. Everything before them is
-assigned in ID ORDER, which is an assumption and not a measurement: it is
-right wherever the loop worked front to back and wrong wherever a rewritten
-task was finished late. One such inversion is known — #21 completed after #34
-— and it is left wrong deliberately, because it sits in the middle of the
-record where nothing reads it, and git archaeology over 25 records to fix
-history no consumer looks at would be cost without a reader.
+This reads the queue's own history: every commit that touched `queue.json`, in
+order, recording each id the first time it appears as `done`. That is the
+completion order by construction, because the loop commits the queue every
+time it closes a task. Re-running is safe and must produce the same numbers —
+which is the point, since it means the values in the queue are checkable
+rather than asserted.
 
-So: the last four entries are history. The rest are an ordering convention
-that happens to be mostly true. Anyone extending this should not treat the
-early numbers as evidence of anything.
+Ties cannot arise: one commit may close several tasks (#58 and #60 share
+55ad89c), and those are ordered within the commit by their position in the
+file, which is the order `cmd_done` wrote them.
+
+Tasks completed AFTER the marker existed already carry a `done_seq` from
+`cmd_done` and keep their relative position at the end.
 """
 
 from __future__ import annotations
 
 import json
 import pathlib
+import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 QUEUE = ROOT / ".claude" / "queue.json"
+REL = ".claude/queue.json"
 
-#: The tail, in the order `git log --reverse main` closes them.
-#:
-#:   5ecc7ac  index 274  queue: #84 done
-#:   75e51fa  index 278  queue: #86 done
-#:   ec14c54  index 281  queue: #39 done
-#:   a9f71d1  index 284  queue: #46 done
-#:
-#: This is the sequence `cadence` was getting wrong: it read #84 and #86 as the
-#: most recent two and printed "Cadence is fine", where the truth is #39 and
-#: #46, both fixes, which is FEATURE DUE.
-MEASURED_TAIL = [84, 86, 39, 46]
+
+def completion_order() -> list:
+    """Ids in the order they first appear as `done` in the queue's history."""
+    revs = subprocess.run(
+        ["git", "log", "--reverse", "--format=%H", "--", REL],
+        cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+
+    seen, order = set(), []
+    for rev in revs:
+        blob = subprocess.run(["git", "show", f"{rev}:{REL}"],
+                              cwd=ROOT, capture_output=True, text=True).stdout
+        if not blob.strip():
+            continue
+        try:
+            data = json.loads(blob)
+        except json.JSONDecodeError:
+            continue
+        for task in data.get("tasks", []):
+            if task.get("status") == "done" and task["id"] not in seen:
+                seen.add(task["id"])
+                order.append(task["id"])
+    return order
 
 
 def main() -> int:
     data = json.loads(QUEUE.read_text(encoding="utf-8"))
-    done = [t for t in data["tasks"] if t.get("status") == "done"]
-    if any(t.get("done_seq") for t in done):
-        print("done_seq already present; refusing to renumber")
-        return 1
+    done = {t["id"]: t for t in data["tasks"] if t.get("status") == "done"}
 
-    tail_ids = set(MEASURED_TAIL)
-    missing = tail_ids - {t["id"] for t in done}
+    order = completion_order()
+    missing = set(done) - set(order)
     if missing:
-        print(f"tail ids not found among done tasks: {sorted(missing)}")
+        # A task done in the working tree but not yet committed. Its position
+        # is genuinely unknown to git, so refuse rather than guess.
+        print(f"not in committed history, commit the queue first: {sorted(missing)}")
         return 1
 
-    earlier = sorted((t for t in done if t["id"] not in tail_ids),
-                     key=lambda t: t["id"])
-
-    seq = 0
-    for task in earlier:
-        seq += 1
-        task["done_seq"] = seq
-    for task_id in MEASURED_TAIL:
-        seq += 1
-        next(t for t in done if t["id"] == task_id)["done_seq"] = seq
+    ordered = [i for i in order if i in done]
+    for seq, task_id in enumerate(ordered, start=1):
+        done[task_id]["done_seq"] = seq
 
     QUEUE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    print(f"assigned done_seq 1..{seq}: {len(earlier)} by id, "
-          f"{len(MEASURED_TAIL)} from git ({MEASURED_TAIL})")
+    print(f"assigned done_seq 1..{len(ordered)}, all derived from git history")
+    print(f"  order: {ordered}")
     return 0
 
 

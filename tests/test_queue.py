@@ -950,11 +950,20 @@ class TestRuleSevenIsEnforced:
 
     def test_a_feature_completed_last_resets_the_streak_whatever_its_id(
             self, queue, capsys):
-        """The mirror, so a sort written in the wrong direction cannot pass.
+        """The mirror: a feature completed last must reset the streak whatever
+        its id.
 
-        Without this, reversing the comparator satisfies the test above — it
-        would read the oldest two completions instead of the newest and happen
-        to find two fixes.
+        The first version of this docstring claimed it existed because
+        reversing the comparator would otherwise satisfy the test above. That
+        is false and was never checked — the test above completes a feature
+        FIRST, so its two oldest completions are a feature and a fix, and a
+        reversed sort fails it on its own. Measured across four comparators:
+        reversed, by-id and no-sort each fail the test above.
+
+        What this actually pins is the other direction of the same rule, from
+        an independent fixture: the id ordering here is the reverse of the one
+        above, so a fix that happened to work only for ids ascending with
+        completion cannot satisfy both.
         """
         _run(queue, "add", "another planned feature", "--why", "from the plan")
         early_feature = self._queue_task(queue, "feature", "lowest id")
@@ -970,6 +979,49 @@ class TestRuleSevenIsEnforced:
         out = capsys.readouterr().out
         assert "FEATURE DUE" not in out, (
             f"a feature was the most recent cycle, so nothing is due: {out!r}")
+
+    def test_completing_a_done_task_again_is_refused(self, queue, capsys):
+        """Before `done_seq`, repeating `done` was inert. After it, it would
+        re-stamp the counter and move an old completion to the head of the
+        record — #91's defect from one repeated command.
+
+        Measured before the guard: completing a feature, then two fixes, then
+        re-running `done` on the feature made cadence report it as the most
+        recent cycle and print "Cadence is fine" where FEATURE DUE was due.
+        """
+        _run(queue, "add", "a planned feature", "--why", "from the plan")
+        feature = self._queue_task(queue, "feature", "shipped first")
+        first = self._queue_task(queue, "fix", "a fix")
+        second = self._queue_task(queue, "fix", "another fix")
+        for task_id in (feature, first, second):
+            self._complete(queue, task_id)
+
+        _run(queue, "cadence")
+        assert "FEATURE DUE" in capsys.readouterr().out
+
+        rc = _run(queue, "done", str(feature))
+        assert rc == 1
+        assert "already done" in capsys.readouterr().out
+
+        _run(queue, "cadence")
+        assert "FEATURE DUE" in capsys.readouterr().out, (
+            "re-running `done` moved an old completion to the head and "
+            "suppressed the streak")
+
+    def test_a_done_task_without_a_completion_order_is_unsound(self, queue):
+        """`cadence` sorts by `done_seq` and a missing one reads as the OLDEST
+        completion, so the most recent cycle drops out of the window — #91's
+        suppression arriving by a different route. It is a queue problem, not a
+        cosmetic gap."""
+        import workqueue
+
+        self._done(queue, "fix", "a fix")
+        data = queue.load()
+        done = next(t for t in data["tasks"] if t.get("status") == "done")
+        del done["done_seq"]
+        assert workqueue.validate(data), (
+            "a completion with no order must be reported by validate")
+        assert any("completion order" in p for p in workqueue.validate(data))
 
     def test_a_high_finding_outranks_the_cadence_rule(self, queue, capsys):
         """A wrong number a user would act on is worth more than shipping on

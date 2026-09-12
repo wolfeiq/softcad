@@ -119,7 +119,7 @@
       "severity": "medium",
       "evidence": "assertions are json.loads(before)['tasks'] and len(after)==2",
       "commit": "850eeca",
-      "done_seq": 4
+      "done_seq": 6
     },
     {
       "id": 11,
@@ -131,7 +131,7 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "TypeError: '<=' not supported between int and NoneType",
-      "done_seq": 5
+      "done_seq": 4
     },
     {
       "id": 12,
@@ -143,7 +143,7 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "cmd_show order: problems, counts, ACTIVE, NEXT UP, BLOCKED",
-      "done_seq": 6
+      "done_seq": 5
     },
     {
       "id": 13,
@@ -267,7 +267,7 @@
       "severity": "medium",
       "evidence": "block 1 then rewrite 1 -> blocked: 0, and the three TetGen options appear nowhere in show output",
       "commit": "cf4fb83",
-      "done_seq": 11
+      "done_seq": 14
     },
     {
       "id": 22,
@@ -349,7 +349,7 @@
       "severity": "medium",
       "evidence": "ws.py sends TIER_ENVELOPES['tier1']; report.py:156 defines the geometry envelope",
       "commit": "50bd9f0",
-      "done_seq": 12
+      "done_seq": 11
     },
     {
       "id": 28,
@@ -418,7 +418,7 @@
       "evidence": "grep fitted_materials: store.py declaration, ws.py write, test read. No consumer. materials/model.py preset() is the only resolution path.",
       "rewritten_from": 26,
       "commit": "54a4b32",
-      "done_seq": 13
+      "done_seq": 12
     },
     {
       "id": 33,
@@ -444,7 +444,7 @@
       "severity": "high",
       "evidence": "FittedMaterial has fields material and modes only; is_trustworthy/relative_residual do not survive persistence",
       "commit": "b861239",
-      "done_seq": 14
+      "done_seq": 13
     },
     {
       "id": 35,

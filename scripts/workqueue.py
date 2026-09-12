@@ -152,6 +152,19 @@ def validate(data: Dict[str, Any]) -> List[str]:
     ids = [t.get("id") for t in tasks]
     if len(ids) != len(set(ids)):
         problems.append("duplicate task ids")
+    # A completion with no order is not a cosmetic gap: `cadence` sorts by
+    # `done_seq` and a missing one reads as the OLDEST completion, so the most
+    # recent cycle drops out of the window and rule 7 stops firing — which is
+    # the defect #91 was filed for, arriving by a different route.
+    unordered = sorted(t["id"] for t in tasks
+                       if t.get("status") == "done" and not t.get("done_seq"))
+    if unordered:
+        problems.append(
+            f"done tasks with no completion order: {unordered} — cadence would "
+            "read them as the oldest cycles. Run scripts/migrate_done_seq.py")
+    seqs = [t["done_seq"] for t in tasks if t.get("done_seq")]
+    if len(seqs) != len(set(seqs)):
+        problems.append("duplicate done_seq: two tasks claim the same cycle")
     for t in tasks:
         if t.get("status") not in STATUSES:
             problems.append(f"task {t.get('id')} has unknown status {t.get('status')!r}")
@@ -341,6 +354,16 @@ def cmd_start(args) -> int:
 def cmd_done(args) -> int:
     data = load()
     task = _find(data, args.id)
+    if task.get("status") == "done":
+        # Before `done_seq`, repeating this command was inert. Now it would
+        # re-stamp the counter and teleport an old completion to the head of
+        # the record — reproducing the exact defect #91 fixed, from one
+        # mistyped or repeated command, with no error and no trace. Measured:
+        # re-running `done` on a feature closed two cycles earlier made
+        # cadence read it as the most recent cycle and suppress FEATURE DUE.
+        print(f"#{task['id']} is already done (cycle {task.get('done_seq', '?')}); "
+              "refusing to re-stamp its completion order")
+        return 1
     task["status"] = "done"
     if args.commit:
         task["commit"] = args.commit
@@ -504,9 +527,14 @@ def cmd_cadence(args) -> int:
     # By COMPLETION, not by id. A task rewritten by triage gets a new id at the
     # end of the record while the work it describes may be finished at any
     # time, so insertion order and completion order diverge as soon as the loop
-    # does anything but work strictly front to back. `done_seq` 0 is a task
-    # completed before the marker existed; those sort first among themselves by
-    # id, which is what the migration in this commit assigns.
+    # does anything but work strictly front to back. A done task with NO `done_seq`
+    # cannot arise from this script any more — the migration covers every
+    # historical record and `cmd_done` writes one — so it would mean a stale
+    # checkout or a hand-edited queue. The 0 fallback sorts the NEWEST
+    # completion as the oldest, dropping it out of the window and reporting two
+    # older cycles as the last two: #91's suppression, silently, again.
+    # `validate` refuses that state, so this fallback exists only to keep the
+    # sort total rather than to be relied on.
     done.sort(key=lambda t: (t.get("done_seq", 0), t["id"]))
     recent = done[-MAX_CONSECUTIVE_NON_FEATURES:]
 
