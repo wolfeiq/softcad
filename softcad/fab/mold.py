@@ -329,14 +329,22 @@ def seat_reachability(halves: "MoldHalves", parting: Optional[Field] = None,
     material is inside the part by construction and a plainly protruding insert
     answers ENCLOSED. Measured, both at resolution 48.
 
-    PER COMPONENT AND PER HALF, and neither is a refinement. The seat is a lump
-    of mold material in each half separately, so an insert that reaches the
-    surface on only one side of the parting surface leaves a connected seat
-    there and an island in the other. And an insert is not always one lump: a
-    two-lobe insert — `union(sphere(3)@z=-8, sphere(2)@z=-2)` in a sphere(10) —
-    has one lobe through the surface and one buried, and asked as a whole it
-    answers reachable while the buried lobe's seat floats. Labelled into
-    connected components it answers enclosed, which is the useful answer. Measured on sphere(10): a 4x4x16 post
+    PER COMPONENT WITHIN EACH HALF, and the order of those two words is the
+    whole of it. The seat is a lump of mold material in each half separately,
+    so an insert that reaches the surface on only one side of the parting
+    surface leaves a connected seat there and an island in the other. And an
+    insert is not always one lump: a two-lobe insert —
+    `union(sphere(3)@z=-8, sphere(2)@z=-2)` in a sphere(10) — has one lobe
+    through the surface and one buried, and asked as a whole it answers
+    reachable while the buried lobe's seat floats.
+
+    Splitting comes FIRST because the parting surface is a cut, not an exit. A
+    lump joined only through the other half — a staple, whose bridge lies above
+    the plane and whose two legs reach below it, one protruding and one not —
+    is one component in 3D and two seats in the core. Labelled before the
+    split, the protruding leg vouches for the buried one and the answer is
+    reachable while the core half meshes as two bodies. Labelled within each
+    half, each piece answers for itself. Measured on sphere(10): a 4x4x16 post
     through the bottom, crossing z=0, meshes to 1 body in the core and 2 in the
     cavity — and the global answer calls that reachable, telling the user to
     pre-seat an insert one half cannot hold. A half holding no part of the
@@ -420,22 +428,35 @@ def seat_reachability(halves: "MoldHalves", parting: Optional[Field] = None,
         inside = np.asarray(field(pts)) <= 0.0
         escapes = np.asarray(halves.unseated(pts)) > 0.0
 
-        lumps, count = ndimage.label(inside.reshape(shape))
         if parting is None:
             sides = [np.ones(inside.shape, dtype=bool)]
         else:
+            # Strictly one side or the other, so sampled points landing exactly
+            # ON the parting surface belong to neither half. They are a few
+            # hundred of 40^3 and dropping them can only withhold an escape
+            # route, never invent one, so it errs toward ENCLOSED.
             side = np.asarray(parting(pts))
             sides = [side < 0.0, side > 0.0]
 
-        lumps = lumps.reshape(-1)
+        # LABEL INSIDE EACH HALF, not before the split, because the parting
+        # surface is a CUT and not an exit. A lump joined only through the
+        # other half arrives here as two or more disjoint pieces, and asking
+        # `_reaches_the_block` about their union lets the piece that breaks the
+        # surface vouch for the piece that is sealed in — which is the same
+        # defect this per-component loop was written to fix, one level down.
+        # Measured on a staple (a bridge in the upper half joining one leg that
+        # protrudes and one that does not): labelled first, the answer is
+        # reachable while the core half meshes as two bodies.
+        #
+        # Safe by construction rather than by luck: splitting first can only
+        # break a lump into more pieces, and every piece must now reach the
+        # block on its own, so a verdict can only move toward ENCLOSED.
         verdicts = []
-        for component in range(1, count + 1):
-            lump = lumps == component
-            for holds in sides:
-                here = lump & holds
-                # a half holding no part of this lump has no seat to lose
-                if np.any(here):
-                    verdicts.append(_reaches_the_block(here, escapes, shape))
+        for holds in sides:
+            lumps, count = ndimage.label((inside & holds).reshape(shape))
+            lumps = lumps.reshape(-1)
+            for component in range(1, count + 1):
+                verdicts.append(_reaches_the_block(lumps == component, escapes, shape))
 
         # EVERY lump in every half that holds one, and `all` over an empty list
         # is True — so the emptiness is tested first, and it is the ONLY guard:

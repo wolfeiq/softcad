@@ -357,6 +357,39 @@ def test_an_insert_the_grid_never_samples_reports_enclosed_not_all_clear():
         "nothing sampled the pcb, so nothing may vouch for it")
 
 
+def test_a_lump_joined_through_the_other_half_does_not_vouch_for_its_own_island():
+    """Split by the parting surface BEFORE labelling, because the plane is a cut.
+
+    A staple: a bridge lying above the parting plane, joining two legs that
+    reach below it — one protruding out of the part, one buried. In 3D that is
+    a single connected insert, so labelling before the split hands the core
+    half both legs as one component, and the protruding leg vouches for the
+    buried one. Measured by this module's own criterion, 140^3 sampling of the
+    core solid: 2 bodies. The buried leg's seat is an island and the shipped
+    answer was `reachable`, which tells the user to pre-seat it.
+
+    The two-lobe test above cannot catch this. Its lobes are disjoint in 3D, so
+    labelling before or after the split gives the same components; this needs a
+    lump whose only connection passes through the half that is not being
+    judged.
+    """
+    from softcad.fields.ops import union
+
+    part = sc.box((30.0, 30.0, 20.0))
+    bridge = sc.box((16.0, 40.0, 4.0), center=(0.0, 0.0, 6.0))
+    protruding = sc.box((4.0, 4.0, 20.0), center=(-6.0, 0.0, -2.0))
+    buried = sc.box((4.0, 4.0, 12.0), center=(6.0, 0.0, 2.0))
+    staple = union(union(bridge, protruding), buried)
+
+    halves = two_part_mold(part, parting_plane("z", 0.0), wall=6.0,
+                           inclusions=[_declared(staple, kind="staple")])
+    report = seat_reachability(halves, parting_plane("z", 0.0))
+
+    assert not report.all_reachable, (
+        "the buried leg's seat is an island in the core half; the other leg "
+        "reaching the surface says nothing about it")
+
+
 def test_mold_halves_mesh_watertight():
     part = sc.sphere(10.0)
     halves = two_part_mold(part, parting_plane("z", 0.0), wall=6.0)
