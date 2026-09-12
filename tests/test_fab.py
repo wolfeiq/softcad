@@ -249,6 +249,114 @@ def test_seats_without_the_unseated_solid_refuse_to_answer():
         seat_reachability(stripped, parting_plane("z", 0.0))
 
 
+def test_a_min_union_part_does_not_report_a_buried_insert_as_reachable():
+    """The rule may not subtract two of these fields, because they are not SDFs.
+
+    `fields/ops.py` builds a union from a hard `min`, and inside a union of
+    OVERLAPPING solids a min field understates depth. Two spheres offset along
+    z make a peanut whose waist ring sits at r = sqrt(100 - 25) = 8.66, so a
+    sphere(4) at the origin is buried under 2.19mm of cast everywhere —
+    measured over 300k points on the insert's surface, max part-field -2.1898.
+
+    The shipped rule differenced the two fields and answered REACHABLE, because
+    at the origin the min-field reads -5.0 against the insert's -6.0 and the
+    difference goes negative. It told the user to pre-seat an insert sealed in
+    solid silicone: the unsafe direction, on the fix for a defect that was also
+    the unsafe direction.
+    """
+    from softcad.fields.ops import union
+
+    part = union(sc.sphere(10.0, center=(0.0, 0.0, -5.0)),
+                 sc.sphere(10.0, center=(0.0, 0.0, 5.0)))
+    buried = sc.sphere(6.0)
+    halves = two_part_mold(part, parting_plane("z", 0.0), wall=6.0,
+                           inclusions=[_declared(buried, kind="pcb")])
+
+    report = seat_reachability(halves, parting_plane("z", 0.0))
+    assert not report.all_reachable, (
+        "the insert is enclosed by at least 2.19mm of cast everywhere; only a "
+        "rule reading distances off a min-field calls this reachable")
+
+
+def test_an_insert_the_part_unions_in_is_still_reachable_when_it_protrudes():
+    """The opposite trap, and the reason a containment test cannot be used.
+
+    `Document.compile()` unions a declared inclusion INTO the body, so on every
+    document the product builds, insert material is inside the part by
+    construction. A rule asking "is any insert material outside the cast solid"
+    therefore answers ENCLOSED for a plainly protruding insert — it is empty by
+    construction, not by geometry.
+
+    This fixture is the one the fab tests did not have: the part CONTAINS the
+    insert, as the route's does. Without it the two poles below can both pass
+    against a rule that is constant-false on every real document.
+    """
+    from softcad.fields.ops import union
+
+    proud = sc.box((8.0, 8.0, 8.0), center=(0.0, 0.0, -8.0))
+    seated = two_part_mold(union(sc.sphere(10.0), proud), parting_plane("z", 0.0),
+                           wall=6.0, inclusions=[_declared(proud, kind="endcap")])
+    assert seat_reachability(seated, parting_plane("z", 0.0)).all_reachable, (
+        "the box reaches well outside the sphere; it is the part unioning it "
+        "in that hides this, not the geometry")
+
+    buried = sc.sphere(4.0)
+    sunk = two_part_mold(union(sc.sphere(10.0), buried), parting_plane("z", 0.0),
+                         wall=6.0, inclusions=[_declared(buried, kind="pcb")])
+    assert not seat_reachability(sunk, parting_plane("z", 0.0)).all_reachable, (
+        "a union-compiled part must not make everything read reachable either")
+
+
+def test_one_lobe_breaking_the_surface_does_not_vouch_for_a_buried_one():
+    """An insert is not always one lump, and a minimum cannot tell lumps apart.
+
+    Two spheres joined as one declared inclusion: the lower reaches out through
+    the bottom of the part, the upper is buried. Asked as a whole the insert
+    reaches the surface, so any rule that reduces over the whole field answers
+    reachable — and the buried lobe's seat is an island the user is never told
+    about. Labelled into connected components, the buried lobe gets its own
+    verdict and the answer is enclosed.
+    """
+    from softcad.fields.ops import union
+
+    part = sc.sphere(10.0)
+    lobes = union(sc.sphere(3.0, center=(0.0, 0.0, -8.0)),
+                  sc.sphere(2.0, center=(0.0, 0.0, -2.0)))
+    halves = two_part_mold(part, parting_plane("z", 0.0), wall=6.0,
+                           inclusions=[_declared(lobes, kind="pins")])
+
+    report = seat_reachability(halves, parting_plane("z", 0.0))
+    assert not report.all_reachable, (
+        "the upper lobe's seat floats; the lower lobe reaching the surface "
+        "says nothing about it")
+
+
+def test_an_insert_the_grid_never_samples_reports_enclosed_not_all_clear():
+    """`all()` over an empty list is True, and that was the bug.
+
+    `bounds` is one sampling region for the whole call, so passing it for one
+    insert applies it to every insert in the loop. Here it brackets the endcap
+    and misses the buried PCB entirely, so the PCB collects no verdicts at all.
+    The previous version started from `reachable = True` and only ever cleared
+    it, so a seat nothing had judged came back ALL-CLEAR — the inverse of what
+    the docstring promised, on the branch the route actually uses, since
+    `export_mold` always passes `parting`.
+    """
+    part = sc.sphere(10.0)
+    endcap = sc.box((8.0, 8.0, 8.0), center=(0.0, 0.0, -8.0))
+    pcb = sc.sphere(3.0, center=(0.0, 0.0, 4.0))
+    halves = two_part_mold(part, parting_plane("z", 0.0), wall=6.0,
+                           inclusions=[_declared(endcap, kind="endcap"),
+                                       _declared(pcb, kind="pcb")])
+
+    report = seat_reachability(halves, parting_plane("z", 0.0),
+                               bounds=((-4.0, -4.0, -12.0), (4.0, 4.0, -4.0)))
+    verdicts = dict((label.split()[0], reachable) for label, reachable in report.seats)
+    assert verdicts["endcap"] is True, "the endcap is inside the bounds and does protrude"
+    assert verdicts["pcb"] is False, (
+        "nothing sampled the pcb, so nothing may vouch for it")
+
+
 def test_mold_halves_mesh_watertight():
     part = sc.sphere(10.0)
     halves = two_part_mold(part, parting_plane("z", 0.0), wall=6.0)

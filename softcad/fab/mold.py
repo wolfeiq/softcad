@@ -21,6 +21,7 @@ from typing import List, Optional, Sequence, Tuple
 import jax
 import jax.numpy as jnp
 import numpy as np
+from scipy import ndimage
 
 from ..fields.core import Field
 from ..fields.ops import offset, smooth_union, subtract, union
@@ -272,6 +273,26 @@ class SeatReport:
         )
 
 
+def _reaches_the_block(inside, escapes, shape) -> bool:
+    """Does any grid edge join a point inside the insert to one outside the cast?
+
+    Orthogonal neighbours only. A diagonal step crosses a corner, where two
+    surfaces can pass without meeting, so a face-adjacency test is the one that
+    means "these touch".
+    """
+    a = inside.reshape(shape)
+    b = escapes.reshape(shape)
+    for axis in range(3):
+        lower = [slice(None)] * 3
+        upper = [slice(None)] * 3
+        lower[axis] = slice(None, -1)
+        upper[axis] = slice(1, None)
+        lower, upper = tuple(lower), tuple(upper)
+        if np.any(a[lower] & b[upper]) or np.any(b[lower] & a[upper]):
+            return True
+    return False
+
+
 def seat_reachability(halves: "MoldHalves", parting: Optional[Field] = None,
                       resolution: int = 40, bounds: Optional[Tuple] = None) -> SeatReport:
     """Which declared seats have a path out of the cast volume.
@@ -283,27 +304,39 @@ def seat_reachability(halves: "MoldHalves", parting: Optional[Field] = None,
     with an interior sphere(4): 2 bodies per half, both watertight, both
     exporting cleanly.
 
-    THE QUANTITY IS A SKIN THICKNESS, and both signed distances are needed to
-    get it. `insert(p) - cast(p)` is how much cast material lies between the
-    two surfaces near p: 6.0 for a sphere(4) centred in a sphere(10), 0.4017
-    for the same insert pushed to a 0.4mm skin, exactly 0.0 where the insert
-    forms part of the part's own surface. The minimum over the insert's
-    neighbourhood is the thinnest skin anywhere, and `<= 0` means the insert
-    reaches the surface — rigorously, not approximately: a point `d` outside
-    the cast solid has an empty ball of radius `d` around it, so an insert
-    closer than `d` to that point has material outside the solid.
+    SIGNS AND ADJACENCY, NEVER DISTANCES, and that restriction is the whole
+    design. These fields are not exact SDFs: `fields/ops.py` builds unions from
+    a hard `min`, and inside a union of overlapping solids a `min` field
+    understates depth. So any rule that SUBTRACTS two of these fields is
+    reading a number neither of them promises. What min/max does preserve
+    exactly is the SIGN — `min < 0` iff inside either operand, `max < 0` iff
+    inside both, `max(a, -b) < 0` iff inside `a` and outside `b` — so a rule
+    written in signs alone holds on every field this repo can compile.
 
-    That is why there is no tolerance here to get wrong. The first version
-    asked whether a point within `0.05 x span` of the insert's surface was
-    outside the part, which is not a tolerance but a skin thickness in
-    disguise, scaled by the insert: at 0.69mm for a sphere(4) insert it
-    reported a seat under a 0.4mm skin as REACHABLE — the error running in the
-    unsafe direction, against the promise three paragraphs down.
+    The rule: mark the grid points inside the insert, mark the grid points
+    outside the cast solid, and look for a grid EDGE joining one of each. An
+    edge means the two surfaces meet between its endpoints, so the insert
+    reaches the outside and its seat is continuous with the block.
 
-    Per HALF when `parting` is given, and that is not a refinement. The seat is
-    a lump of mold material in each half separately, so an insert that reaches
-    the surface on only one side of the parting surface leaves a connected seat
-    there and an island in the other. Measured on sphere(10): a 4x4x16 post
+    TWO RULES THAT LOOK RIGHT AND ARE NOT, both measured failing, both recorded
+    so they are not tried a fourth time. Subtracting the fields — `insert(p) -
+    cast(p) <= 0` — rests on an SDF ball argument that needs exact distances,
+    and on `union(sphere(10)@z=-5, sphere(10)@z=+5)` with a `sphere(6)` insert
+    buried under 2.19mm of cast everywhere it answers REACHABLE, because at the
+    origin the min-field reads -5.0 against the insert's -6.0. Testing
+    containment — `inside(p) and outside_cast(p)` — fails the opposite way:
+    `Document.compile()` unions a declared insert INTO the body, so insert
+    material is inside the part by construction and a plainly protruding insert
+    answers ENCLOSED. Measured, both at resolution 48.
+
+    PER COMPONENT AND PER HALF, and neither is a refinement. The seat is a lump
+    of mold material in each half separately, so an insert that reaches the
+    surface on only one side of the parting surface leaves a connected seat
+    there and an island in the other. And an insert is not always one lump: a
+    two-lobe insert — `union(sphere(3)@z=-8, sphere(2)@z=-2)` in a sphere(10) —
+    has one lobe through the surface and one buried, and asked as a whole it
+    answers reachable while the buried lobe's seat floats. Labelled into
+    connected components it answers enclosed, which is the useful answer. Measured on sphere(10): a 4x4x16 post
     through the bottom, crossing z=0, meshes to 1 body in the core and 2 in the
     cavity — and the global answer calls that reachable, telling the user to
     pre-seat an insert one half cannot hold. A half holding no part of the
@@ -315,13 +348,26 @@ def seat_reachability(halves: "MoldHalves", parting: Optional[Field] = None,
     otherwise open, and that is correct rather than pedantic: the cavity is
     grown so the cast part contracts to nominal, the insert is not, so in the
     mold the insert's face really does sit `shrink` below the cavity wall.
-    Measured at shrink=0.5 on an otherwise-reachable seat: minimum skin 0.5.
+    Measured on a protruding insert that reads reachable at shrink=0: at
+    shrink=0.5 the same seat reads enclosed. Offsetting a bound field moves its
+    level set only approximately, but an understating field grows OVER-far, so
+    the error buries seats rather than opening them — the safe direction.
 
-    Sampled rather than solved. This is a yes/no about topology and a coarse
-    grid over the insert's own bounds is enough, because sampling can only
-    OVERSTATE the thinnest skin — a miss is conservative in the safe direction:
-    it reports a seat as enclosed, which tells the user to place the insert
-    during the pour, correct advice even when a narrow opening exists.
+    THE RESOLUTION LIMIT, stated because it runs the UNSAFE way. Two surfaces
+    closer together than one grid step cannot be told apart from touching, so a
+    cast skin thinner than the step reads as REACHABLE — it tells the user to
+    pre-seat an insert that is sealed in. It is a bound rather than a sharp
+    threshold, since whether a given skin is crossed also depends on how the
+    grid falls against it: measured on a sphere(4) in a sphere(10), a 0.05mm
+    and a 0.1mm skin read reachable at every resolution tried, a 0.2mm skin
+    read reachable once the step passed it, and a 0.4mm skin read enclosed even
+    at a step of 0.875. Raise `resolution` to resolve a thinner skin. The
+    earlier versions of this function claimed the opposite — that a miss is
+    always conservative — and that claim was false for both of them.
+
+    Everything else about a miss is conservative: an insert the grid never
+    samples inside contributes no verdict, and a seat with no verdicts reports
+    ENCLOSED, which tells the user to place the insert during the pour.
 
     `bounds` is the sampling region, and passing it is the escape hatch when an
     insert's own bounds cannot be auto-detected — see the guard below.
@@ -370,18 +416,35 @@ def seat_reachability(halves: "MoldHalves", parting: Optional[Field] = None,
                 "reachability cannot be measured — `part` already has the "
                 "seats cut out of it and would report every one of them "
                 "reachable. Build the halves with `two_part_mold`.")
-        inside = np.asarray(field(pts))
-        skin = inside - np.asarray(halves.unseated(pts))
+        shape = (resolution, resolution, resolution)
+        inside = np.asarray(field(pts)) <= 0.0
+        escapes = np.asarray(halves.unseated(pts)) > 0.0
 
+        lumps, count = ndimage.label(inside.reshape(shape))
         if parting is None:
-            checked.append((label, bool(skin.min() <= 0.0)))
-            continue
-        side = np.asarray(parting(pts))
-        reachable = True
-        for holds in (side < 0.0, side > 0.0):
-            if np.any((inside <= 0.0) & holds) and skin[holds].min() > 0.0:
-                reachable = False
-        checked.append((label, reachable))
+            sides = [np.ones(inside.shape, dtype=bool)]
+        else:
+            side = np.asarray(parting(pts))
+            sides = [side < 0.0, side > 0.0]
+
+        lumps = lumps.reshape(-1)
+        verdicts = []
+        for component in range(1, count + 1):
+            lump = lumps == component
+            for holds in sides:
+                here = lump & holds
+                # a half holding no part of this lump has no seat to lose
+                if np.any(here):
+                    verdicts.append(_reaches_the_block(here, escapes, shape))
+
+        # EVERY lump in every half that holds one, and `all` over an empty list
+        # is True — so the emptiness is tested first, and it is the ONLY guard:
+        # an insert the grid never samples inside produces no components, hence
+        # no verdicts, and lands here rather than on a second early return that
+        # a test could pass against without ever reaching this line. The
+        # previous version started from `reachable = True` and only ever
+        # cleared it, so a seat nothing had judged reported ALL-CLEAR.
+        checked.append((label, bool(verdicts) and all(verdicts)))
 
     return SeatReport(seats=tuple(checked))
 
