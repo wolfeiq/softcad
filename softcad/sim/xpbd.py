@@ -1472,8 +1472,63 @@ class XPBDSolver:
         neighbour_mean = total / np.maximum(count, 1)[:, None]
         return float(np.linalg.norm(d - neighbour_mean, axis=1).max() / peak)
 
+    def _nothing_is_driving_the_part(self) -> bool:
+        """Is there no load, and nothing in contact, to deform this at all?
+
+        `_external_forces` sums Gravity, AppliedLoad and AppliedPressure, and
+        on an unloaded frame it is EXACTLY zero rather than nearly so —
+        `animate._scaled` multiplies force, kilopascals and magnitude by 0.0,
+        and those are the only terms. Contact and SelfContact are asked for
+        separately because they move nodes without contributing any external
+        force: an obstacle intersecting the undeformed mesh pushes it apart on
+        the first step. `FixedSupport` cannot drive anything — it pins nodes to
+        `self.rest` — and this repo has no prescribed-displacement condition,
+        so those five plus Gravity are the complete list of things that move a
+        part.
+
+        Cheap enough to ask every time: `step()` already calls
+        `_external_forces` once per iteration, so one more call per
+        `solve_to_rest` is about a tenth of a percent. Measured at 0.014 ms
+        against a 60-iteration solve.
+        """
+        if any(isinstance(bc, (Contact, SelfContact)) for bc in self.bcs):
+            return False
+        return not self._external_forces().any()
+
     def _warn_if_the_peak_is_a_spike(self, displacement) -> None:
-        """Flag a peak displacement that no neighbouring node shares."""
+        """Flag a peak displacement that no neighbouring node shares.
+
+        SILENT WHEN NOTHING IS DRIVING THE PART, and that gate is the fix for a
+        defect that made the solve tier's result depend on test execution
+        order. An animated comparison ramps the load from zero
+        (`animate.py:221` loops `range(frames + 1)` with `fraction =
+        index / frames`), so its first frame solves an unloaded body whose
+        displacement is pure rounding noise. `peak_coherence` is a ratio and
+        therefore scale-free — the same field at 1e0 and at 1e-15 scores
+        identically — so noise divided by its own peak scores whatever noise
+        scores, around 1.0, and the check reported a spike on a part that had
+        not moved.
+
+        Whether it fired depended on floating-point detail that shifts with
+        what else is loaded in the process: the same frame gives peak
+        7.70e-06mm scoring 0.53 in a bare process and 1.76e-11mm scoring 0.89
+        with the package imported. Both warn. That is what made a validation
+        tier answer differently depending on what ran before it.
+
+        NOT A MAGNITUDE FLOOR, and not for want of trying. No absolute
+        resolvable-displacement constant exists in this solver: the mesh
+        diagonal times machine epsilon is 1.13e-14mm, eight orders below the
+        7.70e-06mm one of those frames reaches; `REST_REL_TOLERANCE` is
+        dimensionless; and `_RestDetector.feed`'s unnamed 1e-6 sits between the
+        two frames above, so it would suppress one and not the other. The one
+        expression that would work, `REST_REL_TOLERANCE` times the bounding-box
+        diagonal at 0.0508mm, lands within 3.1x of the smallest genuine solve
+        peak this test produces (0.1587mm) and would start silencing real
+        spikes. Picking it would be a judgement about what "resolvable" means
+        dressed as a derivation. The load is known exactly, so ask it instead.
+        """
+        if self._nothing_is_driving_the_part():
+            return
         coherence = self.peak_coherence(displacement)
         if coherence > PEAK_COHERENCE_LIMIT:
             warnings.warn(

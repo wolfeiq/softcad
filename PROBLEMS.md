@@ -90,9 +90,24 @@ been, so a third of the evidence was a search that could not have run. The wider
 the one quoted above.) The state hash cannot see a `get_state`/`set_state` round trip or an
 independent unseeded generator; the grep is what covers those.
 
-**The assertion is right and the warning is wrong.** The immediate fix is a magnitude floor
-on the spike check, derived from a tolerance the solver already has rather than invented —
-see #116, because a hand-picked floor would be the same defect as the band in #95.
+**The assertion is right and the warning is wrong.** Fixed by asking the load: the spike
+check now runs only when something is actually driving the part. `_external_forces()` is
+exactly zero on a ramp's first frame, because `_scaled` multiplies force, pressure and
+gravity by 0.0 and those are the only terms — so the check can know there was nothing to
+deform rather than guessing from the displacement it is judging. Contact is asked for
+separately, because an obstacle intersecting the undeformed mesh moves nodes with no
+external force at all: measured, 43.65mm on a 20mm cube.
+
+**There is no magnitude floor, and the earlier version of this section prescribed one that
+does not exist.** It said to derive the floor "from a tolerance the solver already has",
+which I wrote without checking that one was there. Measured: the mesh diagonal times
+machine epsilon is 1.13e-14mm against the 7.70e-06mm the frame reaches; `REST_REL_TOLERANCE`
+is dimensionless; `_RestDetector.feed`'s unnamed 1e-6 falls *between* the two versions of
+this same frame (7.70e-06mm in a bare process, 1.76e-11mm with the package imported), so it
+would suppress one and not the other. The only expression that would work sits within 3.1x
+of the smallest genuine solve peak in the failing chunk and would start silencing real
+spikes. A floor here would have been hand-picked — the defect the band in #95 was raised
+for.
 
 **A floor closes this failure and not the class.** The metric does not measure smoothness.
 On the mesh this test uses, perfectly smooth constant-strain fields — zero second

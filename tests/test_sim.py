@@ -1508,6 +1508,112 @@ def test_tier1_warns_that_its_pressure_response_is_weak_and_incoherent():
     assert [w for w in caught if "under-predicts pressure" in str(w.message)] == []
 
 
+def test_an_unloaded_frame_does_not_report_its_rounding_noise_as_a_spike():
+    """The defect that made the solve tier's verdict depend on execution order.
+
+    An animated comparison ramps the load from zero, so its first frame solves
+    a body with nothing applied to it and the displacement is pure rounding
+    noise. `peak_coherence` is a ratio and therefore scale-free, so noise
+    divided by its own peak scores whatever noise scores — around 1.0 — and the
+    spike check fired on a part that had not moved. Measured here: the frame
+    reaches 7.7e-06 mm and scores over the 0.5 limit.
+
+    THE VALUE IS NOT ASSERTED, deliberately, because it is exactly what is not
+    stable: the same frame gives peak 7.70e-06 mm scoring 0.53 in a bare
+    process and 1.76e-11 mm scoring 0.89 with the package already imported.
+    Both are over the limit, and the assertable fact is that neither warns.
+    """
+    import warnings
+
+    from softcad.api.seeds import loaded_finger
+    from softcad.sim.animate import _scaled
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.xpbd import PEAK_COHERENCE_LIMIT, XPBDSolver
+
+    document = loaded_finger()
+    mesh = tetrahedralize(document.compile(), resolution=5)
+    solver = XPBDSolver(mesh, _scaled(document.boundary_conditions(), 0.0))
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = solver.solve_to_rest(max_steps=60)
+
+    # the check would have fired: this frame really does score over the limit
+    assert solver.peak_coherence(result.displacement) > PEAK_COHERENCE_LIMIT, (
+        "the fixture has stopped exercising the defect — it must be a frame "
+        "whose noise scores ABOVE the limit, or the gate proves nothing")
+    spikes = [w for w in caught if "not a coherent feature" in str(w.message)]
+    assert spikes == [], (
+        f"nothing is driving this part, so there is no spike to report: "
+        f"{[str(w.message)[:80] for w in spikes]}")
+
+
+def test_the_spike_check_still_fires_when_something_is_driving_the_part():
+    """The other pole, and the one that stops the gate from being a mute button.
+
+    A gate that answered "nothing is driving this" for every solve would pass
+    the test above and silence the check entirely. Same mesh, same material,
+    with the load left on: the solver must still say so when the peak is one
+    node's own.
+    """
+    import warnings
+
+    from softcad.api.seeds import loaded_finger
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.xpbd import XPBDSolver
+
+    document = loaded_finger()
+    mesh = tetrahedralize(document.compile(), resolution=5)
+    solver = XPBDSolver(mesh, document.boundary_conditions())
+    assert not solver._nothing_is_driving_the_part(), (
+        "this one carries its AppliedLoad unscaled")
+
+    spike = np.zeros_like(mesh.vertices)
+    spike[len(mesh.vertices) // 2] = [0.0, 0.0, 1.0]
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        solver._warn_if_the_peak_is_a_spike(spike)
+
+    assert [w for w in caught if "not a coherent feature" in str(w.message)], (
+        "one node moved alone under a real load is exactly what this check is "
+        "for")
+
+
+def test_a_contact_counts_as_driving_the_part_even_with_no_load_at_all():
+    """The gate asks about force, and contact moves nodes without any.
+
+    An obstacle that already intersects the undeformed mesh pushes it apart on
+    the first step, so `_external_forces()` being empty does not mean nothing
+    happens. Measured on a 20mm cube with a sphere(6) obstacle buried in its
+    top face and no load whatever: peak displacement 43.65 mm. A gate reading
+    force alone would call that "nothing driving the part" and silence the
+    spike check on a solve that moved half the part's width.
+    """
+    import warnings
+
+    from softcad.sim import Contact
+    from softcad.sim.tetmesh import tetrahedralize
+    from softcad.sim.xpbd import XPBDSolver
+
+    material = mfield.uniform(Material(name="m", E=2.0e5, nu=0.45, rho=1070.0))
+    part = sc.box((20.0, 20.0, 20.0), center=(0.0, 0.0, 0.0)).with_material(material)
+    mesh = tetrahedralize(part, resolution=6)
+    solver = XPBDSolver(mesh, [Contact(obstacle=sc.sphere(6.0, center=(0.0, 0.0, 12.0)),
+                                       friction=0.0)])
+
+    assert not solver._external_forces().any(), "this fixture carries no load by design"
+    assert not solver._nothing_is_driving_the_part(), (
+        "a contact drives the part: reading force alone would miss it")
+
+    spike = np.zeros_like(mesh.vertices)
+    spike[len(mesh.vertices) // 2] = [0.0, 0.0, 1.0]
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        solver._warn_if_the_peak_is_a_spike(spike)
+    assert [w for w in caught if "not a coherent feature" in str(w.message)], (
+        "the check must still run when the only thing driving the part is contact")
+
+
 def test_peak_coherence_separates_a_smooth_field_from_a_spike():
     """`max_displacement` is this tool's headline number and `sim.compare`
     ranks materials by it, so a peak that is one incoherent node quietly
