@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 91,
+  "next_id": 92,
   "tasks": [
     {
       "id": 1,
@@ -1124,10 +1124,12 @@
       "kind": "fix",
       "title": "cadence reads the last two cycles in insertion order, not completion order",
       "why": "`cmd_cadence` takes `recent = done[-MAX_CONSECUTIVE_NON_FEATURES:]`, which slices the task list in the order tasks were ADDED, and `cmd_done` records no completion order and no timestamp. So 'the last two cycles' is a claim the data structure cannot support: a low-id fix completed after a high-id feature sorts before it, and cadence reads the wrong two cycles. It is correct on the current history only because tasks have so far been completed in roughly the order they were filed -- and that is exactly what a triage `rewrite` breaks, since a rewritten task is re-added with a NEW id at the end while the work it describes may be done at any time. WHY IT MATTERS: this is the input to rule 7, the mechanism that stops the plan starving behind an unbounded stream of auditor findings. Reading the wrong two cycles means either a feature is demanded when one just shipped, or -- the direction that costs -- the streak silently never fires. FIX SHAPE: record a completion marker in `cmd_done` (a monotonic counter is enough and is cheaper to reason about than a clock, given the queue is committed and merged), then sort by it. Note the existing `--commit` field already records WHICH commit closed a task, so the ordering fact is nearly in hand; a commit sha is not orderable without git, which is why a counter is the smaller change. Tests must assert the DECISION from a queue whose completion order differs from its insertion order -- the class's `_done` helper completes in insertion order and so cannot currently express the case.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "scripts/workqueue.py `cmd_cadence`: `done = [t for t in data['tasks'] if t.get('status') == 'done']` then `recent = done[-MAX_CONSECUTIVE_NON_FEATURES:]`. `cmd_done` sets status, `commit` and nothing order-bearing. Reproduce: complete a high-id feature, then complete a lower-id fix; `cadence` reports the feature as the more recent cycle. Found by triage while checking #46."
+      "evidence": "scripts/workqueue.py `cmd_cadence`: `done = [t for t in data['tasks'] if t.get('status') == 'done']` then `recent = done[-MAX_CONSECUTIVE_NON_FEATURES:]`. `cmd_done` sets status, `commit` and nothing order-bearing. Reproduce: complete a high-id feature, then complete a lower-id fix; `cadence` reports the feature as the more recent cycle. Found by triage while checking #46.",
+      "obsolete_why": "rewritten as #91: triage: the defect is real and reproduces both live and synthetically, but the task's why asserted it was latent ('correct on the current history') and that is false -- insertion order already diverges from completion order at #21, and at the tail it is suppressing a true FEATURE DUE. That difference decides whether the executor must backfill the 29 already-done tasks, which the task as written did not address at all. Also corrected the justification for the counter: merge collision is not the deciding factor in a single-branch repo whose queue conflicts wholesale; orderability without git is.",
+      "superseded_by": "#91"
     },
     {
       "id": 90,
@@ -1140,6 +1142,19 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "`python scripts/workqueue.py show` -> 'todo: 30', and every NEXT UP entry is [fix]. `_sorted_todo` filtered to kind == 'feature' is empty, which is the branch `cadence` falls through to. #73's why names the insert-cast flag as the cheapest remaining Stage 3 bullet with a dependency now satisfied."
+    },
+    {
+      "id": 91,
+      "seq": 89,
+      "front": false,
+      "kind": "fix",
+      "title": "cadence orders completions by insertion, and is reporting the wrong two cycles right now",
+      "why": "`cmd_cadence` takes `recent = done[-MAX_CONSECUTIVE_NON_FEATURES:]` (workqueue.py:491-492), which slices `data['tasks']` in the order tasks were ADDED, and `cmd_done` (workqueue.py:341-349) records `status` and `commit` and nothing order-bearing. THIS IS FIRING, NOT LATENT -- the original filing said it was 'correct on the current history' and that is no longer true. Measured at HEAD a9f71d1: `cadence` reports the last two cycles as #84 [fix] and #86 [feature] and prints 'Cadence is fine', while the two most recently completed are #39 and #46, both fixes, both closed after #86 (commits 447106e and 548e4c7 land after 66c147e on main). The correct verdict right now is FEATURE DUE, and the defect is suppressing rule 7 in the direction that costs -- silently never firing. It is also not only a tail problem: #21 (cf4fb83) completed after #34 (b861239) and sorts before it, so the divergence is already in the middle of the record. FIX SHAPE: record a completion marker in `cmd_done` -- a monotonic `done_seq = 1 + max(existing)` is enough -- and sort `done` by it before slicing. A counter is the right choice, but NOT for the merge-collision reason the first filing gave: this repo has one branch and zero merges (`git log --merges` is empty) and `queue.json` conflicts wholesale under any concurrent edit anyway. The counter wins because it is orderable without shelling out to git, which a commit sha is not. BACKFILL IS PART OF THIS TASK, NOT OPTIONAL. Writing markers only going forward leaves all 29 existing done tasks unordered and leaves cadence reporting the wrong verdict for two more cycles -- i.e. ships a fix that does not fix the live case. Do it as a ONE-TIME STATIC MIGRATION committed inside this change, not as a runtime git dependency: 24 of the 29 done tasks carry a `commit`, every one resolves on main, and `git log --format=%h --reverse` gives their total order (ties -- #58 and #60 share 55ad89c -- break by id). The 5 without a commit (#7, #8, #9, #11, #12) predate the `done --commit` protocol, are the oldest in the record, and sort first by id; they can never enter a two-cycle window. ACCEPTANCE: after the migration, `cadence` must print FEATURE DUE on the real queue. TEST SHAPE: `TestRuleSevenIsEnforced._done` (tests/test_queue.py:825-836) adds, starts and completes in one call, so no test can express completion out of id order -- which is why nothing caught this. Smallest change: split it into an add-only helper returning the id and a complete-only helper doing start+done, with `_done` composing the two, so every existing test body stays as written. The new test mirrors the live case: queue two fixes, then a feature with a HIGHER id, complete the feature FIRST and the two fixes after, and assert 'FEATURE DUE' is printed -- which fails today with 'Cadence is fine'. Add the mirror too, a feature completed LAST but holding the lowest id, asserting FEATURE DUE is absent, so a sort written in the wrong direction cannot pass. Assert the printed verdict, not `recent` or the `streak` boolean, per this class's convention: that string is what LOOP.md step 3 reads. NOTE ON WHAT FOLLOWS: once this lands, cadence will correctly say FEATURE DUE and fall through to 'no feature queued -- add one from the plan', which is #90's subject. That is the honest output and is not a reason to delay this. Do NOT queue a feature as part of this task.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "scripts/workqueue.py `cmd_cadence`: `done = [t for t in data['tasks'] if t.get('status') == 'done']` then `recent = done[-MAX_CONSECUTIVE_NON_FEATURES:]`. `cmd_done` sets status, `commit` and nothing order-bearing. Reproduce: complete a high-id feature, then complete a lower-id fix; `cadence` reports the feature as the more recent cycle. Found by triage while checking #46.",
+      "rewritten_from": 89
     }
   ]
 }
