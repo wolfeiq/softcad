@@ -81,7 +81,8 @@
       "status": "done",
       "source": "auditor",
       "severity": "high",
-      "evidence": "grep workqueue.py in LOOP.md: show, done, audit-finding, block. No start."
+      "evidence": "grep workqueue.py in LOOP.md: show, done, audit-finding, block. No start.",
+      "done_seq": 1
     },
     {
       "id": 8,
@@ -92,7 +93,8 @@
       "status": "done",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "validate returns the problem; main(['show']) raises KeyError: 'nonsense'"
+      "evidence": "validate returns the problem; main(['show']) raises KeyError: 'nonsense'",
+      "done_seq": 2
     },
     {
       "id": 9,
@@ -103,7 +105,8 @@
       "status": "done",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "grep across repo: only hits are the prose constraint and the test asserting the prose exists"
+      "evidence": "grep across repo: only hits are the prose constraint and the test asserting the prose exists",
+      "done_seq": 3
     },
     {
       "id": 10,
@@ -115,7 +118,8 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "assertions are json.loads(before)['tasks'] and len(after)==2",
-      "commit": "850eeca"
+      "commit": "850eeca",
+      "done_seq": 4
     },
     {
       "id": 11,
@@ -126,7 +130,8 @@
       "status": "done",
       "source": "auditor",
       "severity": "low",
-      "evidence": "TypeError: '<=' not supported between int and NoneType"
+      "evidence": "TypeError: '<=' not supported between int and NoneType",
+      "done_seq": 5
     },
     {
       "id": 12,
@@ -137,7 +142,8 @@
       "status": "done",
       "source": "auditor",
       "severity": "low",
-      "evidence": "cmd_show order: problems, counts, ACTIVE, NEXT UP, BLOCKED"
+      "evidence": "cmd_show order: problems, counts, ACTIVE, NEXT UP, BLOCKED",
+      "done_seq": 6
     },
     {
       "id": 13,
@@ -149,7 +155,8 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "grep severity: write, print, argparse. No read.",
-      "commit": "4ce9ea0"
+      "commit": "4ce9ea0",
+      "done_seq": 7
     },
     {
       "id": 14,
@@ -162,7 +169,8 @@
       "source": "auditor",
       "severity": "high",
       "evidence": "git log -p -S 'at the bottom first' names only 9896bd2. show prints: counts, NEXT UP, BLOCKED, SKIPPED BY TRIAGE.",
-      "commit": "8a6ea36"
+      "commit": "8a6ea36",
+      "done_seq": 8
     },
     {
       "id": 15,
@@ -231,7 +239,8 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "add subparser takes only title/--why/--kind/--source/--front. _sorted_todo key is (PRIORITY, front, SEVERITY, seq) -- front at position 2, severity at 3. triage.md keys lack a blocked question and a corrected why.",
-      "commit": "01eb6fc"
+      "commit": "01eb6fc",
+      "done_seq": 9
     },
     {
       "id": 20,
@@ -243,7 +252,8 @@
       "status": "done",
       "source": "plan",
       "rewritten_from": 1,
-      "commit": "4fa33dd"
+      "commit": "4fa33dd",
+      "done_seq": 10
     },
     {
       "id": 21,
@@ -256,7 +266,8 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "block 1 then rewrite 1 -> blocked: 0, and the three TetGen options appear nowhere in show output",
-      "commit": "cf4fb83"
+      "commit": "cf4fb83",
+      "done_seq": 11
     },
     {
       "id": 22,
@@ -337,7 +348,8 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "ws.py sends TIER_ENVELOPES['tier1']; report.py:156 defines the geometry envelope",
-      "commit": "50bd9f0"
+      "commit": "50bd9f0",
+      "done_seq": 12
     },
     {
       "id": 28,
@@ -405,7 +417,8 @@
       "severity": "high",
       "evidence": "grep fitted_materials: store.py declaration, ws.py write, test read. No consumer. materials/model.py preset() is the only resolution path.",
       "rewritten_from": 26,
-      "commit": "54a4b32"
+      "commit": "54a4b32",
+      "done_seq": 13
     },
     {
       "id": 33,
@@ -430,7 +443,8 @@
       "source": "auditor",
       "severity": "high",
       "evidence": "FittedMaterial has fields material and modes only; is_trustworthy/relative_residual do not survive persistence",
-      "commit": "b861239"
+      "commit": "b861239",
+      "done_seq": 14
     },
     {
       "id": 35,
@@ -499,7 +513,8 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "report.py trustworthy=all(x.converged for x in results); both solves converged",
-      "commit": "447106e"
+      "commit": "447106e",
+      "done_seq": 28
     },
     {
       "id": 40,
@@ -574,7 +589,8 @@
       "why": "Measured: 13 of 14 done tasks are fixes, 16 of 20 todo are auditor findings, zero are high severity, and four plan features are untouched. The auditor audits every commit including fixes of its own findings, so infrastructure regenerates faster than it closes -- the exact pattern PROBLEMS.md records for sessions 88-110, a fifth of the project with no user-facing capability. Rule 7 of the rubric already forbids it ('no more than two validation sessions in a row') and LOOP.md never enforces it. Add the rule to step 3: after two consecutive fix-only cycles take a feature next, unless a high-severity finding is open. This is enforcement of an approved rule, not a new decision.",
       "status": "done",
       "source": "plan",
-      "commit": "f119ed1"
+      "commit": "f119ed1",
+      "done_seq": 15
     },
     {
       "id": 46,
@@ -587,7 +603,8 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "cadence after f119ed1: last two are [fix #34, chore #45], reports 'Cadence is fine' with four features untouched",
-      "commit": "548e4c7"
+      "commit": "548e4c7",
+      "done_seq": 29
     },
     {
       "id": 47,
@@ -599,7 +616,8 @@
       "status": "done",
       "source": "plan",
       "rewritten_from": 2,
-      "commit": "2ea281b"
+      "commit": "2ea281b",
+      "done_seq": 16
     },
     {
       "id": 48,
@@ -613,7 +631,8 @@
       "severity": "medium",
       "evidence": "Re-implemented rewrite as two saves; the test's exact patch passes both assertions.",
       "rewritten_from": 22,
-      "commit": "161e014"
+      "commit": "161e014",
+      "done_seq": 17
     },
     {
       "id": 49,
@@ -627,7 +646,8 @@
       "severity": "medium",
       "evidence": "grep FIT_MODES: definition plus two test lines only",
       "rewritten_from": 28,
-      "commit": "f7e6bb3"
+      "commit": "f7e6bb3",
+      "done_seq": 18
     },
     {
       "id": 50,
@@ -661,7 +681,8 @@
       "status": "done",
       "source": "plan",
       "rewritten_from": 4,
-      "commit": "3d2d1d0"
+      "commit": "3d2d1d0",
+      "done_seq": 19
     },
     {
       "id": 53,
@@ -675,7 +696,8 @@
       "severity": "medium",
       "evidence": "store.ts comparison_started branch vs the two neighbouring branches which both do notes: msg.notes ?? []",
       "rewritten_from": 36,
-      "commit": "6bfa531"
+      "commit": "6bfa531",
+      "done_seq": 20
     },
     {
       "id": 54,
@@ -688,7 +710,8 @@
       "source": "auditor",
       "severity": "high",
       "evidence": "Reachable order: solve tier2 (11.40 mm), then solve accurate (4.82 mm). retainBaseline (tierDelta.ts) keeps the other tier, so baseline=11.40, current=4.82. diffLayout -> sharedPeak=11.40. Legend renders solve.maxDisplacement.toFixed(2) = '4.82 mm' at the red end, while the retained surface is drawn with vertices at scalar 1.0, meaning 11.40 mm. Under-read by 11.40/4.82 = 2.365x. These are the commit message's own two numbers. In the opposite order (preview then tier2) sharedPeak equals the current peak and the legend is right, so the bug is silent half the time.",
-      "commit": "a38cd2b"
+      "commit": "a38cd2b",
+      "done_seq": 21
     },
     {
       "id": 55,
@@ -737,7 +760,8 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "tests/test_api.py::test_a_trustworthy_comparison_still_certifies asserted notes == [] and failed with 'Left contains one more item: Setting the shape on a NumPy array has been deprecated in NumPy 2.5...'. Reproduce: compare_materials over the wire with materials=['ecoflex_00_30','dragon_skin_30'], frames=2, resolution=5 -- the returned material_comparison carries that note and no other. Source of the warning: .venv/Lib/site-packages/skimage/measure/_marching_cubes_lewiner.py:213 `faces.shape = -1, 3` under NumPy 2.5. The pass-through is ws.py _group_solver_warnings, the `if kind is None` branch. The test now asserts its real claim instead and documents the gap in its docstring.",
-      "commit": "55ad89c"
+      "commit": "55ad89c",
+      "done_seq": 22
     },
     {
       "id": 59,
@@ -762,7 +786,8 @@
       "source": "auditor",
       "severity": "high",
       "evidence": "asyncio.to_thread sites in ws.py that run a solver: 334 (_run_animation, bare) and the twelve wrapped at 432, 699, 709, 925, 1171, 1266, 1489, 1680, 1874, 2087, 2219, 2671. 12 + 1 = the thirteen the commit counts, and the one still bare is the animation, not the comparison. Warning source is the same code either way: xpbd.py:1144-1152, peak > TIER1_STIFFNESS_CEILING = 1.0e6. Presets above it ship today: smooth_sil_950 1.4e6, tpu_95a 2.6e7, pla 3.5e9.",
-      "commit": "55ad89c"
+      "commit": "55ad89c",
+      "done_seq": 23
     },
     {
       "id": 61,
@@ -918,7 +943,8 @@
       "status": "done",
       "source": "plan",
       "rewritten_from": 5,
-      "commit": "7f5fd76"
+      "commit": "7f5fd76",
+      "done_seq": 24
     },
     {
       "id": 74,
@@ -985,7 +1011,8 @@
       "severity": "high",
       "evidence": "Reproduce: Document with BoxNode(size=[14,10,60], center=[0,0,30]) -> MaterialAssign(ecoflex_00_30); BoxNode(size=[8,8,8], center=[0,0,8]) -> MaterialAssign(pla); BooleanNode(op='union') over the two. `field.material.youngs_modulus([[0,0,8]])` returns 68900.0. The same document with RigidInclusionNode returns 3.5e9. Both are asserted in tests/test_rigid_inclusion.py::TestTheDeclarationIsNotALabel. The rule is fields/ops.py union/intersect; subtract already passes only `a.material`.",
       "rewritten_from": 77,
-      "commit": "a052b58"
+      "commit": "a052b58",
+      "done_seq": 25
     },
     {
       "id": 79,
@@ -1067,7 +1094,8 @@
       "severity": "high",
       "evidence": "softcad/fields/ops.py `_smooth_union_weight`: `lambda p: 1.0 - jnp.clip(0.5 + 0.5 * (b(p) - a(p)) / k, 0.0, 1.0)`. Probe: Document-free, primitives.box((14,10,60), center=(0,0,30)) with ecoflex_00_30, primitives.box((8,8,8), center=(0,0,8)) with pla, material read at [[0,0,8]]. ops.union -> 3.5e9; smooth_union k=0.0 -> 3.5e9; k=1e-6 -> 6.89e4; k=0.01 -> 6.89e4; k=0.5 -> 6.89e4; k=3.0 -> 1.167e9. smooth_union reaches the fixed union only through its own `if k <= 0: return union(a, b)` guard. Call sites: tree/nodes.py SmoothUnionNode, api/seeds.py graded_finger (k=3.0), library/actuators.py, fields/sweep.py, fab/mold.py.",
       "rewritten_from": 83,
-      "commit": "b7e6754"
+      "commit": "b7e6754",
+      "done_seq": 26
     },
     {
       "id": 85,
@@ -1091,7 +1119,8 @@
       "status": "done",
       "source": "plan",
       "rewritten_from": 51,
-      "commit": "66c147e"
+      "commit": "66c147e",
+      "done_seq": 27
     },
     {
       "id": 87,
@@ -1150,7 +1179,7 @@
       "kind": "fix",
       "title": "cadence orders completions by insertion, and is reporting the wrong two cycles right now",
       "why": "`cmd_cadence` takes `recent = done[-MAX_CONSECUTIVE_NON_FEATURES:]` (workqueue.py:491-492), which slices `data['tasks']` in the order tasks were ADDED, and `cmd_done` (workqueue.py:341-349) records `status` and `commit` and nothing order-bearing. THIS IS FIRING, NOT LATENT -- the original filing said it was 'correct on the current history' and that is no longer true. Measured at HEAD a9f71d1: `cadence` reports the last two cycles as #84 [fix] and #86 [feature] and prints 'Cadence is fine', while the two most recently completed are #39 and #46, both fixes, both closed after #86 (commits 447106e and 548e4c7 land after 66c147e on main). The correct verdict right now is FEATURE DUE, and the defect is suppressing rule 7 in the direction that costs -- silently never firing. It is also not only a tail problem: #21 (cf4fb83) completed after #34 (b861239) and sorts before it, so the divergence is already in the middle of the record. FIX SHAPE: record a completion marker in `cmd_done` -- a monotonic `done_seq = 1 + max(existing)` is enough -- and sort `done` by it before slicing. A counter is the right choice, but NOT for the merge-collision reason the first filing gave: this repo has one branch and zero merges (`git log --merges` is empty) and `queue.json` conflicts wholesale under any concurrent edit anyway. The counter wins because it is orderable without shelling out to git, which a commit sha is not. BACKFILL IS PART OF THIS TASK, NOT OPTIONAL. Writing markers only going forward leaves all 29 existing done tasks unordered and leaves cadence reporting the wrong verdict for two more cycles -- i.e. ships a fix that does not fix the live case. Do it as a ONE-TIME STATIC MIGRATION committed inside this change, not as a runtime git dependency: 24 of the 29 done tasks carry a `commit`, every one resolves on main, and `git log --format=%h --reverse` gives their total order (ties -- #58 and #60 share 55ad89c -- break by id). The 5 without a commit (#7, #8, #9, #11, #12) predate the `done --commit` protocol, are the oldest in the record, and sort first by id; they can never enter a two-cycle window. ACCEPTANCE: after the migration, `cadence` must print FEATURE DUE on the real queue. TEST SHAPE: `TestRuleSevenIsEnforced._done` (tests/test_queue.py:825-836) adds, starts and completes in one call, so no test can express completion out of id order -- which is why nothing caught this. Smallest change: split it into an add-only helper returning the id and a complete-only helper doing start+done, with `_done` composing the two, so every existing test body stays as written. The new test mirrors the live case: queue two fixes, then a feature with a HIGHER id, complete the feature FIRST and the two fixes after, and assert 'FEATURE DUE' is printed -- which fails today with 'Cadence is fine'. Add the mirror too, a feature completed LAST but holding the lowest id, asserting FEATURE DUE is absent, so a sort written in the wrong direction cannot pass. Assert the printed verdict, not `recent` or the `streak` boolean, per this class's convention: that string is what LOOP.md step 3 reads. NOTE ON WHAT FOLLOWS: once this lands, cadence will correctly say FEATURE DUE and fall through to 'no feature queued -- add one from the plan', which is #90's subject. That is the honest output and is not a reason to delay this. Do NOT queue a feature as part of this task.",
-      "status": "todo",
+      "status": "in_progress",
       "source": "auditor",
       "severity": "medium",
       "evidence": "scripts/workqueue.py `cmd_cadence`: `done = [t for t in data['tasks'] if t.get('status') == 'done']` then `recent = done[-MAX_CONSECUTIVE_NON_FEATURES:]`. `cmd_done` sets status, `commit` and nothing order-bearing. Reproduce: complete a high-id feature, then complete a lower-id fix; `cadence` reports the feature as the more recent cycle. Found by triage while checking #46.",

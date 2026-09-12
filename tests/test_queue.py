@@ -822,18 +822,30 @@ class TestRuleSevenIsEnforced:
     was written against.
     """
 
+    def _queue_task(self, queue, kind, title) -> int:
+        """Add a task and return its id, without completing it.
+
+        Split from `_done` for #91. Adding and completing in one call makes
+        completion order identical to insertion order, so no test could express
+        the case where they differ — which is exactly the case `cadence` was
+        getting wrong, and the reason nothing caught it.
+        """
+        _run(queue, "add" if kind != "fix" else "audit-finding", title,
+             "--why", "x", *(["--kind", kind] if kind != "fix" else []))
+        return queue.load()["tasks"][-1]["id"]
+
+    def _complete(self, queue, task_id: int) -> None:
+        _run(queue, "start", str(task_id))
+        _run(queue, "done", str(task_id))
+
     def _done(self, queue, kind, title):
-        """Complete one cycle of `kind`.
+        """Add and complete one cycle of `kind`, in that order.
 
         It built only `fix` and `feature` until #46, which is precisely why the
         chore hole shipped: the predicate tested `kind == "fix"` and no test
         could reach any other non-feature kind to disagree with it.
         """
-        _run(queue, "add" if kind != "fix" else "audit-finding", title,
-             "--why", "x", *(["--kind", kind] if kind != "fix" else []))
-        task_id = queue.load()["tasks"][-1]["id"]
-        _run(queue, "start", str(task_id))
-        _run(queue, "done", str(task_id))
+        self._complete(queue, self._queue_task(queue, kind, title))
 
     def test_two_fixes_in_a_row_make_a_feature_due(self, queue, capsys):
         _run(queue, "add", "a planned feature", "--why", "from the plan")
@@ -904,6 +916,60 @@ class TestRuleSevenIsEnforced:
         assert "shipped no new capability" in out
         assert "fix and chore" in out, (
             f"the verdict must name the kinds it counted, got: {out!r}")
+
+    def test_the_streak_reads_completion_order_not_id_order(self, queue, capsys):
+        """#91, and it mirrors the live failure exactly.
+
+        `cadence` sliced `done[-2:]` out of the task list, which is INSERTION
+        order. A feature holding a higher id than two fixes but completed
+        BEFORE them sorted last and made the streak look broken, so the tool
+        reported "Cadence is fine" while the two most recent cycles had shipped
+        nothing. Measured on the real queue before the fix: it named #84 and
+        #86 as the last two while #39 and #46 had both been completed after
+        them.
+
+        Rule 7 failing in this direction is the expensive one — the streak
+        silently never fires and the plan starves behind findings, which is the
+        history rule 7 was written against.
+        """
+        _run(queue, "add", "a planned feature", "--why", "from the plan")
+        first = self._queue_task(queue, "fix", "first fix")
+        second = self._queue_task(queue, "fix", "second fix")
+        later_feature = self._queue_task(queue, "feature", "shipped earlier")
+
+        # completed out of id order: the feature first, the two fixes after
+        self._complete(queue, later_feature)
+        self._complete(queue, first)
+        self._complete(queue, second)
+
+        _run(queue, "cadence")
+        out = capsys.readouterr().out
+        assert "FEATURE DUE" in out, (
+            "the two most recent cycles are both fixes; the feature was "
+            f"completed before them and only holds a higher id. Got: {out!r}")
+
+    def test_a_feature_completed_last_resets_the_streak_whatever_its_id(
+            self, queue, capsys):
+        """The mirror, so a sort written in the wrong direction cannot pass.
+
+        Without this, reversing the comparator satisfies the test above — it
+        would read the oldest two completions instead of the newest and happen
+        to find two fixes.
+        """
+        _run(queue, "add", "another planned feature", "--why", "from the plan")
+        early_feature = self._queue_task(queue, "feature", "lowest id")
+        first = self._queue_task(queue, "fix", "a fix")
+        second = self._queue_task(queue, "fix", "another fix")
+
+        # the feature holds the LOWEST id and is completed LAST
+        self._complete(queue, first)
+        self._complete(queue, second)
+        self._complete(queue, early_feature)
+
+        _run(queue, "cadence")
+        out = capsys.readouterr().out
+        assert "FEATURE DUE" not in out, (
+            f"a feature was the most recent cycle, so nothing is due: {out!r}")
 
     def test_a_high_finding_outranks_the_cadence_rule(self, queue, capsys):
         """A wrong number a user would act on is worth more than shipping on

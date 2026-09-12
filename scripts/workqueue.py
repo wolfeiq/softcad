@@ -344,6 +344,18 @@ def cmd_done(args) -> int:
     task["status"] = "done"
     if args.commit:
         task["commit"] = args.commit
+    # WHEN it was completed, which the record could not otherwise say. `id` is
+    # assignment order and `commit` is not orderable without shelling out to
+    # git, so `cadence` sliced `done[-2:]` in INSERTION order and read whichever
+    # two tasks happened to have the highest ids. Measured before this existed:
+    # it reported #84 and #86 as the last two cycles while #39 and #46 had been
+    # completed after both, which suppressed a true FEATURE DUE — rule 7 failing
+    # in the direction that costs.
+    #
+    # A counter rather than a timestamp: it is the smaller thing to reason
+    # about, and nothing here needs wall-clock, only order.
+    task["done_seq"] = 1 + max(
+        (t.get("done_seq", 0) for t in data["tasks"]), default=0)
     save(data)
     print(f"done #{task['id']} {task['title']}")
     return 0
@@ -489,6 +501,13 @@ def cmd_cadence(args) -> int:
     """
     data = load()
     done = [t for t in data["tasks"] if t.get("status") == "done"]
+    # By COMPLETION, not by id. A task rewritten by triage gets a new id at the
+    # end of the record while the work it describes may be finished at any
+    # time, so insertion order and completion order diverge as soon as the loop
+    # does anything but work strictly front to back. `done_seq` 0 is a task
+    # completed before the marker existed; those sort first among themselves by
+    # id, which is what the migration in this commit assigns.
+    done.sort(key=lambda t: (t.get("done_seq", 0), t["id"]))
     recent = done[-MAX_CONSECUTIVE_NON_FEATURES:]
 
     print(f"last {len(recent)} completed:")
