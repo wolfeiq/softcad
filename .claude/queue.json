@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 89,
+  "next_id": 91,
   "tasks": [
     {
       "id": 1,
@@ -583,10 +583,11 @@
       "kind": "fix",
       "title": "cadence counts only fix toward the streak, so a chore resets it",
       "why": "Rule 7 is about validation sessions -- cycles that ship no capability a user did not have before -- and a chore is one. The streak predicate tests kind=='fix' only, so alternating fix/chore/fix/chore never triggers FEATURE DUE while shipping nothing. Found on the tool's first real use: the last two cycles were a fix and the chore that added the tool, and it reported 'cadence is fine'. The predicate should count any non-feature, or the rule can be satisfied by relabelling.",
-      "status": "todo",
+      "status": "done",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "cadence after f119ed1: last two are [fix #34, chore #45], reports 'Cadence is fine' with four features untouched"
+      "evidence": "cadence after f119ed1: last two are [fix #34, chore #45], reports 'Cadence is fine' with four features untouched",
+      "commit": "548e4c7"
     },
     {
       "id": 47,
@@ -1115,6 +1116,30 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "tests/test_load_sensitivity.py module docstring carries the three-resolution table. Reproduce: conforming_tetmesh(12x12x40 ecoflex beam, surface_resolution in (8,10,12), target_elements in (300,900,1500)), solve_static at 8 kPa, load_gradient with the default peak-node response -> 3.1540 / 2.3669 / 2.4821 mm/kPa with peak deflection 50.3828 / 53.0822 / 52.1978 mm. Precedent for the second-mesh rule: ws.py _run_strain_margin and _run_interface_strain both solve at a second resolution and say why in their docstrings; report.py's strain quantities are marked untrustworthy without it."
+    },
+    {
+      "id": 89,
+      "seq": 89,
+      "front": false,
+      "kind": "fix",
+      "title": "cadence reads the last two cycles in insertion order, not completion order",
+      "why": "`cmd_cadence` takes `recent = done[-MAX_CONSECUTIVE_NON_FEATURES:]`, which slices the task list in the order tasks were ADDED, and `cmd_done` records no completion order and no timestamp. So 'the last two cycles' is a claim the data structure cannot support: a low-id fix completed after a high-id feature sorts before it, and cadence reads the wrong two cycles. It is correct on the current history only because tasks have so far been completed in roughly the order they were filed -- and that is exactly what a triage `rewrite` breaks, since a rewritten task is re-added with a NEW id at the end while the work it describes may be done at any time. WHY IT MATTERS: this is the input to rule 7, the mechanism that stops the plan starving behind an unbounded stream of auditor findings. Reading the wrong two cycles means either a feature is demanded when one just shipped, or -- the direction that costs -- the streak silently never fires. FIX SHAPE: record a completion marker in `cmd_done` (a monotonic counter is enough and is cheaper to reason about than a clock, given the queue is committed and merged), then sort by it. Note the existing `--commit` field already records WHICH commit closed a task, so the ordering fact is nearly in hand; a commit sha is not orderable without git, which is why a counter is the smaller change. Tests must assert the DECISION from a queue whose completion order differs from its insertion order -- the class's `_done` helper completes in insertion order and so cannot currently express the case.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "scripts/workqueue.py `cmd_cadence`: `done = [t for t in data['tasks'] if t.get('status') == 'done']` then `recent = done[-MAX_CONSECUTIVE_NON_FEATURES:]`. `cmd_done` sets status, `commit` and nothing order-bearing. Reproduce: complete a high-id feature, then complete a lower-id fix; `cadence` reports the feature as the more recent cycle. Found by triage while checking #46."
+    },
+    {
+      "id": 90,
+      "seq": 90,
+      "front": false,
+      "kind": "fix",
+      "title": "The queue holds 30 todo fixes and no todo feature, so rule 7 has nothing to point at",
+      "why": "Found by triage while checking #46, and it is the condition rule 7 exists to prevent rather than a defect in the rule. `cadence`'s FEATURE-DUE branch falls through to 'no feature queued -- add one from the plan', which is the honest output and not a useful one: the mechanism is correct in shape and has nothing to select. Every queued item is a fix or a chore, and the auditor adds findings faster than features are built -- 13 of 14 completed tasks were fixes when rule 7 was written, and the ratio has not moved. THIS IS NOT A REQUEST TO STOP FIXING THINGS. Two of the last three cycles shipped user-visible corrections that mattered (a 50000x modulus error, a gradient labelled in the wrong units). It is a request that the NEXT feature be queued now, from the plan, so that when the streak fires there is something to take. WHERE TO DRAW IT FROM, in LOOP.md step 3's own priority order: PROBLEMS.md section A, then ~/.claude/plans/ok-yes-gp-step-gentle-panda.md (phase 3 is the measurement loop, phase 4 the tier extensions), then PRODUCT.md's nine stages. Stage 3 has nine bullets left after #73 -- the insert-cast flag is named in #73's own why as 'the cheapest of the deferred ten' and 'now has something to propagate'. That is the obvious next feature and it is not queued. MARY MAY WANT TO CHOOSE THIS RATHER THAN THE LOOP. Queuing a feature is a statement about what the product becomes next, which is the one judgement LOOP.md's rule 8 reserves; the loop can pick the cheapest bullet but cannot know which bullet she wants. Filing rather than queuing one unilaterally.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`python scripts/workqueue.py show` -> 'todo: 30', and every NEXT UP entry is [fix]. `_sorted_todo` filtered to kind == 'feature' is empty, which is the branch `cadence` falls through to. #73's why names the insert-cast flag as the cheapest remaining Stage 3 bullet with a dependency now satisfied."
     }
   ]
 }
