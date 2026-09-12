@@ -20,7 +20,7 @@ cd /c/Users/mothe/Documents/softcad
 python scripts/workqueue.py show          # exits non-zero if the queue is unsound
 git status --short                    # a dirty tree means the last run was cut off
 git log --oneline -3
-git status -sb | head -1              # ahead of origin? something failed to push
+git status -sb | head -1              # ahead of origin is EXPECTED, see below
 ```
 
 If `workqueue.py show` reports problems, fix the queue first. It is committed, so
@@ -30,8 +30,15 @@ If the working tree is dirty, the previous firing was interrupted mid-task.
 Decide from the diff whether to finish it or `git checkout` it. Do not start
 something new on top of a half-finished change.
 
-If the branch is ahead of origin, a push failed. Push before doing anything
-else — an unpushed week is the failure mode this loop exists to avoid.
+**Being ahead of origin is the normal state and is not a problem to fix.** The
+loop commits and never pushes (step 5), so the gap grows by design, one or two
+commits per cycle. Do not push to close it. The only thing worth noticing here
+is the opposite: a tree that is NOT ahead after a cycle that committed would
+mean the commit did not happen.
+
+This paragraph used to say a gap meant a failed push and to push before doing
+anything else. That instruction is withdrawn; it would have overridden step 5's
+standing rule on the next firing after it was written.
 
 ### 2. Is a task in progress?
 
@@ -141,9 +148,9 @@ python scripts/workqueue.py start <id>
 **Do this before the first edit, not after.** `start` is the only thing that
 sets `in_progress`, and `in_progress` is what makes three separate mechanisms
 work: step 2 resumes instead of restarting; the double-active guard refuses a
-second concurrent firing; and a run killed between `git push` and
+second concurrent firing; and a run killed between the commit and
 `workqueue.py done` is recognisable afterwards rather than looking like an
-untouched `todo` whose work is already pushed. Skip it and the next firing takes
+untouched `todo` whose work is already committed. Skip it and the next firing takes
 the same task and does it again — which is the exact failure the queue exists to
 prevent.
 
@@ -178,7 +185,7 @@ Every regression test must be confirmed to fail without its fix. Break the fix,
 watch the test fail, restore it. A regression test that passes against the bug
 it describes is worse than none.
 
-### 5. Commit and push. Every feature. No exceptions.
+### 5. Commit. Every feature. No exceptions. **Never push.**
 
 ```bash
 git add -A
@@ -192,37 +199,40 @@ python scripts/workqueue.py done <id> --commit $(git rev-parse --short HEAD)
 git add .claude/queue.json && git commit -m "queue: #<id> done"
 ```
 
-**Commit** after every feature. **Push weekly**, or when Mary asks.
+**Commit** after every feature. **Never push — Mary pushes, or asks for a push.**
 
-The original rule here said to push after every feature, on the grounds that a
-loop batching its pushes "loses everything since the last one when the session
-dies". That reasoning is wrong, and it was costing real money. Git is
-distributed: a local commit is durable the moment it is written. Session death,
-a killed terminal and an unannounced Windows Update reboot — all three happened
-in this project's first two days — destroy none of it. The 2026-09-11 reboot
-lost nothing because the work was COMMITTED; that it had also been pushed was
-incidental.
+This is a standing instruction from her, dated 2026-09-12, and it overrides the
+rule that used to live here. `git push` is not part of any cycle. Not at the
+end of a task, not at the end of a day, not when something feels important
+enough. If a cycle produces something she should see, say so in the report and
+leave it committed; she will ask.
 
-What pushing actually protects against is losing the disk. That is a real risk
-and a weekly cadence covers it.
+**Committing is unchanged and still mandatory.** Every property the loop depends
+on is a property of the COMMIT: a killed cycle is recognisable because the work
+is committed, `workqueue.py done --commit <sha>` records which commit closed a
+task, and `git status --short` being clean at step 1 is what says the previous
+firing finished. None of that involves a remote.
 
-What pushing cost: `on: push` triggers CI, and this loop commits twice per cycle
-— once for the work, once for the queue — so it was firing a full CI run roughly
-every twenty minutes, about half of them for `queue.json` edits that no test
-reads. The workflow now filters those out, and pushing weekly removes the rest.
+The rule this replaces said to push after every feature because a loop that
+batches its pushes "loses everything since the last one when the session dies".
+That was false and it cost real money. Git is distributed — a local commit is
+durable the moment it is written. Session death, a killed terminal and an
+unannounced Windows Update reboot all happened in this project's first two days
+and destroyed none of it; the 2026-09-11 reboot lost nothing because the work
+was committed, and that it had also been pushed was incidental. What pushing
+protects against is losing the disk, and that is Mary's call to make, not the
+loop's.
 
-So: commit exactly as before, with the same discipline and the same messages —
-the atomicity that lets a killed cycle be recognised and resumed is a property of
-the COMMIT, not of the push. Then `git push origin main` once a week, or whenever
-Mary wants to see it. If a cycle produces something she is waiting on, push it and
-say so.
+What it cost: `on: push` triggers CI, and the loop commits twice per cycle — the
+work, then the queue — so it fired a full CI run roughly every twenty minutes,
+about half of them for `queue.json` edits no test reads.
 
 ### 6. Hand the diff to the auditor
 
-Immediately after pushing, spawn the auditor and **do not wait for it**:
+Immediately after committing, spawn the auditor and **do not wait for it**:
 
 > Use the Agent tool with `subagent_type: "auditor"` and a prompt naming the
-> commit just pushed.
+> commit just made.
 >
 > **If that returns "Agent type 'auditor' not found"**, the session started
 > before `.claude/agents/auditor.md` existed — agent definitions are read at
@@ -241,7 +251,7 @@ python scripts/workqueue.py audit-finding "<title>" --why "<why>" \
 Findings are `kind: fix`, which sorts ahead of every queued feature
 automatically. That is what "put it at the front" means here — no reordering.
 
-Then commit and push the queue.
+Then commit the queue. (Not push — see step 5.)
 
 ### 7. Report, briefly
 
@@ -298,8 +308,9 @@ session's memory: they die when the session ends, when the terminal closes, and
 when the laptop sleeps long enough to drop it. They also auto-expire after seven
 days by design.
 
-**Nothing is lost when that happens.** The queue is committed and pushed, so the
-state at the last firing is on GitHub. Restarting costs one message:
+**Nothing is lost when that happens.** The queue is committed, so the state at
+the last firing is on disk in `.git` — which survives the session, the terminal
+and a reboot. It is not on GitHub unless Mary has asked for a push. Restarting costs one message:
 
 > Read `.claude/LOOP.md` and restart the hourly build loop.
 
@@ -307,7 +318,7 @@ Whoever picks it up should re-create the cron job — hourly, on an off-minute �
 with a prompt that points at this file rather than restating it.
 
 **How to tell it stopped rather than finished:** `git log --oneline -5` on
-`origin/main`. A loop that is running pushes something most hours. A loop that
+`main`. A loop that is running commits something most hours. A loop that
 stopped leaves its last commit and a queue with a task still `in_progress`.
 That stale `in_progress` is the marker, and step 2 of this protocol picks it up
 and resumes rather than starting fresh.

@@ -221,7 +221,12 @@ class TestTheLoopProtocolIsCommitted:
 
     def test_the_protocol_exists_and_names_its_gates(self):
         text = (ROOT / ".claude" / "LOOP.md").read_text(encoding="utf-8")
-        assert "git push origin main" in text
+        # NOT "git push": Mary's standing instruction of 2026-09-12 is that the
+        # loop commits and never pushes. The protocol has to say so, because an
+        # instruction that lives only in a chat message drifts out of the file
+        # the nudge actually executes — which is this class's whole premise.
+        assert "Never push" in text
+        assert "git commit" in text
         assert "over the wire" in text
         assert "confirmed to fail without its fix" in text
 
