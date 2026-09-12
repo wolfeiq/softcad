@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 101,
+  "next_id": 107,
   "tasks": [
     {
       "id": 1,
@@ -1301,6 +1301,78 @@
       "why": "tests/test_fab.py's seat fixtures call two_part_mold(part=sc.sphere(10), inclusions=[box]) where the box is NOT part of the part field. Every document the API produces does the opposite: RigidInclusionNode compiles to a union, so the insert's volume is inside the compiled part and the insert never has material outside it. The two shapes give opposite answers to 'is insert material outside the cast solid', and a seat check written against the unit fixture passed all five fab tests while being constant-false on every real document -- caught only by test_a_declared_insert_reaches_the_mold_export at the route level, during the #95-#98 fix. Either build the fab fixtures by unioning the insert into the part (matching Document.compile()) or assert in each that the fixture has the same containment relationship the route produces. Check tests/test_rigid_inclusion.py for the same gap before deciding which.",
       "status": "todo",
       "source": "the #95-#98 fix cycle"
+    },
+    {
+      "id": 101,
+      "seq": 101,
+      "front": false,
+      "kind": "fix",
+      "title": "The skin test's `<= 0` rule is not rigorous for min/max CSG, so a union-built part reports a fully enclosed insert as reachable -- unsafe, the same direction as #95",
+      "why": "fab/mold.py:374-384. The ball-property argument in the docstring and in 0f20d1d's message requires BOTH operands to be exact SDFs, and I asserted it without checking that this repo's fields are. They are not: `Document.compile()`'s Boolean node is `ops.union/intersect/subtract` (tree/nodes.py:259) and nodes.py:528 unions the declared insert into the body, all min/max. Inside a union of OVERLAPPING solids a min field understates depth, so `skin = insert - cast` is understated with it, and the error runs in the unsafe direction -- the user is told to pre-seat an insert sealed in solid silicone. This is the defect #95 was raised for, re-entering through the fix. Any repair must either work on fields that are only bounds, or state the exactness it needs and check for it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "part = union(sphere(10)@z=-5, sphere(10)@z=+5); insert = sphere(6) at the origin. The waist ring is at r=sqrt(100-25)=8.66, so the insert is buried under >=2.66mm of cast everywhere; 300k points on the insert surface give max part-field -2.190. seat_reachability returns (('pcb 0', True),) -- 'every seat open to the block'. marching_cubes at 144^3 over (-18,18)^3: core 2 bodies, cavity 2 -- an island in both halves. Cause: at the origin f_cast = min(|p-cA|-10, |p-cB|-10) = -5 while f_insert = -6, so skin = -1 <= 0. The same part with smooth_union(k=3) reports False, so it is specifically hard min/max."
+    },
+    {
+      "id": 102,
+      "seq": 102,
+      "front": false,
+      "kind": "fix",
+      "title": "The per-half branch defaults `reachable = True`, so a sampling miss is a false all-clear -- the inverse of the guarantee three lines above it",
+      "why": "fab/mold.py:380-384. `reachable = True` is flipped to False only when a side BOTH contains a sampled point with `inside <= 0` AND has `skin[holds].min() > 0`. If the grid contains no point inside the insert at all -- a thin insert, or a `bounds` that does not cover this one -- neither side is judged and the seat reports reachable. The docstring one paragraph up states the opposite AS A GUARANTEE: 'sampling can only OVERSTATE the thinnest skin -- a miss is conservative in the safe direction'. That holds for the `parting is None` branch at :377 and fails for the branch the API actually uses: api/export.py:318 always passes `parting`.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "Two inserts in sphere(10): box(8,8,8)@z=-8 (protruding) and sphere(3)@z=+4 (buried under 3mm). Auto bounds: (('endcap 0', True), ('pcb 1', False)) -- correct. With the documented escape hatch bounds=((-4,-4,-12),(4,4,-4)), which is applied to EVERY insert in the loop: (('endcap 0', True), ('pcb 1', True)) -- the buried PCB now reads reachable. parting=None still returns False for it, so the inversion is purely the per-half branch. Same for a thin insert: box(60,60,0.12)@z=3 in box(80,80,20), buried under 6.94mm, grid z-pitch 0.221 > thickness, n_inside == 0, reports ('shim 0', True)."
+    },
+    {
+      "id": 103,
+      "seq": 103,
+      "front": false,
+      "kind": "fix",
+      "title": "`skin.min()` spans the whole insert field, so one lump breaking the surface vouches for a buried one -- #97's defect, in the other dimension",
+      "why": "fab/mold.py:374-384. A minimum cannot distinguish connected components. The docstring's claim -- 'a seat is reachable when the insert reaches the cast solid's surface, so the lump of mold material that holds it is continuous with the block' -- follows only when the insert IS one lump. #97 was this same error split across the parting surface and the fix addressed only that split; a `RigidInclusionNode` whose geometry is a union of two bodies has it within a single half.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "insert = union(sphere(3)@(0,0,-8), sphere(2)@(0,0,-2)) in sphere(10), both lobes on the core side, 1mm of silicone between them. seats == (('pins 0', True),) and summary() reads '1 declared insert(s) - pins 0 - every seat open to the block: each can be placed before the pour'. marching_cubes at 144^3: core 2 bodies, cavity 2 -- the upper lobe's seat is an island."
+    },
+    {
+      "id": 104,
+      "seq": 104,
+      "front": false,
+      "kind": "fix",
+      "title": "The _part_bounds guard states a phantom enclosure as measured fact, and SeatReport has no way to say 'not measured'",
+      "why": "fab/mold.py:341-354. On a bounds failure the code appends `(label, False)`, and the report then asserts as fact '1 of 1 insert seat(s) are enclosed by the cast volume (pcb 0). Those inserts cannot be pre-seated -- pour to the seat depth...', while api/export.py:345 emits X-Seats-Reachable: false. `SeatReport.seats` is (label, bool), so nothing separates an unmeasured insert from a measured one. I called this 'the conservative answer', which is defensible for the pour advice and not defensible for a sentence and a header that assert geometry nobody sampled. The cliff is not rare in the target case: a centred box((40,40,1)) raises, so the flat-plate PCB case PRODUCT.md:110 names gets a constant answer.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "part = box(40,40,20), insert = box(40,40,1) centred -- the plate's four edges are flush with the part's sides, so the seat opens onto the block all the way round. _part_bounds(plate) raises; seats == (('pcb 0', False),) with the 'enclosed by the cast volume' summary, while bounds=((-20,-20,-0.5),(20,20,0.5)) returns (('pcb 0', True),). test_an_insert_whose_bounds_cannot_be_found_is_reported_not_raised cannot catch this: its plate sits inside box(60,60,20) and is genuinely buried, so the assertion passes whether the guard's value means anything or not."
+    },
+    {
+      "id": 105,
+      "seq": 105,
+      "front": false,
+      "kind": "fix",
+      "title": "seat_reachability thresholds at 0 while two_part_mold cuts the seat at +seat_clearance, so the two files disagree about what a seat is",
+      "why": "two_part_mold cuts `subtract(cavity_solid, offset(inclusion.field, seat_clearance))` at mold.py:143, so the lump of mold material is the insert GROWN by 0.15mm by default. seat_reachability measures the raw `inclusion.field` (mold.py:373-374) and thresholds at 0. The consistent threshold for 'the lump is continuous with the block' is `skin <= seat_clearance`. The error is in the conservative direction, but the disagreement is real and neither file mentions the other's convention.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "sphere(4)@(0,0,5.9) in sphere(10): raw skin 0.1, reported (('pcb 0', False),) -- enclosed. The seat actually cut is sphere(4.15)@(0,0,5.9), whose top reaches z=10.05, 0.05mm proud of the part surface, so the seat lump IS connected to the block. Cavity half at 144^3 returns 9 fragments (a 0.1mm shell shredded by the mesher), not the 2 an island gives."
+    },
+    {
+      "id": 106,
+      "seq": 106,
+      "front": false,
+      "kind": "fix",
+      "title": "0f20d1d's message claims the thin-skin island reproduces at 72^3; it is bounds-dependent there and only robust at 144^3",
+      "why": "The commit offers '2 bodies at 72^3 and again at 144^3 -- not a meshing artefact of a shell thinner than the voxel' as independent confirmation that the sphere(4)@(0,0,5.6) seat is an island. The conclusion holds at 144^3 under every bounds tried, but the claimed robustness at 72^3 is not there, and I wrote it after measuring exactly one bounds. Correct the message's claim in a follow-up commit rather than leaving a number in the log that does not reproduce.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "marching_cubes of halves.cavity, sphere(10) part, wall 6: bounds (-16,16)^3 at 72^3 -> cavity 1 body; auto bounds at 72^3 -> 1; bounds (-18,18)^3 at 72^3 (pitch 0.507, the figure quoted) -> 2; all three at 144^3 -> 2. The separating shell is 0.4mm before seat_clearance and 0.25mm after, below the 72^3 voxel either way."
     }
   ]
 }
