@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 131,
+  "next_id": 132,
   "tasks": [
     {
       "id": 1,
@@ -1553,10 +1553,12 @@
       "kind": "fix",
       "title": "seat_reachability labels components BEFORE splitting by the parting surface, so a lump connected only through the other half still vouches for its own sealed pieces",
       "why": "fab/mold.py:423 runs `ndimage.label` over the whole `inside` mask and line 435 then intersects each component with a half mask (`here = lump & holds`). A component that is connected ONLY THROUGH THE OTHER HALF becomes two or more disjoint pieces inside `here`, and `_reaches_the_block` is an ANY test over their union -- so a piece that breaks the surface vouches for a piece that is sealed in. That is exactly the defect the same commit's docstring claims to have fixed ('PER COMPONENT AND PER HALF'), reproduced one level down, and it is live on the `parting is not None` branch, which is the only branch api/export.py:318 ever takes. The answer runs UNSAFE: all_reachable=True tells the user to pre-seat an insert whose seat is a floating island. THE FIX is to label inside each half rather than before the split -- `ndimage.label((inside & holds).reshape(shape))` per half, verdict per resulting component. Verified against the module's own criterion (a half that meshes as two disconnected bodies). The existing two-lobe test cannot catch this because its lobes are disjoint in 3D, so labelling before or after the split gives the same components; the regression test needs a lump whose connection passes through the other half.",
-      "status": "in_progress",
+      "status": "done",
       "source": "auditor",
       "severity": "high",
-      "evidence": "Staple insert: part=box(30,30,20); bridge=box(16,40,4)@z=6 in the upper half; legA=box(4,4,20)@(-6,0,-2) protruding out the bottom; legB=box(4,4,12)@(6,0,2) buried; insert=union of the three; parting z=0. seat_reachability returns (('staple 0', True),). Ground truth by this module's own criterion, 140^3 sampling of {core<0}: core bodies=2, cavity bodies=1 -- legB's seat is an island in the core. On the same grid: label-then-split gives verdicts [True, True] -> True (shipped); split-then-label gives [True, False, True] -> False, which matches the mesh."
+      "evidence": "Staple insert: part=box(30,30,20); bridge=box(16,40,4)@z=6 in the upper half; legA=box(4,4,20)@(-6,0,-2) protruding out the bottom; legB=box(4,4,12)@(6,0,2) buried; insert=union of the three; parting z=0. seat_reachability returns (('staple 0', True),). Ground truth by this module's own criterion, 140^3 sampling of {core<0}: core bodies=2, cavity bodies=1 -- legB's seat is an island in the core. On the same grid: label-then-split gives verdicts [True, True] -> True (shipped); split-then-label gives [True, False, True] -> False, which matches the mesh.",
+      "commit": "6441edd",
+      "done_seq": 39
     },
     {
       "id": 120,
@@ -1692,6 +1694,16 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "xpbd.py:1576-1579: `def step(self): sub_dt = ...; forces = self._external_forces(); accel = ...` and only then `for _ in range(self.substeps): ... for _ in range(self.iterations):`. Timed on the loaded_finger mesh: `_external_forces` 0.0136 ms/call, `_nothing_is_driving_the_part` 0.0162 ms/call -- the quoted 0.014 ms is accurate."
+    },
+    {
+      "id": 131,
+      "seq": 131,
+      "front": false,
+      "kind": "fix",
+      "title": "Decide whether seat reachability should mesh each half and count bodies, instead of reasoning about grid connectivity",
+      "why": "EVERY audit of seat_reachability has used the same ground truth to find its defect: mesh the half solid and count connected bodies. #101/#102/#103 used it, #119 used it, and the function under test has never used it. Four repairs have now landed on the same eleven lines (93 built it, 95-98 fixed four findings, 118 rebuilt the decision rule, 119 corrected where that rule labels), and each repair was audited into the next one. That pattern is an argument that the METHOD is wrong rather than the implementation: a seat is continuous with the block exactly when it is not a separate body in the meshed half, and that is what the ground truth measures directly. IT IS NOT A DROP-IN, and the prototype that proved that is the reason this is a task rather than a patch. SeatReport is per seat, so a body count still needs per-seat attribution -- knowing the core meshes as two bodies does not say WHICH insert floats, and the report's whole value is naming it. A first prototype answered enclosed for every case including a clearly-fine through peg, because _part_bounds on halves.block returns 23.69 for a 23.0 block face, so the outermost grid slice sampled just outside the solid and the boundary-connected label set came back empty. The subtlety moves to border detection and attribution rather than disappearing. Cost measured at 0.1-0.4s for N=48-64 against the current 40^3 sampling, so it is affordable. WHAT TO DECIDE: whether to replace the grid-adjacency rule with 'label the half solid, and a seat is reachable when its lump is part of the component touching the block boundary', or to keep the current rule and accept that its correctness argument is a chain of four reasoning steps rather than one measurement. If replaced, every existing seat test becomes the specification and must keep passing unchanged -- they encode behaviour agreed over four cycles, including the union-compiled fixture, the thin skin, the two-lobe insert and the staple.",
+      "status": "todo",
+      "source": "the #119 cycle"
     }
   ]
 }
