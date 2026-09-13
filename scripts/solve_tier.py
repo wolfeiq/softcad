@@ -2,8 +2,10 @@
 
 This is what replaced GitHub's nightly. The tier is the only thing in this
 project that checks a physics number against a closed form, and it was living
-on a runner because it needs a machine to itself — roughly six hours
-single-threaded, which `LOOP.md` forbids inside a cycle. That was a scheduling
+on a runner because it needs a machine to itself — **3h51m measured** on this
+laptop, single-threaded, which `LOOP.md` forbids inside a cycle. (This said
+"roughly six hours" until 2026-09-13; that figure was an extrapolation from a
+GitHub runner that died at 48%, and this script is what measured the real one.) That was a scheduling
 problem on one laptop, not a reason to rent another.
 
 **Why chunked.** The full tier in one pytest process has been killed by the OS
@@ -11,7 +13,7 @@ for memory five times on this machine; the fast tier had the same problem and
 four interleaved processes fixed it. Each chunk starts from a clean heap, so the
 peak is a quarter of what it was, and a kill costs one chunk instead of the run.
 
-**Why resumable.** Six hours is long enough that something will interrupt it —
+**Why resumable.** Nearly four hours is long enough that something will interrupt it —
 a reboot, a closed lid, Mary needing the machine. Each chunk writes its result
 to `.solve-tier/` as it finishes, so a re-run skips what already passed and
 picks up where it stopped. Delete that directory to force a full run.

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 171,
+  "next_id": 172,
   "tasks": [
     {
       "id": 1,
@@ -2288,6 +2288,18 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "instructions_mary.md:414 and :671 contain '0.71-0.75'; :674 contains 'materials/fit.py is correct to stay a Python API'. Against softcad/report.py:133 fraction_of_closed_form=(0.58, 0.73) with the explanatory comment at :125-128, and PROBLEMS.md section E which now reads 'reachable as the material_fit analysis, and correct to stay without a panel until someone has tensile data to fit'."
+    },
+    {
+      "id": 171,
+      "seq": 171,
+      "front": false,
+      "kind": "fix",
+      "title": "test_the_protocol_forbids_the_things_that_broke_this_machine checks LOOP.md for a topic, not an instruction",
+      "why": "tests/test_queue.py:257-261 is the only test guarding .claude/LOOP.md's standing constraints -- the file the loop EXECUTES every firing. It asserts that the substring 'slow`/`solve` tier' appears somewhere in the text. That would pass unchanged against 'Always run the slow/solve tier in the loop', and it passed for as long as the constraint carried the false justification 'roughly six hours and has never completed' (corrected in d181efa). A guard on a behaviour-driving file that checks for the TOPIC rather than the INSTRUCTION cannot detect an inversion of the instruction. Assert on the imperative -- 'Never run' and the sentence carrying the prohibition -- not on the noun phrase. Note the same weakness likely applies to the other constraints the test covers; check each. This is not hypothetical for this file: LOOP.md's solve-tier constraint has now been rewritten twice in one day, and neither rewrite would have been caught by this test if it had gone the wrong way.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "tests/test_queue.py:258-261: text = (ROOT / '.claude' / 'LOOP.md').read_text(...); assert 'slow`/`solve` tier' in text or 'slow/solve' in text; assert 'force' in text. No assertion on 'Never run', and none on .claude/LOOP.md:388-392 which carries the actual prohibition."
     }
   ]
 }

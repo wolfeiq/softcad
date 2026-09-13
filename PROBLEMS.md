@@ -69,14 +69,17 @@ process — `xpbd.py` records the same frame at peak 7.70e-06mm in a bare proces
 1.76e-11mm with the package imported — and because the metric is scale-free the score stays
 above the limit either way, at 0.53 and 0.89. **That pair is not the order-dependence.** It
 is the evidence that magnitude does not decide the outcome, which is why no magnitude floor
-works. The order-dependence itself is measured on test 22 below: the same test's peak
-coherence tops out at 0.3301 in the passing arm and reaches 1.0110 in the failing one.
+works. The order-dependence itself is measured on the FAILING test, below: its two solves
+score 0.9283 and 0.7476 with chunk 1's files imported, and pass with one file imported. Do
+not source it to test 22's 0.3301/1.0110 pair — that pair is used below to CLEAR test 22,
+and one measurement cannot both explain the failure and exonerate the thing it is measured
+on. An earlier version of this sentence did exactly that.
 
 (This paragraph read "Whether it fired turned on floating-point detail..." until
 2026-09-13, immediately above a pair in which both arms fire. An earlier version had a pair
 with a quiet arm; replacing the pair with the measured one left the framing sentence
-asserting something its own evidence refutes. The same framing is still in
-`softcad/sim/xpbd.py:1512`.)
+asserting something its own evidence refutes. `softcad/sim/xpbd.py:1512` mirrored the same
+framing and was corrected in the same commit.)
 
 **Importing chunk 1's files is sufficient to reproduce it**, and the other 21 preceding
 tests are not required: running only the two relevant tests while importing all 22 files
