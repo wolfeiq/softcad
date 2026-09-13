@@ -295,43 +295,89 @@ Recorded in full as the collisions section of `PRODUCT.md`. The headline:
 
 | Commitment | Status |
 |---|---|
-| Differentiable by default | **No.** `modulus_gradient` gives `dJ/dk` for material stiffness only. Geometry studies go through `harness.sweep_document`, which clones and **re-solves** — finite differences, not gradients. No gradient reaches a geometry parameter. |
-| Tier-1 licences only | **No.** `tetgen` (`pyproject.toml:21`, `sim/tier2.py:473`) is all of Tier 2's meshing, and `PRODUCT.md` classes it AGPL. |
+| Differentiable by default | **Partly, and the remainder is not a wiring gap.** Three adjoint gradients exist. Two reach a user: `load_gradient` (`sim/tier2.py:1654`) as the `load_sensitivity` analysis, and `fraction_gradient` (`sim/tier2.py:1806`) as `fraction_sensitivity`, giving `dJ/d(load)` and per-element `dJ/d(material fraction)` from one linear solve on a retained state. `modulus_gradient` (`sim/tier2.py:1929`) computes `dJ/dk` and **no route reaches it**. No gradient reaches a GEOMETRY parameter, and none will by this route — see below. Geometry studies still go through `harness.sweep_document`, which clones and **re-solves**: finite differences, not gradients. |
+| Tier-1 licences only | **No.** `tetgen` (`pyproject.toml:21`; imported at `sim/tier2.py:506`, called at `:539`) is all of Tier 2's meshing, and `PRODUCT.md` classes it AGPL. |
 | Surrogate infrastructure | **No.** Zero surrogate, neural or offline-data-generation code. |
+
+**Why no gradient reaches a geometry parameter, and why that is structural rather than
+unbuilt.** The mesh is *regenerated* from the SDF rather than morphed, so nothing relates a
+feature-tree parameter to where the nodes went and there is no `dX/dp` for a chain rule to pass
+through. The discretisation also moves in steps rather than smoothly: measured on one part — a
+40×20×20 shelled box at resolution 24, wall 2.0 mm — a +0.1% and a +1.0% wall change both left
+it at 3294 nodes / 9612 tets, and +10% moved the *element* count to 9936 with the node count
+unchanged. A changed element count re-assembles a different `K` over different elements, so the
+residual the implicit function theorem needs is not the same function either side of it. That is
+one measurement on one part at one resolution and is quoted as such; the row rests on the
+structural argument, not on the step sizes.
+
+This is what `fraction_sensitivity` answers instead. Density on a fixed grid gives "where should
+material be" on the retained mesh, which is a different question from "how thick should this wall
+be" — answered honestly, rather than the original question answered badly.
 
 Swapping TetGen for fTetWild is not a dependency change: **every Tier 2 accuracy figure was
 measured on TetGen meshes** and would need re-measuring — which needs A1 fixed first.
 
-### D1b · Built physics the app cannot reach
+### D1b · Built physics the app cannot reach — closed at module grain
 
-Separate from D1 because it is not a missing capability, it is a missing wire. Roughly
-4,900 lines in `sim/` and `fab/` are tested and unreachable from the UI, and several of them
-are items `PRODUCT.md` lists as work still to do:
+Separate from D1 because it was never a missing capability, only a missing wire. **Every module
+this section listed now has a route into the app**, where none of `materials/fit.py`,
+`sim/rod.py` or `sim/adjoint.py` did when it was written. But a route is not a control: three
+registered analyses have no button, two export routes have no caller, and one function inside a
+listed module is reached by nothing at all — so the column of yeses below is not "nothing left".
+What remains is finer than a module, and is recorded under the table rather than deleted with it.
 
 | module | `PRODUCT.md` calls it | reachable |
 |---|---|---|
 | `sim/pneumatic.py` | Stage 4, "the cheapest high-value item on the list" | **now yes** |
 | `sim/curvature.py` | Stage 6 curl and sweep validation | **now yes** |
-| `materials/fit.py` | Stage 2 material fitting, "the moat" | **backend yes**; reaches a solve via a comparison only |
+| `materials/fit.py` | Stage 2 material fitting, "the moat" | **yes**, as the `material_fit` analysis — no panel, deliberately, see E |
 | `sim/inverse.py` | Stage 7 inverse design | **now yes** |
-| `sim/rod.py` | Stage 5 rod tier | no |
-| `fab/shrinkage.py`, `fab/wall.py` | Stage 9, Stage 4 | **now yes** |
+| `sim/rod.py` | Stage 5 rod tier | **registered**, as the `rod` analysis — no UI control, see below |
+| `fab/shrinkage.py`, `fab/wall.py` | Stage 9, Stage 4 | **HTTP route only** — no UI control calls it, see below |
 | `sim/convergence.py` | Stage 6 convergence study | **now yes** |
-| `sim/adjoint.py` | Stage 7 gradients | no |
+| `sim/adjoint.py` | Stage 7 gradients | **now yes**, via `load_sensitivity` and `fraction_sensitivity` |
 
 `sim/pneumatic.py` already held Darcy-Weisbach tube resistance, the choked-flow limit, gas
 compressibility, soft-chamber capacitance, fill and vent timing and a Reynolds regime
 estimator — Stage 4's whole fluid-dynamics list plus Stage 5's regime estimator, complete
 and measured. It reached the app as the `chamber_fill` analysis, `sim/convergence.py` as
-`convergence`, `sim/curvature.py` as `curl_curve`, and `sim/inverse.py` as
-`inverse_design`. `fab/wall.py` and `fab/shrinkage.py` are export routes rather than
-analyses, since neither needs a solve. `materials/fit.py`, `sim/rod.py` and `sim/adjoint.py`
-have not.
+`convergence`, `sim/curvature.py` as `curl_curve`, and `sim/inverse.py` as `inverse_design`.
+`materials/fit.py` reaches it as `material_fit`, `sim/rod.py` as `rod`, and `sim/adjoint.py`
+through both gradient analyses.
+
+**What is still unreachable, at a grain the table above cannot show.** Do not read the column of
+yeses as "nothing left":
+
+- **`modulus_gradient` (`sim/tier2.py:1929`) is reachable from no route at all.** Nothing under
+  `softcad/api/` imports it; the only occurrence there is a sentence about it in `ws.py:2405`. It
+  is a function inside a module the table now marks reachable, which is exactly the kind of gap a
+  per-module table hides.
+- **`fab/wall.py` and `fab/shrinkage.py` have HTTP routes that no UI control calls** — `POST
+  /export/{id}/wall` (`api/export.py:487`) and `POST /export/{id}/shrinkage` (`:533`). The front
+  end calls `/mold`, `/stl`, `/usd`, `/undercuts`, `/volume` and `/report.*`, and nothing else
+  under `/export/`. Note for anyone checking: `ExportPanel.tsx:93-98` *does* offer `wall` and
+  `shrink` inputs, but they feed `two_part_mold` (`api/export.py:314`) — mould geometry. The mould's
+  `shrink` does compensate cure shrinkage (`fab/mold.py:97`, "grows the cavity to compensate for
+  cure shrinkage"), the same purpose `fab/shrinkage.py` serves, but it is a cavity offset computed
+  inside `fab/mold.py` and never routed through that module — `compensate` is imported into
+  `api/export.py` for the `/shrinkage` route alone (`:555`). The word appears in the UI; the module
+  is still unreached.
+- **Three registered analyses have no UI control at all**: `material_fit`, `rod` and
+  `mass_properties`. Each is allowlisted, dispatched and handled, and each has a display label in
+  `SweepPanel.tsx`'s `ANALYSIS_LABELS` — which is what makes this easy to miss, since the label
+  makes a retained report render with a proper name. But `store.ts` sends exactly ten kinds
+  (`parameter_sweep`, `material_table`, `chamber_fill`, `inverse_design`, `interface_strain`,
+  `load_sensitivity`, `fraction_sensitivity`, `curl_curve`, `convergence`, `strain_margin`) against
+  thirteen in `ANALYSIS_KINDS`, and there is no dynamic-kind send. For `materials/fit.py` that is
+  deliberate — section E defers the panel for want of tensile data. For `rod` and `mass_properties`
+  nothing records a decision either way.
 
 The shrinkage one closed a gap that was worse than unreachable: `fab/__init__` says to pass
 the *compensated* part to `two_part_mold` rather than the drawn one, and the mold route was
-reachable from the app while the compensation was not -- so the documented instruction could
-not be followed from the UI at all.
+reachable while the compensation was not -- so the documented instruction could not be followed
+at all. It is now followable **by an HTTP client**, and still not from the UI: nothing in the
+front end calls `POST /export/{id}/shrinkage`, so a user clicking through the app still cannot
+do what `fab/__init__` instructs.
 
 **The first thing the convergence study said was about this repo.** Run on the project's own
 `loaded_finger` validation seed, peak displacement at resolutions 5/10/20 gives 2.03, 2.09
@@ -404,8 +450,10 @@ Not defects. Listed so they are not re-opened as bugs.
   ship an absolute payload figure.
 - **Curl as an absolute number.** See C1. If it ships at all it should be a ratio between
   two of the user's own designs, gated on `curvature.designs_are_distinguishable`.
-- **A material-fitting UI.** `materials/fit.py` is correct to stay a Python API until
-  someone has tensile data to fit.
+- **A material-fitting UI.** `materials/fit.py` is reachable as the `material_fit` analysis,
+  and correct to stay without a panel until someone has tensile data to fit. (It was described
+  here as "a Python API" until D1b was corrected; it has been reachable over the wire for
+  longer than that.)
 - **STEP export.** No permissive library exists; everything routes through OpenCASCADE.
 
 ---

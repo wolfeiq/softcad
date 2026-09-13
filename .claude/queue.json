@@ -671,9 +671,18 @@
       "front": false,
       "kind": "chore",
       "title": "Correct PROBLEMS.md D1: geometry gradients are blocked by remeshing, not by missing wiring",
-      "why": "D1's row reads as though modulus_gradient just needs extending to geometry. Measured, it cannot be: a 0.1% thickness change takes the mesh from 1059 to 11348 nodes, so the solution vector changes length. ROADMAP.md:7794 already recorded this when the adjoint was built, and sim/adjoint.py's docstring already states the true scope -- PROBLEMS.md is the one document still implying a missing wire. Correcting a measured fact in a document, not choosing a direction.",
-      "status": "todo",
-      "source": "plan"
+      "why": "SUPERSEDED BY #160, which did this work. The figure this task quoted as measured fact -- 'a 0.1% thickness change takes the mesh from 1059 to 11348 nodes, so the solution vector changes length' -- is FALSE and has been removed from this text so it cannot propagate again. Measured on a 40x20x20 shelled box at resolution 24, wall 2.0mm: +0.1% and +1.0% both leave the mesh at 3294 nodes / 9612 tets; only +10% moves anything, and then the ELEMENT count, to 9936, with the node count unchanged. The figure originated in a stale fraction_gradient docstring and reached this entry from there. The conclusion was right and stands: geometry gradients are blocked by remeshing. The mechanism is that the mesh is REGENERATED from the SDF rather than morphed, so there is no dX/dp. ROADMAP.md:7794 records the claim qualitatively and carries no figure, so it needed no edit.",
+      "status": "obsolete",
+      "source": "plan",
+      "revisions": [
+        {
+          "title": "Correct PROBLEMS.md D1: geometry gradients are blocked by remeshing, not by missing wiring",
+          "why": "D1's row reads as though modulus_gradient just needs extending to geometry. Measured, it cannot be: a 0.1% thickness change takes the mesh from 1059 to 11348 nodes, so the solution vector changes length. ROADMAP.md:7794 already recorded this when the adjoint was built, and sim/adjoint.py's docstring already states the true scope -- PROBLEMS.md is the one document still implying a missing wire. Correcting a measured fact in a document, not choosing a direction.",
+          "reason": "Deleting a false measured claim from a live queue entry before closing it. The number was never measured; it would have been written into PROBLEMS.md by whoever took this task. #3's revisions[0] still contains it and is deliberately left alone -- that is the append-only record of what past drafts said, and rewriting it would falsify the audit trail that caught the error."
+        }
+      ],
+      "obsolete_why": "Done as part of #160, which corrected D1's row, D1's mechanism paragraph, D1b's table, headline and closing paragraph in one edit. This task covered only D1's row, and following its wording would have promoted a fabricated node count into PROBLEMS.md.",
+      "superseded_by": "#160"
     },
     {
       "id": 51,
