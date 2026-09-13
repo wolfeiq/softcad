@@ -2986,7 +2986,7 @@ async def _run_mass_properties(websocket, record, params: dict, request_id) -> N
         "envelope": TIER_ENVELOPES["geometry"].to_dict(),
         "certifiable": certifiable,
         "notes": notes,
-        "retained": True,
+        "retained": list(record.reports),
     })
 
 

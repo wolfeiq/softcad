@@ -699,6 +699,14 @@ def test_mass_properties_reach_the_browser(tmp_path, monkeypatch):
     assert "centre of mass x" in named
     assert named["centre of mass x"]["location"] is not None
 
+    # `retained` is the list of kinds still exportable, and every other handler
+    # sends one. This shipped as `True`, which the panel renders by calling
+    # `.filter` on it — a TypeError that takes down the whole results view,
+    # including the quantities just computed. Asserted with `in` rather than an
+    # isinstance check because `in` on a bool raises, so the wrong type fails
+    # here loudly instead of passing a shape test.
+    assert "mass_properties" in msg["retained"]
+
     joined = " ".join(msg["notes"]).lower()
     assert "rest configuration" in joined, "the centre of mass is not deformation-invariant"
     assert "cost" in joined, "the missing cost data must be stated, not silently dropped"
