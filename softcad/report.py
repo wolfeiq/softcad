@@ -1140,6 +1140,122 @@ def load_sensitivity_quantities(gradients, contributions, report, response_name:
     return built
 
 
+#: How many of the strongest elements a fraction-sensitivity report names
+#: individually. The field is per-element and a part has thousands of them, so
+#: the readout is a RANKING plus its concentration, not one row per element.
+#: Slice 2 adds the per-element colour field this cannot show.
+FRACTION_TOP_N = 5
+
+#: The head of the ranking whose weight `concentration` measures. A tenth is a
+#: round number and nothing derives it; it is reported as a ratio against what
+#: a FLAT field would put in the same head, so the arbitrary choice cancels out
+#: of the thing a reader actually reads and a flat field reads exactly 1.0 at
+#: any element count.
+FRACTION_HEAD_SHARE = 0.1
+
+
+def fraction_sensitivity_quantities(gradients, centroids, report,
+                                    response_name: str) -> List[Quantity]:
+    """Quantities from `tier2.fraction_gradient`.
+
+    A ranking and its concentration, NOT one row per element: the gradient is
+    per-element and a real part has thousands, so a per-element readout is the
+    viewport field of slice 2 rather than a quantity list.
+
+    `concentration` is the load-bearing number. A fraction sensitivity is only
+    actionable if it is concentrated — if every element matters equally there
+    is no "where to put material" to answer, and a designer should be told
+    that rather than handed a ranking whose top entry is barely above its
+    median. It is reported against the flat-field baseline so the arbitrary
+    choice of head size cancels exactly at any element count: 1.0x means "no
+    answer here", and the beam in
+    `tests/test_fraction_sensitivity.py` reads 3.29x -- its strongest 38 of 384
+    elements carry 32.5% of the total |gradient| against the 9.9% a flat field
+    would put in the same head.
+
+    Magnitudes carry the amplification #88 measured — a Tier 2 derivative
+    moved 2.9x as far as the primal between the two finest meshes #88 ran —
+    so `basis` says to read the ranking rather than the numbers, and each
+    named element carries its CENTROID, which is the half of the answer that
+    survives a mesh change.
+    """
+    values = np.asarray(gradients, dtype=float)
+    magnitude = np.abs(values)
+    order = np.argsort(-magnitude)
+    total = float(magnitude.sum())
+    head = max(1, int(round(len(values) * FRACTION_HEAD_SHARE)))
+    share = float(magnitude[order[:head]].sum()) / total if total > 0.0 else 0.0
+    # Divide by the share the head ACTUALLY is, not by the nominal 0.1.
+    # `head` is `max(1, round(0.1n))`, so the two agree only when 0.1n is a
+    # whole number: dividing by the literal made a flat field read 0.9896 on
+    # the 384-element reference beam and 1.43 on a 7-element one. The first
+    # test written for this used n=20 -- a multiple of ten, the single case
+    # where the bug is invisible.
+    baseline = head / len(values)
+    concentration = share / baseline if baseline > 0.0 else 0.0
+
+    trustworthy = bool(report.trustworthy and report.at_equilibrium)
+    basis = (
+        f"adjoint derivative of {response_name} with respect to a per-element "
+        f"material fraction, at the retained Tier 2 solve, from ONE linear "
+        f"solve covering all {len(values)} elements — it reached "
+        f"{report.linear_residual:.2g} in {report.iterations} CG iterations. "
+        f"The fraction is a dimensionless multiplier on an element's elastic "
+        f"energy, 1.0 everywhere in the solve this reads; it is not a wall "
+        f"thickness and not a mass density. READ THE RANKING, NOT THE "
+        f"MAGNITUDES: a derivative at this tier carries several times the "
+        f"discretisation error of the deflection it differentiates — measured "
+        f"on a beam, between its two finest meshes the peak deflection moved "
+        f"1.7% while its derivative moved 4.9%"
+    )
+    if not report.at_equilibrium:
+        basis += (f"; the state handed in is NOT at equilibrium (residual "
+                  f"{report.residual_norm:.4g} against a load scale of "
+                  f"{report.load_scale:.4g}), so the identity does not attach to it")
+
+    built: List[Quantity] = [
+        Quantity(
+            name="sensitivity concentration (top "
+                 f"{FRACTION_HEAD_SHARE:.0%} of elements)",
+            value=float(concentration),
+            unit="x a flat field",
+            basis=(f"the strongest {head} of {len(values)} elements carry "
+                   f"{share:.1%} of the total |gradient|, against the "
+                   f"{baseline:.1%} a flat field would give. Near 1.0 "
+                   f"there is no 'where to put material' to answer and the "
+                   f"ranking below is noise; well above it, the ranking is the "
+                   f"result. This is a property of the field, not of the solve, "
+                   f"and does not depend on the adjoint being trustworthy"),
+            trustworthy=trustworthy,
+        ),
+        Quantity(
+            name=f"elements where more material reduces {response_name}",
+            value=float((values < 0.0).sum()),
+            unit=f"of {len(values)} elements",
+            basis=("a NEGATIVE gradient means adding material there reduces the "
+                   "response. This is not automatically all of them: the response "
+                   "is one node's deflection rather than whole-part compliance, "
+                   "and stiffening one region can push that node further — "
+                   "measured on the reference beam, 383 of 384 are negative and "
+                   "the one positive entry is about 5700x smaller than the strongest"),
+            trustworthy=trustworthy,
+        ),
+    ]
+    for rank, index in enumerate(order[:FRACTION_TOP_N], start=1):
+        index = int(index)
+        centroid = centroids[index] if centroids is not None else None
+        built.append(Quantity(
+            name=f"#{rank}: d({response_name})/d(fraction), element {index}",
+            value=float(values[index]),
+            unit="mm per unit fraction",
+            basis=basis,
+            trustworthy=trustworthy,
+            location=(tuple(float(c) for c in centroid)
+                      if centroid is not None else None),
+        ))
+    return built
+
+
 def sweep_quantities(report) -> List[Quantity]:
     """Quantities from a `sim.sweep.SweepResult`."""
     shift = float(getattr(report, "exponent_shift", float("nan")))

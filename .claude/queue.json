@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 153,
+  "next_id": 161,
   "tasks": [
     {
       "id": 1,
@@ -2008,6 +2008,116 @@
       "why": "ws.py:2847-2865 validates client-supplied `resolutions` with a floor of 8 and a check that they rise, and no upper bound -- so a resolution the caller invents is the unbounded input to the integrator. #148 closed the measure.py half of this by guarding the entry allocation against MAX_CELLS, which now RAISES rather than allocating: measured, resolution 2000 on a 60mm bar asks for 226,017,792 cells and about 5.42 GB for the sample points alone, and the guard refuses it with a message naming the count. So the failure is no longer an out-of-memory kill, it is a wire error on an input the handler should not have accepted. Give the handler a ceiling it can explain, rather than letting the integrator refuse what validation allowed through. Note the two live sites disagree about who owns this: measure.py now treats a too-large grid as a caller error worth raising on, while ws.py treats any rising pair above 8 as valid.",
       "status": "todo",
       "source": "the #148 cycle"
+    },
+    {
+      "id": 153,
+      "seq": 153,
+      "front": false,
+      "kind": "fix",
+      "title": "Gate the peak_coherence VALUE, not just the warning -- compare.py re-runs the same check ungated",
+      "why": "xpbd.py:2170 and 2193 set `result.peak_coherence` unconditionally, OUTSIDE the new gate. An unloaded frame therefore still ships a noise-derived 0.53-0.89 in SolveResult, and sim/compare.py:68 `Comparison._warn_if_ranking_on_a_spike` thresholds that same field against the same PEAK_COHERENCE_LIMIT and emits a warning with the same phrase 'not a coherent feature of the field'. The defect #94 closed still exists one level down, in the second of the two consumers the SolveResult docstring (xpbd.py:816-818) says the field exists for. PROBLEMS.md's 'the spike check now runs only when something is actually driving the part' is true of one reader, not both.",
+      "status": "obsolete",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Measured, bare process, loaded_finger at resolution 5 with `_scaled(bcs, 0.0)`: peak 7.695e-06 mm, `solver.peak_coherence(r.displacement)` = 0.527939, no warning from xpbd (the gate works) -- but that 0.527939 is what lands in `SolveResult.peak_coherence`, and compare.py:68 is `spiky = [r for r in self.results if r.peak_coherence > PEAK_COHERENCE_LIMIT]` with no equivalent gate.",
+      "obsolete_why": "Duplicate. Filed from a RE-notification of auditor task a4de5486de7cab303, whose findings were already filed as #124 in an earlier cycle. The notification carries a note that the same task-id may notify more than once; I did not check the queue before filing. No new information over #124.",
+      "superseded_by": "#124"
+    },
+    {
+      "id": 154,
+      "seq": 154,
+      "front": false,
+      "kind": "fix",
+      "title": "Correct the epsilon derivation in PROBLEMS.md A1 -- it compares float64 eps against a float32 solve",
+      "why": "xpbd.py:1520-1525 and PROBLEMS.md A1 both reject a magnitude floor on the grounds that 'the mesh diagonal times machine epsilon is 1.13e-14mm, eight orders below the 7.70e-06mm one of those frames reaches'. The 1.13e-14 uses float64 eps; the frame reaching 7.70e-06 mm is computed by the JAX backend in SINGLE precision. Against the working precision the two numbers are the same size, so the 'eight orders' gap carrying the argument is an artifact of mixing dtypes, and the conclusion 'no absolute resolvable-displacement constant exists in this solver' does not follow from its own numbers. The decision may still be right; the derivation now recorded permanently in A1 is not.",
+      "status": "obsolete",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "bbox diagonal 50.7673 mm. diag*eps64 = 1.1273e-14 mm (matches the quoted 1.13e-14). diag*eps32 = 6.0519e-06 mm, i.e. 0.79x the 7.6953e-06 mm peak the same frame reaches, NOT eight orders below it. With `import softcad.sim.tier2` first (x64 on) the peak is 1.7624e-11 mm. A floor of k*diag*eps(working dtype) with k~4 suppresses both frames and sits ~6600x below the 0.1587 mm smallest genuine peak the docstring quotes.",
+      "obsolete_why": "Duplicate. Filed from a RE-notification of auditor task a4de5486de7cab303, whose findings were already filed as #125 in an earlier cycle. The notification carries a note that the same task-id may notify more than once; I did not check the queue before filing. No new information over #125.",
+      "superseded_by": "#125"
+    },
+    {
+      "id": 155,
+      "seq": 155,
+      "front": false,
+      "kind": "fix",
+      "title": "Name the real cause of the process-state dependence: tier2.py:129 flips jax_enable_x64 globally at import",
+      "why": "The commit, xpbd.py:1513-1517 and PROBLEMS.md all describe the 5-order peak swing as 'floating-point detail that shifts with what else is loaded in the process', which reads as unexplained. It is one line: softcad/sim/tier2.py:129 calls `jax.config.update(\"jax_enable_x64\", True)` at module import, process-globally and irreversibly, switching XPBDSolver's JAX backend from float32 to float64 for every Tier 1 solve afterwards. That cause is untouched by #94 and is NOT confined to unloaded frames: any Tier 1 jax-backend number in a process that has imported tier2 (or test_adjoint.py:21 / test_ogden_energy.py:14, which do the same) is computed at a different precision from the same call in a process that has not. A1 is marked fixed with the mechanism live and unnamed.",
+      "status": "obsolete",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Same fixture, same code, only import order differs: bare process -> positions dtype float32, peak 7.6953e-06 mm, coherence 0.527939. With `import softcad.sim.tier2` first -> jax_enable_x64 True, peak 1.7624e-11 mm, coherence 0.893528. Both reproduce the commit's quoted pairs exactly. Importing softcad, softcad.api.ws, scipy or jax alone changes nothing (all five variants returned 0.527939).",
+      "obsolete_why": "Duplicate. Filed from a RE-notification of auditor task a4de5486de7cab303, whose findings were already filed as #126 in an earlier cycle. The notification carries a note that the same task-id may notify more than once; I did not check the queue before filing. No new information over #126.",
+      "superseded_by": "#126"
+    },
+    {
+      "id": 156,
+      "seq": 156,
+      "front": false,
+      "kind": "fix",
+      "title": "Fix the contact fixture's description -- 43.65mm is an unsupported body being launched, not 'pushed apart'",
+      "why": "test_sim.py's `test_a_contact_counts_as_driving_the_part_even_with_no_load_at_all`, the `_nothing_is_driving_the_part` docstring, PROBLEMS.md ('measured, 43.65mm on a 20mm cube') and the commit message all present 43.65 mm as an obstacle 'pushing the mesh apart' and 'a solve that moved half the part's width'. The fixture has no FixedSupport, so what was measured is the free cube being accelerated away by the contact projection -- the exact condition animate.ramp raises ValueError for. Real deformation is 1.18 mm. And 43.65 mm is 2.18x the 20 mm width, not half of it. The CAVEAT is correct -- contact does move nodes with zero external force, and 1.18 mm of deformation proves it -- but the headline evidence describes a different phenomenon.",
+      "status": "obsolete",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Reproduced exactly (max_displacement 43.65137573 mm, `_external_forces().any()` False). Per-step decomposition at rest: peak 43.6514 / min 41.7866 / mean 42.7156 mm; centre-of-mass displacement (-0.123, -0.219, -42.712) mm; peak displacement RELATIVE to the centre of mass 1.1812 mm. Every node moved at least 41.8 mm. Sphere penetration is at most 4 mm (10 of 343 vertices inside).",
+      "obsolete_why": "Duplicate. Filed from a RE-notification of auditor task a4de5486de7cab303, whose findings were already filed as #127 in an earlier cycle. The notification carries a note that the same task-id may notify more than once; I did not check the queue before filing. No new information over #127.",
+      "superseded_by": "#127"
+    },
+    {
+      "id": 157,
+      "seq": 157,
+      "front": false,
+      "kind": "fix",
+      "title": "Mark test_an_unloaded_frame_does_not_report_its_rounding_noise_as_a_spike with @pytest.mark.solve",
+      "why": "pyproject.toml defines the marker as 'solve: runs a real solve, so measured at 20s or more'. The new test runs a real 60-step solve measured at 22.84s and is UNMARKED, so it joins the ~3-minute fast tier -- the tier the config comments say exists because 'a pass that never covers the commit it was started for is not verification'. Neighbouring tests in the same file carry `@pytest.mark.solve  # measured 20s` and `# measured 21s`, so this one is over the project's own stated threshold. It adds roughly 13% to the fast tier's wall time.",
+      "status": "obsolete",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`pytest tests/test_sim.py -k ... --durations=10`: 22.84s call test_an_unloaded_frame_does_not_report_its_rounding_noise_as_a_spike; 0.35s the contact test; 0.14s the positive control. All three pass.",
+      "obsolete_why": "Duplicate. Filed from a RE-notification of auditor task a4de5486de7cab303, whose findings were already filed as #128 in an earlier cycle. The notification carries a note that the same task-id may notify more than once; I did not check the queue before filing. No new information over #128.",
+      "superseded_by": "#128"
+    },
+    {
+      "id": 158,
+      "seq": 158,
+      "front": false,
+      "kind": "fix",
+      "title": "Read self._contacts/self._self_contacts in the driving-the-part gate, not self.bcs",
+      "why": "xpbd.py:1494 asks `self.bcs` whether a contact exists, but the solver actually projects `self._contacts` and `self._self_contacts`, frozen at construction (xpbd.py:992-993, consumed at 1626 and 1740); `self.fixed` is frozen the same way. `self.bcs` is a plain attribute and the one established pattern for reassigning it (animate.py:223, `solver.bcs = _scaled(bcs, fraction)`) preserves Contact only because `_scaled`'s else-branch passes it through unchanged. Any future caller that rebuilds solver.bcs without the contacts gets a gate answering 'nothing is driving the part' while `_project_contacts` keeps pushing nodes. No live path today; reading the frozen lists costs nothing and cannot drift.",
+      "status": "obsolete",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "xpbd.py:1494 `if any(isinstance(bc, (Contact, SelfContact)) for bc in self.bcs)` against xpbd.py:1626 `if not self._contacts: return` and 1740 `if not self._self_contacts: return`. Separately verified `_scaled` covers every force-bearing field of every BC class, and `_external_forces()` measured exactly 0.0 max-abs on the zeroed loaded_finger fixture, so `not f.any()` is sound.",
+      "obsolete_why": "Duplicate. Filed from a RE-notification of auditor task a4de5486de7cab303, whose findings were already filed as #129 in an earlier cycle. The notification carries a note that the same task-id may notify more than once; I did not check the queue before filing. No new information over #129.",
+      "superseded_by": "#129"
+    },
+    {
+      "id": 159,
+      "seq": 159,
+      "front": false,
+      "kind": "fix",
+      "title": "Two wrong statements in the _nothing_is_driving_the_part docstring",
+      "why": "xpbd.py:1489-1491 says 'step() already calls _external_forces once per iteration, so one more call per solve_to_rest is about a tenth of a percent'. step() calls it once per STEP, at xpbd.py:1578, OUTSIDE both the substep and iteration loops -- at preview quality that is 16x12 = 192 iterations per call, so the stated basis overstates the existing call count by ~192x. The cost CONCLUSION survives (the call measures 0.0136 ms); the reason given for it does not. Separately, line 1485: 'those five plus Gravity are the complete list of things that move a part' double-counts Gravity and counts FixedSupport, which the previous sentence says cannot drive anything. boundary.py defines six BC classes, three of which bear force.",
+      "status": "obsolete",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "xpbd.py:1576-1579: `def step(self): sub_dt = ...; forces = self._external_forces(); accel = ...` then `for _ in range(self.substeps): ... for _ in range(self.iterations):`. Timed on the loaded_finger mesh: `_external_forces` 0.0136 ms/call, `_nothing_is_driving_the_part` 0.0162 ms/call -- the quoted 0.014 ms is accurate.",
+      "obsolete_why": "Duplicate. Filed from a RE-notification of auditor task a4de5486de7cab303, whose findings were already filed as #130 in an earlier cycle. The notification carries a note that the same task-id may notify more than once; I did not check the queue before filing. No new information over #130.",
+      "superseded_by": "#130"
+    },
+    {
+      "id": 160,
+      "seq": 160,
+      "front": false,
+      "kind": "fix",
+      "title": "#50's premise quotes a node count measured false today -- correct it before D1 is rewritten",
+      "why": "#50 exists to correct PROBLEMS.md D1, and its why states as measured fact: 'a 0.1% thickness change takes the mesh from 1059 to 11348 nodes, so the solution vector changes length'. Measured today, that is false. #3's why (queue.json:43) carries the same figure, and the fraction_gradient docstring carried it until this commit replaced it. Taken as written, #50 would write the fabricated number INTO PROBLEMS.md, which is the document the project treats as its record of what is true -- turning a stale docstring figure into a cited fact. The CONCLUSION D1 needs is still right: geometry gradients are blocked by remeshing. The stated MECHANISM is not. The mesh is regenerated from the SDF rather than morphed, so there is no dX/dp; and the discretisation moves in steps rather than smoothly. Whoever takes #50 should use the measurement below and must not re-derive the claim from #50's own wording.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "thickness_remesh.py, 40x20x20 shelled box (outer minus inner), resolution 24, wall 2.0mm: +0.0% nodes 3294 tets 9612; +0.1% nodes 3294 tets 9612; +1.0% nodes 3294 tets 9612; +10.0% nodes 3294 tets 9936. At +0.1% NEITHER count moved, so the solution vector does not change length there. The only jump observed was the ELEMENT count between +1% and +10%, at constant node count -- so no thickness tested moved the node count at all. Note for whoever writes this up: an earlier draft of the tier2.py correction asserted a node-count jump that this same measurement does not contain, and a second claim-check pass caught it. State only the element-count jump."
     }
   ]
 }

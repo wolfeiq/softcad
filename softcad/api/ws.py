@@ -911,7 +911,7 @@ COMPLIANCE_SAMPLE_FRACTIONS = (0.25, 0.5)
 ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin",
                   "chamber_fill", "convergence", "curl_curve", "inverse_design",
                   "interface_strain", "material_fit", "rod", "load_sensitivity",
-                  "mass_properties")
+                  "mass_properties", "fraction_sensitivity")
 
 #: The pair of grids a mass readout is integrated on. The coarse one is not
 #: decoration: the gap between them IS the reported uncertainty, and it is what
@@ -976,6 +976,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         return
     if kind == "load_sensitivity":
         await _run_load_sensitivity(websocket, record, params, request_id)
+        return
+    if kind == "fraction_sensitivity":
+        await _run_fraction_sensitivity(websocket, record, params, request_id)
         return
     if kind == "mass_properties":
         await _run_mass_properties(websocket, record, params, request_id)
@@ -2252,6 +2255,135 @@ async def _run_inverse_design(websocket, record, params: dict, request_id) -> No
         "overlays": [],
         "envelope": TIER_ENVELOPES["tier1"].to_dict(),
         "certifiable": bool(result.trustworthy),
+        "notes": notes,
+        "retained": list(record.reports),
+    })
+
+
+async def _run_fraction_sensitivity(websocket, record, params: dict, request_id) -> None:
+    """Where material should go — per element, from one linear solve.
+
+    The first user of the density-on-a-fixed-grid decision of 2026-09-13, and
+    slice 1 of six. `_run_load_sensitivity` differentiates the loads; this
+    differentiates the MATERIAL LAYOUT, which is the question `PROBLEMS.md` D1
+    asks and could not previously be answered at all.
+
+    **It is not d(deflection)/d(wall thickness), and the difference matters.** A
+    feature-tree parameter has no gradient at this tier: the mesh is
+    regenerated from the SDF rather than morphed, so nothing relates the
+    parameter to where the nodes went, and the discretisation moves in steps.
+    Measured on a shelled box, a 0.1% and a 1% wall change left both counts
+    untouched while a 10% change moved the element count -- so the derivative
+    of the discretisation is either zero, ignoring the shape change, or taken
+    across a mesh that is no longer the same assembly. The retained tet mesh is
+    the fixed grid, for one solve, and the answer is per element of it.
+
+    **One CG solve covers every element.** The adjoint is agnostic to parameter
+    shape, so a 384-element fraction vector costs the linear solve a single
+    scalar would — against 2N full re-solves for a finite-difference sweep.
+    Measured against a re-solved central difference on the three
+    largest-|gradient| elements: 0.169%, 0.683% and 0.079%.
+
+    **The readout is a ranking, not a field.** A per-element colour channel is
+    slice 2; this rides the existing quantities channel, so it reports the
+    concentration of the field and names the strongest few elements with their
+    centroids. The centroid is the half of a per-element answer that survives a
+    mesh change.
+
+    Refuses exactly what `_run_load_sensitivity` refuses, for the same reasons:
+    no retained solve is the user not having done something yet, and a
+    `tier2_p2` snapshot is a different node count that would mismatch vector
+    lengths into a confidently wrong array rather than raising.
+    """
+
+    from ..report import TIER_ENVELOPES, fraction_sensitivity_quantities
+    from ..sim.tier2 import fraction_gradient
+
+    snapshot = record.last_solve
+    if snapshot is None:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "solve first — a fraction sensitivity is a derivative AT a "
+                       "solved state, and nothing has been solved since the last edit",
+        })
+        return
+
+    if snapshot.quality != "tier2":
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"the retained solve is {snapshot.quality!r}; fraction "
+                       "sensitivity needs a `tier2` solve. The adjoint is assembled "
+                       "at P1, and a P2 result has a different node count — "
+                       "re-solve at Tier 2.",
+        })
+        return
+
+    bcs = record.document.boundary_conditions()
+    if not any(isinstance(bc, (AppliedLoad, AppliedPressure, Gravity)) for bc in bcs):
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "nothing is loading this part, so it does not deform and "
+                       "every element's sensitivity is zero. Add a Pressure, Load "
+                       "or Gravity.",
+        })
+        return
+
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": 1})
+
+    def measure():
+        return fraction_gradient(snapshot.mesh, bcs, snapshot.result)
+
+    (gradients, report), solver_notes = await asyncio.to_thread(
+        _capturing_solver_notes, measure)
+
+    vertices = np.asarray(snapshot.mesh.vertices, dtype=float)
+    centroids = vertices[np.asarray(snapshot.mesh.tets)].mean(axis=1)
+
+    built = fraction_sensitivity_quantities(gradients, centroids, report,
+                                            "peak deflection")
+    notes = list(solver_notes)
+    notes.append(
+        f"One adjoint solve covered all {len(gradients)} elements: the adjoint does "
+        "not care how many parameters there are, only how many degrees of freedom. "
+        "A finite-difference sweep over the same elements would be "
+        f"{2 * len(gradients)} full solves.")
+    notes.append(
+        "The fraction is a dimensionless multiplier on an element's elastic energy, "
+        "1.0 everywhere in the solve this reads. It is NOT a wall thickness and NOT "
+        "a mass density — this answers 'where should material be', not 'how thick "
+        "should this wall be', which has no gradient at this tier because changing "
+        "it remeshes.")
+    notes.append(
+        "Read the ranking before the magnitudes. A derivative at this tier carries "
+        "several times the discretisation error of the deflection it differentiates "
+        "— measured on a beam, between its two finest meshes the peak deflection "
+        "moved 1.7% while its derivative moved 4.9% — and the element centroids are "
+        "more stable across meshes "
+        "than the values at them.")
+    if not report.at_equilibrium:
+        notes.append(
+            f"The retained state is not at equilibrium (residual "
+            f"{report.residual_norm:.4g} against a load scale of "
+            f"{report.load_scale:.4g}), so the identity this rests on does not "
+            "attach to it. Re-solve before acting on these numbers.")
+    elif not report.trustworthy:
+        notes.append(
+            f"The adjoint linear solve stopped at a relative residual of "
+            f"{report.linear_residual:.2g} after {report.iterations} iterations, "
+            "which is above the bar this reports as trustworthy.")
+
+    _retain_report(record, "Fraction sensitivity", "tier2", built, notes,
+                   kind="fraction_sensitivity")
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "fraction_sensitivity",
+        "quantities": [q.to_dict() for q in built],
+        "series": [],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["tier2"].to_dict(),
+        "certifiable": bool(report.trustworthy and report.at_equilibrium),
         "notes": notes,
         "retained": list(record.reports),
     })

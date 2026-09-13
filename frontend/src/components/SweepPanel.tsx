@@ -54,6 +54,7 @@ const ANALYSIS_LABELS: Record<string, string> = {
   material_fit: 'Material fit',
   rod: 'Rod deflection',
   load_sensitivity: 'Load sensitivity',
+  fraction_sensitivity: 'Fraction sensitivity',
   mass_properties: 'Mass properties',
 }
 
@@ -169,6 +170,7 @@ export default function SweepPanel() {
   const runInverseDesign = useDocStore((s) => s.runInverseDesign)
   const runInterfaceStrain = useDocStore((s) => s.runInterfaceStrain)
   const runLoadSensitivity = useDocStore((s) => s.runLoadSensitivity)
+  const runFractionSensitivity = useDocStore((s) => s.runFractionSensitivity)
   const projectId = useDocStore((s) => s.projectId)
 
   const [parameter, setParameter] = useState('')
@@ -358,6 +360,38 @@ export default function SweepPanel() {
         `tier2_p2` result has a different node count, so it is refused by name rather than answered
         wrongly. Exact for the model that was solved, which treats pressure as a dead load: a part
         that deforms far enough to turn its own loaded face is outside what this number covers.
+      </p>
+
+      <div className="param-group-label">fraction sensitivity</div>
+      <button
+        disabled={running || !order.length}
+        onClick={() => runFractionSensitivity()}
+        title="Where material should go — per element, from the last Tier 2 solve, without solving again"
+      >
+        {running ? 'Working…' : 'Fraction sensitivity'}
+      </button>
+      <p className="param-note">
+        Which <em>elements</em> of the mesh most want more material. One adjoint solve covers all of
+        them — the adjoint does not care how many parameters there are, only how many degrees of
+        freedom — where a finite-difference sweep would be 2N full solves. Checked against
+        re-solved central differences on the three strongest elements: 0.169%, 0.683% and 0.079%.
+      </p>
+      <p className="param-note">
+        This is <strong>not</strong> d(deflection)/d(wall&nbsp;thickness), and the difference is the
+        point. A feature-tree parameter has no gradient here: the mesh is regenerated from the SDF
+        rather than morphed, so nothing relates the parameter to where the nodes went. Measured on a
+        shelled box, a 0.1% and a 1% wall change left the mesh counts untouched while a 10% change
+        moved the element count &mdash; the discretisation moves in steps, so there is nothing for the
+        identity to attach to. The retained tet mesh is a fixed grid for one solve, and this answers
+        <em>where material should be</em> on it.
+      </p>
+      <p className="param-note">
+        Read the <em>concentration</em> first. If the strongest tenth of elements carry little more
+        than a tenth of the total, the field is flat and there is no layout to find; the reference
+        beam reads 3.29x. Then read the ranking, and the element centroids before the values — a
+        derivative at this tier carries several times the discretisation error of the deflection
+        it comes from — measured on a beam, 1.7% against 4.9% between its two finest meshes. A
+        per-element colour field in the viewport is the next slice.
       </p>
 
       <div className="param-group-label">interface strain</div>

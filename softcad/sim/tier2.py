@@ -1135,6 +1135,14 @@ class _Assembly:
     """
     total_potential: object
     strain_energy_of: object
+    #: Per-element elastic energy density and Jacobian, without the inversion
+    #: barrier. `fraction_gradient` weights this and re-forms the sum itself.
+    elastic_density_of: object
+    #: The inversion barrier, as a function of the Jacobian.
+    barrier_density_of: object
+    #: `volumes` as a jax array, so a caller re-forming the energy sums over
+    #: exactly what the solver sums over rather than converting its own copy.
+    volumes_j: object
     positions_from: object
     rest: object
     rest_j: object
@@ -1217,17 +1225,41 @@ def _assemble(mesh: TetMesh, bcs: List, model: str,
         u = jnp.zeros_like(rest_j).at[free_idx].set(u_free.reshape(-1, 3) * u_scale)
         return rest_j + u, u
 
-    def strain_energy_of(pos):
+    def elastic_density_of(pos):
+        """Per-element elastic energy density and the Jacobian, WITHOUT the
+        inversion barrier.
+
+        Split out so a caller can weight the elastic energy per element -- a
+        material fraction, for topology sensitivity -- while leaving the
+        barrier alone. Weighting the barrier too would let a near-void element
+        invert for free, and `K` then stops being positive definite; the
+        adjoint reports that only as a CG that fails to converge, which is a
+        long way from the cause.
+
+        The split reassociates nothing: `strain_energy_of` below still forms
+        `(deviatoric + volumetric) + barrier` in that order, so it is bitwise
+        identical to the single expression this replaced -- pinned by
+        `test_the_energy_split_reproduces_a_value_measured_before_it`, which
+        compares against a number captured from the pre-split code rather than
+        from the split, since a test written after the edit would otherwise be
+        comparing the code to itself.
+        """
         ds = jnp.stack([pos[tets[:, i]] - pos[tets[:, 0]] for i in (1, 2, 3)], axis=-1)
         F = ds @ dm_inv
         J, J_safe, I1_bar, I2_bar = _invariants(F)
         psi = _deviatoric_energy(model, coeffs, mu_j, stiffness_scale_j, I1_bar, I2_bar,
                                  F=F)
         psi = psi + 0.5 * bulk_j * (J_safe - 1.0) ** 2
+        return psi, J
+
+    def barrier_density_of(J):
         # a barrier against inversion: without it the minimizer can find a
         # lower "energy" by turning elements inside out
-        psi = psi + jnp.where(J < 1e-6, 1e6 * (1e-6 - J) ** 2, 0.0)
-        return jnp.sum(psi * volumes_j)
+        return jnp.where(J < 1e-6, 1e6 * (1e-6 - J) ** 2, 0.0)
+
+    def strain_energy_of(pos):
+        elastic, J = elastic_density_of(pos)
+        return jnp.sum((elastic + barrier_density_of(J)) * volumes_j)
 
     def total_potential(u_free):
         pos, u = positions_from(u_free)
@@ -1238,6 +1270,9 @@ def _assemble(mesh: TetMesh, bcs: List, model: str,
     return _Assembly(
         total_potential=total_potential,
         strain_energy_of=strain_energy_of,
+        elastic_density_of=elastic_density_of,
+        barrier_density_of=barrier_density_of,
+        volumes_j=volumes_j,
         positions_from=positions_from,
         rest=rest, rest_j=rest_j,
         forces=forces, forces_j=forces_j,
@@ -1693,6 +1728,160 @@ def load_gradient(
         else:
             gradients.append(float(value) / contribution.scale)
     return gradients, contributions, report
+
+
+def fraction_energy(built: "_Assembly"):
+    """The total potential with a per-element material fraction on the elastic
+    energy, built BESIDE the solver's rather than threaded through it.
+
+    Module-level rather than a closure inside `fraction_gradient` so a test can
+    exercise the composition that ships. Written as a closure it was
+    untestable, and the mutation proof for "the fraction must not weight the
+    inversion barrier" survived against a test that had transcribed the same
+    arithmetic locally -- proving the expression works, not that this function
+    uses it.
+
+    At `fractions == 1.0` the value equals `built.total_potential` bitwise:
+    `1.0 * x` is exact and the summation grouping is unchanged. The gradient
+    agrees to about one ulp rather than bitwise, which does not matter because
+    this is not the gradient the solver descends -- `total_potential` is never
+    re-traced.
+    """
+    def energy(u, fractions):
+        pos, u_full = built.positions_from(u)
+        elastic, J = built.elastic_density_of(pos)
+        # `fractions * elastic` and NOT a weighted barrier: weighting the
+        # barrier would let a near-void element invert for free, and `K` then
+        # stops being positive definite.
+        strain = jnp.sum(
+            (fractions * elastic + built.barrier_density_of(J)) * built.volumes_j)
+        work = jnp.sum(built.forces_j * u_full)
+        return (strain - work) / built.energy_scale
+
+    return energy
+
+
+def fraction_gradient(
+    mesh: TetMesh,
+    bcs: List,
+    result: Tier2Result,
+    response=None,
+    model: str = "auto",
+    coeffs: Optional[dict] = None,
+    poisson_override: Optional[float] = DEFAULT_POISSON,
+):
+    """`dJ/d(material fraction)` for every element at once, without re-solving.
+
+    Returns `(gradients, report)`. `gradients[e]` is the derivative of the
+    response with respect to element `e`'s material fraction, a dimensionless
+    multiplier on its elastic energy that is 1.0 everywhere in the solve this
+    reads. Negative means *more* material there reduces the response.
+
+    **This is "where material should be", and never d(deflection)/d(wall
+    thickness).** PROBLEMS.md D1 asks for gradients that reach geometry
+    parameters, and a feature-tree parameter cannot have one at this tier,
+    because the mesh is REGENERATED from the SDF rather than morphed: nothing
+    relates a parameter to where the nodes went, so there is no dX/dp for a
+    chain rule to pass through. The discretisation also moves in steps rather
+    than smoothly. Measured on a 40x20x20 shelled box at resolution 24, wall
+    2.0mm: +0.1% and +1.0% both left it at 3294 nodes / 9612 tets, and +10%
+    moved the ELEMENT count to 9936 with the node count unchanged. A changed
+    element count re-assembles a different K over different elements, so the
+    residual the implicit function theorem needs is not the same function
+    either side of it.
+
+    (This docstring previously claimed a 0.1% change took the mesh from 1059
+    to 11348 nodes. The measurement above contradicts it: at +0.1% neither
+    count moved. The figure is still quoted twice in `.claude/queue.json`,
+    which this commit does not rewrite. Note also that no thickness tested
+    here moved the NODE count, so this docstring does not claim one -- an
+    earlier draft of this correction asserted a node-count jump its own
+    measurement did not contain.) Mary chose
+    density-on-a-fixed-grid over that on
+    2026-09-13, which answers a different question honestly rather than the
+    original question badly. The retained tet mesh IS the fixed grid, for one
+    solve.
+
+    **One CG solve covers every element**, which is the whole saving. The
+    adjoint is agnostic to parameter shape, so a 384-element fraction vector
+    costs the same linear solve a single scalar would — measured on a 384-tet
+    beam: one solve, 486 iterations, linear residual 4.87e-11, against 768
+    full re-solves for a central-difference sweep. (The 513/6.4e-11 this
+    docstring used to quote was a pilot that drove `adjoint_gradient` directly;
+    the numbers above are what this function does.)
+
+    **Built BESIDE the solver's energy, not threaded through it.** The fraction
+    weights `elastic_density_of` and this function re-forms the sum; the
+    solver's `total_potential` is never re-traced. That is how `load_gradient`
+    is built and it is not a style choice: with a traced fraction array as an
+    operand of `total_potential`, XLA re-fuses and `jax.jit(jax.value_and_grad)`
+    — which is what the solver calls — changed 56 of 300 gradient entries on
+    the pilot part that was measured (a different box from this module's
+    reference beam, with the same free-dof count).
+    Last-bit differences do not stay last-bit here: two converged solves of one
+    mesh in this module differ by 1.2% in tip extension along a flat mode.
+
+    **The fraction does NOT weight the inversion barrier.** A near-void element
+    could then invert for free, `K` stops being positive definite, and the
+    adjoint reports that only as a CG that will not converge.
+
+    **No floor on the fraction, deliberately.** A floor matters where the
+    fraction approaches zero and `K` goes singular; this function only ever
+    evaluates at 1.0, where `K` is exactly the solver's. Nothing in this repo
+    derives a density floor, so choosing one here would be an invented
+    tolerance. The optimiser that needs one can measure it: the smallest floor
+    at which this still reports `trustworthy`.
+
+    **A derivative is noisier than the deflection it comes from.** Measured on
+    this tier, a load derivative moved 4.9% between the two finest of three
+    mesh resolutions where the primal moved 1.7% — about 2.9x. (Across all
+    three the spans are 25% and 5%, a ratio nearer 5x; the two are different
+    comparisons of the same three numbers and must not be crossed.) A
+    per-element fraction sensitivity is the
+    same construction on one mesh and carries the same exposure, so read it as
+    a ranking over elements rather than as a magnitude per element.
+    """
+    from .adjoint import adjoint_gradient
+
+    built = _assemble(mesh, bcs, model, coeffs, poisson_override)
+
+    # A P2 snapshot has its own node count, and `_assemble` is P1. Nothing
+    # downstream would raise on the mismatch -- the free mask would simply
+    # index a shorter vector -- so it is refused by name here rather than
+    # returning a confidently wrong array.
+    expected = len(mesh.vertices)
+    actual = len(np.asarray(result.displacement))
+    if actual != expected:
+        raise ValueError(
+            f"this result has {actual} nodes and the mesh has {expected}: a P2 "
+            "solve cannot be differentiated against a P1 assembly. Re-solve at "
+            "a tier2 quality, or pass the mesh that produced this result.")
+
+    displacement = np.asarray(result.displacement, dtype=np.float64) * MM_TO_M
+    u_free = jnp.asarray(displacement[built.free].ravel() / built.u_scale)
+    mm_per_unit = float(built.u_scale) * 1.0e3
+
+    if response is None:
+        # The same default and the same reasoning as `load_gradient`: the peak
+        # node of the RETAINED solve, held fixed. A whole-part L2 norm grows
+        # with node count, and a moving argmax differentiates a different
+        # scalar at every step.
+        free_mm = displacement[built.free] * 1.0e3
+        peak_local = int(np.argmax(np.linalg.norm(free_mm, axis=1)))
+
+        def response(values):
+            at_peak = jax.lax.dynamic_slice(values, (3 * peak_local,), (3,))
+            return jnp.sqrt(jnp.sum(at_peak * at_peak))
+
+    def physical_response(scaled):
+        return response(scaled * mm_per_unit)
+
+    fractions = jnp.ones(len(mesh.tets))
+    energy = fraction_energy(built)
+    report = adjoint_gradient(
+        energy, u_free, fractions, physical_response, load_scale=1.0,
+        max_iterations=max(4 * int(u_free.size), 1000))
+    return np.asarray(report.gradient, dtype=np.float64), report
 
 
 def modulus_gradient(

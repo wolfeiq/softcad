@@ -117,6 +117,7 @@ interface DocState {
   runCurlCurve: (pressures: number[], axis: string) => void
   runInterfaceStrain: () => void
   runLoadSensitivity: () => void
+  runFractionSensitivity: () => void
   runInverseDesign: (params: {
     node_id: string
     parameter: string
@@ -381,12 +382,22 @@ export const useDocStore = create<DocState>((set, get) => ({
            params: {} })
   },
   runLoadSensitivity: () => {
-    // total 1 and it means it: this is the only analysis that runs NO solve.
+    // total 1 and it means it: this analysis runs NO solve (nor does
+    // runFractionSensitivity below, which is built the same way).
     // The adjoint reuses the stiffness the retained solve already built, so
     // the progress bar exists to say "working", not to count solves.
     set({ analysis: null, analysisRunning: true, errorMessage: null,
           analysisProgress: { done: 0, total: 1 } })
     send({ type: 'run_analysis', kind: 'load_sensitivity', request_id: 'loads',
+           params: {} })
+  },
+  runFractionSensitivity: () => {
+    // Like runLoadSensitivity, total 1 and no solve: one adjoint against the
+    // stiffness the retained solve already built, covering every element at
+    // once. The bar says "working", it does not count solves.
+    set({ analysis: null, analysisRunning: true, errorMessage: null,
+          analysisProgress: { done: 0, total: 1 } })
+    send({ type: 'run_analysis', kind: 'fraction_sensitivity', request_id: 'fractions',
            params: {} })
   },
   runCurlCurve: (pressures, axis) => {
