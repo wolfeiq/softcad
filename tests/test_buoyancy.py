@@ -533,6 +533,148 @@ class TestTheTrustMarksMeanSomething(TestItReachesTheApp):
             "is the whole meaning of the quantity and it has not settled")
         assert msg["certifiable"] is False
 
+        # And it must NOT be refused as a sub-cell wall. This part leaks at the
+        # coarse grid and resolves at the fine one, so the leak bracket is True
+        # for coarse and False for fine. Gating that pair with `or` rather than
+        # `and` emitted a note saying the 0.432mm fine cells "found no enclosed
+        # void" -- which is the coarse grid's result, while the fine grid had
+        # found the cavity and reported 3001mm3 of it five notes earlier, and
+        # while telling the user to raise a resolution already finer than the
+        # wall. Two grids that DISAGREE are what the convergence checks are for;
+        # the leak bracket is for the wall both grids miss together.
+        assert "cavity may have been missed" not in " ".join(msg["notes"]).lower(), (
+            "the fine grid resolved this cavity, so the sub-cell-wall note "
+            "describes neither grid and contradicts the cavity note above it")
+
+    def test_a_wall_thinner_than_a_cell_refuses_while_a_solid_part_still_passes(
+            self, tmp_path, monkeypatch):
+        """The case every previous version of this gate shipped as certifiable.
+
+        A 0.1mm wall is thinner than any cell the handler samples at, so BOTH
+        grids walk straight through it, both report no cavity, and the envelope
+        equals the solid. The separation is then a structural zero -- and the
+        gate is right to treat a structural zero as an answer, because for a
+        genuinely uniform solid part it is one. The two cases are indis-
+        tinguishable to every field the two grids produce: cavity count,
+        envelope minus solid, the volume's own convergence, and both grids'
+        separations all read identically.
+
+        So this is NOT gated on another threshold. `signed_converged` is
+        untouched. What separates them is an independent measurement -- the
+        same flood fill run over a mask that treats any cell within half a cell
+        of the surface as solid, which catches a wall of any positive thickness.
+
+        BOTH CASES ARE IN ONE TEST ON PURPOSE. A gate that refuses the leaking
+        part is worthless if it also refuses the solid one, and refusing
+        everything is the easiest way to pass a one-sided version of this.
+
+        Measured on the leaking part: certifiable True before this gate at
+        both grid pairs tried, with a separation of 4.4e-14mm at [32,48] and
+        -3.2e-13mm at the shipped [64,96], against an analytic +2.5608mm --
+        wrong by 100% of the value, either sign, and marked trustworthy. The
+        conservative mask finds one enclosed component the sign mask does not,
+        at resolutions 32, 48, 64 and 96 alike, bounding it at 3521, 3684, 3781
+        and 3874mm3 against an analytic cavity of 4064mm3.
+        """
+        leaking = (sc.box((20.0, 20.0, 30.0))
+                   - sc.sphere(9.9, center=(0.0, 0.0, 5.0))).with_material(
+            mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "thinwall", leaking,
+                           {"resolutions": [32, 48]})
+        assert msg["type"] == "analysis", msg
+        assert msg["certifiable"] is False, (
+            "a 0.1mm wall leaks at both grids, so the separation is a zero "
+            "that means 'not measured' rather than 'neutrally oriented'")
+        joined = " ".join(msg["notes"]).lower()
+        assert "cavity may have been missed" in joined, msg["notes"]
+        assert "narrower than about two cells" in joined, (
+            "the note must state the disagreement as the bracket it is -- a "
+            "thin wall OR a narrow real passage -- not as a verdict that a "
+            "cavity exists")
+
+        solid = sc.box((20.0, 20.0, 30.0)).with_material(mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "reallysolid", solid,
+                           {"resolutions": [32, 48]})
+        assert msg["type"] == "analysis", msg
+        assert msg["certifiable"] is True, (
+            "the same gate must still pass a part that genuinely has no "
+            "cavity, or it is refusing everything rather than discriminating")
+        assert "cavity may have been missed" not in " ".join(msg["notes"]).lower()
+
+    def test_a_coarse_grid_too_blind_to_bracket_does_not_suppress_the_fine_one(
+            self, tmp_path, monkeypatch):
+        """The case a `coarse AND fine` gate let through, at the SHIPPED defaults.
+
+        The conservative mask dilates the solid by half a cell, so a cavity
+        smaller than about two cells is swallowed and forms no component at
+        all. On a long part the cell is large -- resolution divides the LONGEST
+        axis -- so the coarse grid can be too blind to bracket a cavity that
+        the fine grid brackets easily, while BOTH sign masks leak it.
+
+        Requiring both grids to agree therefore suppressed the warning on
+        exactly the parts the warning is for. Measured before the fix: this
+        part reported a separation of 7.2e-16mm, trustworthy and certifiable,
+        with no note naming it -- only the unconditional cell-size warning --
+        against an analytic +0.054mm -- which is inside the 0.003 to
+        0.45mm range this module's own comment calls real.
+
+        The gate reads `fine` alone because every quantity the handler sends is
+        `fine.*`, so "was a cavity missed in the numbers being reported" is a
+        question about one grid.
+        """
+        part = (sc.box((800.0, 26.0, 40.0))
+                - sc.sphere(11.0, center=(0.0, 0.0, 8.0))).with_material(
+            mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "blindcoarse", part, {})
+
+        assert msg["type"] == "analysis", msg
+        assert msg["certifiable"] is False, (
+            "both grids walk through a 1.0mm wall at these cell sizes; the "
+            "coarse grid being too blind to say so is not a reason to certify")
+        assert "cavity may have been missed" in " ".join(msg["notes"]).lower(), (
+            "the fine grid bracketed a cavity the sign mask did not find, and "
+            "that is the whole signal")
+
+    def test_the_leak_gate_does_not_fire_on_a_real_passage_the_sign_mask_found(
+            self, tmp_path, monkeypatch):
+        """Asymmetric, because count equality fires where nothing is wrong.
+
+        The conservative mask swallows narrow openings: `pneunet_finger` reads
+        one cavity by sign and five by the conservative mask at resolution 32,
+        because its deliberate 2.5mm supply channel joins the chambers and the
+        generous mask seals it. The sign mask's answer is the correct one --
+        rebuild the same finger without that channel and the sign mask reports
+        five at both grids.
+
+        So the rule is not "the two masks agree". It is "the generous mask
+        found enclosed volume where the strict one found NONE", which is the
+        leak signature and nothing else. A part with a resolved cavity must
+        stay certifiable no matter how the two counts differ.
+        """
+        sealed = (sc.box((20.0, 20.0, 20.0))
+                  - sc.sphere(4.0, center=(0.0, 0.0, 3.0))).with_material(
+            mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "resolved", sealed,
+                           {"resolutions": [32, 48]})
+        assert msg["type"] == "analysis", msg
+        assert "cavity may have been missed" not in " ".join(msg["notes"]).lower(), (
+            "the sign mask found this cavity, so there is no leak to report")
+
+        # The divergent case, which the fixture above does NOT exercise -- it
+        # reads 1 v 1 at both grids, so it would pass a rule that merely
+        # compared the counts. `pneunet_finger` is the part that diverges.
+        from softcad.api.seeds import SEEDS
+        from softcad.measure import displaced_volume
+
+        finger = displaced_volume(SEEDS["pneunet_finger"]().compile(), resolution=32)
+        assert len(finger.cavities) == 1, len(finger.cavities)
+        assert finger.conservative_cavity_count == 5, finger.conservative_cavity_count
+        assert finger.wall_unresolved is False, (
+            "five against one, and NOT a leak: the generous mask sealed the "
+            "2.5mm supply channel that joins the chambers, so the sign mask's "
+            "single cavity is the correct answer. A rule comparing the counts "
+            "would refuse this part")
+
     def test_a_near_neutral_part_is_not_certifiable(self, tmp_path, monkeypatch):
         """The case v2 passed. 0.05% off neutral, and the two grids report net
         forces whose band spans zero, so "does it sink" has no answer."""

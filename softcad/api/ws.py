@@ -3255,8 +3255,67 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
             f"of two centroids and is not bounded either way. Pass explicit "
             f"`bounds`.")
 
+    # The leak gate, and it is deliberately NOT another revision of
+    # `signed_converged` above. That gate was rewritten four times in one
+    # session -- trust from containment alone, net force against the weight, a
+    # band-does-not-span-zero sign test, then the max-scale rule with a floor
+    # -- and every revision introduced the defect the next audit found, which
+    # is #173's non-convergence pattern. A fifth threshold guess was the wrong
+    # move. This adds an INDEPENDENT measurement none of those four had.
+    #
+    # What it closes: two grids cannot see a cavity whose wall is thinner than
+    # a cell, because both leak. The separation then reads a structural zero,
+    # `signed_converged`'s floor calls that converged -- correctly, for a part
+    # that really is uniform and solid -- and a leaking part was shipped
+    # certifiable with a separation of ~4e-14mm against an analytic +2.5608mm.
+    # THE FINE GRID ONLY, and the pair is not consulted. Every VALUE sent below
+    # is `fine.*` -- displaced volume, net force, separation, righting moment --
+    # so "was a cavity missed in the numbers being reported" is a question about
+    # one grid, and asking it of one grid is what lets the note name
+    # `fine.cell_mm` truthfully. (The UNCERTAINTIES are not fine-only: `gap`
+    # above is a two-grid difference, and the basis string names both
+    # resolutions. It is the values a missed cavity corrupts.)
+    #
+    # BOTH SYMMETRIC VERSIONS WERE WRONG, in opposite directions, and they are
+    # recorded here because each looked obviously right:
+    #
+    #   `coarse or fine` fires when the coarse grid leaks and the FINE one
+    #   resolves the cavity. The note then describes neither: it says the fine
+    #   cells found no void while the fine grid had just reported the cavity's
+    #   volume, and tells the user to raise a resolution already finer than the
+    #   wall. Those two grids DISAGREE, which is what `volume_converged` and
+    #   `separation_converged` are for, and they already refuse that part.
+    #
+    #   `coarse and fine` suppresses the note whenever the coarse grid is too
+    #   coarse for its own conservative mask to form a component. That mask
+    #   dilates the solid by half a cell, so a cavity smaller than about two
+    #   coarse cells is swallowed whole and `coarse.wall_unresolved` reads
+    #   False -- on a part BOTH sign masks leak. Measured at the shipped
+    #   (64, 96): box(800,26,40) minus sphere(11) at z=+8, a sealed 1.0mm wall,
+    #   coarse cell 12.6mm, reports separation 7.2e-16mm trustworthy against an
+    #   analytic +0.054mm, certifiable, and with no note naming this part --
+    #   only the unconditional cell-size warning every buoyancy result carries.
+    #   That is exactly the defect this gate exists to catch, and `and` let it
+    #   through.
+    wall_unresolved = bool(fine.wall_unresolved)
+    if wall_unresolved:
+        bound = fine.conservative_cavity_mm3
+        notes.append(
+            f"A cavity may have been missed. Sampling at {fine.cell_mm:.3g}mm "
+            f"cells found no enclosed void, but a deliberately generous mask -- "
+            f"one that treats any cell within half a cell of the surface as "
+            f"solid -- enclosed up to {bound:,.1f}mm3. That brackets two cases "
+            f"and does not tell them apart: a sealed cavity whose wall is "
+            f"thinner than a cell and so was walked through, or a real passage "
+            f"narrower than about two cells that the generous mask sealed shut. "
+            f"Displaced volume, buoyant force and the centre of buoyancy are "
+            f"all reported for the first reading -- no cavity -- so if the part "
+            f"is in fact sealed they are wrong by that cavity's worth. Raise "
+            f"the resolution until {fine.cell_mm:.3g}mm is under the thinnest "
+            f"wall, or state the cavity in the model.")
+
     certifiable = bool(settled and volume_converged and net_converged
-                       and separation_converged)
+                       and separation_converged and not wall_unresolved)
     _retain_report(record, "Buoyancy", "geometry", built, notes, kind="buoyancy")
     await websocket.send_json({
         "type": "analysis",

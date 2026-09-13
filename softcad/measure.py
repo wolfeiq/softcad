@@ -194,10 +194,36 @@ class DisplacedVolume:
     resolution: int
     contained: bool
     cell_mm: float
+    #: Enclosed components found by the conservative mask, which sees a wall of
+    #: any positive thickness. Reported beside the sign-mask cavities above
+    #: rather than replacing them: the sign classification is still the right
+    #: one for every number this returns, and this pair exists only so a caller
+    #: can tell "no cavity" from "a cavity whose wall was missed".
+    conservative_cavity_count: int
+    #: Void volume of those components. A BOUND on what a missed cavity could
+    #: be, not a measurement of one -- it is read off a deliberately generous
+    #: mask.
+    conservative_cavity_mm3: float
 
     @property
     def has_enclosed_void(self) -> bool:
         return bool(self.cavities)
+
+    @property
+    def wall_unresolved(self) -> bool:
+        """Did the conservative mask find a cavity where the sign mask found none?
+
+        ASYMMETRIC ON PURPOSE. Equality of the two counts is the wrong test and
+        fires where nothing is wrong: `pneunet_finger` reads 1 by sign and 5 by
+        the conservative mask at resolution 32, because the conservative mask
+        swallows the deliberate 2.5mm supply channel that joins its chambers --
+        the sign mask's 1 is the CORRECT answer there. Rebuild the same part
+        without that channel and the sign mask reports 5 at both grids.
+
+        Only "the generous mask found enclosed volume where the strict one
+        found NO cavity at all" is the leak signature, and that is this.
+        """
+        return self.conservative_cavity_count > 0 and not self.cavities
 
 
 def _enclosed_mask(distance: np.ndarray, counts: np.ndarray) -> np.ndarray:
@@ -228,9 +254,19 @@ def _enclosed_mask(distance: np.ndarray, counts: np.ndarray) -> np.ndarray:
     thinnest wall in the design. Two grids cannot substitute for that, because
     both can be too coarse together.
     """
+    return _enclosed_from_solid((distance <= 0.0).reshape(tuple(counts)))
+
+
+def _enclosed_from_solid(solid: np.ndarray) -> np.ndarray:
+    """Non-solid cells that no path reaches the sampling boundary from.
+
+    Split out of `_enclosed_mask` so the sign mask and the conservative mask
+    below it run the SAME flood fill rather than two copies of one, and a
+    disagreement between them is therefore a disagreement about the mask and
+    nothing else.
+    """
     from scipy import ndimage
 
-    solid = (distance <= 0.0).reshape(tuple(counts))
     labels, count = ndimage.label(~solid)
     if count == 0:
         return np.zeros(solid.shape, dtype=bool)
@@ -242,8 +278,58 @@ def _enclosed_mask(distance: np.ndarray, counts: np.ndarray) -> np.ndarray:
             outside.update(np.unique(np.take(labels, index, axis=axis)).tolist())
     outside.discard(0)
 
-    enclosed = np.isin(labels, [i for i in range(1, count + 1) if i not in outside])
-    return enclosed
+    return np.isin(labels, [i for i in range(1, count + 1) if i not in outside])
+
+
+def _conservative_enclosed(distance: np.ndarray, counts: np.ndarray,
+                           cell: float) -> np.ndarray:
+    """The same flood fill over a strictly more generous solid.
+
+    `_enclosed_mask` classifies by SDF sign, and its own docstring records the
+    failure that cannot catch: a wall thinner than one cell claims no cell
+    centre, so the fill walks straight through it and a sealed part reports no
+    cavity at BOTH grids. This mask exists only to detect that, never to
+    measure anything.
+
+    A cell is treated as solid here when `distance < cell / 2`, which is
+    exactly `fraction > 0` -- the partial-cell occupancy `displaced_volume`
+    already computes. That catches a wall of ANY positive thickness, and the
+    reason is geometric rather than empirical. `ndimage.label` floods in
+    6-connectivity, so a path from a cavity to the outside takes an axis step
+    of length `h` whose segment crosses the wall. If the wall has thickness
+    `t > 0` along that segment then `d_A + d_B <= h - t < h`, so one of the two
+    cell centres lies within `h/2` of the surface and is in this mask. No wall
+    thickness and no grid alignment defeats it. Measured at the limit: a 0.01mm
+    wall is caught at resolutions 32, 48 and 96.
+
+    **It is a bracket, not a verdict, and it errs in both directions.** A
+    passage roughly one to two cells wide is swallowed, so a genuinely OPEN
+    part can read as enclosed here -- measured, a sphere cavity with a real
+    r=0.6mm vent duct reads 0 by sign and 1 by this mask at resolution 32, and
+    `pneunet_finger`'s deliberate 2.5mm supply channel does the same at 32 and
+    48. That is why the caller's rule is ASYMMETRIC: only conservative-found-
+    where-sign-found-NONE is the leak signature.
+
+    And in the other direction a sealed cavity under about TWO cells across
+    keeps no cell centre far enough from a surface to form a component at all,
+    so this mask misses it -- the same half-cell dilation that swallows a narrow
+    passage. Measured, a 16x16xT sealed slab in a 20mm cube, T against the cell:
+
+        T/cell        0.62  0.93  1.23  1.54  1.85  2.32  3.09
+        sign             0     0     1     1     1     1     1
+        conservative     0     0     0     0     0     1     1
+
+    so the first thickness this mask registers is about 2.3 cells, and at 1.23
+    and below the SIGN mask has lost it too -- that column is the leak this
+    function exists to catch. Between them is a band where the sign mask finds
+    the cavity and this one does not, which is harmless: the caller's rule only
+    asks about the case where the sign mask found NOTHING.
+
+    The band that is NOT harmless is a sealed cavity under ~2 cells inside a
+    part whose wall is also sub-cell: both masks then read zero and nothing
+    fires. Filed as #185 rather than left here to be found.
+    """
+    return _enclosed_from_solid((distance < cell / 2.0).reshape(tuple(counts)))
 
 
 def _cell_size(lo: np.ndarray, hi: np.ndarray, resolution: int) -> float:
@@ -502,6 +588,23 @@ def displaced_volume(
     envelope_centroid = tuple(
         float(v) for v in (envelope_weight[:, None] * centres).sum(0) / envelope_volume)
 
+    # The leak check. A flood fill plus a second `label` and one masked sum,
+    # over arrays already in memory. Measured on the leaky part, median of five
+    # warm runs: 0.0013s at resolution 48 and 0.0081s at 96, against a sampling
+    # pass of 0.0421s and 0.0980s -- 3.1% and 8.3%. (An earlier version of this
+    # comment timed only the flood fill, 0.0009s and 0.0047s, and labelled it as
+    # the cost of the whole block.)
+    conservative = _conservative_enclosed(distance, counts, cell).reshape(-1)
+    conservative_count = 0
+    conservative_mm3 = 0.0
+    if conservative.any():
+        from scipy import ndimage
+
+        _, conservative_count = ndimage.label(conservative.reshape(tuple(counts)))
+        # The VOID share of each cell, matching how `cavities` below is summed,
+        # so the two volumes are the same kind of quantity and comparable.
+        conservative_mm3 = float((1.0 - fraction[conservative]).sum()) * volume_per_cell
+
     cavities: List[Cavity] = []
     if enclosed.any():
         from scipy import ndimage
@@ -537,4 +640,6 @@ def displaced_volume(
         resolution=resolution,
         contained=contained,
         cell_mm=cell,
+        conservative_cavity_count=int(conservative_count),
+        conservative_cavity_mm3=conservative_mm3,
     )
