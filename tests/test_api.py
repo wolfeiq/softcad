@@ -1210,9 +1210,13 @@ def test_describe_is_side_effect_free(tmp_path, monkeypatch):
 def test_a_submerged_swimmer_is_told_what_is_not_modelled(tmp_path, monkeypatch):
     """The verdict that earns Stage 1, over the wire.
 
-    Nothing in this codebase computes drag, added mass or buoyancy, so a
-    submerged design is solved exactly as a design in air. Finding that out
-    before building is the whole value; finding it out after is expensive.
+    Nothing in this codebase computes drag or added mass, so a submerged design
+    is SOLVED exactly as a design in air. Finding that out before building is the
+    whole value; finding it out after is expensive.
+
+    Buoyancy is measured since #174, as a static readout beside the solve rather
+    than inside it, so this verdict is unchanged -- added mass is the dominant
+    term for a soft body accelerating in water and is still missing.
     """
     _fresh_store(tmp_path, monkeypatch)
     client = TestClient(app)

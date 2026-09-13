@@ -46,10 +46,15 @@ class TestTheRegistriesRefuseWhatTheyCannotCheck:
 class TestWaterIsNotModelledAndSaysSo:
     """The verdict that earns this stage.
 
-    Searching this codebase for drag, added mass, buoyancy or a Reynolds number
-    outside the pneumatic tube model finds nothing. A submerged part is
-    therefore solved exactly as a part in air, and every number it produces is
-    the dry one -- silently, unless something says otherwise.
+    Searching this codebase for drag, added mass or a Reynolds number outside
+    the pneumatic tube model finds nothing. A submerged part is therefore SOLVED
+    exactly as a part in air, and every number the solve produces is the dry one
+    -- silently, unless something says otherwise.
+
+    Buoyancy is the exception since #174 and does not change that: it is
+    measured as a static readout beside the solve, not inside it, so the
+    verdicts below are unmoved. Added mass is the dominant term for a soft body
+    accelerating in water and is still absent.
     """
 
     def test_submerged_is_marked_unmodelled(self):

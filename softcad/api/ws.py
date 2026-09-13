@@ -3022,7 +3022,10 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
         })
         return
 
-    density = float(params.get("water_density_kg_m3") or FRESH_WATER_KG_M3)
+    # `is None`, not `or`: 0.0 is falsy, so `or` swallowed a requested zero and
+    # silently returned fresh water, past a guard written to reject exactly that.
+    requested = params.get("water_density_kg_m3")
+    density = FRESH_WATER_KG_M3 if requested is None else float(requested)
     if density <= 0.0:
         await websocket.send_json({
             "type": "error", "request_id": request_id,
@@ -3067,9 +3070,28 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
              f"along the longest axis, against {coarse_res}; cavities taken as "
              f"{reading}; water at {fine.water_density_kg_m3:g} kg/m^3, a "
              f"datasheet value — nothing in this project is measured")
-    settled = fine.contained
 
+    # Each quantity is gated on ITS OWN two-grid gap and on containment, the way
+    # `_run_mass_properties` does. An earlier version computed every gap and then
+    # took trust from `contained` alone, which let a net force of 0.0192 N with
+    # an uncertainty of 0.0296 N -- a band spanning zero, so "does it sink" was
+    # undetermined -- ship marked trustworthy.
+    #
+    # The SCALES differ by quantity and that is the point. Volume takes a
+    # relative test. Net force is compared against the BUOYANT force rather than
+    # against itself, because a neutrally buoyant part has a net near zero and a
+    # relative test there divides by nothing. Separation is compared in absolute
+    # mm for the same reason and at the same 0.05mm the mass readout uses for a
+    # centre of mass, which is what it is a difference of.
     volume_gap = gap("displaced_mm3")
+    volume_converged = volume_gap <= MASS_CONVERGED_CHANGE * abs(fine.displaced_mm3)
+    force_scale = max(abs(fine.buoyant_force_n), abs(fine.weight_n))
+    net_gap = gap("net_downward_force_n")
+    net_converged = net_gap <= MASS_CONVERGED_CHANGE * force_scale
+    separation_gap = gap("separation_mm")
+    separation_converged = separation_gap <= 0.05
+    moment_gap = gap("righting_moment_n_mm_per_rad")
+    settled = fine.contained
     built = [
         Quantity(
             name=f"displaced volume ({reading})",
@@ -3077,8 +3099,7 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
             unit="mm^3",
             basis=basis,
             uncertainty=volume_gap,
-            trustworthy=bool(settled
-                             and volume_gap <= MASS_CONVERGED_CHANGE * abs(fine.displaced_mm3)),
+            trustworthy=bool(settled and volume_converged),
         ),
         Quantity(
             name="net downward force",
@@ -3087,8 +3108,8 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
             basis=(f"weight minus buoyancy, both at {GRAVITY_M_S2} m/s^2. "
                    f"POSITIVE SINKS. Weight {fine.weight_n:.4g} N against "
                    f"buoyancy {fine.buoyant_force_n:.4g} N. " + basis),
-            uncertainty=gap("net_downward_force_n"),
-            trustworthy=bool(settled),
+            uncertainty=net_gap,
+            trustworthy=bool(settled and net_converged),
         ),
         Quantity(
             name="centre of buoyancy above centre of mass",
@@ -3100,8 +3121,8 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
                    "rule — there is no waterplane, so the metacentre sits at "
                    "the centre of buoyancy. Rest configuration: a body that "
                    "has rotated has a different centre of mass. " + basis),
-            uncertainty=gap("separation_mm"),
-            trustworthy=bool(settled),
+            uncertainty=separation_gap,
+            trustworthy=bool(settled and separation_converged),
         ),
         Quantity(
             name="righting moment at small tilt",
@@ -3111,8 +3132,10 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
                    "OF MASS — a pure couple only when the part is neutrally "
                    "buoyant, since otherwise it also accelerates and the "
                    "moment depends on the reference point. " + basis),
-            uncertainty=gap("righting_moment_n_mm_per_rad"),
-            trustworthy=bool(settled),
+            uncertainty=moment_gap,
+            # It is the product of the two above, so it is settled only if both
+            # are: a converged force times an unsettled separation is unsettled.
+            trustworthy=bool(settled and separation_converged and volume_converged),
         ),
     ]
 
@@ -3144,19 +3167,43 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
             f"coarse grids and low on fine ones.")
     else:
         notes.append(
-            f"No enclosed cavity found, so the flooded and sealed readings are the "
-            f"same number. **That may be wrong and nothing here would tell you.** A "
-            f"wall thinner than about one cell leaks, the flood fill reaches the "
-            f"cavity from outside, and this reports a sealed part as solid. The two-"
-            f"grid gap does NOT catch it — measured, a 0.1mm wall leaks at both "
-            f"default grids and ships 51% low marked as converged. The cell here is "
-            f"{fine.cell_mm:.4g} mm: if any wall in the design is thinner than that, "
-            f"raise the resolution before believing this.")
+            "No enclosed cavity found, so the flooded and sealed readings are the "
+            "same number.")
+
+    # UNCONDITIONAL, and it was not. An earlier version put this only on the
+    # no-cavity branch, so a part with one detectable chamber and a second
+    # thin-walled one got no cell size and no warning -- and the chamber it DID
+    # find read as confirmation. A hollow swimmer takes that branch by
+    # construction, which is the morphology this feature was built for.
+    notes.append(
+        f"The sampling cell here is {fine.cell_mm:.4g} mm, and that is the only "
+        f"guard on a missed cavity. A wall thinner than about one cell leaks: the "
+        f"flood fill reaches the cavity from outside, finds nothing, and reports a "
+        f"sealed part as solid. The two-grid gap does NOT catch it — measured, a "
+        f"0.1mm wall leaks at BOTH default grids and ships 51% low marked as "
+        f"converged. Compare this cell against the thinnest wall in the design.")
+    for label, converged, size, unit in (
+            ("displaced volume", volume_converged, volume_gap, "mm^3"),
+            ("net downward force", net_converged, net_gap, "N"),
+            ("centre-of-buoyancy separation", separation_converged, separation_gap, "mm")):
+        if not converged:
+            notes.append(
+                f"The two grids disagree on {label} by {size:.4g} {unit}, past "
+                f"what this project calls converged, so that number has not "
+                f"settled. Raise the resolutions.")
+
     if not fine.contained:
         notes.append(
-            "The sampling box clipped the part, so every figure here is a lower "
-            "bound rather than a measurement. Pass explicit `bounds`.")
+            "THE SAMPLED BOX DOES NOT CONTAIN THE PART. Displaced volume and "
+            "weight are LOWER BOUNDS. The other three are not bounds at all and "
+            "the direction matters: net downward force is a difference of two "
+            "lower bounds, so on a part that FLOATS the reported value is closer "
+            "to zero than the truth rather than further from it; and the "
+            "separation is a difference of two centroids, which a clipped fin can "
+            "move either way or through zero. Pass explicit `bounds`.")
 
+    certifiable = bool(settled and volume_converged and net_converged
+                       and separation_converged)
     _retain_report(record, "Buoyancy", "geometry", built, notes, kind="buoyancy")
     await websocket.send_json({
         "type": "analysis",
@@ -3166,7 +3213,7 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
         "series": [],
         "overlays": [],
         "envelope": TIER_ENVELOPES["geometry"].to_dict(),
-        "certifiable": bool(settled),
+        "certifiable": certifiable,
         "notes": notes,
         "retained": list(record.reports),
     })

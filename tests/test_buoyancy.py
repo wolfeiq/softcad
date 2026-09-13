@@ -175,9 +175,15 @@ class TestTheSolidIsNotTheDisplacedVolume:
         assert fine.cavities[0].volume_mm3 == pytest.approx(analytic, rel=0.06)
 
     def test_the_cavities_sum_to_exactly_what_the_envelope_adds(self):
-        """Exact, not approximate: both are the same void-fraction sum. An
-        earlier version counted whole cells for the cavity and this invariant
-        failed by 10.2 of 7998.5mm3."""
+        """Exact, not approximate: both are the same void-fraction sum.
+
+        An earlier version counted whole cells for the cavity and this invariant
+        failed by 10.2mm3 against the 257.87mm3 the envelope adds — 4.0%. It was
+        first written up as "10.2 of 7998.5mm3", which is 0.13% and names the
+        whole-cell envelope total rather than the quantity the error is an error
+        in. Both denominators reproduce, which is why the wrong one is easy to
+        miss.
+        """
         found = displaced_volume(_hollow_cube(+3.0), resolution=RESOLUTION)
 
         assert found.envelope_mm3 - found.solid_mm3 == pytest.approx(

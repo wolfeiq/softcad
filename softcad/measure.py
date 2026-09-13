@@ -513,8 +513,11 @@ def displaced_volume(
             # The VOID part of each cell, not the whole cell. A cell straddling
             # the cavity wall is part solid, and counting it whole would make
             # the cavities sum to more than the envelope adds -- measured, 10.2
-            # of 7998.5 mm3 on the test cube, which is the wall's worth of
-            # boundary cells. This makes `envelope - solid == sum(cavities)`
+            # mm3 against the 257.87 mm3 the envelope adds on the test cube, so
+            # 4.0%, which is the wall's worth of boundary cells. (Written up as
+            # "10.2 of 7998.5mm3" at first, which is 0.13% and names the
+            # whole-cell envelope total rather than what the error is an error
+            # in.) This makes `envelope - solid == sum(cavities)`
             # exact rather than approximate.
             void = (1.0 - fraction[picked])
             cavity_volume = float(void.sum()) * volume_per_cell

@@ -536,17 +536,26 @@ docstring names the stage in its opening lines: "PRODUCT.md Stage 3 opens with t
 inclusions".
 
 `PRODUCT.md:110-120` lists eleven items for Stage 3. Two are built (the two above). The
-other nine are at zero: interlock generation, delamination risk flagging, the insert-cast
-flag, embedded sensors, sensor response modelling, wire and tube egress, seal and gland
-placement, buoyancy elements, and sealed-cavity flagging. Stage 8 (Control) is at zero
+other nine were at zero. **Buoyancy elements are now partly built** — #174 gives
+centre-of-buoyancy against centre-of-mass, net weight in water and a righting-moment
+readout (`PRODUCT.md:119`), for a part held FULLY SUBMERGED; a floating part needs a
+waterline solve and is not built. So eight remain at zero: interlock generation,
+delamination risk flagging, the insert-cast flag, embedded sensors, sensor response
+modelling, wire and tube egress, seal and gland placement, and sealed-cavity flagging.
+
+Sealed-cavity flagging is now load-bearing rather than merely missing: the buoyancy
+readout cannot tell a flooded chamber from a gas-filled one, so it reports both bounds and
+makes the user choose. Stage 8 (Control) is at zero
 entirely. (This paragraph listed four of the nine and called them "the rest".)
 
 **Stage 8 (Control) has no code at all**, and neither do the nine remaining parts of
 Stage 3 listed above. Searching `softcad/` and `frontend/src` for tendons, fibre winding,
-electrodes, SMA, sensors, glands, MJCF or MuJoCo returns nothing. Buoyancy returns six
-hits, every one of them prose recording its own absence (`measure.py`, `describe.py`,
-`api/ws.py`), so there is no buoyancy *physics* — which is the claim that matters, and is
-narrower than the "nowhere" this sentence used to make.
+electrodes, SMA, sensors, glands, MJCF or MuJoCo returns nothing. Buoyancy is no longer
+among them: #174 shipped `softcad/buoyancy.py`, `measure.displaced_volume` and a
+`buoyancy` analysis with two UI controls. It is HYDROSTATICS and changes no solve — a
+submerged part is still solved as a part in air, with no added mass and no drag — so the
+`unmodelled` verdicts on thrust and swim speed are unmoved and the sentence above stands
+for everything except buoyancy.
 
 (This paragraph read "Stage 1, Stage 3 and Stage 8 have no code at all" until 2026-09-13,
 twenty-nine lines below the text recording that Stage 1 exists and Stage 3 had started. It
