@@ -352,9 +352,9 @@ function FitCamera() {
       // constant. The offsets the camera frames and the offsets the surfaces
       // are drawn at have to be the same numbers, and this project's history
       // is that two places computing one answer drift apart. It also lives in
-      // a plain `.ts` module so `npm run check` can execute it, which it cannot
-      // do to anything in this `.tsx` file -- the runner refuses the extension,
-      // not the imports.
+      // a plain `.ts` module so `npm run check` can execute it, which it
+      // cannot do to anything in this `.tsx` file. `tierDiff.ts`'s header
+      // has the measured rule; this comment does not restate it.
       const bounds = laidOutBounds(baselineSolve, solve)
       box.expandByPoint(point.set(...bounds.min))
       box.expandByPoint(point.set(...bounds.max))

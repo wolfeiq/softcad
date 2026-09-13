@@ -4,11 +4,9 @@
  * be the larger change. `tierDelta.ts` deliberately imports nothing, which
  * keeps it to pure arithmetic a check can call without standing anything up.
  *
- * That is NOT why node can run it. Measured: a `.ts` importing `zustand` runs
- * fine under `node --experimental-strip-types`. What puts `store.ts` out of
- * reach is its EXTENSIONLESS specifiers — `./api` rather than `./api.ts` —
- * which node will not resolve. `tierDiff.ts`'s header states the full rule and
- * the measurements behind it; this comment said otherwise until #55's audit.
+ * That is a separate thing from WHY node can run it, which this comment got
+ * wrong until #55's audit. `tierDiff.ts`'s header has the rule, the reason
+ * and the measurements; this file does not restate them.
  *
  * The rule worth executing is `retainBaseline`. "Keep the other tier" reads
  * obviously correct and has a silent failure mode: if a repeat solve moved

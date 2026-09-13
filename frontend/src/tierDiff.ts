@@ -13,24 +13,65 @@
  *     .ts importing './pure'            ERR_MODULE_NOT_FOUND
  *     .ts containing `enum E {}`        ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX
  *     .ts with a parameter property     ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX
+ *     .ts importing './plain.js'        runs
+ *     .ts `import type` from a `.tsx`   runs (the import is ERASED)
  *
- * So a module runs if it is `.ts`, pulls nothing from a `.tsx`, writes explicit
- * extensions on relative imports, and uses only ERASABLE TypeScript — strip-only
- * mode refuses `enum`, `namespace` and parameter properties, which no file here
- * uses today. The first three conditions apply TRANSITIVELY: an imported
- * `./x.ts` must satisfy them too, or the import fails rather than the importer.
+ * And the same questions asked of an IMPORTED module, which is a different
+ * question — entry imports `./mid.ts`, and `mid.ts` is what offends:
  *
- * Three things that were given as the reason and are not. IMPORT-FREENESS: a
- * `.ts` importing `three` runs fine. The `.tsx` EXTENSION ALONE: `store.ts` is a
- * `.ts` file that still cannot run, and adding explicit extensions to its
- * specifiers makes it run, which is what identifies the real cause. And any of
- * the first three conditions taken as SUFFICIENT: the last row is a module that
- * satisfies all of them and is still refused.
+ *     mid.ts containing `enum E {}`     ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX
+ *     mid.ts value-importing a `.tsx`   ERR_UNKNOWN_FILE_EXTENSION
+ *     mid.ts importing './leaf'         ERR_MODULE_NOT_FOUND
  *
- * Corrected across #55 after three audits. This comment is the one place that
- * states the rule; every other site points here rather than restating it,
- * because eight paraphrases are how the wrong reason survived four
- * corrections — including two corrections that each missed a copy.
+ * In each case the ENTRY dies. Node reports the nested module's fault against
+ * the process, not as a failed import the entry could survive.
+ *
+ * THREE CONDITIONS, ALL GRAPH-WIDE. Each applies to EVERY module node
+ * actually loads, entry and import alike, because each is the same question
+ * ("can node load this file") asked once per load:
+ *
+ *   1. no `.tsx` anywhere in the loaded graph — as an entry or as a VALUE
+ *      import it is refused. `import type` from a `.tsx` never becomes a load
+ *      at all, because the import is erased, so type-only is fine.
+ *   2. relative specifiers carry explicit extensions, in every module and not
+ *      only the entry.
+ *   3. only ERASABLE TypeScript, in every module: an `enum` in an imported
+ *      helper kills the ENTRY, not merely itself.
+ *
+ * `enum`, `namespace` and parameter properties are what strip-only mode refuses;
+ * no file here uses any of them today.
+ *
+ * WHAT IS NOT A CONDITION: the extension being `.ts`. Measured, `.mts`,
+ * `.cts`, `.mjs`, `.cjs` and `.js` entries all run; among source extensions
+ * only `.tsx` is refused. (Non-source ones are refused too — `.txt` is
+ * ERR_UNKNOWN_FILE_EXTENSION and `.json` wants an import attribute — which is
+ * why this says "among source extensions" rather than "only `.tsx`".) And for
+ * `npm run check` the entries are fixed anyway — `frontend/package.json` names
+ * `src/tierDelta.check.ts` and `src/tierDiff.check.ts` literally — so nothing
+ * done to a module under test can make an entry-extension rule fail.
+ *
+ * TWO EXPLANATIONS GIVEN HERE BEFORE, BOTH FALSE. IMPORT-FREENESS: a `.ts`
+ * importing `three` runs fine, and `store.ts` keeps every import it has when
+ * explicit extensions are added to its specifiers and then runs — so imports
+ * are not what stops it. THE `.tsx` EXTENSION ALONE: `store.ts` is a `.ts`
+ * file that still cannot run, which is what points at condition 2 as the
+ * cause. Nor is condition 1 sufficient by itself: a `.ts` module with a
+ * parameter property and no imports satisfies it and is still refused, on
+ * condition 3.
+ *
+ * ONE NARROW PROPERTY IS HELD RATHER THAN ASSERTED.
+ * `tests/test_sweep_ui.py` carries
+ * `test_only_this_header_states_the_node_error_codes`, in class
+ * `TestTheTierDiffViewIsBoundToTheStore` — pytest needs the class in the node
+ * id. It fails if any tracked file it can read, other than this one, names
+ * one of the node error codes it lists, so a second file EXPLAINING the
+ * mechanism is caught. It does NOT catch a paraphrase that names no code, and it exempts
+ * `.claude/queue.json`, where findings quote measured error text as evidence.
+ *
+ * Why a test and not a sentence claiming the other sites defer: two such
+ * sentences were written here and both were false within a round. The rest of
+ * that history is in `git log` and in #179 rather than here, because a
+ * narrative about past corrections is one more thing to keep true.
  *
  * This file additionally keeps NO imports at all. That is a separate and
  * stricter rule than runnability requires, kept because it holds the layout to

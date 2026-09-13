@@ -6,10 +6,9 @@
  * view refuses — which is why that logic lives in a plain `.ts` module rather
  * than inside the component. (This said "an import-free module" until #55,
  * which is not what makes a module runnable. It then said the split "is about
- * the extension", which is also incomplete -- the runner refuses four distinct
- * things. `tierDiff.ts`'s header states the rule and the measurements; this
- * file does not restate it, because restating it is what produced eight
- * drifting copies.)
+ * the extension", which is also incomplete. `tierDiff.ts`'s header states the
+ * rule and the measurements; this file does not restate it, because every
+ * paraphrase of it so far has drifted from it.)
  *
  * This does not amount to end-to-end coverage of the feature and the commit
  * says so.

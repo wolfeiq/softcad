@@ -8,6 +8,7 @@ boundary, which `test_tree.py` already guards for node types.
 """
 
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -215,7 +216,7 @@ class TestTheTierDiffViewIsBoundToTheStore:
         is reachable only by `tsc`, while `npm run check` can execute a module
         node can load. `tierDiff.ts`'s own header states exactly what that
         requires and what it does not; this docstring does not restate it,
-        because seven paraphrases of that rule are how a disproved version of it
+        because paraphrasing that rule here is how a disproved version of it
         survived four corrections.
 
         The no-imports assertion below is STRICTER than runnability needs. It is
@@ -228,13 +229,80 @@ class TestTheTierDiffViewIsBoundToTheStore:
         statements = re.findall(r"^\s*import\s", module, re.M)
         assert not statements, (
             f"tierDiff.ts has {len(statements)} import statement(s). Whether "
-            "node can still run it DEPENDS on what was imported: a package or "
-            "an explicit `./x.ts` is fine, a `.tsx` is not and would kill "
-            "`npm run check` outright. Either way the layout logic is meant to "
-            "stay pure arithmetic a check can call without standing anything "
-            "up. Move whatever needs the import.")
+            "node can still run it depends on what was imported; tierDiff.ts's "
+            "own header states the rule and this message does not restate it, "
+            "because a restatement here was wrong about type-only imports for "
+            "four rounds. Either way the layout logic is meant to stay pure "
+            "arithmetic a check can call without standing anything up. Move "
+            "whatever needs the import.")
         for symbol in ("diffLayout", "shouldDrawDiff", "rescaleToSharedPeak"):
             assert f"export function {symbol}" in module
+
+    def test_only_this_header_states_the_node_error_codes(self):
+        """The rule about what `npm run check` can load is stated in one place.
+
+        Held, not asserted. Every previous attempt to keep one canonical copy
+        was a SENTENCE claiming the other sites deferred, and each went stale
+        the next time someone wrote a helpful paraphrase -- eight copies, four
+        rounds of correction, and two of those rounds each missed a copy.
+
+        One round tried to pin it with a `git grep -l 'tierDiff.ts'` count.
+        That cannot work: the sentence quoting the command is itself a match,
+        so the number is falsified by being written down. It was also the wrong
+        property. Files may NAME the header freely -- that is the pointing this
+        rule wants. What must not spread is the MECHANISM, because a second
+        statement of it is what drifts from the first.
+
+        So this checks for the node error codes. They are the mechanism's
+        fingerprint: a file that names one is explaining the rule rather than
+        pointing at it. The codes are assembled from halves here so that this
+        test is not itself the copy it forbids.
+
+        It walks every `git ls-files` entry it can decode as UTF-8, not only
+        source and documentation, and it guards exactly the codes listed below
+        -- a mechanism explained through some other error text would pass.
+        """
+        codes = ["ERR_" + tail for tail in (
+            "UNKNOWN_FILE_EXTENSION",
+            "UNSUPPORTED_TYPESCRIPT_SYNTAX",
+            "MODULE_NOT_FOUND",
+            # Measured for `.json` entries. Added because the guard named three
+            # codes while the project had four in play, so a second file could
+            # have explained the mechanism through this one and passed.
+            "IMPORT_ATTRIBUTE_MISSING",
+        )]
+        root = Path(__file__).resolve().parents[1]
+        listing = subprocess.run(
+            ["git", "ls-files"], cwd=root,
+            capture_output=True, text=True, check=True)
+        assert listing.stdout.strip(), (
+            "`git ls-files` succeeded and listed nothing, so this test would "
+            "pass without reading a single file. Refusing to report a green "
+            "that scanned nothing.")
+        # The queue is the loop's record of findings, and a finding about this
+        # rule quotes the node error it measured -- as #179 does. That
+        # is evidence, not a second explanation for anyone to follow, so it is
+        # exempt. Found by this test failing on the very commit that added it.
+        exempt = {"frontend/src/tierDiff.ts", ".claude/queue.json"}
+        canonical = "frontend/src/tierDiff.ts"
+        offenders = {}
+        for relative in listing.stdout.split("\n"):
+            relative = relative.strip()
+            if not relative or relative in exempt:
+                continue
+            try:
+                text = (root / relative).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            found = [code for code in codes if code in text]
+            if found:
+                offenders[relative] = found
+        assert not offenders, (
+            f"{len(offenders)} tracked file(s) outside {sorted(exempt)} name a "
+            f"node error code: {offenders}. {canonical} is the one place the "
+            "strip-types rule is stated. Point at it by name instead of "
+            "explaining the mechanism again -- restating it is how a disproved "
+            "version of this rule survived four corrections.")
 
     def test_the_checks_run_in_npm_check(self):
         package = (FRONTEND.parent / "package.json").read_text(encoding="utf-8")
