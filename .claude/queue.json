@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 148,
+  "next_id": 149,
   "tasks": [
     {
       "id": 1,
@@ -1811,7 +1811,7 @@
       "kind": "fix",
       "title": "The mass_properties message sends `retained: True` where every other handler sends a list, and the panel throws on it",
       "why": "api/ws.py:2989 sends `\"retained\": True`. All eleven other handlers send `list(record.reports)` (ws.py:1087, 1309, 1467, 1686, 1869, 2092, 2256, 2364, 2533, 2806, 3146) and frontend/src/types.ts:229 declares the field as `string[]`. SweepPanel.tsx:240 does `(analysis?.retained ?? []).filter(...)`, and `??` only catches null and undefined, so `true` passes straight through and `true.filter` is a TypeError -- taking down the whole analysis panel, including the quantities that had just been computed. The comment above that very line says the default exists so a missing export list is 'not worth taking the results down for', which is exactly what this does. Neither new wire test asserts on `retained`, so it ships green. Send `list(record.reports)` and assert it.",
-      "status": "todo",
+      "status": "in_progress",
       "source": "auditor",
       "severity": "high",
       "evidence": "ws.py:2989 against the eleven sites listed. frontend/src/types.ts:229 `retained: string[]`. SweepPanel.tsx:240. Verified by reading all twelve handlers: this is the only one that does not send a list."
@@ -1823,10 +1823,12 @@
       "kind": "fix",
       "title": "The shell containment check is blind to any feature thin in TWO axes, so `contained` reports True on a clipped part",
       "why": "measure.py:115-131 claims that if any cell in the outer shell holds part of the solid, the box clipped -- and the whole honesty story of this feature rests on that. But the shell is tested on `fraction = clip(0.5 - d/h, 0, 1)`, which is zero unless a cell CENTRE lies within half a cell of the solid. A strut thin in two axes can sit diagonally between four cell centres, at distance sqrt(2)*(0.5h - t/2) from each, and register nothing at all: the threshold is t < 0.293h. The guard then passes on a part that is clipped and `certifiable` (ws.py:2976) goes True. A slab thin in ONE axis is always caught, so the hole is specific to struts, fibres and lattice infill -- which is soft-robotics geometry, not a corner case. Test the shell on the SDF sign within half a cell diagonal (sqrt(3)/2 * h), or sample the shell more finely than the integration grid, rather than reusing a fraction built for volume.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "high",
-      "evidence": "union(box(60,10,10), box(100,0.25,0.25, center=(20,0,0))), which reaches x=70 while tight_bounds returns hi_x=32.27. With explicit bounds ((-32,-6,-6),(32,6,6)) at resolution 64: volume exactly 6000.0000 -- the strut contributes NOTHING -- and contained=True. At 96 it is 6027.97 and contained=False, so the flag is resolution-dependent in a way nothing records. With default bounds the auditor measured a 0.15mm strut giving contained=True, volume 6007.84 at res 96 against 6031.43 at 64, a 0.39% gap that clears MASS_CONVERGED_CHANGE, so the handler reports certifiable=True with ~40mm of the part outside the box and no lower-bound note."
+      "evidence": "union(box(60,10,10), box(100,0.25,0.25, center=(20,0,0))), which reaches x=70 while tight_bounds returns hi_x=32.27. With explicit bounds ((-32,-6,-6),(32,6,6)) at resolution 64: volume exactly 6000.0000 -- the strut contributes NOTHING -- and contained=True. At 96 it is 6027.97 and contained=False, so the flag is resolution-dependent in a way nothing records. With default bounds the auditor measured a 0.15mm strut giving contained=True, volume 6007.84 at res 96 against 6031.43 at 64, a 0.39% gap that clears MASS_CONVERGED_CHANGE, so the handler reports certifiable=True with ~40mm of the part outside the box and no lower-bound note.",
+      "obsolete_why": "rewritten as #148: triage: #141 and #142 are the same expression read twice -- measure.py:138's fraction cannot see a two-axis-thin strut, which makes `contained` wrong and makes the OVERESTIMATED sentence wrong, and the prose cannot be restated until the repaired guard says what it catches. Same shape as the #101/#102/#103 merge. #140 stays separate: a wire field of the wrong type in a different file, sharing no code and only diluting the mutation proof. The merged task also carries the measurement that makes the obvious fix a regression -- sqrt(3)/2*h at the shipped one-cell padding false-positives on a plain box and all seven seed parts, and needs margin=2.",
+      "superseded_by": "#148"
     },
     {
       "id": 142,
@@ -1835,10 +1837,12 @@
       "kind": "fix",
       "title": "'A feature thinner than a cell is OVERESTIMATED' is false and runs the unsafe way -- a thin strut reads exactly zero",
       "why": "measure.py:39-44 and the wire note at ws.py:2956 both tell the reader that a sub-cell feature is OVERESTIMATED, which a user reads as 'the mass you see is an upper bound'. That holds only for a feature thin in one axis. For one thin in two, the fraction is zero wherever the strut falls between cell centres, so it contributes nothing: the error is -100% of the feature, not positive, and the readout is silently LIGHT in the direction the note promises it cannot be. Same defect shape as four earlier findings this session -- a sentence asserting a direction the measurement contradicts. The quoted magnitude also understates by taking a whole-part ratio: '+4.18% at resolution 64' is 160mm^3 of fin on a 6160mm^3 bar, which is about +160% ON THE FEATURE. Restate both, with the sign that actually occurs and the per-feature magnitude.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "high",
-      "evidence": "Exact box SDF, cubic cell h=1.0, square strut of side t, summing clip(0.5 - d/h, 0, 1) * h^2 over all grid offsets: t/h=0.30 gives -77.7% to +622%; t/h=0.25 gives -100.0% to +900%; t/h=0.10 gives -100.0% to +5400%. End to end: union(box(60,10,10), box(100,0.25,0.25,center=(20,0,0))) at resolution 64 over bounds ((-32,-6,-6), (32,6,6)) returns volume exactly 6000.000 against 6002.50 for the bar plus the strut inside the box. Nothing in measure.py or tests/test_measure.py records an error of this size or this sign."
+      "evidence": "Exact box SDF, cubic cell h=1.0, square strut of side t, summing clip(0.5 - d/h, 0, 1) * h^2 over all grid offsets: t/h=0.30 gives -77.7% to +622%; t/h=0.25 gives -100.0% to +900%; t/h=0.10 gives -100.0% to +5400%. End to end: union(box(60,10,10), box(100,0.25,0.25,center=(20,0,0))) at resolution 64 over bounds ((-32,-6,-6), (32,6,6)) returns volume exactly 6000.000 against 6002.50 for the bar plus the strut inside the box. Nothing in measure.py or tests/test_measure.py records an error of this size or this sign.",
+      "obsolete_why": "merged into the fraction-blindness repair on triage's verdict: the same expression at measure.py:138 makes both the containment flag and the OVERESTIMATED sentence wrong, and the prose cannot be restated until the repaired guard says what it catches",
+      "superseded_by": "148"
     },
     {
       "id": 143,
@@ -1899,6 +1903,19 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "For the 60x10x10 bar: resolution 600 allocates 6,263,208 cells at entry; resolution 2000 allocates 226,017,792 cells, about 5.42 GB for the `centres` array alone, against MAX_CELLS = 40,000,000 which is never consulted. The growth guard itself is correct: `_counts(lo, hi, cell) + 4*margin` is exactly the next iteration's counts."
+    },
+    {
+      "id": 148,
+      "seq": 141,
+      "front": false,
+      "kind": "fix",
+      "title": "The partial-cell fraction is blind to a feature thin in TWO axes, so `contained` certifies a clipped part and the notes promise an overestimate that never happens",
+      "why": "ONE DEFECT WITH TWO FACES, merging #141 and #142. measure.py:138 weights every cell by `clip(0.5 - d/h, 0, 1)`, which is zero unless a cell CENTRE lies within h/2 of the solid. A strut thin in two axes can sit between four cell centres and register nothing. That single fact makes `_shell_is_empty` (measure.py:115) wrong, because it is tested on that same fraction, AND makes the 'a feature thinner than a cell is OVERESTIMATED' sentence at measure.py:39 and ws.py:2956 wrong, because such a strut reads -100% of the feature rather than high. They cannot be fixed separately: the prose cannot be restated honestly until the repaired guard says what it now catches.\n\nREPRODUCED. union(box(60,10,10), box(100,0.25,0.25,center=(20,0,0))) over bounds ((-32,-6,-6),(32,6,6)) at resolution 64 returns volume exactly 6000.0000 -- the strut contributes nothing at all -- with contained=True; at 96 it is 6027.97 and contained=False, so the flag is not monotone in resolution and only `fine.contained` gates certifiable at ws.py:2976. End to end on default bounds a 0.15mm strut gives coarse 6031.433 at 64 and fine 6007.840 at 96, contained=True on the fine grid, a 0.393% gap well inside MASS_CONVERGED_CHANGE=0.02 -- so the handler ships certifiable=True with 40mm of the part outside the sampled box and no lower-bound note.\n\nTHE FIX IS THE SDF SIGN WITHIN sqrt(3)/2*h, BUT ONLY WITH THE PADDING RAISED TO TWO CELLS, and the second half is not optional. Half a cell diagonal is the conservative test -- every point of a cell is within sqrt(3)/2*h of its centre, so the shell layer becomes hole-free by construction rather than by luck. But at the shipped margin=1 the outermost cell centre sits only h/2 outside the given bounds, and `tight_bounds` pads a bar by 0.048mm against a cell of about 0.95mm, so the shell's minimum SDF is about 0.5h and always below the 0.866h threshold. MEASURED AT margin=1 IT FALSE-POSITIVES ON A PLAIN 60x10x10 BOX (shell min 0.5208 against threshold 0.8196 at resolution 64) AND ON ALL SEVEN SEED PARTS: graded_finger, gripper_finger and loaded_finger 0.3526 against 0.5967; pneunet_finger 0.6353 against 0.8196; closing_gripper and pneumatic_gripper 0.5539 against 0.8704; floppy_tentacle 0.7329 against 1.1044. Every one would wrongly report contained=False. At margin=2 all seven read correctly contained=True with 1.5x to 1.8x headroom (1.0415 against 0.5967 up to 2.0081 against 1.1044), the plain box passes on both tight and exact bounds, and the strut flips to contained=False at every thickness from 0.40 down to 0.10 at both resolutions. Volumes are unchanged to four decimals on all seeds -- the extra layer is empty cells, about 9% more at resolution 64 -- so this costs allocation, not accuracy. A genuinely clipped part now runs the growth loop to exhaustion before giving up, as the existing fin case already does.\n\nAND THE UNRESOLVABLE PART GETS AN OUTCOME, NOT A FAILURE. The repaired guard catches any fine feature that EXITS the box. It cannot catch lattice infill wholly inside it, and no in-band signal can: a grid carries no evidence of a feature finer than its own spacing. A full-cell to solid-cell ratio was tried as a detector and is anti-correlated with the thing it would need to find -- it reads 1.000 on the part whose strut is entirely invisible and 0.649 on the plain bar. So the honest outcome is to state the resolvability condition in terms the user can check against their own drawing: REPORT THE CELL SIZE IN MM alongside the numbers, and say that a feature thinner than about one cell is not measured, with the error unbounded in BOTH directions -- a wall thin in one axis reads HIGH (a 60x0.3x40 plate on explicit bounds reads 728 at resolution 64 and 1072 at 96 against a true 720), a strut thin in two reads down to -100% of the feature. Replace the one-sided 'OVERESTIMATED' sentence with that, and quote the magnitude PER FEATURE rather than per part: the existing '+4.18% at resolution 64' is 160mm^3 of fin on a 6160mm^3 bar, about +160% on the fin itself.\n\nTHE SHIPPED WIRE TEST CANNOT CATCH ANY OF THIS. tests/test_api.py:708's fixture is a 100x0.4x10 fin, thin in ONE axis, which the fraction always sees. It needs a second fixture with a 0.15mm square strut asserting `certifiable is False`; today that case returns True. tests/test_measure.py needs the same case at the unit level, and the mutation proof is to restore the fraction-based shell test and watch it die.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "union(box(60,10,10), box(100,0.25,0.25, center=(20,0,0))), which reaches x=70 while tight_bounds returns hi_x=32.27. With explicit bounds ((-32,-6,-6),(32,6,6)) at resolution 64: volume exactly 6000.0000 -- the strut contributes NOTHING -- and contained=True. At 96 it is 6027.97 and contained=False, so the flag is resolution-dependent in a way nothing records. With default bounds the auditor measured a 0.15mm strut giving contained=True, volume 6007.84 at res 96 against 6031.43 at 64, a 0.39% gap that clears MASS_CONVERGED_CHANGE, so the handler reports certifiable=True with ~40mm of the part outside the box and no lower-bound note.",
+      "rewritten_from": 141
     }
   ]
 }
