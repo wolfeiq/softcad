@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 165,
+  "next_id": 167,
   "tasks": [
     {
       "id": 1,
@@ -2177,6 +2177,30 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "report.py:1191 `trustworthy = bool(report.trustworthy and report.at_equilibrium)`; report.py:1231 `trustworthy=trustworthy` on the concentration Quantity whose basis is that sentence. `Quantity.qualified` (report.py:418) treats only True as presentable without a mark, so the two statements are decidable and disagree."
+    },
+    {
+      "id": 165,
+      "seq": 165,
+      "front": false,
+      "kind": "fix",
+      "title": "test_both_routes_read_the_pair_and_neither_reads_model_alone: the name promises more than the body checks, and its docstring is refuted by its own file",
+      "why": "tests/test_solved_law_reaches_the_adjoint.py:265-270. TWO problems, both mine, both in a test written to guard #161.\n\n(1) THE DOCSTRING IS FALSE, and the same file disproves it. It justifies the source-text check by claiming a half-used pair `result.model` alone 'would pass every behavioural test above on a part whose preset happens to carry complete coefficients'. The behavioural tests use ecoflex_00_30, whose preset DOES carry complete Yeoh coefficients, and the module docstring six lines up measures that exact case FAILING (at_equilibrium False, residual 3.408e-03). Preset completeness is irrelevant: `coeffs=None` means `_resolve_coefficients` never sees the preset at all. So the stated reason the source-text test is needed is wrong -- the behavioural tests DO catch the half-pair.\n\n(2) THE BODY DOES NOT CHECK WHAT THE NAME SAYS. It asserts `source.count(\"snapshot.result.constitutive()\") == 2` plus the absence of two exact call strings. A regression to `model, _ = snapshot.result.constitutive()` followed by `fraction_gradient(..., model=model)` -- the literal 'reads model alone' the name forbids -- keeps the count at 2, contains neither forbidden string, and passes. It is also brittle the other way: reformatting either call across lines breaks it for no defect.\n\nFIX: correct the docstring to say what the source check is actually for (it catches a regression without a 29s solve, and it catches a route added later that copies the old pattern), and either make the assertion structural -- parse the call with `ast` and check both `model` and `coeffs` are passed -- or delete it and rely on the behavioural tests, which the measurement shows are sufficient.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "The file's own module docstring line 27: `model only, coeffs=None  at_equilibrium False  residual 3.408e-03` on the 60x10x10 ecoflex beam that `_solved_as_the_app_would()` builds and both behavioural tests use. `certifiable = trustworthy and at_equilibrium`, so `assert msg['certifiable'] is True` at lines 231 and 261 fails on a model-only regression. Auditor reproduced independently on a 20x10x10 beam at resolution 3: 'no law' residual 2.2527e-04 and 'model only' residual 2.2527e-04, bit-identical, C10 11879.310344827589 in both, against 'pair' residual 1.2899e-08 with C10 12500.0. No preset in materials/model.py:84-143 has coefficients equal to mean(mu)/2 with C20=C30=0, which is the only condition under which a half-pair would agree."
+    },
+    {
+      "id": 166,
+      "seq": 166,
+      "front": false,
+      "kind": "fix",
+      "title": "Tier2Result does not carry poisson_override, so 'enough to rebuild the energy' is an overclaim",
+      "why": "tier2.py:153-183. `constitutive()` says '**Always take both from here**' and the new test class docstring (tests/test_solved_law_reaches_the_adjoint.py:189) says '`Tier2Result` has to carry enough to rebuild the energy it came from'. It does not. `_assemble` (tier2.py:1209-1212) derives `mu`, `bulk` and `stiffness_scale` from `poisson_override`, all three enter the energy, and none is recoverable from `(model, coeffs)`. `solve_static` and all four gradient functions default `poisson_override` independently, so a caller who solves with a non-default nu and then hands `constitutive()` to `fraction_gradient` gets the SAME silently-mismatched energy #161 just fixed, arriving through a different parameter. No shipped path reaches it -- ws.py never passes `poisson_override` -- but tier2.py:63-68 advertises the knob and tests/test_sim.py:508 and tests/test_fit.py:203 use it. Either record it on the result and have `constitutive` return it, or narrow both claims to '(model, coeffs)' and say plainly that poisson is not carried.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "ecoflex_00_30, E=68.9 kPa. Solved at `poisson_override=None` (nu clipped to 0.499) then differentiated at DEFAULT_POISSON=0.45: bulk = E/(3(1-2nu)) is 1.14833e7 Pa vs 2.29667e5 Pa, a factor of exactly 50.0, and mu = E/(2(1+nu)) is 22981.99 vs 23758.62. `constitutive()` returns an identical pair in both cases, so nothing in the result distinguishes them. The gap is already visible: tests/test_fraction_sensitivity.py:36-39 records a golden strain energy that moved in the eighth significant figure from this same switch, on a nu=0.45 material where the bulk modulus barely moves."
     }
   ]
 }
