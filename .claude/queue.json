@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 173,
+  "next_id": 174,
   "tasks": [
     {
       "id": 1,
@@ -2319,6 +2319,18 @@
           "reason": "An audit found this task's second line of evidence proves less than it claimed. The #111/#115 list holds seven values for a six-solve test, so it cannot establish whose 0.3301 is, and its surplus entries are consistent with the reading it was cited against. Narrowed to #123's control sentence, which is direct. Also flagged that the evidence field states a grep count that was true when filed and is now 3, because filing this task added the occurrences -- an evidence line has to state something the tree still reproduces, and `rewrite` cannot edit that field."
         }
       ]
+    },
+    {
+      "id": 173,
+      "seq": 173,
+      "front": false,
+      "kind": "fix",
+      "title": "The audit-fix loop on PROBLEMS.md has a floor of ~2 self-inflicted defects per round and does not converge by iteration",
+      "why": "Eight rounds of contradiction-fixing on PROBLEMS.md produced findings per round of 8, 11, 9, 6, 3, 5, 4, 4. The early rounds drained a real backlog of pre-existing defects. From round 5 onward, nearly every finding was introduced by the round before it: a heading corrected while the sentence justifying it was left standing; a table row fixed while its footnote was not; a citation refreshed without reading the line; a claim disputed with evidence that could not carry the dispute; a uniqueness claim falsified by the commit asserting it. The rate of NEW self-inflicted defects is roughly constant at two per round, so the sequence has a floor and will not reach zero by running it again. Six commits in the chain, +199/-60 on the file.\\n\\nWHY THIS IS A FINDING RATHER THAN AN OBSERVATION. It is the same pathology rule 7 exists to catch, one level up. Rule 7 records that the auditor audits every commit including commits that fix its own findings, so infrastructure work regenerates faster than it closes. That is exactly what happened here on a prose document, and the loop would have continued producing one commit per hour indefinitely, each net-positive and each generating its own successor.\\n\\nWHAT WOULD ACTUALLY HELP, none of it more iteration: (a) a test that guards PROBLEMS.md the way test_readme_honesty.py and test_roadmap_honesty.py guard theirs -- there is none, which is why a section could describe the opposite of the codebase for three days; (b) the discipline that every correction states what it replaced and when, which this run adopted mid-way and which is what let later rounds find earlier rounds' errors at all; (c) accepting that a dense prose register has a nonzero error rate and that the register's own header rule -- when this file disagrees with the code, the code is right -- is the mitigation, not perfection.\\n\\nDO NOT resolve this by running more rounds.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Findings per round across commits 5863ca6, d181efa, ff95fde, 285c683, 6c2816f and the two audits before them: 8, 11, 9, 6, 3, 5, 4, 4. git diff --stat 06f6177 HEAD -- PROBLEMS.md -> 199 insertions, 60 deletions. Rounds 5-8 findings were predominantly introduced by the immediately preceding round, each identified in that round's own commit message. tests/ has test_readme_honesty.py and test_roadmap_honesty.py and no PROBLEMS.md equivalent."
     }
   ]
 }
