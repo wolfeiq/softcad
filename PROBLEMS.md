@@ -270,7 +270,9 @@ being quietly authoritative.
 Only a different tier is retained, so a repeat solve cannot quietly collapse the pair; every
 geometry edit drops the baseline, since one outliving its geometry would render as a confident
 percentage comparing two different parts. The rule lives in `tierDelta.ts`, which imports
-nothing so `npm run check` can execute it rather than only typechecking it.
+nothing — keeping it to pure arithmetic `npm run check` can call, rather than
+something only `tsc` ever reads. (Import-freeness is not what makes it runnable;
+`tierDiff.ts`'s header carries the measured rule.)
 
 **Closed.** The viewport now draws the retained tier beside the current one, on one shared
 deflection scale. Not superimposed: `Viewport.tsx` had already recorded that two surfaces in

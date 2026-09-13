@@ -1,10 +1,14 @@
 /** Executable checks for `tierDelta.ts`. Run with `npm run check`.
  *
  * The frontend has no test runner, and adding one for a 90-line module would
- * be the larger change. `tierDelta.ts` deliberately imports nothing, so node
- * can strip its types and run it directly — which is the whole reason the
- * logic was split out of `store.ts`, where `zustand` and `./api` in the
- * import graph put it out of reach of anything but `tsc`.
+ * be the larger change. `tierDelta.ts` deliberately imports nothing, which
+ * keeps it to pure arithmetic a check can call without standing anything up.
+ *
+ * That is NOT why node can run it. Measured: a `.ts` importing `zustand` runs
+ * fine under `node --experimental-strip-types`. What puts `store.ts` out of
+ * reach is its EXTENSIONLESS specifiers — `./api` rather than `./api.ts` —
+ * which node will not resolve. `tierDiff.ts`'s header states the full rule and
+ * the measurements behind it; this comment said otherwise until #55's audit.
  *
  * The rule worth executing is `retainBaseline`. "Keep the other tier" reads
  * obviously correct and has a silent failure mode: if a repeat solve moved

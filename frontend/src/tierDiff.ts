@@ -1,12 +1,30 @@
 /** Laying the retained tier beside the current one.
  *
  * Split out of `Viewport.tsx` for the reason `tierDelta.ts` was: the frontend
- * has no test runner, so logic inside a component is reachable only by `tsc`,
- * while `npm run check` can execute a plain `.ts` module. The constraint is the
- * EXTENSION -- the runner cannot load `.tsx` at all. This file also keeps no
- * imports of its own, which is a separate and weaker rule: it keeps the layout
- * pure arithmetic that a check can exercise without a renderer. That was given
- * as the reason the module is runnable until #55's audit; it is not.
+ * has no test runner, so logic left inside a component is reachable only by
+ * `tsc`, while `npm run check` can EXECUTE a module it can load.
+ *
+ * **What `npm run check` can actually load.** It runs
+ * `node --experimental-strip-types`. Measured under node v24.19.0:
+ *
+ *     .ts importing 'zustand'           runs
+ *     .ts importing './pure.ts'         runs
+ *     .ts importing './comp.tsx'        ERR_UNKNOWN_FILE_EXTENSION
+ *     .ts importing './pure'            ERR_MODULE_NOT_FOUND
+ *
+ * So a module is runnable if it is `.ts`, pulls nothing from a `.tsx`, and
+ * writes explicit extensions on relative imports. Two things that were given
+ * as the reason and are not: IMPORT-FREENESS (a `.ts` importing `three` runs
+ * fine) and the `.tsx` extension alone (`store.ts` is a `.ts` file that still
+ * cannot run, because of its extensionless specifiers). Both were corrected in
+ * #55 after an audit; this comment is the one place that states it, and the
+ * other sites point here rather than restating it, because seven paraphrases
+ * are how the wrong reason survived four corrections.
+ *
+ * This file additionally keeps NO imports at all. That is a separate and
+ * stricter rule than runnability requires, kept because it holds the layout to
+ * pure arithmetic: no renderer, no store, nothing to stand up before a check
+ * can call it.
  *
  * **Why side by side rather than superimposed.** `Viewport.tsx` settled this
  * before this file existed: "Two surfaces in the same place overlap closely

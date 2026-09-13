@@ -1,7 +1,10 @@
 /** Comparing one solve tier against another, on the same part.
  *
- * Split out of `store.ts` with no imports of its own, so it can be executed
- * directly rather than only typechecked. The frontend has no test runner, and
+ * Split out of `store.ts` with no imports of its own, which keeps it to pure
+ * arithmetic a check can call directly rather than only typecheck. (That is
+ * not why node CAN run it -- a `.ts` importing `zustand` runs fine, measured.
+ * What puts `store.ts` out of reach is its extensionless specifiers. See
+ * `tierDiff.ts`'s header for the full rule.) The frontend has no test runner, and
  * the rule below — which of two results to keep — is the kind that reads
  * correct and behaves wrong.
  *
