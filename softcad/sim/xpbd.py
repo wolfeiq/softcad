@@ -1514,12 +1514,17 @@ class XPBDSolver:
         process and 1.76e-11mm with the package imported -- and because the
         metric is scale-free the score stays above the limit either way, at
         0.53 and 0.89. Both warn, so that pair is NOT the order-dependence; it
-        is why no magnitude floor works. What made the validation tier answer
-        differently depending on what ran before it is measured on one test's
-        coherence: 0.3301 in the passing arm, 1.0110 in the failing one.
+        is why no magnitude floor works.
+
+        What made the validation tier answer differently is this test's own two
+        undeformed frames: 0.9283 and 0.7476 in the failing run, both above the
+        0.5 limit, against 0.330 and 0.334 for the same two solves in the
+        control run, both below it.
 
         (This read "Whether it fired depended on floating-point detail..."
-        until 2026-09-13, directly above a pair in which both arms fire.)
+        until 2026-09-13, directly above a pair in which both arms fire; and
+        then cited 0.3301/1.0110 as one test's pair until the attribution was
+        found to be disputed. PROBLEMS.md A1 carries the detail.)
 
         NOT A MAGNITUDE FLOOR, and not for want of trying. No absolute
         resolvable-displacement constant exists in this solver: the mesh

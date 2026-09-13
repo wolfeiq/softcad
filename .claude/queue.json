@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 172,
+  "next_id": 173,
   "tasks": [
     {
       "id": 1,
@@ -2300,6 +2300,18 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "tests/test_queue.py:258-261: text = (ROOT / '.claude' / 'LOOP.md').read_text(...); assert 'slow`/`solve` tier' in text or 'slow/solve' in text; assert 'force' in text. No assertion on 'Never run', and none on .claude/LOOP.md:388-392 which carries the actual prohibition."
+    },
+    {
+      "id": 172,
+      "seq": 172,
+      "front": false,
+      "kind": "fix",
+      "title": "Re-read the A1 instrumentation: #123's prose and its own evidence disagree about whose coherence 0.3301 is",
+      "why": "Queue #123's why says 'Test 22 is CLEARED ... its peak coherence tops out at 0.3301 in the passing arm (no warning) against 1.0110 in the failing one'. #123's OWN evidence block says something else: 'PER-SOLVE DATA, failing run: material 1 gives peak 0.0 -> coherence 0.9283 (warns) ... material 2 gives peak 0.0 -> 0.7476 (warns)' and 'CONTROL: the same two solves scoring 0.330 and 0.334'. #111 and #115 both list '0.3341, 0.3301' under 'Passing-run quiet solves' for test_a_trustworthy_comparison_still_certifies. So 0.3301 reads as the FAILING test's control-arm score, not test 22's passing-arm maximum, and a four-decimal coincidence between the two is not plausible. 1.0110 appears nowhere in the tree outside that one prose sentence -- not in any evidence field, not in .solve-tier/chunk-1.log. WHY IT MATTERS: PROBLEMS.md A1 briefly hardened the disputed attribution into a standing instruction ('do not source it to test 22's pair'), which has been withdrawn, and the paragraph that CLEARS test 22 rested on the same pair -- it now rests on the run-order argument instead, which does not need it. Nothing is currently asserted either way. TO RESOLVE: re-run the reproducer (8m13s failing arm, 6m03s control, per #123) with per-test attribution recorded, and either correct #123's why or restore the second line of evidence to the test-22 clearing. Do not resolve it by reasoning from the existing records; they are what disagree.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "grep -c '1.0110' .claude/queue.json -> 1, in #123's why. #123 evidence: 'PER-SOLVE DATA, failing run: material 1 gives peak 0.0 -> coherence 0.9283 (warns), then peaks 1.221625393 and 2.408236221 -> 0.2760 and 0.2727 (quiet); material 2 gives peak 0.0 -> 0.7476 (warns), then 0.158725861 and 0.316930615 -> 0.2843'; 'CONTROL, 6m03s: the same two tests with only tests/test_api.py on the command line -> 2 passed, the same two solves scoring 0.330 and 0.334'. #111/#115 evidence: 'Passing-run quiet solves: 0.2760, 0.2727, 0.2864, 0.2864, 0.2843(0.284373), 0.3341, 0.3301'."
     }
   ]
 }

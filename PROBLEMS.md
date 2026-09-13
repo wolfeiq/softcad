@@ -69,11 +69,24 @@ process — `xpbd.py` records the same frame at peak 7.70e-06mm in a bare proces
 1.76e-11mm with the package imported — and because the metric is scale-free the score stays
 above the limit either way, at 0.53 and 0.89. **That pair is not the order-dependence.** It
 is the evidence that magnitude does not decide the outcome, which is why no magnitude floor
-works. The order-dependence itself is measured on the FAILING test, below: its two solves
-score 0.9283 and 0.7476 with chunk 1's files imported, and pass with one file imported. Do
-not source it to test 22's 0.3301/1.0110 pair — that pair is used below to CLEAR test 22,
-and one measurement cannot both explain the failure and exonerate the thing it is measured
-on. An earlier version of this sentence did exactly that.
+works.
+
+**The order-dependence is the failing test's own undeformed frames, and it does have a quiet
+arm.** Queue #123's per-solve data: in the failing run those two frames score 0.9283 and
+0.7476, both above the 0.5 limit; in the control run "the same two solves" score 0.330 and
+0.334, both below it. Same frames, same code, different process state, opposite verdicts.
+That is the whole of it.
+
+Two corrections this section has had to make about its own evidence, kept because a reader
+will otherwise repeat them. An earlier version said "the quiet arm does not exist" — true of
+the 7.70e-06/1.76e-11 pair above, where both arms warn, and false of the pair that actually
+made the tier order-dependent. And an earlier version sourced the order-dependence to test
+22's coherence, on the strength of #123's prose; **that attribution is disputed by #123's own
+evidence block**, which reads 0.330 and 0.334 as the FAILING test's control-arm scores, and
+by #111 and #115, which both list 0.3341 and 0.3301 under "Passing-run quiet solves" for that
+same test. Nothing in the tree carries 1.0110 outside that one prose sentence. Whoever next
+touches this should re-read the instrumentation before asserting whose score 0.3301 is — and
+should note that the test-22-clearing paragraph below rests on the same disputed pair.
 
 (This paragraph read "Whether it fired turned on floating-point detail..." until
 2026-09-13, immediately above a pair in which both arms fire. An earlier version had a pair
@@ -86,9 +99,13 @@ tests are not required: running only the two relevant tests while importing all 
 gives the failure in 8m13s, at coherence 0.9283 and 0.7476 — the same 0.93 and 0.75 the
 3h51m run recorded — while the same two tests with one file imported pass. That is
 sufficiency, not exoneration: it does not show the other preceding tests are harmless. It
-does clear test 22, which ran immediately before the failing test in BOTH arms and warned
-in only one — its own peak coherence tops out at 0.3301 in the passing arm and reaches
-1.0110 in the failing one — so "test 22 ran" cannot be what produces the failure. Which
+does clear test 22, which ran immediately before the failing test in BOTH arms — so "test
+22 ran" cannot by itself be what produces the failure, since the same run order gives
+opposite outcomes. (This sentence used to rest on test 22's "own peak coherence ... 0.3301
+in the passing arm and 1.0110 in the failing one". That attribution is disputed — see above
+— so the clearing now rests on the run-order argument, which does not need it. If 0.3301
+turns out to be the failing test's score, this paragraph loses no force; if it turns out to
+be test 22's, it regains a second line of evidence.) Which
 import is responsible is still unpinned, and the floor below does not need to know.
 
 The other candidates are ruled out, though one of them not by the evidence first written
@@ -131,8 +148,10 @@ is dimensionless; `_RestDetector.feed`'s unnamed 1e-6 falls *between* the two ve
 this same frame (7.70e-06mm in a bare process, 1.76e-11mm with the package imported), so it
 would suppress one and not the other. The only expression that would work sits within 3.1x
 of the smallest genuine solve peak *this one test* produces (0.1587mm) and would start
-silencing real spikes. `xpbd.py:1525` is the measurement, and it covers that test rather
-than the chunk. A floor here would have been hand-picked — the defect the band in #95 was raised
+silencing real spikes. `xpbd.py`'s "NOT A MAGNITUDE FLOOR" paragraph carries the measurement, and
+it covers that test rather than the chunk. (Cited as `:1525` until 2026-09-13, which drifted
+when six lines were inserted above it — the same defect this file called out for
+`ROADMAP.md:8335`. Named rather than numbered now, so it cannot drift again.) A floor here would have been hand-picked — the defect the band in #95 was raised
 for.
 
 **The load gate closes this failure and not the class.** The metric does not measure
