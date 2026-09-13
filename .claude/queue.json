@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 175,
+  "next_id": 179,
   "tasks": [
     {
       "id": 1,
@@ -2350,6 +2350,61 @@
       ],
       "commit": "f4544d5",
       "done_seq": 48
+    },
+    {
+      "id": 175,
+      "seq": 175,
+      "front": false,
+      "kind": "fix",
+      "title": "The separation floor certifies a leaking-wall part: a hidden cavity and a solid part are indistinguishable to this measurement",
+      "why": "`signed_converged`'s floor branch in `ws.py` returns True whenever both grids read ~0 separation, justified in its comment by \"a uniform part with no enclosed cavity has its centre of buoyancy exactly on its centre of mass\". The code cannot tell that from the failure mode this feature already documents as its worst: a wall thinner than one cell leaks at BOTH grids, both report no cavity, and the separation reads zero because the envelope equals the solid.\n\nMeasured through the shipped handler -- box(20,20,30) minus sphere(r=9.9 at z=+5), a 0.1mm wall, resolutions [32,48]: separation 4.44e-14 mm trustworthy True, righting moment trustworthy True, certifiable True, and no disagreement note. The analytic sealed separation is +2.5608mm, strongly stable. Wrong by 100% of the value and marked trustworthy. The gate this replaced returned certifiable False for the same part, so it is a REGRESSION and not merely an unfixed gap.\n\nWHY IT IS NOT A ONE-LINE FIX, and why it is filed rather than patched in the same session. `fine.cavity_count` does NOT distinguish the two cases: a genuinely solid uniform part and a part whose cavity leaked both report zero cavities and an exactly-zero separation, because for uniform material the separation is zero by identity whenever the envelope equals the solid. The zero is an artifact of what was sampled rather than evidence of neutrality. So the measurement genuinely cannot tell them apart, and any gate reading only the two grids' separations will certify both or refuse both. Refusing both over-refuses every solid part, which is the defect the floor branch was added to fix.\n\nFOUR OPTIONS, none obviously right, and this is a decision about what the readout MEANS rather than a tolerance to tune:\n  (a) keep trustworthy True for the structural zero but exclude it from `certifiable`, accepting that a plain solid part is then never certifiable on this field;\n  (b) report an exactly-zero separation as a distinct VERDICT -- \"neutrally oriented, or an undetected cavity\" -- rather than as a number carrying a trust mark;\n  (c) derive a resolvability check on wall thickness so a hidden cavity can be ruled out, which is real work and is what `cell_mm` currently only warns about;\n  (d) require the caller to state whether the part is solid, the way `cavities_flooded` already makes them state the other thing the tool cannot see.\n\nFILED RATHER THAN FIXED. This gate has been revised four times in one session -- trust from containment alone, net force against the weight, the band-does-not-span-zero sign test, and this floor -- and every revision introduced a defect the next audit found. That is the non-convergence pattern recorded in #173, whose own conclusion is that such loops do not converge by iteration and should not be resolved by running another round. A fifth revision written in the same sitting is the failure mode rather than the fix.\n\nWHAT IS SAFE MEANWHILE: the unconditional note already reports the sampling cell and says a wall thinner than it leaks undetected. The defect is that `certifiable` -- the field the UI keys on -- contradicts that note.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "Driven through the shipped websocket handler: part = box(20,20,30) - sphere(9.9, center=(0,0,5)), uniform rho=2000, resolutions [32,48], cell 0.627mm against a 0.1mm wall. certifiable=True; 'centre of buoyancy above centre of mass' value=4.44089e-14 unc=5.02e-14 trustworthy=True; 'righting moment at small tilt' value=3.45684e-15 trustworthy=True; no disagreement notes. cavity_count 0 on both grids. Analytic: cavity V=4/3*pi*9.9^3=4064.4mm^3, solid=12000-4064.4=7935.6, CM_z=(-5*4064.4)/7935.6=-2.5609, CB_z=0, separation=+2.5608mm. Prior gate: separation_gap < abs(fine) = 5.018e-14 < 4.441e-14 = False, so v3 gave certifiable=False. Volume and net force converge here (7985->7949mm^3; 0.0781 +/- 0.000354 N), so the separation gate was the only refusal.",
+      "revisions": [
+        {
+          "title": "The separation floor certifies a leaking-wall part: a hidden cavity and a solid part are indistinguishable to this measurement",
+          "why": "ws.py signed_converged's floor branch returns True whenever both grids read ~0 separation, justified in its comment by 'a uniform part with no enclosed cavity has its centre of buoyancy exactly on its centre of mass'. The code cannot tell that from the failure mode this feature already documents as its worst: a wall thinner than one cell leaks at BOTH grids, both report no cavity, and the separation reads zero because envelope == solid. Measured through the shipped handler -- box(20,20,30) minus sphere(r=9.9 at z=+5), 0.1mm wall, resolutions [32,48]: separation 4.44e-14 mm trustworthy=True, righting moment trustworthy=True, certifiable=True, no disagreement note. The analytic sealed separation is +2.5608mm, strongly stable. Wrong by 100% of the value and marked trustworthy. The gate this replaced (separation_gap < abs(fine)) returned certifiable=False for the same part, so this is a REGRESSION.\\n\\nWHY IT IS NOT A ONE-LINE FIX, and why it is filed rather than patched in the same session.  does not distinguish the cases: a genuinely solid uniform part and a part whose cavity leaked BOTH report zero cavities and an exactly-zero separation, because for uniform material the separation is zero by identity whenever the envelope equals the solid. The zero is an artifact of what was sampled, not evidence of neutrality. So the measurement genuinely cannot tell them apart, and any gate reading only the two grids' separations will certify both or refuse both. Refusing both over-refuses every solid part, which is the v3 defect this branch was added to fix.\\n\\nOPTIONS FOR WHOEVER TAKES IT, none obviously right: (a) keep trustworthy=True for the structural zero but exclude it from , accepting that a plain solid part is then never certifiable on this field; (b) make the readout report a separation of exactly zero as a distinct verdict -- 'neutrally oriented OR an undetected cavity' -- rather than as a number with a trust mark; (c) derive a resolvability check on wall thickness so a hidden cavity can be ruled out, which is real work and is what  currently only warns about; (d) require the caller to state whether the part is solid. THIS IS A DECISION ABOUT WHAT THE READOUT MEANS, not a tolerance to tune.\\n\\nFILED RATHER THAN FIXED: this gate has now been revised four times in one session and each revision introduced a defect the next audit found (trust from contained alone; net force against the weight; the sign test; this floor). That is the non-convergence pattern recorded in #173, whose own conclusion is that such loops do not converge by iteration. A fifth revision written in the same sitting is the failure mode, not the fix.",
+          "reason": "Backticks in the filing command were interpreted by the shell, which ate three identifiers (fine.cavity_count, one `certifiable`, and cell_mm) via command substitution. Refiled from a file so the text is the text. Evidence field unchanged by this rewrite and carries the same loss; the measurements in it are intact."
+        }
+      ]
+    },
+    {
+      "id": 176,
+      "seq": 176,
+      "front": false,
+      "kind": "fix",
+      "title": "The contained=False note puts the sign reversal at 2700 kg/m^3; it reverses above the CLIPPED material's density",
+      "why": "`ws.py`'s `contained=False` note states the error as g*V_clipped*(rho_clipped - rho_water) and says its direction follows whether the clipped material is denser than the water the caller asked for -- correct. It then concludes \"Above about 2700 kg/m^3 of water the sign reverses\", which contradicts the formula one sentence earlier. 2700 is the TOP of the material range, i.e. the density above which reversal is guaranteed for every material; it is not the threshold. For the lightest material in the library, ABS at 1040 kg/m^3, the sign reverses above 1040.\n\nThis is the exact dimension the commit set out to repair. The previous note drew its direction from a hardcoded material range while `water_density_kg_m3` is a free caller parameter; the replacement still does, just with a different constant, and is wrong across the whole 1040-2700 band. At the two densities this module defines -- FRESH_WATER_KG_M3 998.2 and SEA_WATER_KG_M3 1025.0 -- the stated direction is right for every library material, so the wrong claim only bites a caller who supplies their own density, which is the case the parameter exists for.\n\nFIX: either condition the sentence on the actual clipped material's density, or say plainly that the direction depends on which material was clipped and this readout does not know.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "softcad/materials/model.py carries ABS at rho=1040.0 and a 2700.0 material, so the quoted 1040-2700 range is accurate and 1040 is real. By the note's own formula a clipped ABS part in water at 1200 kg/m^3 has rho_clipped - rho_water = -160, so the reported net is too POSITIVE, while the note printed at that density asserts it is 'too NEGATIVE ... ballast tuned on it errs unsafely' and places the reversal 1500 kg/m^3 further up."
+    },
+    {
+      "id": 177,
+      "seq": 177,
+      "front": false,
+      "kind": "fix",
+      "title": "TestTheTrustMarksMeanSomething inherits TestItReachesTheApp, so six websocket tests run twice and the README counts them",
+      "why": "tests/test_buoyancy.py declares `class TestTheTrustMarksMeanSomething(TestItReachesTheApp)` to reuse the `_fresh_store` and `_await_type` helpers, but pytest re-collects all six of the base class's test methods under the subclass. Four of those are full websocket runs on the loaded_finger seed, executed twice per suite run on a laptop whose gate has been OS-killed for memory five times.\n\nIt also inflates the headline count: README went 1619 -> 1627 on that commit, and six of the eight are re-runs rather than new coverage (5 new + 6 duplicated - 3 removed = +8). test_readme_honesty.py compares the README against what pytest collects, so both numbers move together and neither notices.\n\nFIX: extract the two helpers to module-level functions, as the file's own earlier `_fresh_store` and `_await_type` already are, and drop the inheritance.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "pytest tests/test_buoyancy.py --collect-only -q reports 32 tests including both TestItReachesTheApp::test_the_readout_reaches_the_browser_with_a_basis and TestTheTrustMarksMeanSomething::test_the_readout_reaches_the_browser_with_a_basis, and the same duplication for test_both_cavity_readings_are_reachable, test_a_part_with_no_material_is_refused_with_its_own_message, test_bad_resolutions_are_refused, test_the_app_can_launch_it and test_the_route_is_registered_and_dispatched."
+    },
+    {
+      "id": 178,
+      "seq": 178,
+      "front": false,
+      "kind": "fix",
+      "title": "The 1e-15 newton floor's stated reason names a division that does not exist in the function",
+      "why": "`signed_converged`'s net-force floor is justified in comment as keeping \"an exact 0.0/0.0 from dividing the comparison by nothing\". The function never divides: the comparison is abs(b - a) <= MASS_CONVERGED_CHANGE * scale, a multiplication. With the floor removed and both grids at exactly 0.0 the expression is 0.0 <= 0.0, which is True -- the same answer the floor gives, with no division and no error.\n\nSo the comment describes a failure that cannot occur, and misses what the constant actually does: it silently converts 'both grids read a net force below 1e-15 N' into converged. That is the opposite of the line the same commit deleted -- 'A genuinely neutral part now reports undetermined. That is the true answer and not a failure of the test.' No consequence today, since measured net forces run 3.9e-05 to 7.8e-02 N and float noise on weight-minus-buoyancy is ~1e-17, so the branch is unreachable for this quantity. Fix the comment, or drop the floor for net force and keep it only for the separation, where a structural zero is real.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "The two lines disagree directly: the comment says the floor keeps an exact 0.0/0.0 from dividing the comparison by nothing, and the return statement is abs(b - a) <= MASS_CONVERGED_CHANGE * scale. In Python abs(0.0-0.0) <= 0.02*0.0 evaluates True with no ZeroDivisionError."
     }
   ]
 }
