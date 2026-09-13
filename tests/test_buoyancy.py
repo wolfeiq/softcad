@@ -441,3 +441,75 @@ class TestWhatItCannotSee:
         assert coarse > truth, "coarse grids overstate the displaced volume"
         assert fine < truth, "fine grids understate it"
         assert abs(fine - truth) < abs(coarse - truth), "refining still helps"
+
+
+class TestTheTrustMarksMeanSomething:
+    """The gating has now shipped wrong twice, in opposite ways, because nothing
+    tested it: the numbers stay identical and only the trust marks move.
+
+    First version took `trustworthy` from `contained` alone and ignored every
+    two-grid gap it had just computed. Second gated the net force against the
+    WEIGHT, which let a near-neutral part pass with a band spanning zero -- and
+    a swimmer is ballasted near-neutral on purpose. Both counter-examples are
+    pinned here.
+
+    The rule: for a SIGNED quantity whose meaning is its sign, converged means
+    the uncertainty band does not span zero.
+    """
+
+    @staticmethod
+    def _gates(part, coarse=32, fine=48):
+        c = buoyancy(part, resolution=coarse)
+        f = buoyancy(part, resolution=fine)
+        net_gap = abs(f.net_downward_force_n - c.net_downward_force_n)
+        sep_gap = abs(f.separation_mm - c.separation_mm)
+        return {
+            "fine": f,
+            "net_converged": net_gap < abs(f.net_downward_force_n),
+            "separation_converged": sep_gap < abs(f.separation_mm),
+            "net_gap": net_gap,
+            "sep_gap": sep_gap,
+        }
+
+    def test_a_near_neutral_part_whose_sign_is_undetermined_is_not_converged(self):
+        """The second version's counter-example.
+
+        A part 0.05% off neutral buoyancy: the two grids report net forces of
+        opposite tendency, so "does it sink" has no answer. Gating against the
+        WEIGHT passed this, because the allowance was 19x the gap.
+        """
+        near_neutral = Material(name="near", E=2.0e5, nu=0.45, rho=1066.54)
+        part = (sc.box((20.0, 20.0, 20.0))
+                - sc.sphere(5.0, center=(0.0, 0.0, 3.0))).with_material(
+            mfield.uniform(near_neutral))
+
+        gates = self._gates(part)
+        assert gates["net_gap"] >= abs(gates["fine"].net_downward_force_n), (
+            "premise: the uncertainty band must span zero for this to test "
+            "anything")
+        assert gates["net_converged"] is False, (
+            "a net force whose sign the two grids disagree about cannot be "
+            "trustworthy, however small it is next to the part's weight")
+
+    def test_two_grids_that_disagree_about_stability_are_not_converged(self):
+        """The separation gate was an absolute 0.05mm while the separation's
+        whole range here is 0.003-0.1mm, so it could never bind. These two grids
+        disagree about whether the part hangs upright."""
+        part = (sc.box((20.0, 20.0, 20.0))
+                - sc.sphere(9.0, center=(0.6, 0.0, 0.05))).with_material(
+            mfield.uniform(DENSE))
+
+        gates = self._gates(part)
+        assert gates["separation_converged"] is False, (
+            "one grid says stable and the other says not; that is the whole "
+            "meaning of the quantity and it has not settled")
+
+    def test_a_clearly_sinking_part_does_converge(self):
+        """The gate must not simply refuse everything: a part far from neutral
+        with no leaking cavity has a determined sign on both grids."""
+        part = sc.sphere(10.0).with_material(mfield.uniform(DENSE))
+
+        gates = self._gates(part)
+        assert gates["fine"].sinks is True
+        assert gates["net_converged"] is True
+        assert gates["net_gap"] < abs(gates["fine"].net_downward_force_n)

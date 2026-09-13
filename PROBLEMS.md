@@ -511,9 +511,11 @@ and returns one of `reachable`, `out_of_reach`, `unmodelled` or `unverified`.
 
 `unmodelled` is the verdict that pays for the stage. A submerged design asking for thrust,
 swim speed and cycle life is told, before any geometry exists, that **1 of 4 targets is
-answerable** -- because searching this codebase for drag, added mass, buoyancy or a Reynolds
-number outside the pneumatic tube model finds nothing, so a submerged part is solved exactly
-as a part in air. A closing gripper is told at the same point that 90 deg needs 441 mm of
+answerable** -- because searching this codebase for drag, added mass or a Reynolds number
+outside the pneumatic tube model finds nothing, so a submerged part is SOLVED exactly as a
+part in air. (Buoyancy is measured since #174, as a static readout beside the solve rather
+than inside it, which is why the count is unchanged: added mass is the dominant term for a
+soft body accelerating in water and is still absent.) A closing gripper is told at the same point that 90 deg needs 441 mm of
 actuator, which is C1 stated where it can still change the design rather than after it.
 
 **Stage 3 (Internals) has two pieces.** The first is `sim/interface.py` plus the
@@ -548,7 +550,7 @@ readout cannot tell a flooded chamber from a gas-filled one, so it reports both 
 makes the user choose. Stage 8 (Control) is at zero
 entirely. (This paragraph listed four of the nine and called them "the rest".)
 
-**Stage 8 (Control) has no code at all**, and neither do the nine remaining parts of
+**Stage 8 (Control) has no code at all**, and neither do the eight remaining parts of
 Stage 3 listed above. Searching `softcad/` and `frontend/src` for tendons, fibre winding,
 electrodes, SMA, sensors, glands, MJCF or MuJoCo returns nothing. Buoyancy is no longer
 among them: #174 shipped `softcad/buoyancy.py`, `measure.displaced_volume` and a

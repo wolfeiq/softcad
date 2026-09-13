@@ -3077,19 +3077,35 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
     # an uncertainty of 0.0296 N -- a band spanning zero, so "does it sink" was
     # undetermined -- ship marked trustworthy.
     #
-    # The SCALES differ by quantity and that is the point. Volume takes a
-    # relative test. Net force is compared against the BUOYANT force rather than
-    # against itself, because a neutrally buoyant part has a net near zero and a
-    # relative test there divides by nothing. Separation is compared in absolute
-    # mm for the same reason and at the same 0.05mm the mass readout uses for a
-    # centre of mass, which is what it is a difference of.
+    # VOLUME takes a relative test, like the mass readout's.
+    #
+    # NET FORCE and SEPARATION do not, and neither takes an absolute one. Both
+    # are SIGNED quantities whose entire meaning is their sign -- does it sink,
+    # does it hang upright -- so the test that matters is whether the
+    # uncertainty band spans zero. If the two grids straddle it, the sign is
+    # undetermined and no tolerance makes it determined.
+    #
+    # Two earlier versions of this got it wrong in opposite ways. The first took
+    # trust from `contained` alone and ignored the gaps entirely. The second
+    # gated net force against the WEIGHT, on the reasoning that a near-neutral
+    # part has a net near zero and a relative test divides by nothing -- true,
+    # but an unrelated scale does not test the thing that matters. Measured, a
+    # part 0.05% off neutral: net +3.88e-05 N with a gap of 8.22e-05 N, a band
+    # straddling zero, against an allowance of 1.56e-03 N -- 19x the gap, so it
+    # passed. A swimmer is ballasted near-neutral on purpose, so that is the
+    # target morphology rather than an edge case. The same version gated the
+    # separation at an absolute 0.05mm while the separation's whole range here
+    # is 0.003-0.1mm, so the gate could never bind: two grids disagreeing about
+    # whether a part hangs upright (-0.000 against +0.031) passed it.
+    #
+    # A genuinely neutral part now reports undetermined. That is the true answer
+    # and not a failure of the test.
     volume_gap = gap("displaced_mm3")
     volume_converged = volume_gap <= MASS_CONVERGED_CHANGE * abs(fine.displaced_mm3)
-    force_scale = max(abs(fine.buoyant_force_n), abs(fine.weight_n))
     net_gap = gap("net_downward_force_n")
-    net_converged = net_gap <= MASS_CONVERGED_CHANGE * force_scale
+    net_converged = net_gap < abs(fine.net_downward_force_n)
     separation_gap = gap("separation_mm")
-    separation_converged = separation_gap <= 0.05
+    separation_converged = separation_gap < abs(fine.separation_mm)
     moment_gap = gap("righting_moment_n_mm_per_rad")
     settled = fine.contained
     built = [
@@ -3133,8 +3149,11 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
                    "buoyant, since otherwise it also accelerates and the "
                    "moment depends on the reference point. " + basis),
             uncertainty=moment_gap,
-            # It is the product of the two above, so it is settled only if both
-            # are: a converged force times an unsettled separation is unsettled.
+            # Buoyant force times separation. The buoyant force is
+            # rho*g*displaced, so `volume_converged` IS the gate on it -- not
+            # `net_converged`, which is a different quantity and gated on its
+            # own sign. An earlier comment here said "the two above", naming the
+            # net force, which is not what this tests.
             trustworthy=bool(settled and separation_converged and volume_converged),
         ),
     ]
@@ -3194,13 +3213,18 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
 
     if not fine.contained:
         notes.append(
-            "THE SAMPLED BOX DOES NOT CONTAIN THE PART. Displaced volume and "
-            "weight are LOWER BOUNDS. The other three are not bounds at all and "
-            "the direction matters: net downward force is a difference of two "
-            "lower bounds, so on a part that FLOATS the reported value is closer "
-            "to zero than the truth rather than further from it; and the "
-            "separation is a difference of two centroids, which a clipped fin can "
-            "move either way or through zero. Pass explicit `bounds`.")
+            f"THE SAMPLED BOX DOES NOT CONTAIN THE PART. Displaced volume and "
+            f"weight are LOWER BOUNDS. The net force is not: the error is "
+            f"g*V_clipped*(rho_part - rho_water), so its direction follows "
+            f"whether the clipped material is denser than water, not whether the "
+            f"part floats. Every material in this project is 1040-2700 kg/m^3 "
+            f"and a clipped fin is solid by construction, so the reported net "
+            f"force is normally too NEGATIVE — a floating part reads as floating "
+            f"harder than it does, and ballast tuned on it will be wrong in the "
+            f"unsafe direction. Measured on a clipped hollow body at "
+            f"{fine.water_density_kg_m3:g} kg/m^3: 6.6% further from zero, not "
+            f"closer. The separation is a difference of two centroids and is not "
+            f"bounded in either direction. Pass explicit `bounds`.")
 
     certifiable = bool(settled and volume_converged and net_converged
                        and separation_converged)
