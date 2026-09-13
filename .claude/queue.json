@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 181,
+  "next_id": 184,
   "tasks": [
     {
       "id": 1,
@@ -2443,6 +2443,42 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "Run in the repo this cycle. `python scripts/workqueue.py churn 179` prints \"frontend/src/tierDiff.ts: 2 repair commits in 7 days\" listing a38cd2b and ead3c66, then \"Below the repair limit; proceed.\" `git log --oneline --since=\"7 days ago\" -- frontend/src/tierDiff.ts` returns six commits. Checking each against the queue's recorded `commit` fields: ead3c66 closes #55, a38cd2b closes #54, 3d2d1d0 closes #52 (a feature, which churn's kind==fix filter skips), and 41cc5bd, 67959fa and d5b7a57 close nothing. The three unattributable ones are all repairs to the same header paragraph -- their subjects say so -- and two of the three were themselves corrections of the correction before."
+    },
+    {
+      "id": 181,
+      "seq": 181,
+      "front": false,
+      "kind": "fix",
+      "title": "Condition 1 names only `.tsx` as the refused in-graph extension, but a `.css`/`.json`/`.txt` import kills the check too, and the header now states that nowhere",
+      "why": "frontend/src/tierDiff.ts:33-35 gives condition 1 as \"no `.tsx` anywhere in the loaded graph\", and lines 44-51 relegate every other extension to a parenthetical about ENTRIES, closing with \"for `npm run check` the entries are fixed anyway ... so nothing done to a module under test can make an entry-extension rule fail\". That last clause tells a reader the extension question is an entry-only concern. It is not: a module under test that imports a non-source file by relative specifier satisfies all three graph-wide conditions -- no `.tsx`, explicit extension, erasable syntax -- and still kills the entry process.\n\nTHIS IS A REGRESSION INTRODUCED BY THE THREE-CONDITION REWRITE. The superseded header said \"a module runs if it is `.ts`, pulls nothing from a `.tsx`, writes explicit extensions...\", which at least implied an extension constraint across the graph. The rewrite dropped it and replaced it with a sentence actively dismissing it. Same defect class as the one cd46c4d was filed to fix: the designated-authoritative statement is under-strict, so a developer obeying it breaks the check.\n\nThe shape is LIVE in this repo -- `frontend/src/App.tsx:2` and `main.tsx:3` already import CSS. Neither is reachable from `npm run check` today, which is why nothing is red; move any logic that imports a stylesheet into a checked module and the check dies with no hint from the header.\n\nFIX: state condition 1 as what it measures -- node refuses to LOAD anything whose extension it has no loader for, `.tsx` among them, and that applies to every module in the graph, not just the entry. `import type` still never becomes a load. Then the `.json`/`.txt`/`.css` results belong in the first table as rows rather than in an entry-scoped aside, and the aside should stop saying extensions cannot matter to a module under test.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Measured under node v24.19.0, probes beneath `frontend/`: `import d from './d.json'` in a `.ts` entry -> TypeError ERR_IMPORT_ATTRIBUTE_MISSING; `import './s.css'` in a `.ts` entry -> TypeError ERR_UNKNOWN_FILE_EXTENSION, Unknown file extension \".css\". Both files carry explicit extensions, neither is a `.tsx`, and the importer is erasable TypeScript -- conditions 1, 2 and 3 all hold and the process dies. The header's only mention of `.json` and `.txt` is inside \"WHAT IS NOT A CONDITION: the extension being `.ts`. Measured, `.mts`, `.cts`, `.mjs`, `.cjs` and `.js` entries all run\", i.e. scoped to entries, and `.css` is not mentioned at all. `frontend/src/App.tsx:2` and `frontend/src/main.tsx:3` carry the live CSS imports."
+    },
+    {
+      "id": 182,
+      "seq": 182,
+      "front": false,
+      "kind": "fix",
+      "title": "The queue exemption is whole-file and permanent, so the canonical rule already has a second retained statement the guard cannot see",
+      "why": "tests/test_sweep_ui.py exempts `.claude/queue.json` wholesale, on the stated ground that a finding quoting an error it measured is evidence rather than a second explanation. But `workqueue.py` never prunes -- `cmd_done` only sets `status` -- so the queue holds every task ever filed. #179's `why` is not a quoted measurement: it is a full prose restatement of the mechanism, NUMBERED AGAINST THE SUPERSEDED FOUR-CONDITION LIST, retained forever in the one file the loop reads as instructions every cycle, and structurally invisible to the guard.\n\nSo the header's claim that the test catches \"a second file EXPLAINING the mechanism\" is already false for the file most likely to accumulate one, and the exemption I took deliberately is wider than the reason I gave for it.\n\nFIX, one of: narrow the exemption to a quoted-evidence region rather than the whole file; or keep the exemption and stop the header claiming the guard catches every second explanation; or -- probably best -- have the filings cite the header rather than restate it, which is the discipline this whole line of work landed on for every other site.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "queue.json #179 `why` reads \"condition 4 (erasable syntax) IS transitive ... while condition 1 (`.ts`) is NOT\", against a header that lists three conditions in which 1 is `.tsx` and 3 is erasable syntax. Counted over queue.json: 180 tasks, 50 done, 6 node-error-code occurrences, all in #179. Nothing removes done tasks, so that count only grows."
+    },
+    {
+      "id": 183,
+      "seq": 183,
+      "front": false,
+      "kind": "fix",
+      "title": "#180's title and evidence no longer reproduce: churn 179 now reports the limit reached, not 'proceed'",
+      "why": "#180's body is correct -- `cmd_churn` selects only done `kind: fix` tasks carrying a `commit` (scripts/workqueue.py:724-726), so repairs taken straight off an audit go uncounted. But its title asserts \"rule 10 never fires\", and its `evidence` quotes `churn 179` printing \"2 repair commits in 7 days\" and \"Below the repair limit; proceed.\" Both were true when written and are false at HEAD, because cd46c4d closed #179 as a fix with a recorded commit and is now counted.\n\n#180 is `todo`. Whoever picks it up runs the one command its evidence names, gets output contradicting it, and reads the finding as WRONG rather than as STALE. The underlying defect is real and unfixed.\n\nFIX: re-word the title to what the body argues -- churn undercounts repairs that bypassed the queue -- and re-state the evidence as the historical reading it is, naming the commit that changed it. Worth folding into #180 by rewrite rather than carrying as a separate task.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "`python scripts/workqueue.py churn 179` at HEAD prints \"frontend/src/tierDiff.ts: 3 repair commits in 7 days  <-- at the repair limit\", listing a38cd2b #54, ead3c66 #55 and cd46c4d #179, then \"REPAIR LIMIT REACHED: frontend/src/tierDiff.ts\". `git log --oneline --since=\"7 days ago\" -- frontend/src/tierDiff.ts` now returns seven commits, not the six #180's evidence quotes."
     }
   ]
 }
