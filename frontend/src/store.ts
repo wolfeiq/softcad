@@ -5,8 +5,13 @@ import type {
 import { retainBaseline, type SolveData } from './tierDelta'
 
 // Re-exported so components keep importing their store-adjacent helpers from
-// one place; the logic lives in `tierDelta.ts` because that file has no
-// imports of its own and can therefore be run directly.
+// one place; the logic lives in `tierDelta.ts` so a check can call it without
+// standing up this store. Not because that file "has no imports and can
+// therefore be run directly" -- which is what this comment said until #55, and
+// is false: a `.ts` importing `zustand` runs fine. THIS file is the reason the
+// split was needed and also the counter-example to that explanation. It cannot
+// be run because its specifiers carry no extensions (`./api`, not `./api.ts`);
+// adding them makes it run. `tierDiff.ts`'s header has the measured rule.
 export { solveDelta, tierLabel, type SolveDelta } from './tierDelta'
 export type { SolveData } from './tierDelta'
 

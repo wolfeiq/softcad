@@ -27,7 +27,7 @@ python -m uvicorn softcad.api.app:app --reload --port 8000
 
 # frontend (in a second terminal)
 cd frontend && npm install && npm run dev   # http://localhost:5173
-cd frontend && npm run check               # executable checks for tierDelta.ts
+cd frontend && npm run check               # executable checks: tierDelta.ts, tierDiff.ts
 cd frontend && npm run build               # tsc -b + production bundle
 
 # tests + the M0 scripted demo

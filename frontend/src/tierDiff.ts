@@ -11,15 +11,26 @@
  *     .ts importing './pure.ts'         runs
  *     .ts importing './comp.tsx'        ERR_UNKNOWN_FILE_EXTENSION
  *     .ts importing './pure'            ERR_MODULE_NOT_FOUND
+ *     .ts containing `enum E {}`        ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX
+ *     .ts with a parameter property     ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX
  *
- * So a module is runnable if it is `.ts`, pulls nothing from a `.tsx`, and
- * writes explicit extensions on relative imports. Two things that were given
- * as the reason and are not: IMPORT-FREENESS (a `.ts` importing `three` runs
- * fine) and the `.tsx` extension alone (`store.ts` is a `.ts` file that still
- * cannot run, because of its extensionless specifiers). Both were corrected in
- * #55 after an audit; this comment is the one place that states it, and the
- * other sites point here rather than restating it, because seven paraphrases
- * are how the wrong reason survived four corrections.
+ * So a module runs if it is `.ts`, pulls nothing from a `.tsx`, writes explicit
+ * extensions on relative imports, and uses only ERASABLE TypeScript — strip-only
+ * mode refuses `enum`, `namespace` and parameter properties, which no file here
+ * uses today. The first three conditions apply TRANSITIVELY: an imported
+ * `./x.ts` must satisfy them too, or the import fails rather than the importer.
+ *
+ * Three things that were given as the reason and are not. IMPORT-FREENESS: a
+ * `.ts` importing `three` runs fine. The `.tsx` EXTENSION ALONE: `store.ts` is a
+ * `.ts` file that still cannot run, and adding explicit extensions to its
+ * specifiers makes it run, which is what identifies the real cause. And any of
+ * the first three conditions taken as SUFFICIENT: the last row is a module that
+ * satisfies all of them and is still refused.
+ *
+ * Corrected across #55 after three audits. This comment is the one place that
+ * states the rule; every other site points here rather than restating it,
+ * because eight paraphrases are how the wrong reason survived four
+ * corrections — including two corrections that each missed a copy.
  *
  * This file additionally keeps NO imports at all. That is a separate and
  * stricter rule than runnability requires, kept because it holds the layout to
