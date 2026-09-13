@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 167,
+  "next_id": 170,
   "tasks": [
     {
       "id": 1,
@@ -1982,11 +1982,18 @@
       "front": false,
       "kind": "fix",
       "title": "Three analysis kinds are labelled but have no UI trigger, and a test called `_reach_the_browser` does not reach it",
-      "why": "e95ecc0's message says `retained: True` 'takes down the whole results view, including the quantities just computed'. It cannot, today: nothing in the frontend can produce that message. frontend/src/store.ts sends `run_analysis` nine times (lines 349, 356, 365, 373, 380, 389, 397, 404, 412) and none carries kind `mass_properties`; the only trace of the kind in the whole frontend is a display label at SweepPanel.tsx:57. So SweepPanel.tsx:240 can never be handed that `retained`, and the fix repaired a wire contract rather than a live crash. The claim was mine and it overstated. THE REAL FINDING IS THE GAP IT EXPOSES. ws.ANALYSIS_KINDS has twelve entries and three of them -- rod, material_fit and mass_properties -- are labelled and unreachable. test_analyses_are_retained_per_kind.py:238 `test_every_server_kind_has_a_label` reads like the cross-boundary check and passes on a label with no trigger behind it, and tests/test_api.py:666 `test_mass_properties_reach_the_browser` opens the websocket and sends the message ITSELF, so its name and its docstring -- 'a capability that stops at the Python layer is the bug most of this project's recent work has been about' -- describe something it does not verify. Either give the three kinds triggers, or add a check that every kind in ANALYSIS_KINDS is either sent from store.ts or listed as deliberately API-only, so the difference is recorded rather than assumed.",
+      "why": "e95ecc0's message says `retained: True` 'takes down the whole results view, including the quantities just computed'. It cannot, today: nothing in the frontend can produce that message. frontend/src/store.ts sends `run_analysis` TEN times (store.ts:350, 357, 366, 374, 381, 391, 400, 408, 415, 423 -- recounted 2026-09-13; the earlier 'nine times' list was stale and every line number in it was off) and none carries kind `mass_properties`; the only trace of the kind in the whole frontend is a display label at SweepPanel.tsx:58 (:57 is fraction_sensitivity). So SweepPanel.tsx:240 can never be handed that `retained`, and the fix repaired a wire contract rather than a live crash. The claim was mine and it overstated. THE REAL FINDING IS THE GAP IT EXPOSES. ws.ANALYSIS_KINDS has THIRTEEN entries and three of them -- rod, material_fit and mass_properties -- are labelled and unreachable. test_analyses_are_retained_per_kind.py:238 `test_every_server_kind_has_a_label` reads like the cross-boundary check and passes on a label with no trigger behind it, and tests/test_api.py:666 `test_mass_properties_reach_the_browser` opens the websocket and sends the message ITSELF, so its name and its docstring -- 'a capability that stops at the Python layer is the bug most of this project's recent work has been about' -- describe something it does not verify. Either give the three kinds triggers, or add a check that every kind in ANALYSIS_KINDS is either sent from store.ts or listed as deliberately API-only, so the difference is recorded rather than assumed.\n\nRECOUNTED 2026-09-13 while correcting PROBLEMS.md D1b (#160). The gap this task records is now also recorded in the register, at D1b's 'what is still unreachable' list, which states ten sends against thirteen kinds and names material_fit, rod and mass_properties. This task is still the one that FIXES it; the register only describes it. Keep them in step, or the next correction of one will contradict the other.",
       "status": "todo",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "grep -rn \"type: 'run_analysis'\" frontend/src/ -> 9 hits: parameter_sweep, material_table, chamber_fill, inverse_design, interface_strain, load_sensitivity, curl_curve, convergence, strain_margin. grep -rn 'mass_properties' frontend/src/ -> one hit, SweepPanel.tsx:57. Independently re-run: nine kinds in store.ts, mass_properties absent."
+      "evidence": "grep -rn \"type: 'run_analysis'\" frontend/src/ -> 9 hits: parameter_sweep, material_table, chamber_fill, inverse_design, interface_strain, load_sensitivity, curl_curve, convergence, strain_margin. grep -rn 'mass_properties' frontend/src/ -> one hit, SweepPanel.tsx:57. Independently re-run: nine kinds in store.ts, mass_properties absent.",
+      "revisions": [
+        {
+          "title": "Three analysis kinds are labelled but have no UI trigger, and a test called `_reach_the_browser` does not reach it",
+          "why": "e95ecc0's message says `retained: True` 'takes down the whole results view, including the quantities just computed'. It cannot, today: nothing in the frontend can produce that message. frontend/src/store.ts sends `run_analysis` nine times (lines 349, 356, 365, 373, 380, 389, 397, 404, 412) and none carries kind `mass_properties`; the only trace of the kind in the whole frontend is a display label at SweepPanel.tsx:57. So SweepPanel.tsx:240 can never be handed that `retained`, and the fix repaired a wire contract rather than a live crash. The claim was mine and it overstated. THE REAL FINDING IS THE GAP IT EXPOSES. ws.ANALYSIS_KINDS has twelve entries and three of them -- rod, material_fit and mass_properties -- are labelled and unreachable. test_analyses_are_retained_per_kind.py:238 `test_every_server_kind_has_a_label` reads like the cross-boundary check and passes on a label with no trigger behind it, and tests/test_api.py:666 `test_mass_properties_reach_the_browser` opens the websocket and sends the message ITSELF, so its name and its docstring -- 'a capability that stops at the Python layer is the bug most of this project's recent work has been about' -- describe something it does not verify. Either give the three kinds triggers, or add a check that every kind in ANALYSIS_KINDS is either sent from store.ts or listed as deliberately API-only, so the difference is recorded rather than assumed.",
+          "reason": "Counts were stale: store.ts sends ten times not nine, ANALYSIS_KINDS has thirteen not twelve, and every cited line number had drifted. Found by the auditor on a3845f1, which recorded the correct counts in PROBLEMS.md D1b -- leaving the task and the register disagreeing about the same gap."
+        }
+      ]
     },
     {
       "id": 150,
@@ -2229,6 +2236,42 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "ecoflex_00_30, E=68.9 kPa. Solved at `poisson_override=None` (nu clipped to 0.499) then differentiated at DEFAULT_POISSON=0.45: bulk = E/(3(1-2nu)) is 1.14833e7 Pa vs 2.29667e5 Pa, a factor of exactly 50.0, and mu = E/(2(1+nu)) is 22981.99 vs 23758.62. `constitutive()` returns an identical pair in both cases, so nothing in the result distinguishes them. The gap is already visible: tests/test_fraction_sensitivity.py:36-39 records a golden strain energy that moved in the eighth significant figure from this same switch, on a nu=0.45 material where the bulk modulus barely moves."
+    },
+    {
+      "id": 167,
+      "seq": 167,
+      "front": false,
+      "kind": "fix",
+      "title": "D1's cell says 'the remainder is not a wiring gap' two sentences before saying modulus_gradient has no route",
+      "why": "PROBLEMS.md:298 opens the Differentiable-by-default cell with '**Partly, and the remainder is not a wiring gap.**' and then, in the SAME CELL, writes '`modulus_gradient` (`sim/tier2.py:1929`) computes `dJ/dk` and **no route reaches it**'. A built, tested gradient that nothing calls IS a wiring gap and nothing else. D1b:351 says so in the document's own words -- 'reachable from no route at all', filed under ':348 What is still unreachable'. So the register contradicts itself across two sections and within one table cell.\n\nTHIS IS MINE, AND IT IS THE FOURTH OF ITS KIND IN ONE EDIT. a3845f1 caught and fixed three contradictions of exactly this shape -- the fab row, the rod row and the D1b headline, each a summary claiming reachability above a footnote denying it -- and then shipped a fourth in the one cell that was written from scratch rather than narrowed. The summary is defensible only if 'the remainder' silently means 'the geometry part of the remainder', which the cell does not say.\n\nFIX: say what is true at both grains in the summary itself -- geometry parameters are blocked structurally and that part is NOT a wiring gap; modulus_gradient is a wiring gap and is the only one left in D1's subject. High severity because it is a live self-contradiction in the document of record, introduced by the commit that exists to remove self-contradictions from it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "PROBLEMS.md:298 'Partly, and the remainder is not a wiring gap. ... `modulus_gradient` ... and **no route reaches it**.' against PROBLEMS.md:351 '`modulus_gradient` (`sim/tier2.py:1929`) is reachable from no route at all.' The unreachability itself is correct and was confirmed repo-wide: grep finds modulus_gradient only in tier2.py (def :1929, prose :1165, :1755), ws.py:2405 prose, tests/test_modulus_gradient.py, tests/test_load_sensitivity.py prose, and the .md/queue records -- no scripts/, no examples/, no api/ import, no CLI."
+    },
+    {
+      "id": 168,
+      "seq": 168,
+      "front": false,
+      "kind": "fix",
+      "title": "PROBLEMS.md D2 says Stage 1 and Stage 3 have no code, 29 lines after saying both exist",
+      "why": "Two flatly false sentences in the document of record, in the section immediately after the one #160 corrected. PROBLEMS.md:391 heads D2 'Three product stages are at zero' and :422 states 'Stage 1 (Describe), Stage 3 (Internals) and Stage 8 (Control) have no code at all. Verified by search'. The same section's own body refutes both: :393 'Stage 1 (Describe) now exists. softcad/describe.py plus /describe, /describe/options and /describe/project' and :406 'Stage 3 (Internals) has its first piece. sim/interface.py plus the interface_strain analysis'. :419 even says 'The rest of Stage 3 ... is still at zero, as is Stage 8', three lines before :422 contradicts it. Only Stage 8 is at zero.\n\nPre-existing -- the line dates to bd35d7a, the original writing, and has never been updated -- but a future reader citing :422 writes a false claim, which is the failure mode #160 exists to stop, and it sits in the section next door. The heading needs correcting too, not just the sentence.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "ls softcad/describe.py softcad/sim/interface.py -> 17591 bytes and 9039 bytes, both present. git log -S 'have no code at all' -- PROBLEMS.md returns only bd35d7a."
+    },
+    {
+      "id": 169,
+      "seq": 169,
+      "front": false,
+      "kind": "fix",
+      "title": "D1b's fab bullet cites export.py:555 for `compensate`; :555 is `compensation`",
+      "why": "PROBLEMS.md:362-363 reads '`compensate` is imported into `api/export.py` for the `/shrinkage` route alone (`:555`)'. export.py:555 is `factors = compensation(body.shrinkage, body.kind)` -- a different function. `compensate` is called at :556, imported at :23. The conclusion is sound and the rest of the sentence checks out, so this is a citation one line off rather than a wrong claim. Worth fixing because this same commit corrected a 33-line-off tetgen citation in the same pass: the document is held to exact line grain, and a register that cites loosely invites the next reader to cite loosely.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "grep -n 'compensate\\|compensation' softcad/api/export.py -> 23: compensate, 24: compensation, 555: factors = compensation(...), 556: enlarged = compensate(...). Nothing else calls either."
     }
   ]
 }
