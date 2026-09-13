@@ -2332,7 +2332,14 @@ async def _run_fraction_sensitivity(websocket, record, params: dict, request_id)
                                "done": 0, "total": 1})
 
     def measure():
-        return fraction_gradient(snapshot.mesh, bcs, snapshot.result)
+        # The law the retained solve actually used, taken as a PAIR. Passing
+        # neither -- which this did until #161 -- assembles neo_hookean
+        # against a Yeoh solve, so R(u*) != 0 and the route reports "not at
+        # equilibrium, re-solve", which cannot help because re-solving
+        # reproduces the same state. Every soft preset in this repo is yeoh.
+        model, coeffs = snapshot.result.constitutive()
+        return fraction_gradient(snapshot.mesh, bcs, snapshot.result,
+                                 model=model, coeffs=coeffs)
 
     (gradients, report), solver_notes = await asyncio.to_thread(
         _capturing_solver_notes, measure)
@@ -2456,7 +2463,13 @@ async def _run_load_sensitivity(websocket, record, params: dict, request_id) -> 
         # No response argument: `load_gradient`'s default is the deflection of
         # the node that was peak in this very solve, in millimetres. Choosing
         # it there rather than here keeps it next to the free mask it needs.
-        return load_gradient(snapshot.mesh, bcs, snapshot.result)
+        #
+        # The model/coeffs pair is the #161 fix, and this site shipped with
+        # the same omission in #86 -- the adjoint was assembling neo_hookean
+        # against whatever law the part was actually solved with.
+        model, coeffs = snapshot.result.constitutive()
+        return load_gradient(snapshot.mesh, bcs, snapshot.result,
+                             model=model, coeffs=coeffs)
 
     (gradients, contributions, report), solver_notes = await asyncio.to_thread(
         _capturing_solver_notes, measure)

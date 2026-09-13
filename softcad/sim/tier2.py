@@ -142,12 +142,45 @@ class Tier2Result:
     gradient_norm: float        # residual force norm, N
     iterations: int
     converged: bool
+    #: The law this was solved with, RESOLVED -- never the literal "auto" the
+    #: caller may have passed, because `solve_static` resolves its own `model`
+    #: before constructing this. Every revision of this module has done so --
+    #: as an inline rebinding before `_assemble` was extracted, as
+    #: `model = built.model` since. An earlier draft of this comment claimed
+    #: the resolution was a bug being fixed here, and a mutation proof showed
+    #: the defect did not exist.
     model: str
+    #: The coefficients the solve actually used, after `_resolve_coefficients`
+    #: filled whatever the caller left out. Recorded so a later adjoint can
+    #: differentiate the SAME energy rather than a default one -- see
+    #: `constitutive`, which is how it should be read.
+    coeffs: Optional[dict] = None
     #: (n_nodes, 3) support reaction in newtons, zero away from supports.
     #: This is the blocked force: what the fixture has to supply to hold the
     #: part where it is. Summed over a region it is the force that region
     #: presses with, which is what a gripper is specced by.
     reactions: Optional[np.ndarray] = None
+
+    def constitutive(self):
+        """The law this result was solved with, as `(model, coeffs)`.
+
+        **Always take both from here, never `result.model` alone.** A model
+        name WITHOUT its coefficients is worse than neither: `_resolve_
+        coefficients` fills a missing `C20`/`C30` with 0.0, so passing
+        `model="yeoh", coeffs=None` builds a neo-Hookean energy wearing a Yeoh
+        label -- for ecoflex_00_30 that is C10 11879 against the fitted 12500 /
+        -717 / 63.1. The first version of the bug this method exists for
+        reported the wrong law honestly; that one would report the right law
+        and still be wrong, which is harder to catch.
+
+        Returns `("auto", None)` when `coeffs` is absent, which is a result
+        built before this field existed or by hand in a test. That pair
+        reproduces the historical behaviour rather than inventing a law, and
+        it is refused as a pair rather than half-used.
+        """
+        if self.coeffs is None:
+            return "auto", None
+        return self.model, dict(self.coeffs)
 
     def reaction_total(self, selector=None, vertices=None) -> np.ndarray:
         """Net reaction over a region, in newtons.
@@ -1309,7 +1342,15 @@ def solve_static(
 ) -> Tier2Result:
     """Minimize total potential energy to find static equilibrium.
 
-    `model` selects the constitutive law; `"auto"` takes it from the mesh's
+    `model` selects the constitutive law. **`"auto"` does NOT inspect the
+    mesh's materials** -- `_assemble` maps it to `"neo_hookean"` and nothing
+    else. This docstring claimed otherwise for as long as the function has
+    existed, and that claim is why two adjoint call sites shipped passing no
+    model at all: the default read as "it works it out". If you want the
+    material's own law you must pass it, as `_run_tier2` does.
+
+    The old sentence, kept so the correction is legible: `"auto"` takes it
+    from the mesh's
     material where one is available. `coeffs` overrides the law's parameters.
 
     **`method="trust-krylov"` solves parts the default cannot.** The default
@@ -1515,6 +1556,7 @@ def solve_static(
         iterations=int(result.nit),
         converged=_converged(residual_force, force_scale),
         model=model,
+        coeffs=dict(built.coeffs),
         reactions=reactions,
     )
 

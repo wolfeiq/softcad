@@ -441,7 +441,9 @@ def solve_static_p2(
         gradient_norm=residual_force,
         iterations=int(result.nit),
         converged=_converged(residual_force, force_scale),
+        # resolved above, so "auto" never reaches the result
         model=model,
+        coeffs=dict(coeffs),
         # corner slice for shape compatibility; the total is preserved by
         # folding each midside node's share onto the corners of its edge
         reactions=_fold_midside_reactions(reactions_all, edges, n_verts),
