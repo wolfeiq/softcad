@@ -2952,10 +2952,18 @@ async def _run_mass_properties(websocket, record, params: dict, request_id) -> N
         "No material cost, because there is no price data in this project. It "
         "is omitted for want of a number, not forgotten.",
         f"Integrated on two grids, {coarse_res} and {fine_res} cells along the "
-        f"longest axis; the uncertainty on each quantity is the gap between "
-        f"them. A feature thinner than one cell is OVERESTIMATED, because a "
+        f"longest axis — cells of {coarse.cell_mm:.3f}mm and "
+        f"{fine.cell_mm:.3f}mm. The uncertainty on each quantity is the gap "
+        f"between the two.",
+        f"A FEATURE THINNER THAN ABOUT {fine.cell_mm:.3f}mm IS NOT MEASURED, and "
+        f"the error runs both ways. Thin in one axis it reads high, because a "
         f"cell whose centre sits just outside a thin wall still counts part of "
-        f"it: a 0.4mm fin reads 4.18% high at resolution 64 and 0.27% at 160.",
+        f"it. Thin in TWO axes it reads LOW, and can vanish entirely: a 0.25mm "
+        f"square strut sits between cell centres and contributes nothing at "
+        f"all. No detector inside the grid has been found for that — one "
+        f"candidate, the ratio of full cells to solid ones, reads 0.6476 on a "
+        f"part whose strut is invisible against 0.6485 on the plain bar — "
+        f"so check this cell size against a dimension you already know.",
     ]
     if not fine.contained:
         notes.append(

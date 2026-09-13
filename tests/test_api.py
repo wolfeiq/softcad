@@ -746,6 +746,44 @@ def test_a_part_whose_bounds_clip_it_says_so_over_the_wire(tmp_path, monkeypatch
     assert "bounds" in joined
 
 
+def test_a_strut_the_grid_cannot_see_is_not_certified_over_the_wire(tmp_path, monkeypatch):
+    """The wire half of the containment fix.
+
+    The existing clipped-part test uses a 100x0.4x10 fin — thin in ONE axis,
+    which the partial-cell fraction always sees. This one is 0.15mm square:
+    thin in TWO, so it sits between cell centres and contributes nothing to the
+    volume at all. Before the shell test read the SDF, this case came back
+    `certifiable: true` with 40mm of a 100mm strut outside the box.
+    """
+    from softcad.tree.document import Document
+    from softcad.tree.nodes import BooleanNode, BoxNode
+
+    doc = Document()
+    body = doc.add(BoxNode(name="Body", params={"size": [60.0, 10.0, 10.0],
+                                                "center": [0.0, 0.0, 0.0]}), set_root=False)
+    strut = doc.add(BoxNode(name="Strut", params={"size": [100.0, 0.15, 0.15],
+                                                  "center": [20.0, 0.0, 0.0]}), set_root=False)
+    doc.add(BooleanNode(name="Strutted", params={"op": "union"},
+                        inputs=[doc.get_node(body), doc.get_node(strut)]))
+
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    record = fresh.create("strutted", doc)
+
+    msg = _analysis(client, record.id, "mass_properties")
+
+    assert msg["type"] == "analysis"
+    assert msg["certifiable"] is False, (
+        "40mm of strut is outside the sampled box and the grid cannot see it; "
+        "nothing here may certify the mass")
+
+    joined = " ".join(msg["notes"]).lower()
+    assert "lower bound" in joined
+    # the resolvability condition has to reach the reader, since no signal
+    # inside the grid can tell them a feature was missed
+    assert "not measured" in joined and "mm" in joined
+
+
 @pytest.mark.solve
 def test_a_convergence_study_reaches_the_browser(tmp_path, monkeypatch):
     """Every accuracy figure in this project is quoted against a closed form,

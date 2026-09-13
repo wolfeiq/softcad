@@ -115,7 +115,8 @@ def test_a_part_the_bounds_clip_says_so_instead_of_reporting_a_number():
 
     So the outer shell of the grid is checked, and a shell holding part of the
     solid means the box clipped. `contained` is False here and stays False:
-    growth doubles the margin to sixteen cells and the fin is far past that.
+    growth doubles the margin from two cells to thirty-two and the fin is far
+    past that.
     That is the honest answer rather than a recoverable one, and it is why the
     flag exists instead of a silent retry.
     """
@@ -133,6 +134,98 @@ def test_a_part_the_bounds_clip_says_so_instead_of_reporting_a_number():
                                                        (72.0, 6.0, 6.0)))
     assert held.contained is True
     assert held.volume_mm3 == pytest.approx(6160.0, rel=0.02)
+
+
+def test_a_strut_thin_in_two_axes_does_not_pass_the_containment_check():
+    """The hole the shell test had, and the reason it reads the SDF now.
+
+    `clip(0.5 - d/h, 0, 1)` is zero unless a cell CENTRE lies within half a
+    cell of the solid. A strut thin in ONE axis always has centres near it; one
+    thin in TWO sits between four of them and registers nothing. So a 0.25mm
+    square strut whose tip sits 37mm past the sampled box contributed nothing
+    to the volume AND left the shell reading empty — the readout certified
+    itself on a part with most of a limb outside the box.
+
+    The shell now asks whether any point of a shell cell could be solid, which
+    for a cubic cell is the SDF against `sqrt(3)/2 * h` from its centre.
+    """
+    bar = sc.box((60.0, 10.0, 10.0))
+    strut = union(bar, sc.box((100.0, 0.25, 0.25), center=(20.0, 0.0, 0.0)))
+    inside_box = ((-32.0, -6.0, -6.0), (32.0, 6.0, 6.0))
+
+    clipped = mass_properties(strut, resolution=64, bounds=inside_box)
+    assert clipped.contained is False, (
+        "37mm of strut is outside this box; the shell must say so")
+    # and it really is invisible to the integral, which is why the shell is the
+    # only thing that could have caught it
+    assert clipped.volume_mm3 == pytest.approx(6000.0, abs=0.5), (
+        "the strut contributes nothing at this cell size — that is the point")
+
+
+def test_the_seed_parts_are_not_all_declared_unbounded():
+    """The other pole: a shell test that fires on everything is a mute button.
+
+    The threshold is `sqrt(3)/2 * h` from a cell centre, which is conservative
+    by construction — so the risk is not that it misses things, it is that it
+    catches everything. A plain box and all seven seeds must read contained.
+    """
+    from softcad.api.seeds import SEEDS
+
+    plain = mass_properties(sc.box((60.0, 10.0, 10.0)), resolution=64)
+    assert plain.contained is True, "a plain box is not unbounded"
+    assert plain.cell_mm > 0.0, "the resolvability condition travels with the result"
+
+    for name, build in sorted(SEEDS.items()):
+        result = mass_properties(build().compile(), resolution=64)
+        assert result.contained is True, (
+            f"seed {name} reported unbounded; the threshold is too aggressive")
+
+
+def test_an_unclipped_part_is_integrated_once_rather_than_twice(monkeypatch):
+    """What the two-cell starting margin actually buys, which is not correctness.
+
+    The task prescribing this change said the margin "is not optional" and that
+    at one cell every seed part reports unbounded. That was measured on the
+    PREDICATE in isolation. Measured through the function it is false: the
+    growth loop recovers, every seed still ends `contained=True` at one cell,
+    and the only difference is a second integration — 2 passes against 1 on all
+    seven seeds. On graded_finger that is about 6.6s at one cell against 5.3s
+    at two, in fresh processes with threads pinned -- the 1.3s difference
+    reproduces while the absolute pair moves with cache warmth.
+
+    So the thing to pin is the cost, not a correctness claim that does not hold.
+    A mutation dropping the margin to one cell makes this test fail and leaves
+    every other test in the file green, which is exactly the shape of the real
+    difference.
+    """
+    import softcad.measure as measure
+
+    passes = {"n": 0}
+    original = measure._integrate
+
+    def counting(*args, **kwargs):
+        passes["n"] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(measure, "_integrate", counting)
+    result = measure.mass_properties(sc.box((60.0, 10.0, 10.0)), resolution=64)
+
+    assert result.contained is True
+    assert passes["n"] == 1, (
+        f"a part nothing clipped was integrated {passes['n']} times; the "
+        "starting margin is too small and every call pays for the retry")
+
+
+def test_an_allocation_past_the_cap_is_refused_rather_than_quietly_shrunk():
+    """The entry allocation was never checked — only the next growth was.
+
+    Clamping the resolution instead would contradict this module's own rule
+    that the cell size never changes once chosen: a caller who asked for a fine
+    grid would silently get a coarse one. There is no volume to return without
+    allocating, so it raises and says what to change.
+    """
+    with pytest.raises(ValueError, match="cells"):
+        mass_properties(sc.box((60.0, 10.0, 10.0)), resolution=4000)
 
 
 def test_a_part_with_no_material_reports_volume_and_no_mass():
