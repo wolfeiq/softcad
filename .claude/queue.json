@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 186,
+  "next_id": 191,
   "tasks": [
     {
       "id": 1,
@@ -2505,6 +2505,66 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "Driven through the shipped websocket handler via the test file's own `_inject`, params {} so MASS_RESOLUTIONS (64, 96) apply. box(800,26,40) - sphere(5.0, center=(0,0,14)), uniform rho=2000: certifiable True, separation 2.2204e-16mm trustworthy True, 5 notes of which none names the part, against an analytic +0.008816mm. The slab ladder was measured with `displaced_volume` on box(20,20,20) - box(16,16,T) at resolutions 32 and 48, cells 0.6478 and 0.4319mm, T from 0.4 to 2.0mm. `softcad/api/ws.py` states the 0.003-0.45mm measured range for separation. `_cell_size` in softcad/measure.py divides `(hi - lo).max()` by the resolution, which is what makes a long part's cells coarse on every axis."
+    },
+    {
+      "id": 186,
+      "seq": 186,
+      "front": false,
+      "kind": "fix",
+      "title": "wall_unresolved's `not self.cavities` clause switches the leak gate off for any part that has one resolved cavity, so a multi-chamber hollow body still certifies a flipped stability sign",
+      "why": "`wall_unresolved` in softcad/measure.py is `conservative_cavity_count > 0 and not self.cavities`. The second clause makes the gate unreachable for ANY part the sign mask found a cavity in, however many MORE the conservative mask found. One resolved chamber immunises every other chamber in the same part.\n\nTHE SHAPE THIS MISSES IS THE ONE THIS FEATURE EXISTS FOR, and `ws.py` already says so in its own words. The comment on the unconditional cell-size note reads: \"an earlier version put this only on the no-cavity branch, so a part with one detectable chamber and a second thin-walled one got no cell size and no warning... A hollow swimmer takes that branch by construction, which is the morphology this feature was built for.\" That is the same blindness, reintroduced in the new gate one commit later.\n\nREPRODUCED at the shipped MASS_RESOLUTIONS (64, 96). box(20,20,30) minus sphere(6.0) at z=+5 (a 4mm wall, resolved) minus sphere(4.99) at z=-10 (a 0.01mm wall, leaks), uniform rho=2000:\n    r64: cell 0.4704  sign 1  conservative 2  wall_unresolved False\n    r96: cell 0.3136  sign 1  conservative 2  wall_unresolved False\n    certifiable True, separation trustworthy True, separation +0.38227mm, one \"enclosed cavity found\" note, NO leak note.\n\nAnalytic with both cavities sealed: V_A = 904.78mm3 at z=+5, V_B = 520.46mm3 at z=-10, solid 10574.76mm3, CM_z = (-5*904.78 + 10*520.46)/10574.76 = +0.06437, CB_z = 0 because the envelope is the whole box. True separation -0.0644mm: THE PART HANGS UPSIDE DOWN. The handler reports +0.382mm -- the leaked-envelope value -- and certifies it. Sign flipped, verdict reversed, every trust mark green.\n\nThe discriminating information is present and discarded: `conservative_cavity_count` is 2 while `len(cavities)` is 1, at BOTH grids. Remove cavity A from the same part and the gate correctly refuses it, which is the whole asymmetry of the defect.\n\nFIX. The rule wants \"the conservative mask enclosed something the sign mask did not\", which is a comparison of COUNTS or of volumes, not a test that the sign mask found nothing. `conservative_cavity_count > len(self.cavities)` is the obvious candidate -- but #175 rejected bare count equality for a measured reason: `pneunet_finger` reads 1 by sign and 5 by the conservative mask at resolution 32, because the generous mask seals its deliberate 2.5mm supply channel, and refusing that part is wrong. So the replacement must be checked against that part at 32 and 48 before it lands, and against the seeds at (64,96) where they currently all agree. Do not simply delete the clause.\n\nDISCLOSURE GAP. fbc8275 discloses the #185 band (both masks blind). It nowhere says the gate is switched off entirely by the presence of one detected cavity, so a reader of `_conservative_enclosed`'s docstring would not learn it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "Driven through the handler's own expressions at MASS_RESOLUTIONS (64,96). Part: box(20,20,30) - sphere(6.0, center=(0,0,5)) - sphere(4.99, center=(0,0,-10)), uniform rho=2000. r64 cell 0.4704 sign 1 conservative 2 wall_unresolved False; r96 cell 0.3136 sign 1 conservative 2 wall_unresolved False; certifiable True; separation +0.38227mm trustworthy True; displaced 11464.2mm3. Analytic sealed separation -0.0644mm (V_A 904.78 at z=+5, V_B 520.46 at z=-10, solid 10574.76, CM_z +0.06437, CB_z 0). The same part with cavity A removed is refused correctly. `ws.py`'s unconditional-note comment names this exact shape."
+    },
+    {
+      "id": 187,
+      "seq": 187,
+      "front": false,
+      "kind": "fix",
+      "title": "conservative_cavity_mm3 is a LOWER bound and three places call it an upper one, including the user-facing note: 'enclosed up to 1,184.2mm3' against a real missed cavity of 5575.3mm3",
+      "why": "The conservative mask erodes the void by half a cell, so the component it forms is strictly SMALLER than the true cavity. The quantity approaches the cavity from below and can never exceed it. It is described as an upper bound in three places:\n\n  softcad/measure.py  \"A BOUND on what a missed cavity could be\"\n  softcad/buoyancy.py \"this BOUNDS the cavity that was missed\"\n  softcad/api/ws.py   the shipped note: \"enclosed up to {bound:,.1f}mm3\", followed by\n                      \"if the part is in fact sealed they are wrong by that cavity's worth\"\n\nThe third is the one that matters. A user sizing ballast from that sentence takes a worst-case error several times too small, in the reassuring direction. This is the same failure mode fbc8275's own message corrects for the \"about one cell\" phrasing, left standing for the number.\n\nMEASURED. Leaky box(20,20,30) - sphere(9.9) at z=+5: bound 3521.3 / 3683.6 / 3780.9 / 3873.5mm3 at r32/48/64/96 against an analytic 4064.4mm3 -- always below, rising toward it. On the commit's OWN new test part, box(800,26,40) - sphere(11) at z=+8 at the shipped (64,96): fine bound 1184.2mm3 against an analytic 5575.3mm3. The note would print \"up to 1,184.2mm3\" for an error 4.7x larger than that.\n\nA SECOND, SMALLER ERROR IN THE SAME BLOCK. The comment in `displaced_volume` says the conservative volume is \"The VOID share of each cell, matching how `cavities` below is summed, so the two volumes are the same kind of quantity and comparable.\" That is false. Conservative cells satisfy `distance >= cell/2` by construction, so `fraction` is identically 0 there and `1.0 - fraction[conservative]` is identically 1.0. Instrumented on the leaky part at r64: 36317 cells, max fraction 0.0, and the bound equals count * cell^3 exactly (3780.851631667297 either way). The cavity sum DOES include partial boundary cells; this one cannot. The two are not the same kind of quantity.\n\nFIX, and it is mostly wording. Say \"at least\" rather than \"up to\" in the note and call the field a lower bound in both dataclasses; drop or correct the comparability comment. If an upper bound is actually wanted, a dilated-mask count would give one, and the pair would then bracket the cavity properly -- but that is a second measurement and should be decided on its own, not smuggled in as a wording fix.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "Leaky box(20,20,30)-sphere(9.9,z=5): conservative_cavity_mm3 3521.3 (r32), 3683.6 (r48), 3780.9 (r64), 3873.5 (r96) against analytic 4/3*pi*9.9^3 = 4064.4mm3. box(800,26,40)-sphere(11,z=8) at (64,96): fine bound 1184.2mm3 against analytic 4/3*pi*11^3 = 5575.3mm3. At r64 on the leaky part the conservative cells number 36317 with max fraction 0.0, so bound == 36317 * cell^3 == 3780.851631667297, identical to the computed value."
+    },
+    {
+      "id": 188,
+      "seq": 188,
+      "front": false,
+      "kind": "fix",
+      "title": "#175 is closed while the per-quantity trustworthy marks its own evidence named are unchanged: the separation still ships trustworthy=True on a leaking part",
+      "why": "#175's evidence states the defect as \"separation 4.44e-14 mm trustworthy True, righting moment trustworthy True, certifiable True\". fbc8275 ANDs `not wall_unresolved` into `certifiable` only. The per-Quantity marks are untouched: the separation's is `settled and separation_converged` and the righting moment's adds `volume_converged`.\n\nThose are the marks `_retain_report` stores and the retained-report view reads, which is the same message/report split open finding #144 is about. So on the leaky part at the shipped (64,96) the message now says certifiable False while the quantity beside it says trustworthy True, and the retained report says trustworthy True with no certifiable at all.\n\nMeasured: leaky box(20,20,30)-sphere(9.9,z=5) at (64,96) -- certifiable False (fixed), settled True, separation_converged True, so \"centre of buoyancy above centre of mass\" ships value -3.20188e-13mm with trustworthy True against an analytic +2.5608mm. \"righting moment at small tilt\" likewise.\n\nThe queue now records #175 done with commit fbc8275, so half of what its evidence described is closed and half is not, with nothing saying so. Either the marks should carry `not wall_unresolved` too, or #175's closure should have said which half it addressed. This finding is the record either way.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Handler expressions replicated on leaky box(20,20,30)-sphere(9.9,center=(0,0,5)), rho=2000, at MASS_RESOLUTIONS (64,96): certifiable False; settled True; separation_converged True; volume_converged True; so the separation Quantity ships trustworthy=True with value -3.20188e-13mm against analytic +2.56083mm, and the righting-moment Quantity likewise. #175's own evidence field names both marks as part of the defect."
+    },
+    {
+      "id": 189,
+      "seq": 189,
+      "front": false,
+      "kind": "fix",
+      "title": "The measured ladder added to _conservative_enclosed contradicts the table printed three lines above it, and mis-sizes the blind band",
+      "why": "`_conservative_enclosed`'s docstring says \"so the first thickness this mask registers is about 2.3 cells, and at 1.23 and below the SIGN mask has lost it too -- that column is the leak this function exists to catch.\"\n\nThe table immediately above shows sign=1 at T/cell 1.23. The sign mask loses the cavity at 0.93 and below, not at 1.23. And in the two columns where sign IS 0, the conservative row is 0 as well, so `wall_unresolved` is False there -- this function catches NOTHING anywhere in that ladder. The ladder is entirely the blind band; the sentence presents part of it as the caught case.\n\nThe follow-on sentence, \"Between them is a band where the sign mask finds the cavity and this one does not\", then mis-sizes that band as two columns when the table shows three (1.23, 1.54, 1.85).\n\nQueue #185 states the same measurement correctly: \"Below 1.23 cells the sign mask has lost the cavity too.\" So this is a transcription error into the docstring, which is the text the next maintainer reads as the gate's coverage.\n\nRe-derived, box(20,20,20) - box(16,16,T) at resolution 32, cell 0.6478mm:\n    T=0.4 (0.62) sign 0 cons 0    T=1.0 (1.54) sign 1 cons 0\n    T=0.6 (0.93) sign 0 cons 0    T=1.2 (1.85) sign 1 cons 0\n    T=0.8 (1.23) sign 1 cons 0    T=1.5 (2.32) sign 1 cons 1\n                                  T=2.0 (3.09) sign 1 cons 1\n`wall_unresolved` is False on every row. \"About 2.3 cells\" for the first registered thickness is right.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "box(20,20,20) - box(16,16,T) via displaced_volume at resolution 32, cell 0.6478mm, T from 0.4 to 2.0mm, giving the seven columns above. wall_unresolved False on all seven. The docstring sentence naming 1.23 as a column where the sign mask has lost the cavity is contradicted by its own table's sign row."
+    },
+    {
+      "id": 190,
+      "seq": 190,
+      "front": false,
+      "kind": "fix",
+      "title": "The leak gate's false fire on a genuine narrow vent is non-monotonic in resolution: the same open part passes at 64 and is refused at 96",
+      "why": "The gate reads `fine` alone and the conservative mask seals a passage roughly one to two cells wide. Because that is a BAND rather than a floor, a part can sit outside it on the coarse grid and inside it on the fine one -- so raising the resolution turns a correctly-measured open part uncertifiable. The note's own remedy is \"Raise the resolution\", which is what causes it.\n\nMeasured on box(120,30,30) - sphere(10) - a cylindrical vent through the wall, a genuinely OPEN part:\n    vent 2.0mm: r64 cell 1.915 (1.04 cells) sign 1 cons 1 -> False | r96 cell 1.277 (1.57 cells) sign 0 cons 1 -> FIRES\n    vent 2.5mm: r64 sign 1 cons 1 -> False                          | r96 (1.96 cells) sign 0 cons 1 -> FIRES\n    vent 6.0mm: clear at both grids\nAt the shipped (64,96) the handler gates on `fine`, so both of these ship certifiable False with a \"cavity may have been missed\" note on a part the fine grid's sign mask measured correctly as open.\n\n2.0-2.5mm is the size of `pneunet_finger`'s own supply channel, so this is a plausible inlet on a 120mm part, not a contrived case. fbc8275's \"BLAST RADIUS IS ZERO\" section checks only the seven seeds, which happen to sit outside the band at (64,96).\n\nThe false-fire direction is disclosed in the docstring and in the note text, so this is a known bracket rather than a hidden one. What is not disclosed is that it is non-monotonic in resolution, and that the note's advice can move a part INTO the band. Worth a sentence in the note and in the docstring; worth more than that only if a real design hits it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "box(120,30,30) - sphere(10) - cylinder(r=vent/2, axis=\"z\") through the wall. vent 2.0mm: r64 cell 1.9149, vent 1.04 cells, sign 1 conservative 1, wall_unresolved False; r96 cell 1.2766, vent 1.57 cells, sign 0 conservative 1, wall_unresolved True. vent 2.5mm: r96 vent 1.96 cells, sign 0 conservative 1, True. vent 6.0mm clear at both. pneunet_finger's supply channel is radius max(wall/2, 0.8) = 1.25mm, i.e. 2.5mm across, per softcad/library/actuators.py:487-490."
     }
   ]
 }
