@@ -911,7 +911,7 @@ COMPLIANCE_SAMPLE_FRACTIONS = (0.25, 0.5)
 ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin",
                   "chamber_fill", "convergence", "curl_curve", "inverse_design",
                   "interface_strain", "material_fit", "rod", "load_sensitivity",
-                  "mass_properties", "fraction_sensitivity")
+                  "mass_properties", "fraction_sensitivity", "buoyancy")
 
 #: The pair of grids a mass readout is integrated on. The coarse one is not
 #: decoration: the gap between them IS the reported uncertainty, and it is what
@@ -982,6 +982,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         return
     if kind == "mass_properties":
         await _run_mass_properties(websocket, record, params, request_id)
+        return
+    if kind == "buoyancy":
+        await _run_buoyancy(websocket, record, params, request_id)
         return
 
     node_id = params["node_id"]
@@ -2959,6 +2962,214 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
 #: discretisation and not some other one. Mirrored here rather than imported
 #: so a change to either is visible as a change; a test pins them equal.
 ROD_SEGMENTS = 24
+
+
+async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
+    """Does it sink, and which way up does it hang — held fully submerged.
+
+    `PRODUCT.md:119` asks for centre-of-buoyancy against centre-of-mass with a
+    righting-moment readout. It became near-term when the target morphology was
+    answered as a swimmer rather than a gripper, and it is built on the mass
+    readout `_run_mass_properties` added, whose own docstring names this as the
+    thing it would be wrong for.
+
+    **The displaced volume is the ENVELOPE, not the solid.** A submerged body
+    pushes aside everything inside its outer watertight surface, sealed
+    gas-filled cavities included. `mass_properties` measures the solid. Using
+    its centroid as the centre of buoyancy is not a small error: centroid and
+    centre of mass are the same integral differing only by the density weight,
+    so on any uniform-material part they coincide exactly and the separation
+    comes out zero — "neutrally stable" for every single-material part in the
+    repo. Measured on a test cube with a sealed cavity: +0.1006mm from the
+    envelope against -0.0000mm from the solid.
+
+    **Both cavity readings are reported, because the tool cannot tell which is
+    meant.** Whether a chamber is flooded or sealed is a design fact, and
+    sealed-cavity flagging is itself an unbuilt Stage 3 item. On a part with no
+    enclosed void the two agree and the distinction collapses.
+
+    **Two grids, and the gap is the uncertainty**, exactly as the mass readout
+    does and for the same reason: a geometric integral has no solver to ask
+    whether it converged.
+
+    **Hydrostatics, not fluid physics.** Nothing here changes a solve, so
+    `describe.py`'s verdict that a submerged part is SOLVED as a part in air
+    stands, and thrust and swim speed stay `unmodelled`. Added mass is the
+    dominant term for a soft body accelerating in water and is still absent.
+
+    **Rest configuration only.** A righting moment on a body that has rotated
+    needs the deformed centre of mass. This is the part as drawn.
+    """
+    from ..buoyancy import FRESH_WATER_KG_M3, GRAVITY_M_S2, buoyancy
+    from ..report import TIER_ENVELOPES, Quantity
+
+    resolutions = params.get("resolutions") or MASS_RESOLUTIONS
+    try:
+        coarse_res, fine_res = (int(r) for r in resolutions)
+    except (TypeError, ValueError):
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "`resolutions` must be two integers, coarse then fine — "
+                       "the gap between them is what makes the number "
+                       "certifiable or not.",
+        })
+        return
+    if coarse_res < 8 or fine_res <= coarse_res:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"resolutions must rise and start at 8 or more; got "
+                       f"{coarse_res} then {fine_res}.",
+        })
+        return
+
+    density = float(params.get("water_density_kg_m3") or FRESH_WATER_KG_M3)
+    if density <= 0.0:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "`water_density_kg_m3` must be positive.",
+        })
+        return
+    flooded = bool(params.get("cavities_flooded", False))
+    up = tuple(params.get("up") or (0.0, 0.0, 1.0))
+    bounds = params.get("bounds")
+    if bounds is not None:
+        bounds = (tuple(bounds[0]), tuple(bounds[1]))
+
+    total = 2
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": total})
+
+    def run():
+        field = record.document.compile()
+        common = dict(bounds=bounds, water_density_kg_m3=density, up=up,
+                      cavities_flooded=flooded)
+        return (buoyancy(field, resolution=coarse_res, **common),
+                buoyancy(field, resolution=fine_res, **common))
+
+    try:
+        (coarse, fine), solver_notes = await asyncio.to_thread(
+            _capturing_solver_notes, run)
+    except ValueError as exc:
+        # No material, or bounds a coarse lattice never saw. Both messages say
+        # what to do, so they are forwarded rather than turned into a number.
+        await websocket.send_json({
+            "type": "error", "request_id": request_id, "message": str(exc)})
+        return
+
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": total, "total": total})
+
+    def gap(attribute):
+        return abs(float(getattr(fine, attribute)) - float(getattr(coarse, attribute)))
+
+    reading = "flooded" if fine.cavities_flooded else "sealed"
+    basis = (f"cell-centred grid with a partial-cell fraction, {fine_res} cells "
+             f"along the longest axis, against {coarse_res}; cavities taken as "
+             f"{reading}; water at {fine.water_density_kg_m3:g} kg/m^3, a "
+             f"datasheet value — nothing in this project is measured")
+    settled = fine.contained
+
+    volume_gap = gap("displaced_mm3")
+    built = [
+        Quantity(
+            name=f"displaced volume ({reading})",
+            value=float(fine.displaced_mm3),
+            unit="mm^3",
+            basis=basis,
+            uncertainty=volume_gap,
+            trustworthy=bool(settled
+                             and volume_gap <= MASS_CONVERGED_CHANGE * abs(fine.displaced_mm3)),
+        ),
+        Quantity(
+            name="net downward force",
+            value=float(fine.net_downward_force_n),
+            unit="N",
+            basis=(f"weight minus buoyancy, both at {GRAVITY_M_S2} m/s^2. "
+                   f"POSITIVE SINKS. Weight {fine.weight_n:.4g} N against "
+                   f"buoyancy {fine.buoyant_force_n:.4g} N. " + basis),
+            uncertainty=gap("net_downward_force_n"),
+            trustworthy=bool(settled),
+        ),
+        Quantity(
+            name="centre of buoyancy above centre of mass",
+            value=float(fine.separation_mm),
+            unit="mm",
+            basis=("signed along `up`. POSITIVE IS STABLE: a SUBMERGED body "
+                   "rights itself when its centre of buoyancy sits above its "
+                   "centre of mass. That is the opposite of the floating-hull "
+                   "rule — there is no waterplane, so the metacentre sits at "
+                   "the centre of buoyancy. Rest configuration: a body that "
+                   "has rotated has a different centre of mass. " + basis),
+            uncertainty=gap("separation_mm"),
+            trustworthy=bool(settled),
+        ),
+        Quantity(
+            name="righting moment at small tilt",
+            value=float(fine.righting_moment_n_mm_per_rad),
+            unit="N.mm per radian",
+            basis=("buoyant force times the separation, taken ABOUT THE CENTRE "
+                   "OF MASS — a pure couple only when the part is neutrally "
+                   "buoyant, since otherwise it also accelerates and the "
+                   "moment depends on the reference point. " + basis),
+            uncertainty=gap("righting_moment_n_mm_per_rad"),
+            trustworthy=bool(settled),
+        ),
+    ]
+
+    notes = list(solver_notes)
+    notes.append(
+        "Fully submerged. A FLOATING part is a different calculation — its "
+        "centre of buoyancy is the centroid of the submerged portion only, "
+        "which needs a waterline solve and a metacentric criterion — and "
+        "nothing here does that.")
+    notes.append(
+        "Hydrostatics, not fluid physics. This changes no solve: a submerged "
+        "part is still solved exactly as a part in air, with no added mass and "
+        "no drag, and added mass is the dominant term for a soft body "
+        "accelerating in water. A part this calls stable may still be "
+        "unswimmable.")
+    notes.append(
+        "Rest configuration. Mass does not change when a part deforms; the "
+        "centre of mass does, and a righting moment on a body that has already "
+        "rotated needs the deformed one.")
+    if fine.cavity_count:
+        notes.append(
+            f"{fine.cavity_count} enclosed cavity(s) found, {fine.cavity_volume_mm3:.4g} "
+            f"mm^3 in total, taken as {reading}. Whether a chamber is flooded or "
+            f"sealed is a design fact this tool cannot see, so both readings are "
+            f"available — re-run with `cavities_flooded` to see the other bound. "
+            f"The CAVITY figure is systematically low and first-order in cell size "
+            f"(about 3.8% at resolution 48 on a test sphere); the displaced volume "
+            f"it feeds is far more accurate and is not one-signed, running high on "
+            f"coarse grids and low on fine ones.")
+    else:
+        notes.append(
+            f"No enclosed cavity found, so the flooded and sealed readings are the "
+            f"same number. **That may be wrong and nothing here would tell you.** A "
+            f"wall thinner than about one cell leaks, the flood fill reaches the "
+            f"cavity from outside, and this reports a sealed part as solid. The two-"
+            f"grid gap does NOT catch it — measured, a 0.1mm wall leaks at both "
+            f"default grids and ships 51% low marked as converged. The cell here is "
+            f"{fine.cell_mm:.4g} mm: if any wall in the design is thinner than that, "
+            f"raise the resolution before believing this.")
+    if not fine.contained:
+        notes.append(
+            "The sampling box clipped the part, so every figure here is a lower "
+            "bound rather than a measurement. Pass explicit `bounds`.")
+
+    _retain_report(record, "Buoyancy", "geometry", built, notes, kind="buoyancy")
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "buoyancy",
+        "quantities": [q.to_dict() for q in built],
+        "series": [],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["geometry"].to_dict(),
+        "certifiable": bool(settled),
+        "notes": notes,
+        "retained": list(record.reports),
+    })
 
 
 async def _run_mass_properties(websocket, record, params: dict, request_id) -> None:

@@ -55,6 +55,7 @@ const ANALYSIS_LABELS: Record<string, string> = {
   rod: 'Rod deflection',
   load_sensitivity: 'Load sensitivity',
   fraction_sensitivity: 'Fraction sensitivity',
+  buoyancy: 'Buoyancy',
   mass_properties: 'Mass properties',
 }
 
@@ -171,6 +172,7 @@ export default function SweepPanel() {
   const runInterfaceStrain = useDocStore((s) => s.runInterfaceStrain)
   const runLoadSensitivity = useDocStore((s) => s.runLoadSensitivity)
   const runFractionSensitivity = useDocStore((s) => s.runFractionSensitivity)
+  const runBuoyancy = useDocStore((s) => s.runBuoyancy)
   const projectId = useDocStore((s) => s.projectId)
 
   const [parameter, setParameter] = useState('')
@@ -360,6 +362,42 @@ export default function SweepPanel() {
         `tier2_p2` result has a different node count, so it is refused by name rather than answered
         wrongly. Exact for the model that was solved, which treats pressure as a dead load: a part
         that deforms far enough to turn its own loaded face is outside what this number covers.
+      </p>
+
+      <div className="param-group-label">buoyancy</div>
+      <button
+        disabled={running}
+        onClick={() => runBuoyancy(false)}
+        title="Held fully submerged: does it sink, and which way up does it hang"
+      >
+        {running ? 'Working…' : 'Buoyancy (sealed cavities)'}
+      </button>
+      <button
+        disabled={running}
+        onClick={() => runBuoyancy(true)}
+        title="The other bound: every enclosed cavity taken as flooded"
+      >
+        {running ? 'Working…' : 'Buoyancy (flooded)'}
+      </button>
+      <p className="param-note">
+        Displaced volume is the <em>watertight envelope</em>, not the solid: a submerged part
+        pushes aside everything inside its outer surface, sealed gas-filled cavities included.
+        The solid is what the mass readout measures, and using its centroid as the centre of
+        buoyancy puts that centre exactly on the centre of mass for any single-material part
+        &mdash; reporting every such part as neutrally stable.
+      </p>
+      <p className="param-note">
+        <strong>Positive separation is stable.</strong> A <em>submerged</em> body rights itself
+        when its centre of buoyancy sits above its centre of mass. That is the opposite of the
+        boat rule: there is no waterplane, so the metacentre sits at the centre of buoyancy and
+        a hull's trick of being stable with B below G is not available.
+      </p>
+      <p className="param-note">
+        Two buttons because the tool cannot tell a flooded chamber from a sealed one &mdash; that
+        is a design fact, and sealed-cavity flagging is not built. On a part with no enclosed
+        void the two give the same number. This is hydrostatics and changes no solve: a
+        submerged part is still solved as a part in air, with no added mass and no drag, so a
+        part this calls stable may still be unswimmable.
       </p>
 
       <div className="param-group-label">fraction sensitivity</div>

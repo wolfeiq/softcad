@@ -20,9 +20,13 @@ actually measured, and returns one of four verdicts:
     unverified    modelled, but nothing measured bounds the answer
 
 `unmodelled` is the one that earns the stage. Searching this codebase for drag,
-added mass, buoyancy or a Reynolds number outside the pneumatic tube model finds
-nothing, so a submerged design gets no environment physics whatsoever — and
-every deflection it reports is the part in air. Discovering that after building
+added mass or a Reynolds number outside the pneumatic tube model finds nothing,
+so a submerged design gets almost no environment physics — and every deflection
+it reports is the part in air. Buoyancy is the one exception since #174: it is
+MEASURED, by `softcad/buoyancy.py`, as a static readout of whether a part sinks
+and which way up it hangs. That changes no solve, which is why the verdicts
+below are unmoved: added mass is the dominant term for a soft body accelerating
+in water and is still absent. Discovering that after building
 a swimmer is expensive; discovering it in the first ten seconds is free.
 
 Nothing here invents a number. Every bound is imported from the module that
@@ -99,11 +103,15 @@ ENVIRONMENTS: Dict[str, Dict[str, object]] = {
     },
     "submerged": {
         "modelled": False,
-        "note": "No fluid physics exists in this tool. Searching for drag, added "
-                "mass, buoyancy or a Reynolds number outside the pneumatic tube "
+        "note": "Almost no fluid physics exists in this tool. Searching for drag, "
+                "added mass or a Reynolds number outside the pneumatic tube "
                 "model finds nothing, so a submerged part is solved exactly as a "
-                "part in air: no added mass slowing it, no drag opposing it, no "
-                "buoyancy offsetting its weight. Added mass alone is the "
+                "part in air: no added mass slowing it, no drag opposing it, and "
+                "no buoyancy offsetting its weight in the solve. Buoyancy IS "
+                "measured, as a static readout -- run the `buoyancy` analysis "
+                "for displaced volume, net weight in water and whether the part "
+                "hangs upright -- but that is hydrostatics beside the solve "
+                "rather than inside it. Added mass alone is the "
                 "dominant term for a soft body accelerating in water, so a "
                 "dynamic result here is not slow — it is unrelated.",
     },
@@ -276,8 +284,9 @@ def feasibility(intent: Intent) -> List[TargetVerdict]:
         if name in ("thrust", "swim_speed"):
             out.append(TargetVerdict(
                 name, value, unit, UNMODELLED,
-                "No fluid physics exists in this tool -- no drag, no added mass, "
-                "no buoyancy, no wake. Thrust and swimming speed are properties "
+                "No fluid DYNAMICS exists in this tool -- no drag, no added "
+                "mass, no wake. Buoyancy is measured statically (see the "
+                "`buoyancy` analysis) and does not help here. Thrust and swimming speed are properties "
                 "of the fluid the body moves through, so there is nothing here "
                 "to compute them from and no number this tool could give you "
                 "would mean anything."))

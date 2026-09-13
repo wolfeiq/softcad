@@ -68,7 +68,7 @@ measured. It is omitted for want of data, not forgotten.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 import numpy as np
 
@@ -126,6 +126,124 @@ class MassProperties:
     @property
     def has_material(self) -> bool:
         return self.mass_g is not None
+
+
+@dataclass
+class Cavity:
+    """One enclosed void: a pocket of not-solid that no path reaches from outside."""
+
+    #: The volume this cavity ADDS to the envelope: the void fraction of every
+    #: cell in the component, so `envelope_mm3 - solid_mm3` equals the sum of
+    #: these exactly rather than approximately. Counting whole cells instead
+    #: overstates it by the wall's worth of boundary cells — measured, 10.2mm3
+    #: against the 257.87mm3 the envelope actually adds, so 4.0% — and happens
+    #: to land closer to the analytic answer by cancelling the bias below. That
+    #: accuracy is accidental and the inconsistency is not worth it.
+    #:
+    #: **This figure is systematically LOW and first-order in cell size**, which
+    #: the envelope it feeds is not. A cavity is found by SDF sign, so a wall
+    #: cell whose centre falls inside the solid contributes nothing even when
+    #: most of it is void — measured at resolution 48, 11.16mm3 of void sits in
+    #: such cells against a deficit of 10.22mm3, so that is the mechanism and
+    #: not merely a candidate. Against the analytic 268.08mm3: -9.72% at
+    #: resolution 24, -5.08% at 32, -3.81% at 48, -3.03% at 64, -2.06% at 96.
+    volume_mm3: float
+    centroid_mm: Tuple[float, float, float]
+
+
+@dataclass
+class DisplacedVolume:
+    """What a fully submerged part pushes aside — under BOTH cavity readings.
+
+    A submerged body displaces the volume inside its outer watertight surface,
+    which includes any sealed gas-filled cavity. `mass_properties` measures the
+    SOLID and excludes those cavities, so it is the wrong number for buoyancy
+    and its centroid is the wrong centre of buoyancy — measured on
+    `pneunet_finger`, solid 11659.6mm3 against an envelope of 17555.8mm3, a
+    buoyant force 33% low, with the two centroids 0.08mm apart in z.
+
+    **Whether a cavity is flooded or sealed is a design fact this tool cannot
+    see.** Sealed-cavity flagging is itself an unbuilt Stage 3 item. So both
+    readings are reported as the bounds they are and the caller says which they
+    meant; on a part with no enclosed void they are equal and the distinction
+    collapses.
+    """
+
+    #: Flooded: every cavity fills with water, so only the solid displaces.
+    solid_mm3: float
+    solid_centroid_mm: Tuple[float, float, float]
+    #: Sealed: cavities stay gas-filled and displace with the rest.
+    #:
+    #: **Not one-signed, and much more accurate than the cavity figure below.**
+    #: Measured on a 20mm cube with a sealed r=4 sphere, against a true
+    #: envelope of 8000mm3: +0.17% at resolution 24, +0.08% at 32, -0.15% at
+    #: 48, -0.07% at 64, -0.05% at 96. It is HIGH on coarse grids and low on
+    #: fine ones, because it is the solid's partial-cell integral (itself
+    #: +0.28% high at resolution 32) plus a cavity term that is always low.
+    #: The two errors have opposite signs and neither dominates everywhere.
+    #:
+    #: An earlier version of this comment carried the CAVITY's error here and
+    #: concluded the sealed reading "understates buoyant force, which biases a
+    #: part toward sinks — safe in that direction". Both halves were wrong: the
+    #: numbers belonged to a different integral, and at resolution 32 — inside
+    #: the range the handler accepts, and what its own wire tests use — the
+    #: bias runs the other way, toward "floats".
+    envelope_mm3: float
+    envelope_centroid_mm: Tuple[float, float, float]
+    cavities: List[Cavity]
+    resolution: int
+    contained: bool
+    cell_mm: float
+
+    @property
+    def has_enclosed_void(self) -> bool:
+        return bool(self.cavities)
+
+
+def _enclosed_mask(distance: np.ndarray, counts: np.ndarray) -> np.ndarray:
+    """Cells that are not solid and are not connected to the outside.
+
+    The classification is the SDF SIGN rather than the partial-cell fraction,
+    because connectivity is a binary question and `fraction` is continuous: a
+    wall sampled at fraction 0.4 is neither solid nor void, and thresholding it
+    would decide whether a cavity reads as sealed on a rounding.
+
+    **A wall thinner than one cell leaks, and NOTHING HERE CATCHES IT.** The
+    flood fill reaches the cavity from outside, reports no enclosed void, and
+    the caller silently gets the flooded answer for a sealed part — the exact
+    error this function exists to prevent, arriving by another route.
+
+    An earlier version of this docstring said the handler's two-grid pattern
+    would surface it "as a large disagreement on displaced volume between
+    resolutions". That is true only in the limit, and false at the grids the
+    handler actually uses. Measured, a 20mm cube around a sealed r=9.9 sphere —
+    a 0.1mm wall — at the default `MASS_RESOLUTIONS` of 64 and 96, whose cells
+    are 0.324mm and 0.216mm: both leak, both report zero cavities, and the gap
+    between them is 3.3mm3, or 0.084%, well inside the 2% that marks a quantity
+    trustworthy. The readout ships 3936.6mm3 against a true 8000mm3 — 51% low —
+    flagged as converged.
+
+    The resolvability condition is the one `cell_mm` already states: a wall
+    thinner than about one cell is not seen. Compare `cell_mm` against the
+    thinnest wall in the design. Two grids cannot substitute for that, because
+    both can be too coarse together.
+    """
+    from scipy import ndimage
+
+    solid = (distance <= 0.0).reshape(tuple(counts))
+    labels, count = ndimage.label(~solid)
+    if count == 0:
+        return np.zeros(solid.shape, dtype=bool)
+
+    # Any component touching the sampling boundary is outside, not a cavity.
+    outside = set()
+    for axis in range(3):
+        for index in (0, labels.shape[axis] - 1):
+            outside.update(np.unique(np.take(labels, index, axis=axis)).tolist())
+    outside.discard(0)
+
+    enclosed = np.isin(labels, [i for i in range(1, count + 1) if i not in outside])
+    return enclosed
 
 
 def _cell_size(lo: np.ndarray, hi: np.ndarray, resolution: int) -> float:
@@ -209,6 +327,31 @@ def _integrate(field: Field, lo: np.ndarray, counts: np.ndarray, cell: float):
     return centres, fraction, distance, cell ** 3
 
 
+def _grow_until_contained(field: Field, lo, hi, cell, margin, max_growths):
+    """Sample the field, growing the box until its outer shell holds no solid.
+
+    Extracted so `mass_properties` and `displaced_volume` cannot choose
+    different boxes. They report a centre of mass and a centre of buoyancy
+    whose SEPARATION is the whole answer, and a separation between two points
+    measured on two different grids is not a measurement of anything.
+    """
+    contained = False
+    for _ in range(max_growths + 1):
+        counts = _counts(lo, hi, cell) + 2 * margin
+        centres, fraction, distance, volume_per_cell = _integrate(
+            field, lo - margin * cell, counts, cell)
+        contained = _shell_is_empty(distance, counts, cell)
+        if contained:
+            break
+        if int(np.prod(_counts(lo, hi, cell) + 4 * margin)) > MAX_CELLS:
+            break
+        # Double the margin rather than the box: a clipped feature is usually
+        # just outside, and this reaches 32 cells past the original bounds
+        # before giving up.
+        margin *= 2
+    return centres, fraction, distance, volume_per_cell, counts, contained
+
+
 def mass_properties(
     field: Field,
     resolution: int = 64,
@@ -266,20 +409,8 @@ def mass_properties(
             f"past the {MAX_CELLS:,} this will allocate. Lower `resolution`, or "
             f"pass tighter `bounds` if the part occupies part of the box.")
 
-    contained = False
-    for _ in range(max_growths + 1):
-        counts = _counts(lo, hi, cell) + 2 * margin
-        centres, fraction, distance, volume_per_cell = _integrate(
-            field, lo - margin * cell, counts, cell)
-        contained = _shell_is_empty(distance, counts, cell)
-        if contained:
-            break
-        if int(np.prod(_counts(lo, hi, cell) + 4 * margin)) > MAX_CELLS:
-            break
-        # Double the margin rather than the box: a clipped feature is usually
-        # just outside, and this reaches 32 cells past the original bounds
-        # before giving up.
-        margin *= 2
+    centres, fraction, distance, volume_per_cell, counts, contained = _grow_until_contained(
+        field, lo, hi, cell, margin, max_growths)
 
     weight = fraction * volume_per_cell
     volume = float(weight.sum())
@@ -313,4 +444,94 @@ def mass_properties(
         mass_g=mass,
         centre_of_mass_mm=centre,
         mean_density_kg_m3=float(mass * 1e-3 / (volume * 1e-9)),
+    )
+
+
+def displaced_volume(
+    field: Field,
+    resolution: int = 64,
+    bounds: Optional[Tuple] = None,
+    max_growths: int = MAX_GROWTHS,
+) -> DisplacedVolume:
+    """What a fully submerged part displaces, under both cavity readings.
+
+    Uses the same sampling box as `mass_properties` — see
+    `_grow_until_contained` — so the centre of buoyancy this returns and the
+    centre of mass that returns are points on one grid and their separation
+    means something.
+
+    The solid figures are `mass_properties`' own, recomputed here rather than
+    called through so the field is sampled once rather than twice; they agree
+    to the bit, which `test_buoyancy.py` pins.
+    """
+    if bounds is None:
+        from .sim.tetmesh import tight_bounds
+
+        bounds = tight_bounds(field)
+
+    lo = np.asarray(bounds[0], dtype=np.float64)
+    hi = np.asarray(bounds[1], dtype=np.float64)
+    cell = _cell_size(lo, hi, resolution)
+    margin = 2
+    entry = int(np.prod(_counts(lo, hi, cell) + 2 * margin))
+    if entry > MAX_CELLS:
+        raise ValueError(
+            f"resolution {resolution} over these bounds needs {entry:,} cells, "
+            f"past the {MAX_CELLS:,} this will allocate. Lower `resolution`, or "
+            f"pass tighter `bounds` if the part occupies part of the box.")
+
+    centres, fraction, distance, volume_per_cell, counts, contained = (
+        _grow_until_contained(field, lo, hi, cell, margin, max_growths))
+
+    solid_weight = fraction * volume_per_cell
+    solid_volume = float(solid_weight.sum())
+    if solid_volume <= 0.0:
+        raise ValueError(
+            "no interior found in the sampled region: the part may be thinner "
+            "than one cell at this resolution, or `bounds` may not contain it")
+    solid_centroid = tuple(
+        float(v) for v in (solid_weight[:, None] * centres).sum(0) / solid_volume)
+
+    enclosed = _enclosed_mask(distance, counts).reshape(-1)
+    # `max`, not `+`: a cell can be part-solid AND border an enclosed void, and
+    # adding would count that overlap twice. On a part with no enclosed void
+    # this is `fraction` unchanged, so the envelope equals the solid exactly
+    # rather than approximately.
+    envelope_weight = np.maximum(fraction, enclosed.astype(np.float64)) * volume_per_cell
+    envelope_volume = float(envelope_weight.sum())
+    envelope_centroid = tuple(
+        float(v) for v in (envelope_weight[:, None] * centres).sum(0) / envelope_volume)
+
+    cavities: List[Cavity] = []
+    if enclosed.any():
+        from scipy import ndimage
+
+        labels, count = ndimage.label(enclosed.reshape(tuple(counts)))
+        flat = labels.reshape(-1)
+        for index in range(1, count + 1):
+            picked = flat == index
+            # The VOID part of each cell, not the whole cell. A cell straddling
+            # the cavity wall is part solid, and counting it whole would make
+            # the cavities sum to more than the envelope adds -- measured, 10.2
+            # of 7998.5 mm3 on the test cube, which is the wall's worth of
+            # boundary cells. This makes `envelope - solid == sum(cavities)`
+            # exact rather than approximate.
+            void = (1.0 - fraction[picked])
+            cavity_volume = float(void.sum()) * volume_per_cell
+            cavity_centroid = tuple(
+                float(v) for v in
+                (void[:, None] * centres[picked]).sum(0) / void.sum())
+            cavities.append(Cavity(volume_mm3=cavity_volume,
+                                   centroid_mm=cavity_centroid))
+        cavities.sort(key=lambda c: -c.volume_mm3)
+
+    return DisplacedVolume(
+        solid_mm3=solid_volume,
+        solid_centroid_mm=solid_centroid,
+        envelope_mm3=envelope_volume,
+        envelope_centroid_mm=envelope_centroid,
+        cavities=cavities,
+        resolution=resolution,
+        contained=contained,
+        cell_mm=cell,
     )

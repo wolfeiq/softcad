@@ -118,6 +118,7 @@ interface DocState {
   runInterfaceStrain: () => void
   runLoadSensitivity: () => void
   runFractionSensitivity: () => void
+  runBuoyancy: (cavitiesFlooded?: boolean) => void
   runInverseDesign: (params: {
     node_id: string
     parameter: string
@@ -399,6 +400,15 @@ export const useDocStore = create<DocState>((set, get) => ({
           analysisProgress: { done: 0, total: 1 } })
     send({ type: 'run_analysis', kind: 'fraction_sensitivity', request_id: 'fractions',
            params: {} })
+  },
+  runBuoyancy: (cavitiesFlooded = false) => {
+    // Two grids, like mass properties: the gap between them IS the reported
+    // uncertainty, so the bar counts two integrations rather than saying
+    // "working".
+    set({ analysis: null, analysisRunning: true, errorMessage: null,
+          analysisProgress: { done: 0, total: 2 } })
+    send({ type: 'run_analysis', kind: 'buoyancy', request_id: 'buoyancy',
+           params: { cavities_flooded: cavitiesFlooded } })
   },
   runCurlCurve: (pressures, axis) => {
     // Two solves per pressure — mirror.solve_debiased runs both cell-split

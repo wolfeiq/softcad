@@ -1,0 +1,437 @@
+"""Hydrostatics for a fully submerged part, checked against closed form.
+
+#174. The target morphology is a swimmer (Mary, 2026-09-13), which is what moved
+buoyancy from a Stage 3 nice-to-have to near-term.
+
+THE DEFECT THESE TESTS EXIST FOR. The obvious implementation takes the centre of
+buoyancy to be `MassProperties.centroid_mm`. That is the centroid of the SOLID,
+and a submerged body displaces everything inside its outer watertight surface,
+including sealed gas-filled cavities. Worse, centroid and centre of mass are the
+same integral differing only by the density weight, so on any uniform-material
+part they are identical and the CB-CM separation comes out as exactly zero —
+"neutrally stable, zero righting moment" for every single-material part in the
+repo. Measured here: a 20mm cube with a sealed r=4 cavity at +3z reports
+separation +0.1006mm (stable) from the envelope and -0.0000mm from the solid.
+
+The sign is the thing most likely to ship backwards, so it is tested in both
+directions on the same part: cavity high is stable, cavity low is unstable, and
+the two separations must be equal and opposite.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import softcad as sc
+from softcad.buoyancy import (FRESH_WATER_KG_M3, GRAVITY_M_S2, SEA_WATER_KG_M3,
+                              buoyancy)
+from softcad.materials import field as mfield
+from softcad.materials.model import Material
+from softcad.measure import displaced_volume, mass_properties
+
+RESOLUTION = 48
+
+#: Denser than water, so it sinks. A datasheet-style number chosen for the test,
+#: not a measured material — this project has none (Mary, 2026-09-13).
+DENSE = Material(name="dense", E=2.0e5, nu=0.45, rho=2000.0)
+LIGHT = Material(name="light", E=2.0e5, nu=0.45, rho=500.0)
+
+
+def _cube(material=DENSE):
+    return sc.box((20.0, 20.0, 20.0)).with_material(mfield.uniform(material))
+
+
+def _hollow_cube(cavity_z: float, material=DENSE):
+    """A 20mm cube with a sealed r=4 cavity offset along z.
+
+    r=4 at |z|=3 leaves a 3mm wall, which matters: a cavity tangent to the face
+    is not enclosed at all, and an earlier version of this fixture used r=5 at
+    z=5 in the same cube, which is tangent. The flood fill correctly reported no
+    cavity and the envelope equalled the solid, so the fixture silently tested
+    nothing.
+    """
+    solid = sc.box((20.0, 20.0, 20.0))
+    return (solid - sc.sphere(4.0, center=(0.0, 0.0, cavity_z))).with_material(
+        mfield.uniform(material))
+
+
+class TestAgainstClosedForm:
+
+    def test_a_uniform_sphere_has_its_centre_of_buoyancy_at_its_centre_of_mass(self):
+        """The case with an analytic answer: a uniform sphere is neutrally
+        oriented, and any separation it reports is integration error."""
+        part = sc.sphere(10.0).with_material(mfield.uniform(DENSE))
+        result = buoyancy(part, resolution=RESOLUTION)
+
+        analytic = 4.0 / 3.0 * np.pi * 10.0 ** 3
+        assert result.displaced_mm3 == pytest.approx(analytic, rel=0.002)
+        assert result.separation_mm == pytest.approx(0.0, abs=1e-9)
+        assert result.righting_moment_n_mm_per_rad == pytest.approx(0.0, abs=1e-12)
+        assert result.cavity_count == 0
+
+    def test_the_forces_are_rho_g_v_and_m_g(self):
+        """Both sides of the net force, against arithmetic done here."""
+        part = sc.sphere(10.0).with_material(mfield.uniform(DENSE))
+        result = buoyancy(part, resolution=RESOLUTION)
+
+        expected_buoyancy = FRESH_WATER_KG_M3 * GRAVITY_M_S2 * result.displaced_mm3 / 1.0e9
+        assert result.buoyant_force_n == pytest.approx(expected_buoyancy, rel=1e-12)
+
+        mass = mass_properties(part, resolution=RESOLUTION)
+        assert result.weight_n == pytest.approx(
+            mass.mass_g / 1000.0 * GRAVITY_M_S2, rel=1e-12)
+        assert result.net_downward_force_n == pytest.approx(
+            result.weight_n - result.buoyant_force_n, rel=1e-12)
+
+    def test_density_decides_whether_it_sinks(self):
+        heavy = buoyancy(sc.sphere(10.0).with_material(mfield.uniform(DENSE)),
+                         resolution=RESOLUTION)
+        light = buoyancy(sc.sphere(10.0).with_material(mfield.uniform(LIGHT)),
+                         resolution=RESOLUTION)
+
+        assert heavy.sinks is True and heavy.net_downward_force_n > 0.0
+        assert light.sinks is False and light.net_downward_force_n < 0.0
+        # same geometry, so the buoyant force is the same and only weight moved
+        assert heavy.buoyant_force_n == pytest.approx(light.buoyant_force_n, rel=1e-12)
+
+
+class TestTheStabilitySign:
+    """The half most likely to ship backwards.
+
+    A submerged body is stable when the centre of buoyancy is ABOVE the centre
+    of mass — the opposite of the floating-hull rule, where a metacentre above
+    the centre of mass can make a boat stable with its centre of buoyancy below.
+    There is no waterplane here, so `BM = I/V = 0` and the metacentre sits at B.
+    """
+
+    def test_a_gas_pocket_high_is_stable_and_a_gas_pocket_low_is_not(self):
+        high = buoyancy(_hollow_cube(+3.0), resolution=RESOLUTION)
+        low = buoyancy(_hollow_cube(-3.0), resolution=RESOLUTION)
+
+        assert high.stable is True, "air above ballast must right itself"
+        assert low.stable is False, "air below ballast must flip"
+        assert high.separation_mm > 0.0 and low.separation_mm < 0.0
+
+        # the same part mirrored, so the magnitudes must match
+        assert high.separation_mm == pytest.approx(-low.separation_mm, rel=1e-9)
+        assert high.righting_moment_n_mm_per_rad == pytest.approx(
+            -low.righting_moment_n_mm_per_rad, rel=1e-9)
+
+    def test_the_separation_is_measured_along_up(self):
+        """`up` is a direction, not a convention buried in the axis order."""
+        part = _hollow_cube(+3.0)
+        default = buoyancy(part, resolution=RESOLUTION)
+        inverted = buoyancy(part, resolution=RESOLUTION, up=(0.0, 0.0, -1.0))
+        sideways = buoyancy(part, resolution=RESOLUTION, up=(1.0, 0.0, 0.0))
+
+        assert inverted.separation_mm == pytest.approx(-default.separation_mm, rel=1e-12)
+        # the cavity is offset along z only, so nothing separates along x
+        assert sideways.separation_mm == pytest.approx(0.0, abs=1e-9)
+
+    def test_a_zero_up_direction_is_refused(self):
+        with pytest.raises(ValueError, match="non-zero"):
+            buoyancy(_cube(), resolution=RESOLUTION, up=(0.0, 0.0, 0.0))
+
+
+class TestTheSolidIsNotTheDisplacedVolume:
+    """The defect this feature was rewritten for, pinned in both directions."""
+
+    def test_the_solid_centroid_reports_a_stable_part_as_neutral(self):
+        """Why the envelope is computed at all.
+
+        The flooded reading takes displaced volume as the solid, which for a
+        uniform-material part puts the centre of buoyancy exactly on the centre
+        of mass. That is the answer the first version of this feature would have
+        given for every single-material part in the repo.
+        """
+        part = _hollow_cube(+3.0)
+        sealed = buoyancy(part, resolution=RESOLUTION, cavities_flooded=False)
+        flooded = buoyancy(part, resolution=RESOLUTION, cavities_flooded=True)
+
+        assert sealed.stable is True
+        assert sealed.separation_mm > 0.05
+        assert flooded.separation_mm == pytest.approx(0.0, abs=1e-9), (
+            "a uniform part's solid centroid IS its centre of mass, so the "
+            "flooded reading cannot see orientation at all")
+        assert flooded.displaced_mm3 < sealed.displaced_mm3
+
+    def test_the_cavity_volume_is_low_by_a_margin_that_shrinks_with_the_cell(self):
+        """The cavity is found by SDF sign, so a wall cell whose centre is
+        inside the solid contributes nothing even when most of it is void. The
+        result is systematically LOW and first-order in cell size, which is
+        asserted as convergence rather than as a fixed tolerance — a tolerance
+        would pass equally against a number that never improves."""
+        analytic = 4.0 / 3.0 * np.pi * 4.0 ** 3
+        coarse = displaced_volume(_hollow_cube(+3.0), resolution=32)
+        fine = displaced_volume(_hollow_cube(+3.0), resolution=RESOLUTION)
+
+        assert len(fine.cavities) == 1
+        for found in (coarse, fine):
+            assert found.cavities[0].volume_mm3 < analytic, "the bias is low"
+        assert fine.cavities[0].volume_mm3 > coarse.cavities[0].volume_mm3, (
+            "refining must close the gap, or this is an error rather than a "
+            "discretisation")
+        assert fine.cavities[0].volume_mm3 == pytest.approx(analytic, rel=0.06)
+
+    def test_the_cavities_sum_to_exactly_what_the_envelope_adds(self):
+        """Exact, not approximate: both are the same void-fraction sum. An
+        earlier version counted whole cells for the cavity and this invariant
+        failed by 10.2 of 7998.5mm3."""
+        found = displaced_volume(_hollow_cube(+3.0), resolution=RESOLUTION)
+
+        assert found.envelope_mm3 - found.solid_mm3 == pytest.approx(
+            sum(c.volume_mm3 for c in found.cavities), rel=1e-12)
+
+    def test_a_part_with_no_void_collapses_to_one_number(self):
+        """The common case: the two bounds must be EQUAL, not merely close, so
+        the readout reads as one number rather than a suspicious near-miss."""
+        found = displaced_volume(_cube(), resolution=RESOLUTION)
+
+        assert found.cavities == []
+        assert found.has_enclosed_void is False
+        assert found.envelope_mm3 == found.solid_mm3
+        assert found.envelope_centroid_mm == found.solid_centroid_mm
+
+    def test_displaced_volume_and_mass_properties_share_a_grid(self):
+        """They are sampled by the same helper, so the solid figures must agree
+        to the bit. A centre of buoyancy and a centre of mass measured on two
+        different grids have a separation that measures the grids."""
+        part = _hollow_cube(+3.0)
+        found = displaced_volume(part, resolution=RESOLUTION)
+        mass = mass_properties(part, resolution=RESOLUTION)
+
+        assert found.solid_mm3 == mass.volume_mm3
+        assert found.solid_centroid_mm == mass.centroid_mm
+        assert found.cell_mm == mass.cell_mm
+        assert found.contained == mass.contained
+
+
+class TestWhatItRefuses:
+
+    def test_a_part_with_no_material_is_refused_by_name(self):
+        """`mass_properties` returns volume alone rather than substituting a
+        density; buoyancy cannot do the same, because weight is half the answer."""
+        with pytest.raises(ValueError, match="no material"):
+            buoyancy(sc.sphere(10.0), resolution=RESOLUTION)
+
+    def test_sea_water_and_fresh_water_are_not_the_same_answer(self):
+        """2.7% apart, which is larger than several effects this project
+        reports — so `water` is not a specification."""
+        part = sc.sphere(10.0).with_material(mfield.uniform(DENSE))
+        fresh = buoyancy(part, resolution=RESOLUTION,
+                         water_density_kg_m3=FRESH_WATER_KG_M3)
+        sea = buoyancy(part, resolution=RESOLUTION,
+                       water_density_kg_m3=SEA_WATER_KG_M3)
+
+        assert sea.buoyant_force_n > fresh.buoyant_force_n
+        assert sea.buoyant_force_n / fresh.buoyant_force_n == pytest.approx(
+            SEA_WATER_KG_M3 / FRESH_WATER_KG_M3, rel=1e-12)
+        assert sea.water_density_kg_m3 == SEA_WATER_KG_M3
+
+
+class TestItReachesTheApp:
+    """Rule 9: a capability that stops at the API boundary is the bug."""
+
+    @staticmethod
+    def _fresh_store(tmp_path, monkeypatch):
+        from softcad.api import store as store_module
+
+        fresh = store_module.ProjectStore(tmp_path)
+        monkeypatch.setattr(store_module, "store", fresh)
+        monkeypatch.setattr("softcad.api.routes.store", fresh)
+        monkeypatch.setattr("softcad.api.ws.store", fresh)
+        return fresh
+
+    @staticmethod
+    def _await_type(ws, *wanted):
+        seen = []
+        for _ in range(64):
+            message = ws.receive_json()
+            seen.append(message.get("type"))
+            if message.get("type") in wanted:
+                return message
+        raise AssertionError(f"never saw any of {wanted}; saw {seen}")
+
+    def _run(self, tmp_path, monkeypatch, name, params=None):
+        from fastapi.testclient import TestClient
+
+        from softcad.api.app import app
+
+        self._fresh_store(tmp_path, monkeypatch)
+        client = TestClient(app)
+        project = client.post("/projects",
+                              json={"name": name, "seed": "loaded_finger"}).json()
+
+        with client.websocket_connect(f"/ws/{project['id']}") as ws:
+            ws.receive_json()
+            ws.receive_json()
+            ws.send_json({"type": "run_analysis", "kind": "buoyancy",
+                          "request_id": "buoyancy", "params": params or {}})
+            return self._await_type(ws, "analysis", "error")
+
+    def test_the_readout_reaches_the_browser_with_a_basis(self, tmp_path, monkeypatch):
+        msg = self._run(tmp_path, monkeypatch, "buoy",
+                        {"resolutions": [24, 32]})
+
+        assert msg["type"] == "analysis", msg
+        assert msg["kind"] == "buoyancy"
+        assert msg["quantities"], "no readout reached the browser"
+
+        names = [q["name"] for q in msg["quantities"]]
+        assert any("displaced volume" in n for n in names), names
+        assert any("above centre of mass" in n for n in names), (
+            "the stability number must name its own direction in the label, "
+            "because a bare 'separation' hides which way the part hangs")
+
+        for quantity in msg["quantities"]:
+            assert quantity["basis"].strip(), "a number without a basis is a float"
+
+        separation = [q for q in msg["quantities"] if "above centre of mass" in q["name"]][0]
+        assert "POSITIVE IS STABLE" in separation["basis"]
+        assert "opposite of the floating-hull rule" in separation["basis"], (
+            "the basis must say the submerged rule differs from the boat rule, "
+            "or a reader applies the one they already know")
+
+        joined = " ".join(msg["notes"])
+        assert "Fully submerged" in joined
+        assert "changes no solve" in joined, (
+            "a buoyancy readout must not read as 'the tool now does submerged "
+            "parts' — added mass is still the dominant term and still absent")
+        assert "Rest configuration" in joined
+
+    def test_both_cavity_readings_are_reachable(self, tmp_path, monkeypatch):
+        """The tool cannot tell a flooded chamber from a sealed one, so the
+        caller has to be able to ask for either."""
+        sealed = self._run(tmp_path, monkeypatch, "sealed",
+                           {"resolutions": [24, 32], "cavities_flooded": False})
+        flooded = self._run(tmp_path, monkeypatch, "flooded",
+                            {"resolutions": [24, 32], "cavities_flooded": True})
+
+        assert sealed["type"] == "analysis" and flooded["type"] == "analysis"
+        sealed_names = " ".join(q["name"] for q in sealed["quantities"])
+        flooded_names = " ".join(q["name"] for q in flooded["quantities"])
+        assert "(sealed)" in sealed_names and "(flooded)" in flooded_names, (
+            "the reading must be in the quantity NAME; two runs of the same "
+            "analysis that differ only in a note are indistinguishable in a "
+            "retained report")
+
+    def test_a_part_with_no_material_is_refused_with_its_own_message(
+            self, tmp_path, monkeypatch):
+        from fastapi.testclient import TestClient
+
+        from softcad.api.app import app
+
+        from softcad.tree.document import Document
+        from softcad.tree.nodes import BoxNode
+
+        fresh = self._fresh_store(tmp_path, monkeypatch)
+        client = TestClient(app)
+        project = client.post("/projects", json={"name": "bare"}).json()
+        # Geometry but NO material: an empty document fails earlier, on "document
+        # has no nodes", and would never reach the check this test is about.
+        record = fresh.get(project["id"])
+        doc = Document()
+        doc.add(BoxNode(name="Bare", params={"size": [20.0, 20.0, 20.0]}))
+        record.document = doc
+
+        with client.websocket_connect(f"/ws/{project['id']}") as ws:
+            ws.receive_json()
+            ws.receive_json()
+            ws.send_json({"type": "run_analysis", "kind": "buoyancy",
+                          "request_id": "buoyancy",
+                          "params": {"resolutions": [16, 24]}})
+            msg = self._await_type(ws, "analysis", "error")
+
+        assert msg["type"] == "error", msg
+        assert "no material" in msg["message"], (
+            "the ValueError from `buoyancy` says what to do and is forwarded "
+            "rather than turned into a number")
+
+    def test_bad_resolutions_are_refused(self, tmp_path, monkeypatch):
+        msg = self._run(tmp_path, monkeypatch, "res", {"resolutions": [64, 32]})
+
+        assert msg["type"] == "error", msg
+        assert "must rise" in msg["message"]
+
+    def test_the_app_can_launch_it(self):
+        """The frontend has no component test runner, so this is a source check.
+        `mass_properties` is allowlisted with a label and NO trigger (#149);
+        this must not repeat that."""
+        from pathlib import Path
+
+        frontend = Path(__file__).resolve().parents[1] / "frontend" / "src"
+        store = (frontend / "store.ts").read_text(encoding="utf-8")
+        panel = (frontend / "components" / "SweepPanel.tsx").read_text(encoding="utf-8")
+
+        assert "kind: 'buoyancy'" in store, "nothing in the app sends the request"
+        assert "runBuoyancy" in panel, "the panel has no launcher"
+        assert "buoyancy: 'Buoyancy'" in panel, (
+            "the retained-report list would show the raw kind name")
+        assert panel.count("runBuoyancy(") >= 2, (
+            "both cavity readings need a control, or the flooded bound is "
+            "reachable only by hand-editing a websocket message")
+
+    def test_the_route_is_registered_and_dispatched(self):
+        from softcad.api import ws
+
+        assert "buoyancy" in ws.ANALYSIS_KINDS
+        source = open(ws.__file__, encoding="utf-8").read()
+        assert 'if kind == "buoyancy":' in source
+        assert "_run_buoyancy(websocket, record, params, request_id)" in source
+
+
+class TestWhatItCannotSee:
+    """Limitations pinned as tests, so they cannot be re-asserted away.
+
+    Both of these were claimed the other way in the first version of this
+    feature, and a claim-check measured them.
+    """
+
+    def test_a_wall_thinner_than_a_cell_leaks_and_nothing_catches_it(self):
+        """The dangerous case, and the two-grid gap does NOT surface it.
+
+        The first version of this feature told the user, in a note on the
+        readout, that the gap between resolutions was what would show a leaking
+        wall. At the default grids it does not: both are too coarse together,
+        both report zero cavities, and the readout ships about 51% low flagged
+        as converged. The only real guard is `cell_mm` against the thinnest
+        wall in the design, which is why the note now reports it.
+        """
+        # a 0.1mm wall: r=9.9 inside a 20mm cube
+        thin = (sc.box((20.0, 20.0, 20.0)) - sc.sphere(9.9, center=(0.0, 0.0, 0.0)))
+        coarse = displaced_volume(thin, resolution=64)
+        fine = displaced_volume(thin, resolution=96)
+
+        assert coarse.cell_mm > 0.1 and fine.cell_mm > 0.1, (
+            "premise: both default grids have cells coarser than the wall")
+        assert coarse.cavities == [] and fine.cavities == [], (
+            "the wall leaks at both grids, so no cavity is found")
+        assert coarse.envelope_mm3 == coarse.solid_mm3
+
+        # and the two-grid gap is small, so it reads as converged
+        gap = abs(fine.envelope_mm3 - coarse.envelope_mm3)
+        assert gap / fine.envelope_mm3 < 0.02, (
+            "if this ever exceeds the trustworthy threshold the limitation has "
+            "changed and the notes that describe it must change with it")
+        # the true sealed envelope is the whole cube
+        assert fine.envelope_mm3 < 0.6 * 8000.0, (
+            "and the answer it ships is about half the truth")
+
+    def test_the_sealed_volume_error_is_not_one_signed(self):
+        """The envelope runs HIGH on coarse grids and low on fine ones.
+
+        The first version of this feature carried the cavity's error on the
+        envelope and concluded the sealed reading always understates buoyancy,
+        "safe in that direction". At resolution 32 — which the wire tests
+        themselves use — it runs the other way.
+        """
+        part = _hollow_cube(+3.0)
+        truth = 8000.0
+
+        coarse = displaced_volume(part, resolution=32).envelope_mm3
+        fine = displaced_volume(part, resolution=64).envelope_mm3
+
+        assert coarse > truth, "coarse grids overstate the displaced volume"
+        assert fine < truth, "fine grids understate it"
+        assert abs(fine - truth) < abs(coarse - truth), "refining still helps"
