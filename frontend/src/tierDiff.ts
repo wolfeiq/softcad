@@ -1,8 +1,12 @@
 /** Laying the retained tier beside the current one.
  *
- * Split out of `Viewport.tsx` with no imports of its own, for the reason
- * `tierDelta.ts` was: the frontend has no test runner, so logic inside a
- * component is reachable only by `tsc`. Here `npm run check` executes it.
+ * Split out of `Viewport.tsx` for the reason `tierDelta.ts` was: the frontend
+ * has no test runner, so logic inside a component is reachable only by `tsc`,
+ * while `npm run check` can execute a plain `.ts` module. The constraint is the
+ * EXTENSION -- the runner cannot load `.tsx` at all. This file also keeps no
+ * imports of its own, which is a separate and weaker rule: it keeps the layout
+ * pure arithmetic that a check can exercise without a renderer. That was given
+ * as the reason the module is runnable until #55's audit; it is not.
  *
  * **Why side by side rather than superimposed.** `Viewport.tsx` settled this
  * before this file existed: "Two surfaces in the same place overlap closely

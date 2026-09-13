@@ -212,14 +212,25 @@ class TestTheTierDiffViewIsBoundToTheStore:
 
     def test_the_layout_logic_is_not_inside_the_component(self):
         """The frontend has no test runner, so logic inside a component is
-        reachable only by `tsc`. `tierDiff.ts` imports nothing, which is what
-        lets `npm run check` execute it -- the same reason `tierDelta.ts` was
-        split out."""
+        reachable only by `tsc`. `tierDiff.ts` is a plain `.ts` module, which is
+        what lets `npm run check` execute it -- the same reason `tierDelta.ts`
+        was split out. The runner cannot load a `.tsx` file at all; that is the
+        constraint, and it is about the extension.
+
+        The no-imports assertion below is a SEPARATE and weaker rule, kept
+        because it is worth keeping: the layout logic stays pure arithmetic with
+        no `three` or React coupling, so a check can exercise it without a
+        renderer. It is NOT what makes the module runnable -- a `.ts` importing
+        `three` runs fine under `node --experimental-strip-types`, verified --
+        and the docstring said it was until #55's audit.
+        """
         module = (FRONTEND / "tierDiff.ts").read_text(encoding="utf-8")
         statements = re.findall(r"^\s*import\s", module, re.M)
         assert not statements, (
-            f"tierDiff.ts has {len(statements)} import statement(s), so node "
-            "cannot run it standalone")
+            f"tierDiff.ts has {len(statements)} import statement(s). Node can "
+            "still run it -- the runner handles imports in a .ts file -- but "
+            "the layout logic is meant to stay pure arithmetic that a check can "
+            "exercise without a renderer. Move whatever needs the import.")
         for symbol in ("diffLayout", "shouldDrawDiff", "rescaleToSharedPeak"):
             assert f"export function {symbol}" in module
 
