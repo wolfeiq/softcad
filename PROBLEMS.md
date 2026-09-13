@@ -82,17 +82,27 @@ will otherwise repeat them. An earlier version said "the quiet arm does not exis
 the 7.70e-06/1.76e-11 pair above, where both arms warn, and false of the pair that actually
 made the tier order-dependent. And an earlier version sourced the order-dependence to test
 22's coherence, on the strength of #123's prose; **that attribution is disputed by #123's own
-evidence block**, which reads 0.330 and 0.334 as the FAILING test's control-arm scores, and
-by #111 and #115, which both list 0.3341 and 0.3301 under "Passing-run quiet solves" for that
-same test. Nothing in the tree carries 1.0110 outside that one prose sentence. Whoever next
-touches this should re-read the instrumentation before asserting whose score 0.3301 is — and
-should note that the test-22-clearing paragraph below rests on the same disputed pair.
+evidence block**, which reads "the same two solves scoring 0.330 and 0.334" — the failing
+test's own, in the control arm. That one sentence is the whole of the dispute and it is
+enough to stop anyone asserting the attribution, but it does not settle it either way.
+
+Two things it is NOT supported by, recorded so the next reader does not lean on them. #111
+and #115 list "0.3341, 0.3301" under "Passing-run quiet solves", which looks like
+corroboration and is not: that list holds seven values while the test runs six solves
+(2 materials x 3 frames), and three of them — 0.2864, 0.3341, 0.3301 — appear nowhere in
+#123's per-solve data, so the list spans more than this test and is consistent with the
+reading it appears to contradict. And `1.0110` has no measurement behind it anywhere — no
+evidence field, not in `.solve-tier/chunk-1.log` — though the string now occurs several
+times in this file and the queue, all of them discussing the dispute rather than asserting
+the number.
 
 (This paragraph read "Whether it fired turned on floating-point detail..." until
 2026-09-13, immediately above a pair in which both arms fire. An earlier version had a pair
 with a quiet arm; replacing the pair with the measured one left the framing sentence
-asserting something its own evidence refutes. `softcad/sim/xpbd.py:1512` mirrored the same
-framing and was corrected in the same commit.)
+asserting something its own evidence refutes. `softcad/sim/xpbd.py`'s `_warn_if_the_peak_is_a_spike`
+docstring mirrored the same framing and was corrected in the same commit. Named rather than
+numbered, for the reason given further down: a line number in this file has drifted twice
+already.)
 
 **Importing chunk 1's files is sufficient to reproduce it**, and the other 21 preceding
 tests are not required: running only the two relevant tests while importing all 22 files
@@ -101,7 +111,8 @@ gives the failure in 8m13s, at coherence 0.9283 and 0.7476 — the same 0.93 and
 sufficiency, not exoneration: it does not show the other preceding tests are harmless. It
 does clear test 22, which ran immediately before the failing test in BOTH arms — so "test
 22 ran" cannot by itself be what produces the failure, since the same run order gives
-opposite outcomes. (This sentence used to rest on test 22's "own peak coherence ... 0.3301
+opposite outcomes. That argument needs no coherence figure, which is why it survives the
+attribution dispute above intact. (This sentence used to rest on test 22's "own peak coherence ... 0.3301
 in the passing arm and 1.0110 in the failing one". That attribution is disputed — see above
 — so the clearing now rests on the run-order argument, which does not need it. If 0.3301
 turns out to be the failing test's score, this paragraph loses no force; if it turns out to
