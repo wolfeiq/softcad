@@ -1509,11 +1509,17 @@ class XPBDSolver:
         scores, around 1.0, and the check reported a spike on a part that had
         not moved.
 
-        Whether it fired depended on floating-point detail that shifts with
-        what else is loaded in the process: the same frame gives peak
-        7.70e-06mm scoring 0.53 in a bare process and 1.76e-11mm scoring 0.89
-        with the package imported. Both warn. That is what made a validation
-        tier answer differently depending on what ran before it.
+        The MAGNITUDE of that noise shifts by five orders with what else is
+        loaded in the process -- the same frame gives peak 7.70e-06mm in a bare
+        process and 1.76e-11mm with the package imported -- and because the
+        metric is scale-free the score stays above the limit either way, at
+        0.53 and 0.89. Both warn, so that pair is NOT the order-dependence; it
+        is why no magnitude floor works. What made the validation tier answer
+        differently depending on what ran before it is measured on one test's
+        coherence: 0.3301 in the passing arm, 1.0110 in the failing one.
+
+        (This read "Whether it fired depended on floating-point detail..."
+        until 2026-09-13, directly above a pair in which both arms fire.)
 
         NOT A MAGNITUDE FLOOR, and not for want of trying. No absolute
         resolvable-displacement constant exists in this solver: the mesh

@@ -385,8 +385,12 @@ Park rather than guess when:
 
 - **Single-threaded, always.** `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
   MKL_NUM_THREADS=1`. This laptop has crashed under parallel numeric work.
-- **Never run the `slow`/`solve` tier in the loop.** It is roughly six hours and
-  has never completed. It is task A1 and it needs a machine to itself.
+- **Never run the `slow`/`solve` tier in the loop.** Measured at **3h51m** on this
+  laptop via `scripts/solve_tier.py`, which runs it in four resumable chunks. It has
+  completed exactly once, on 2026-09-12, and that run found a real defect. It still needs a
+  machine to itself and still must not run inside a cycle. (This read "roughly six hours and
+  has never completed" until 2026-09-13; both halves were false by then — the six hours was
+  an extrapolation from a GitHub runner that died at 48%.)
 - **Do not run two heavy Python processes at once.**
 - **Never edit a file while a suite is running against it.** The result then
   describes a tree that no longer exists. Stop the run instead.

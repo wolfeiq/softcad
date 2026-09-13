@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 170,
+  "next_id": 171,
   "tasks": [
     {
       "id": 1,
@@ -2276,6 +2276,18 @@
       "evidence": "grep -n 'compensate\\|compensation' softcad/api/export.py -> 23: compensate, 24: compensation, 555: factors = compensation(...), 556: enlarged = compensate(...). Nothing else calls either.",
       "commit": "5863ca6",
       "done_seq": 47
+    },
+    {
+      "id": 170,
+      "seq": 170,
+      "front": false,
+      "kind": "fix",
+      "title": "instructions_mary.md carries two claims PROBLEMS.md has since corrected \u2014 Mary's memo, so her call whether to edit or annotate",
+      "why": "PROBLEMS.md:14-15 names instructions_mary.md as the live document holding the build order, so it is not exempt the way ROADMAP.md's session entries are. It carries two claims the register now contradicts. (1) The superseded Tier 2 accuracy band 0.71-0.75, at :414 ('0.71-0.75x closed form in bending') and :671 ('where a mixed-mode part sits between 0.71-0.75x and 0.955x' -- the sentence C2 is built from). report.TIER_ENVELOPES['tier2'] is (0.58, 0.73) and report.py:125-128 records why the old band was wrong: it 'contained none of its own measurements'. (2) :674, 'materials/fit.py is correct to stay a Python API', which PROBLEMS.md section E retracted -- fit.py is a registered analysis reachable over the wire, deferred only in the sense of having no panel. NOT FIXED DELIBERATELY: this is Mary's own memo. Editing someone's memo to match a document I just rewrote is the wrong default, and the two corrections are the kind that change what a reader concludes about the tool's accuracy. Her call whether to edit it, annotate it, or leave it as a dated record of what she was told at the time. Whoever acts on this should not silently rewrite it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "instructions_mary.md:414 and :671 contain '0.71-0.75'; :674 contains 'materials/fit.py is correct to stay a Python API'. Against softcad/report.py:133 fraction_of_closed_form=(0.58, 0.73) with the explanatory comment at :125-128, and PROBLEMS.md section E which now reads 'reachable as the material_fit analysis, and correct to stay without a panel until someone has tensile data to fit'."
     }
   ]
 }

@@ -64,12 +64,19 @@ rescaled by 1e-15 scores identically. Its only guard is an exactly-zero field. T
 check runs on every frame a comparison solves, *including the undeformed one*, where the
 displacement is numerical noise — and noise has no shape, so it scores whatever noise
 scores. Four independent noise fields at peak ~3e-12 scored 1.01 to 1.11 against a limit of
-0.5. Whether it fired turned on floating-point detail that shifts with what else is loaded in
-the process. `xpbd.py` records the pair: the same frame gives peak 7.70e-06mm scoring 0.53
-in a bare process and 1.76e-11mm scoring 0.89 with the package imported, and **both warn**
-against a limit of 0.5. An earlier version of this sentence gave the pair as "~1e-12
-(warns) or ~5e-5 and smoother (quiet)", which named neither the right magnitudes nor the
-right outcome — the quiet arm does not exist.
+0.5. The MAGNITUDE of that noise shifts by five orders with what else is loaded in the
+process — `xpbd.py` records the same frame at peak 7.70e-06mm in a bare process and
+1.76e-11mm with the package imported — and because the metric is scale-free the score stays
+above the limit either way, at 0.53 and 0.89. **That pair is not the order-dependence.** It
+is the evidence that magnitude does not decide the outcome, which is why no magnitude floor
+works. The order-dependence itself is measured on test 22 below: the same test's peak
+coherence tops out at 0.3301 in the passing arm and reaches 1.0110 in the failing one.
+
+(This paragraph read "Whether it fired turned on floating-point detail..." until
+2026-09-13, immediately above a pair in which both arms fire. An earlier version had a pair
+with a quiet arm; replacing the pair with the measured one left the framing sentence
+asserting something its own evidence refutes. The same framing is still in
+`softcad/sim/xpbd.py:1512`.)
 
 **Importing chunk 1's files is sufficient to reproduce it**, and the other 21 preceding
 tests are not required: running only the two relevant tests while importing all 22 files
@@ -246,10 +253,16 @@ stiffer one and hides the gap the readout quantifies.
 
 ### A6 · P6 was never applied
 
-`ROADMAP.md:8335` still carries the original five-rule rubric. None of the four additions
-from `instructions_mary.md` landed: no exit condition for a finding, no per-session shipping
-obligation, no "stop and ask when an assumption would reorder the roadmap", no
-README-commands-must-have-been-run gate.
+As written, `ROADMAP.md`'s rubric carried only the original five rules. None of the four
+additions from `instructions_mary.md` had landed: no exit condition for a finding, no
+per-session shipping obligation, no "stop and ask when an assumption would reorder the
+roadmap", no README-commands-must-have-been-run gate.
+
+(That sentence read "`ROADMAP.md:8335` still carries the original five-rule rubric" until
+2026-09-13, nine lines above this section's own "**Fixed.** Rules 6–9 are in the rubric".
+`ROADMAP.md:8335` today is `## How this gets built`, with rules 1–5 at :8340-8349 and 6–9 at
+:8364-8377. The citation was refreshed from `:8331` in the same pass that left the claim
+around it false — looking up a line number is not the same as reading what is at it.)
 
 The loop implemented every *code* item it was given — P0, P3, P4, P5 and all of Phases A–D —
 and skipped the only item that would change how it decides what to do next.
@@ -387,7 +400,7 @@ all four stages that do not contain them.
 
 | module | `PRODUCT.md` calls it | reachable |
 |---|---|---|
-| `sim/pneumatic.py` | Stage 4, "the cheapest high-value item on the list" | **now yes** |
+| `sim/pneumatic.py` | Stage 4 chamber fluid dynamics (`PRODUCT.md:138`) — though `:372` also lists it as absent from the stage list | **now yes** |
 | `sim/curvature.py` | *not in the stage list* — see `PRODUCT.md:372` | **now yes** |
 | `materials/fit.py` | Stage 2 material fitting, "the moat" | **yes**, as the `material_fit` analysis — no panel, deliberately, see E |
 | `sim/inverse.py` | Stage 7 inverse design | **now yes** |
