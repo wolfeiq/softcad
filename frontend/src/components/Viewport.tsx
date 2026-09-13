@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls, GizmoHelper, GizmoViewport, Grid, Html } from '@react-three/drei'
 import * as THREE from 'three'
 import { useDocStore } from '../store'
-import { diffLayout, rescaleToSharedPeak, shouldDrawDiff } from '../tierDiff'
+import { diffLayout, laidOutBounds, rescaleToSharedPeak, shouldDrawDiff } from '../tierDiff'
 
 /** What `TierSurface` needs from a solve, which is less than a `SolveData`. */
 interface SolveLike {
@@ -249,20 +249,41 @@ function MeshView() {
  * mesh arrives and whenever the user asks, but not on every mesh: refitting
  * mid-drag would swim the camera around while the user is trying to judge a
  * parameter change.
+ *
+ * The side-by-side views — a material comparison, and a retained
+ * different-tier result — are framed over the whole laid-out row rather than
+ * one copy. Neither is in the dependency list, deliberately: they are reached
+ * through the same `fitToken` and new-project gate as everything else, so
+ * arriving at a pair does not move the camera on its own and pressing Fit
+ * view frames what is actually drawn. Adding them to the deps would refit on
+ * every solve, which is the swimming this whole rule exists to prevent.
  */
 function FitCamera() {
   const mesh = useDocStore((s) => s.mesh)
   const animation = useDocStore((s) => s.animation)
   const comparison = useDocStore((s) => s.comparison)
+  const solve = useDocStore((s) => s.solve)
+  const baselineSolve = useDocStore((s) => s.baselineSolve)
+  const showSolved = useDocStore((s) => s.showSolved)
   const fitToken = useDocStore((s) => s.fitToken)
   const projectId = useDocStore((s) => s.projectId)
   const { camera, controls } = useThree()
   const fittedFor = useRef<string | null>(null)
 
+  // The SAME predicate the view switch uses, in the same precedence: a
+  // comparison or an animation wins, and only then does a retained
+  // different-tier result turn the solved view into a side-by-side pair.
+  // Asking `shouldDrawDiff` rather than re-testing the qualities here is the
+  // point — a camera that decided for itself when a pair is drawn would frame
+  // the wrong thing exactly when the two rules disagreed.
+  const diffPair =
+    !comparison && !animation && showSolved && shouldDrawDiff(baselineSolve, solve)
+
   useEffect(() => {
     if (!mesh || mesh.vertices.length === 0) return
     const isNewProject = fittedFor.current !== projectId
-    if (!isNewProject && fitToken === 0 && !animation && !comparison) return
+    if (!isNewProject && fitToken === 0 && !animation && !comparison && !diffPair)
+      return
     fittedFor.current = projectId
 
     const box = new THREE.Box3()
@@ -302,6 +323,24 @@ function FitCamera() {
       }
     } else if (animation) {
       for (const frame of animation.frames) expand(frame)
+    } else if (diffPair && baselineSolve && solve) {
+      // Same reason as the comparison branch above: the pair is laid out side
+      // by side, so the framed span is the whole row. Fitting to one copy's
+      // extent is worse than it sounds for a TWO-item row -- the box lands on
+      // the gap between the copies and clips both, rather than framing one of
+      // them. Computed from the seed part's bbox, the pair's half-diagonal is
+      // 34.65 against the single copy's 25.38, 36.5% larger, and worse for any
+      // part whose long axis is x.
+      //
+      // `laidOutBounds` rather than a second copy of the 1.35 spacing
+      // constant. The offsets the camera frames and the offsets the surfaces
+      // are drawn at have to be the same numbers, and this project's history
+      // is that two places computing one answer drift apart. It also lives in
+      // the import-free module so `npm run check` can execute it, which it
+      // cannot do to anything inside this component.
+      const bounds = laidOutBounds(baselineSolve, solve)
+      box.expandByPoint(point.set(...bounds.min))
+      box.expandByPoint(point.set(...bounds.max))
     } else {
       expand(mesh.vertices)
     }

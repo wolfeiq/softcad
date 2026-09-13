@@ -76,6 +76,43 @@ export function diffLayout(baseline: DiffSurface, current: DiffSurface): DiffLay
   }
 }
 
+/** The corners of the box enclosing BOTH surfaces where they are drawn.
+ *
+ * The camera has to frame what is drawn, and what is drawn is the laid-out
+ * row: the pair spans 2.35x one copy's width, so a view fitted to one copy's
+ * extent sits on the gap between them and clips both. Computed from the seed
+ * part's bounding box, the pair's half-diagonal is 34.65mm against 25.38mm for
+ * a single copy — 36.5% larger, and worse for any part whose long axis is x.
+ * Computed, not measured: it is 2.35x the rest bbox's x with the rest y and z,
+ * while the drawn pair is two deformed surfaces, so the real gap is larger.
+ *
+ * Here rather than inside the component for the reason the rest of this module
+ * is: `FitCamera` cannot be executed by `npm run check`, and the offsets it
+ * frames must be the offsets `diffLayout` draws at. Two places deriving one
+ * layout is how they drift.
+ */
+export function laidOutBounds(
+  baseline: DiffSurface,
+  current: DiffSurface,
+): { min: [number, number, number]; max: [number, number, number] } {
+  const layout = diffLayout(baseline, current)
+  const min: [number, number, number] = [Infinity, Infinity, Infinity]
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity]
+  for (const [index, surface] of [baseline, current].entries()) {
+    const dx = layout.offsets[index]
+    const buf = surface.vertices
+    for (let i = 0; i + 2 < buf.length; i += 3) {
+      const point = [buf[i] + dx, buf[i + 1], buf[i + 2]]
+      for (let axis = 0; axis < 3; axis++) {
+        if (point[axis] < min[axis]) min[axis] = point[axis]
+        if (point[axis] > max[axis]) max[axis] = point[axis]
+      }
+    }
+  }
+  return { min, max }
+}
+
+
 /** The millimetre count the top of the colour ramp represents.
  *
  * Extracted from `diffLayout` rather than left inline because two places need

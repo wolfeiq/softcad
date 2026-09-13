@@ -10,8 +10,8 @@
  * says so.
  */
 import {
-  diffLayout, legendScale, rescaleToSharedPeak, sharedPeakOf, shouldDrawDiff,
-  spanOf, type DiffSurface,
+  diffLayout, laidOutBounds, legendScale, rescaleToSharedPeak, sharedPeakOf,
+  shouldDrawDiff, spanOf, type DiffSurface,
 } from './tierDiff.ts'
 
 let failures = 0
@@ -123,6 +123,63 @@ check('sharedPeakOf is what diffLayout uses, so the two cannot drift',
 check('a zero shared peak does not divide', rescaleToSharedPeak(1, 0, 0) === 0)
 check('a degenerate span still yields a usable gap',
       diffLayout(surface('a', 0, 0, 1), surface('b', 0, 0, 1)).offsets[1] > 0)
+
+// --- laidOutBounds: what the camera must frame ---------------------------
+//
+// #55. FitCamera framed one copy while TierDiffView drew two, so pressing
+// Fit view pushed half the pair off screen. These check the arithmetic the
+// camera now uses; the rendering itself still cannot be checked here.
+
+{
+  // a 10-wide surface, drawn twice with the 1.35 spacing
+  const a = surface('tier1', -5, 5, 1)
+  const b = surface('tier2', -5, 5, 2)
+  const bounds = laidOutBounds(a, b)
+  const width = bounds.max[0] - bounds.min[0]
+
+  check('the framed row is wider than one copy',
+        width > 10, `width=${width}`)
+  // spacing = 10 * 1.35 = 13.5, offsets +/-6.75, so the row spans
+  // 13.5 + 10 = 23.5 = 2.35x one copy
+  check('and it is the whole laid-out row, 2.35x one copy',
+        Math.abs(width - 23.5) < 1e-9, `width=${width}`)
+  check('the framed row is centred on the model centre',
+        Math.abs(bounds.min[0] + bounds.max[0]) < 1e-9,
+        `min=${bounds.min[0]} max=${bounds.max[0]}`)
+  check('the offsets it frames are the offsets diffLayout draws at',
+        Math.abs(bounds.min[0] - (diffLayout(a, b).offsets[0] - 5)) < 1e-9)
+  // y and z are untouched by the layout, so neither must be inflated. BOTH
+  // are asserted: an earlier version checked y alone, so an offset leaking
+  // into z only would have passed a check named for the cross-axes.
+  check('the cross-axes are not widened by the side-by-side layout',
+        bounds.min[1] === 0 && bounds.max[1] === 2 &&
+        bounds.min[2] === 0 && bounds.max[2] === 2,
+        `y=[${bounds.min[1]},${bounds.max[1]}] z=[${bounds.min[2]},${bounds.max[2]}]`)
+}
+
+{
+  // The same 2.35x width ratio, at the seed part's x-extent. It does NOT
+  // reproduce the 36.5% half-diagonal figure -- that depends on the seed's y
+  // and z, which this fixture does not have, and its own diagonal ratio is
+  // +133%. An earlier comment here claimed the 36% reproduced.
+  const a = surface('tier1', -11.09, 11.09, 1)
+  const b = surface('tier2', -11.09, 11.09, 2)
+  const one = 11.09 - -11.09
+  const row = laidOutBounds(a, b)
+  const framed = row.max[0] - row.min[0]
+  check('a camera fitted to one copy under-frames the pair',
+        framed / one > 2.3, `ratio=${(framed / one).toFixed(3)}`)
+}
+
+{
+  // a degenerate pair must not produce an empty or inverted box
+  const flat = surface('tier1', 0, 0, 0)
+  const bounds = laidOutBounds(flat, surface('tier2', 0, 0, 0))
+  check('a zero-width pair still yields a usable box',
+        bounds.max[0] > bounds.min[0] &&
+        Number.isFinite(bounds.min[0]) && Number.isFinite(bounds.max[0]),
+        `min=${bounds.min[0]} max=${bounds.max[0]}`)
+}
 
 if (failures) {
   throw new Error(`${failures} check(s) FAILED`)
