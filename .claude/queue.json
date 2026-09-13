@@ -745,10 +745,12 @@
       "kind": "fix",
       "title": "Give FitCamera a branch for the side-by-side tier pair",
       "why": "FitCamera (Viewport.tsx:253-327) frames mesh.vertices -- one copy's span -- in every case except comparison, which has an explicit branch (lines 280-300) that re-expands the box over the laid-out row precisely because 'the parts are laid out side by side, so the framed span is the whole row -- fitting to one copy would push the others off screen'. The new TierDiffView introduces exactly that layout, with the same 1.35 spacing constant, and no matching branch. solve is not in the effect's dep list (line 327) so nothing refits on solve, and pressing Fit view (fitToken) still fits to the single-copy rest mesh, so the user has no in-app way to frame the pair. [audit of 3d2d1d0, re-run after the 06:59 Windows Update reboot lost the original]",
-      "status": "in_progress",
+      "status": "done",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "tierDiff.ts:72 spacing = max(spanOf([baseline,current]) * 1.35, 1), offsets +/-spacing/2. The drawn pair therefore spans 2.35x the x-extent of one copy, centred on the model centre, while the camera distance is computed from the rest mesh half-diagonal times 1.15 at fov 45. Measured the seed part: tetrahedralize(loaded_finger().compile(), resolution=8) gives bbox size (22.18, 11.89, 44.09), half-diagonal 25.4, whereas the laid-out pair has half-diagonal sqrt(52.2^2+11.9^2+44.1^2)/2 = 34.7 -- 37% larger than what the camera was fitted to, and worse for any part whose long axis is x."
+      "evidence": "tierDiff.ts:72 spacing = max(spanOf([baseline,current]) * 1.35, 1), offsets +/-spacing/2. The drawn pair therefore spans 2.35x the x-extent of one copy, centred on the model centre, while the camera distance is computed from the rest mesh half-diagonal times 1.15 at fov 45. Measured the seed part: tetrahedralize(loaded_finger().compile(), resolution=8) gives bbox size (22.18, 11.89, 44.09), half-diagonal 25.4, whereas the laid-out pair has half-diagonal sqrt(52.2^2+11.9^2+44.1^2)/2 = 34.7 -- 37% larger than what the camera was fitted to, and worse for any part whose long axis is x.",
+      "commit": "ead3c66",
+      "done_seq": 49
     },
     {
       "id": 56,
