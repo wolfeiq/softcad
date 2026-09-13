@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 149,
+  "next_id": 151,
   "tasks": [
     {
       "id": 1,
@@ -1918,6 +1918,30 @@
       "severity": "high",
       "evidence": "union(box(60,10,10), box(100,0.25,0.25, center=(20,0,0))), which reaches x=70 while tight_bounds returns hi_x=32.27. With explicit bounds ((-32,-6,-6),(32,6,6)) at resolution 64: volume exactly 6000.0000 -- the strut contributes NOTHING -- and contained=True. At 96 it is 6027.97 and contained=False, so the flag is resolution-dependent in a way nothing records. With default bounds the auditor measured a 0.15mm strut giving contained=True, volume 6007.84 at res 96 against 6031.43 at 64, a 0.39% gap that clears MASS_CONVERGED_CHANGE, so the handler reports certifiable=True with ~40mm of the part outside the box and no lower-bound note.",
       "rewritten_from": 141
+    },
+    {
+      "id": 149,
+      "seq": 149,
+      "front": false,
+      "kind": "fix",
+      "title": "Three analysis kinds are labelled but have no UI trigger, and a test called `_reach_the_browser` does not reach it",
+      "why": "e95ecc0's message says `retained: True` 'takes down the whole results view, including the quantities just computed'. It cannot, today: nothing in the frontend can produce that message. frontend/src/store.ts sends `run_analysis` nine times (lines 349, 356, 365, 373, 380, 389, 397, 404, 412) and none carries kind `mass_properties`; the only trace of the kind in the whole frontend is a display label at SweepPanel.tsx:57. So SweepPanel.tsx:240 can never be handed that `retained`, and the fix repaired a wire contract rather than a live crash. The claim was mine and it overstated. THE REAL FINDING IS THE GAP IT EXPOSES. ws.ANALYSIS_KINDS has twelve entries and three of them -- rod, material_fit and mass_properties -- are labelled and unreachable. test_analyses_are_retained_per_kind.py:238 `test_every_server_kind_has_a_label` reads like the cross-boundary check and passes on a label with no trigger behind it, and tests/test_api.py:666 `test_mass_properties_reach_the_browser` opens the websocket and sends the message ITSELF, so its name and its docstring -- 'a capability that stops at the Python layer is the bug most of this project's recent work has been about' -- describe something it does not verify. Either give the three kinds triggers, or add a check that every kind in ANALYSIS_KINDS is either sent from store.ts or listed as deliberately API-only, so the difference is recorded rather than assumed.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "grep -rn \"type: 'run_analysis'\" frontend/src/ -> 9 hits: parameter_sweep, material_table, chamber_fill, inverse_design, interface_strain, load_sensitivity, curl_curve, convergence, strain_margin. grep -rn 'mass_properties' frontend/src/ -> one hit, SweepPanel.tsx:57. Independently re-run: nine kinds in store.ts, mass_properties absent."
+    },
+    {
+      "id": 150,
+      "seq": 150,
+      "front": false,
+      "kind": "fix",
+      "title": "The new `retained` assertion passes against a hardcoded [kind], and it is the only wire-level assertion on that field in the whole suite",
+      "why": "tests/test_api.py:708 asserts `\"mass_properties\" in msg[\"retained\"]` on a project where exactly one analysis has ever run, so `list(record.reports)` IS `['mass_properties']` and the assertion cannot tell the correct expression from a hardcoded `[kind]`. The field's only consumer is SweepPanel.tsx:240, `(analysis?.retained ?? []).filter(k => k !== analysis?.kind)`, which renders the OTHER retained kinds -- exactly the part this test never observes. It is a valid regression test for the `True` it names, and it is not a test of the contract. AND IT IS THE ONLY ONE. grep across tests/ finds `msg[\"retained\"]` at that single line and nowhere else, for any of the twelve handlers. tests/test_analyses_are_retained_per_kind.py exercises `_retain_report` directly and source-scans the TSX, but never checks that a handler puts the list on the wire -- which is why `True` shipped and survived a review that looked at the message. The cheap fix covering all twelve is a source-level test in the style of tests/test_analysis_solver_notes.py:106: `inspect.getsource` over each `_run_*`, asserting the literal '\"retained\": list(record.reports)' appears and that `_retain_report` precedes the send. No solve, catches both the original bug and a `[kind]` regression. A second analysis run in the same project would also make the existing assertion discriminating.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Mutation confirmed the test does catch the shipped bug: restoring `\"retained\": True` gives `TypeError: argument of type 'bool' is not iterable` at test_api.py:708. But `list(record.reports)` on that fixture is `['mass_properties']`, so `[kind]` passes identically. Field-by-field comparison of all twelve analysis sends: identical key sets, only `_run_material_fit` adds `persisted`; `_run_mass_properties` diverges in nothing else, so this is the last of that commit's shape defects."
     }
   ]
 }
