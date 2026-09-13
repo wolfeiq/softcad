@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 151,
+  "next_id": 152,
   "tasks": [
     {
       "id": 1,
@@ -1965,6 +1965,16 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "Mutation confirmed the test does catch the shipped bug: restoring `\"retained\": True` gives `TypeError: argument of type 'bool' is not iterable` at test_api.py:708. But `list(record.reports)` on that fixture is `['mass_properties']`, so `[kind]` passes identically. Field-by-field comparison of all twelve analysis sends: identical key sets, only `_run_material_fit` adds `persisted`; `_run_mass_properties` diverges in nothing else, so this is the last of that commit's shape defects."
+    },
+    {
+      "id": 151,
+      "seq": 151,
+      "front": false,
+      "kind": "fix",
+      "title": "Rule 11's claim check has no record a future reader can verify, and the loop cannot yet run it on itself",
+      "why": "claim-check returned six unsupported claims on f3ea306, five on the corrections, and one on the rewrite. All eleven were fixed, and NONE of that is checkable afterwards: the agent's output lives in a session transcript, not in the repo, so the commit message's own count of them is the one claim the checker explicitly could not verify. It said so under UNVERIFIED rather than passing it, which is correct behaviour and also the gap. TWO THINGS TO DECIDE. (1) Whether a check that leaves no artefact is worth its cost -- the value is real (two of the eleven were defects in the code: REPAIR_LIMIT calibrated in commits while churn counted tasks, and CHURN_WINDOW_DAYS defined and never read) but a later reader cannot tell a commit that was checked from one that was not, which is the same class of problem the check exists to fix. A findings file written next to the commit, or a trailer line naming the pass and its verdict, would close it. (2) Whether the loop should run claim-check on its OWN reports rather than only on commits. Every cycle ends with a report to Mary that makes the same kinds of claim -- and this session's reports carried at least three she caught or that later measurement contradicted. The commit is checked; the sentence describing the commit to the person reading it is not.",
+      "status": "todo",
+      "source": "claim-check on f3ea306"
     }
   ]
 }
