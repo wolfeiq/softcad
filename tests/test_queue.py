@@ -230,6 +230,30 @@ class TestTheLoopProtocolIsCommitted:
         assert "over the wire" in text
         assert "confirmed to fail without its fix" in text
 
+    def test_the_protocol_carries_rule_10_and_the_stable_id(self):
+        """Both halves of a repair the loop made to its own process.
+
+        A rule that lives only in a tool is a rule the loop never reads: it
+        executes LOOP.md, and `churn` is a command nobody runs unless the
+        protocol says to. And the id stability is the sort of guarantee that
+        gets quietly undone by someone restoring the "cleaner" supersede
+        chain, so the reason is pinned here with it.
+        """
+        text = (ROOT / ".claude" / "LOOP.md").read_text(encoding="utf-8")
+        assert "workqueue.py churn" in text, (
+            "rule 10 has to name the command, or the step is advice")
+        # Rule 11 has to sit BEFORE step 5, or it is the auditor again: a false
+        # sentence caught after the commit is already in the log, already in a
+        # docstring the next reader trusts, and already the input to the next
+        # cycle's reasoning.
+        assert "claim-check" in text, "rule 11 has to name the agent"
+        assert text.index("claim-check") < text.index(
+            "### 5. Commit"), "the claim check must run before the commit"
+        assert "keeps the task's id" in text
+        assert "triage it again" in text, (
+            "the verdict table still tells the loop to triage a NEW task, which "
+            "a rewrite no longer creates")
+
     def test_the_protocol_forbids_the_things_that_broke_this_machine(self):
         text = (ROOT / ".claude" / "LOOP.md").read_text(encoding="utf-8")
         assert "OMP_NUM_THREADS=1" in text
@@ -544,13 +568,15 @@ class TestRewriteIsLossless:
         old_id = self._finding(queue)
         _run(queue, "rewrite", str(old_id), "corrected title")
 
-        new = queue.load()["tasks"][-1]
-        assert new["title"] == "corrected title"
-        assert new["severity"] == "high"
-        assert new["evidence"] == "fill_report volume in mm^3"
-        assert new["source"] == "auditor"
-        assert new["kind"] == "fix"
-        assert new["rewritten_from"] == old_id
+        tasks = queue.load()["tasks"]
+        assert len(tasks) == 1, "a rewrite revises in place; it adds no task"
+        revised = tasks[0]
+        assert revised["id"] == old_id, "the id must not move"
+        assert revised["title"] == "corrected title"
+        assert revised["severity"] == "high"
+        assert revised["evidence"] == "fill_report volume in mm^3"
+        assert revised["source"] == "auditor"
+        assert revised["kind"] == "fix"
 
     def test_a_rewrite_keeps_its_place_rather_than_jumping_the_queue(self, queue):
         """The old row passed `--front`, which sits ahead of severity in the
@@ -580,15 +606,55 @@ class TestRewriteIsLossless:
             f"the rewritten finding did not keep its place: {order}")
         assert queue.load()["tasks"][-1]["front"] is False
 
-    def test_the_old_task_is_retired_with_a_pointer(self, queue):
+    def test_a_rewrite_keeps_the_id_so_references_to_it_do_not_rot(self, queue):
+        """The id is the whole point, and it used to move.
+
+        A rewrite retired the task and issued a new id, so every reference to
+        it from anywhere else in the queue pointed at an obsolete row — and the
+        only way to correct a pointer was another rewrite, which moved the
+        pointed-at id again. Measured on the real queue before this changed:
+        one chain ran #109 -> #112 -> #116 -> #123 — three rewrites producing
+        four ids — and the task filed to fix the rot cited four dead ids
+        itself, three of them knowingly.
+
+        Asserted through a SECOND task that points at the first, because that
+        is the thing that broke. Checking only that the id is unchanged would
+        pass against an implementation that renumbered and then repointed by
+        rewriting everyone's prose, which is a different and worse fix.
+        """
+        target = self._finding(queue, "the thing referred to")
+        _run(queue, "add", f"depends on #{target}", "--why", f"blocked behind #{target}")
+
+        _run(queue, "rewrite", str(target), "corrected", "--reason", "named a renamed file")
+
+        tasks = queue.load()["tasks"]
+        revised = next(t for t in tasks if t["id"] == target)
+        assert revised["status"] == "todo", "a revision is not a retirement"
+        assert "superseded_by" not in revised
+        assert queue.load()["next_id"] == max(t["id"] for t in tasks) + 1
+
+        pointer = next(t for t in tasks if t["id"] != target)
+        cited = int(pointer["title"].split("#")[1])
+        assert cited == revised["id"], (
+            "the reference from the other task no longer resolves to it")
+
+    def test_a_rewrite_archives_what_the_task_used_to_say(self, queue):
+        """Keeping the id must not cost the audit trail the renumbering gave.
+
+        The prior wording and the reason go to `revisions`, in the task itself,
+        which is where a reader is already looking — rather than in a retired
+        row they have to know to go and find.
+        """
         old_id = self._finding(queue)
         _run(queue, "rewrite", str(old_id), "corrected", "--reason", "named a renamed file")
+        _run(queue, "rewrite", str(old_id), "corrected twice", "--reason", "and again")
 
-        old = queue.load()["tasks"][0]
-        new_id = queue.load()["tasks"][-1]["id"]
-        assert old["status"] == "obsolete"
-        assert old["superseded_by"] == f"#{new_id}"
-        assert "named a renamed file" in old["obsolete_why"]
+        revisions = queue.load()["tasks"][0]["revisions"]
+        assert len(revisions) == 2, "each revision is recorded, not just the last"
+        assert revisions[0]["title"] == "wrong number"
+        assert "named a renamed file" in revisions[0]["reason"]
+        assert revisions[1]["title"] == "corrected"
+        assert "and again" in revisions[1]["reason"]
 
     def test_the_corrected_why_replaces_the_old_one_only_when_given(self, queue):
         old_id = self._finding(queue)
@@ -633,10 +699,193 @@ class TestRewriteIsLossless:
             "failure between them retires a task with no replacement")
 
         tasks = queue.load()["tasks"]
-        assert tasks[0]["status"] == "obsolete"
-        assert tasks[-1]["title"] == "corrected"
-        assert tasks[-1]["status"] == "todo"
+        assert len(tasks) == 1, "a revision adds no row"
+        assert tasks[0]["title"] == "corrected"
+        assert tasks[0]["status"] == "todo"
 
+
+
+class _Args:
+    """argparse's Namespace, minus argparse."""
+
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+class _Git:
+    """Answer the two git calls `churn` makes, differently.
+
+    `git log --since=...` says which commits are inside the window; `git show
+    --name-only` says what one touched. A single canned reply for both made the
+    window lookup hand back a file path, so every commit fell outside the
+    window and the count was always zero. The limit assertion caught that at
+    once. What caught nothing was the sibling test below, whose assertion
+    indexed `cmd[3]` — `--format=` — rather than the sha, and so would have
+    passed whatever `churn` counted.
+    """
+
+    def __init__(self, cmd):
+        if "log" in cmd:
+            # every sha the tests use, so the window never excludes them
+            self.stdout = "aaaaaaa bbbbbbb ccccccc feedfeed"
+        else:
+            self.stdout = "softcad/measure.py"
+
+
+class TestRule10CountsRepairsNotCommits:
+    """`churn` exists so the loop notices that a SITE keeps coming back.
+
+    Rule 7 bounds consecutive fix cycles; nothing bounded consecutive fixes to
+    the same file. `fab/mold.py`'s `seat_reachability` was built once and
+    repaired three times in under five hours, every repair correct and gated
+    and mutation-proved, every one audited into the next defect — while the task
+    asking whether the method was wrong sat unclaimed, because a design
+    question carries no severity.
+    """
+
+    def _done_fix(self, queue, title, commit):
+        _run(queue, "audit-finding", title, "--why", "names measure.py",
+             "--severity", "medium")
+        tid = queue.load()["tasks"][-1]["id"]
+        _run(queue, "start", str(tid))
+        _run(queue, "done", str(tid), "--commit", commit)
+        return tid
+
+    def test_a_feature_touching_a_file_is_not_a_repair_of_it(self, queue, monkeypatch):
+        """The unit is repairs, and that is the difference between a signal and
+        a false alarm.
+
+        Counting every commit made the first real run demand a design review
+        of `softcad/api/ws.py` — 3147 lines, touched by five of the seven
+        features that have shipped — and of `tests/test_api.py`, which took
+        twenty commits in a week. Neither is a site being fought. A repair is a
+        commit that closed at least one `fix` task, which the queue already
+        knows because `done --commit` writes the sha; grouped by commit, since
+        0f20d1d closed four findings at once.
+        """
+        seen = []
+        monkeypatch.setattr(queue, "_named_paths", lambda text: ["softcad/measure.py"])
+
+        # Two different git calls now: `log --since` answers which commits are
+        # recent, `show --name-only` answers what each touched. One fake for
+        # both made the window lookup return a path, so nothing counted.
+        def fake_run(cmd, **kwargs):
+            seen.append(cmd)
+            return _Git(cmd)
+
+        import subprocess
+        monkeypatch.setattr(subprocess, "run", fake_run)
+
+        _run(queue, "add", "a feature", "--why", "ships something", "--kind", "feature")
+        feature = queue.load()["tasks"][-1]["id"]
+        _run(queue, "start", str(feature))
+        _run(queue, "done", str(feature), "--commit", "feedfeed")
+
+        self._done_fix(queue, "one", "aaaaaaa")
+        _run(queue, "add", "next", "--why", "about measure.py")
+        target = queue.load()["tasks"][-1]["id"]
+
+        queue.cmd_churn(_Args(id=target))
+        # the sha is the LAST argument of `git show --name-only --format= <sha>`;
+        # the first version of this assertion indexed position 3, which is
+        # `--format=`, so it passed whatever churn counted
+        asked = [cmd[-1] for cmd in seen if "show" in cmd]
+        assert "aaaaaaa" in asked, "the repair's commit was never examined"
+        assert "feedfeed" not in asked, (
+            "the feature's commit was counted as a repair")
+
+    def test_the_limit_is_reached_only_on_the_third_repair(self, queue, monkeypatch, capsys):
+        monkeypatch.setattr(queue, "_named_paths", lambda text: ["softcad/measure.py"])
+
+        import subprocess
+        monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: _Git(cmd))
+
+        _run(queue, "add", "next", "--why", "about measure.py")
+        target = queue.load()["tasks"][-1]["id"]
+
+        for n, sha in enumerate(("aaaaaaa", "bbbbbbb"), start=1):
+            self._done_fix(queue, f"repair {n}", sha)
+            queue.cmd_churn(_Args(id=target))
+            assert "REPAIR LIMIT REACHED" not in capsys.readouterr().out, (
+                f"the limit fired at {n} repairs; it is {queue.REPAIR_LIMIT}")
+
+        self._done_fix(queue, "repair 3", "ccccccc")
+        queue.cmd_churn(_Args(id=target))
+        out = capsys.readouterr().out
+        assert "REPAIR LIMIT REACHED" in out
+        assert "repair 1" in out and "repair 3" in out, (
+            "the titles must print: three repairs to one function is a design "
+            "smell and three unrelated repairs to a hub file is a Tuesday, and "
+            "only a reader can tell those apart")
+
+
+class TestAParkedQuestionCanBeAnswered:
+    """`block` had no inverse, so an answered question had nowhere to go.
+
+    The loop must not guess when an assumption would reorder the roadmap, and
+    `block` enforced that — two questions sat parked for days rather than being
+    answered by a machine that could not answer them. But nothing recorded the
+    reply: `skip` says the work stopped being right when it did not, and
+    `rewrite` refuses a blocked task by design, so a parked question could not
+    be quietly reworded into an instruction. The answer would have lived in a
+    chat message the next session never reads.
+    """
+
+    def _parked(self, queue):
+        _run(queue, "add", "needs a decision", "--why", "the work")
+        tid = queue.load()["tasks"][-1]["id"]
+        _run(queue, "block", str(tid), "--why", "buy it or build it?")
+        return tid
+
+    def test_the_decision_returns_the_task_to_the_queue(self, queue):
+        tid = self._parked(queue)
+        _run(queue, "unblock", str(tid), "--decision", "build it", "--on", "2026-09-13")
+
+        task = queue.load()["tasks"][0]
+        assert task["status"] == "todo"
+        assert task["decision"] == "build it"
+        assert task["decided_on"] == "2026-09-13"
+        assert "blocked_why" not in task
+
+    def test_the_question_survives_the_answer(self, queue):
+        """What was asked is as much of the record as what was decided. A
+        builder three cycles later needs the question to understand why the
+        task is shaped the way it is."""
+        tid = self._parked(queue)
+        _run(queue, "unblock", str(tid), "--decision", "build it")
+
+        why = queue.load()["tasks"][0]["why"]
+        assert "buy it or build it?" in why, "the question was thrown away"
+        assert "build it" in why
+        assert "the work" in why, "the original reason was thrown away"
+
+    def test_only_a_parked_question_can_be_answered(self, queue):
+        _run(queue, "add", "not parked", "--why", "the work")
+        tid = queue.load()["tasks"][-1]["id"]
+        with pytest.raises(SystemExit) as exc:
+            _run(queue, "unblock", str(tid), "--decision", "whatever")
+        assert "not blocked" in str(exc.value)
+
+
+class TestValidateCatchesAReferenceToNothing:
+    def test_a_task_citing_an_id_that_never_existed_is_reported(self, queue):
+        """The only reference error a validator can call without reading prose.
+
+        References to OBSOLETE tasks are deliberately NOT flagged: most are
+        history rather than pointers — "#101/#102/#103 used this ground truth",
+        "#109 is obsolete (-> #112)" — and a check that reported those would
+        fire on every run, which is how a check gets switched off.
+        """
+        _run(queue, "add", "cites nothing", "--why", "blocked behind #4242")
+        problems = queue.validate(queue.load())
+        assert any("4242" in p for p in problems), problems
+
+    def test_a_reference_to_a_retired_task_is_not_reported(self, queue):
+        _run(queue, "add", "first", "--why", "real")
+        first = queue.load()["tasks"][-1]["id"]
+        _run(queue, "skip", str(first), "--why", "superseded")
+        _run(queue, "add", "history", "--why", f"#{first} was retired, and that is the point")
+        assert queue.validate(queue.load()) == []
 
 
 class TestTheHandoffContractIsComplete:

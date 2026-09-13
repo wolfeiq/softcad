@@ -27,15 +27,19 @@ Usage:
     python scripts/workqueue.py start <id>
     python scripts/workqueue.py done <id> [--commit <sha>]
     python scripts/workqueue.py block <id> --why "<the question, and the options>"
+    python scripts/workqueue.py unblock <id> --decision "<what was decided>"
     python scripts/workqueue.py skip <id> --why "..." [--superseded-by <sha|#id>]
     python scripts/workqueue.py rewrite <id> "corrected title" [--why "..."]
     python scripts/workqueue.py audit-finding "title" --why "..." --severity high
                                               [--evidence "..."]
     python scripts/workqueue.py cadence
+    python scripts/workqueue.py churn <id>
     python scripts/workqueue.py validate
 
 `cadence` answers "is a feature due?" -- rule 7 of the build rubric, which the
-loop cannot apply without being told to look at its own history.
+loop cannot apply without being told to look at its own history. `churn`
+answers "has this been repaired before?" -- rule 10, which it cannot apply
+without being told to look at the history of the FILE rather than the task.
 
 Triage's four verdicts map onto exactly four of those: `proceed` -> `start`,
 `skip` -> `skip`, `rewrite` -> `rewrite`, `block` -> `block`. Each is one
@@ -46,6 +50,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+from datetime import date as _date
 import os
 import sys
 import tempfile
@@ -193,6 +199,24 @@ def validate(data: Dict[str, Any]) -> List[str]:
             "blocked by number")
     if data.get("next_id", 0) <= max(numeric or [0]):
         problems.append("next_id is not above every existing id")
+
+    # A `#N` naming no task at all is a typo, and the only reference error a
+    # validator can call without reading prose. References to OBSOLETE tasks
+    # are deliberately not flagged: most are history rather than pointers --
+    # "#101/#102/#103 used this ground truth", "#109 is obsolete (-> #112)" --
+    # and a check that reported those would be noise on every run, which is how
+    # a check gets switched off. Live pointers cannot rot any more, because
+    # `rewrite` no longer moves an id.
+    known = set(numeric)
+    for t in tasks:
+        if t.get("status") not in ("todo", "in_progress", "blocked"):
+            continue
+        text = " ".join(str(t.get(k, "")) for k in ("title", "why", "evidence"))
+        unknown = sorted({int(m) for m in re.findall(r"#(\d+)", text)} - known)
+        if unknown:
+            problems.append(
+                f"task {t.get('id')} cites task ids that do not exist: "
+                f"{unknown}")
     return problems
 
 
@@ -432,6 +456,27 @@ def cmd_rewrite(args) -> int:
     rewritten `low` finding permanently outranked every queued `high` one. A
     rewrite corrects a task's wording, not its priority; `seq` is inherited so
     it sorts exactly where the original did.
+
+    **THE ID DOES NOT CHANGE, and that is what stops cross-references
+    rotting.** This used to retire the old task and issue a new id. Every
+    reference to that task from anywhere else in the queue then pointed at an
+    obsolete row, and the only way to correct a pointer was another rewrite,
+    which moved the pointed-at id again. Measured on a real queue: one chain ran
+    #109 -> #112 -> #116 -> #123, three rewrites producing four ids. And the
+    task filed to fix that rot cited four dead ids itself -- three of them
+    knowingly, since reporting them was its whole purpose, and a fourth that
+    was renumbered under it while it waited to be taken.
+
+    Revising in place removes the cycle rather than managing it. The prior
+    wording is not lost -- it is appended to `revisions`, with the reason -- so
+    the audit trail the renumbering existed to provide is kept in the one place
+    a reader is already looking.
+
+    **What this does NOT fix, deliberately:** references that are history
+    rather than pointers. A task saying "#101/#102/#103 used this ground truth"
+    or "#109 is obsolete (-> #112)" is correct as written, and a tool that
+    rewrote those would corrupt the record it was meant to repair. Only new
+    rot is prevented; the existing rows stay as they are.
     """
     data = load()
     old = _find(data, args.id)
@@ -464,27 +509,28 @@ def cmd_rewrite(args) -> int:
             f"#{old['id']} is {old['status']}, and only a `todo` task can be "
             f"rewritten: {instead[old['status']]}.")
 
-    new = dict(old)
-    new["id"] = data["next_id"]
-    new["title"] = args.title
-    new["why"] = args.why or old.get("why", "")
-    new["status"] = "todo"
-    new["seq"] = old.get("seq", old["id"])
-    new["front"] = bool(old.get("front"))
-    new["rewritten_from"] = old["id"]
-    for stale in ("obsolete_why", "superseded_by", "blocked_why", "commit"):
-        new.pop(stale, None)
+    # Everything the old code copied across -- severity, evidence, source,
+    # kind, seq, front -- is kept by not moving the task at all. The one thing
+    # that needs saying explicitly is what it used to say, so the correction
+    # can be read against what it corrected.
+    old.setdefault("revisions", []).append({
+        "title": old["title"],
+        "why": old.get("why", ""),
+        "reason": args.reason or "triage judged the wording stale",
+    })
+    old["title"] = args.title
+    if args.why:
+        old["why"] = args.why
+    # A revision is not a retirement: the task stays `todo` and keeps its id,
+    # so `start`, `done` and every reference to it from another task still
+    # resolve.
+    for stale in ("obsolete_why", "superseded_by"):
+        old.pop(stale, None)
 
-    old["status"] = "obsolete"
-    old["obsolete_why"] = (f"rewritten as #{new['id']}: "
-                           + (args.reason or "triage judged the wording stale"))
-    old["superseded_by"] = f"#{new['id']}"
-
-    data["next_id"] += 1
-    data["tasks"].append(new)
     save(data)
-    print(f"rewrote #{old['id']} as #{new['id']} [{new['kind']}"
-          + (f"/{new['severity']}" if new.get("severity") else "") + f"] {new['title']}")
+    print(f"revised #{old['id']} [{old['kind']}"
+          + (f"/{old['severity']}" if old.get("severity") else "")
+          + f"] {old['title']}  (revision {len(old['revisions'])})")
     return 0
 
 
@@ -567,6 +613,198 @@ def cmd_cadence(args) -> int:
     return 0
 
 
+#: Repair COMMITS to one file after which the next task there must question the
+#: design rather than patch it again.
+#:
+#: Three, because that is where the evidence sits rather than where a round
+#: number does. `softcad/fab/mold.py`'s `seat_reachability` was built once
+#: (2a5c581) and repaired three times (0f20d1d, 855671d, 6441edd) in under five
+#: hours. Every repair passed its gate, shipped with a mutation proof, and was
+#: audited into the next defect -- a proportional band, then a distance rule
+#: unsound on min/max fields, then components labelled on the wrong side of a
+#: parting surface. Each was a real fix. The fourth finding arrived anyway, and
+#: the task asking whether the METHOD is wrong (mesh the halves and count
+#: bodies, which is what every one of those audits used as its ground truth)
+#: was not filed until nine seconds after the third repair landed, and has sat
+#: unclaimed since -- a design question carries no severity, and the cadence
+#: rule hands the loop the highest-severity finding. Three repairs happened
+#: before anyone wrote the question down.
+#:
+#: COMMITS AND NOT TASKS, and the first version got this wrong in a way that
+#: made the constant meaningless. One commit can close several findings --
+#: 0f20d1d closed #95, #96, #97 and #98 together -- so counting tasks read that
+#: same history as SIX repairs and would have tripped the limit after the first
+#: repair commit rather than the third. The narrative the three is calibrated
+#: from is in commits, so the count has to be too.
+#:
+#: This does not stop the work. It makes the fourth visit say so out loud.
+REPAIR_LIMIT = 3
+
+#: How far back `churn` looks. A week covers this loop's recent history without
+#: counting a repair from a month ago against a file being reworked today.
+#:
+#: The first version defined this and never read it, so the docstring described
+#: a window that did not exist and every repair ever recorded counted forever.
+CHURN_WINDOW_DAYS = 7
+
+#: Filenames a task's prose might name.
+#:
+#: BARE BASENAMES, because that is what findings contain. The first version
+#: matched `softcad/fab/mold.py` and optionally `fab/mold.py`, and reported
+#: "names no source file" for every task tried -- the queue writes
+#: `measure.py:138`, `ws.py:2989`, `mold.py:374-384`. A tool that reads the
+#: prose people write beats one that reads the prose they should have written.
+#:
+#: PRODUCT CODE ONLY, and that exclusion is the difference between a signal and
+#: a false alarm. An earlier version counted `tests/` and reported
+#: `tests/test_api.py` at twenty commits in a week, demanding a design review
+#: -- but a test file gains a function every time anything ships, which is the
+#: system working rather than a site being repaired.
+_FILENAME = re.compile(r"\b([A-Za-z_][\w-]*\.(?:py|tsx|ts))\b")
+
+
+def _named_paths(text: str):
+    """Repo-relative product files named in a task's prose.
+
+    A basename is resolved against the tree, and an ambiguous one is dropped
+    rather than guessed: two files sharing a name would make the count mean
+    whichever the glob happened to return first.
+    """
+    roots = [ROOT / "softcad", ROOT / "frontend" / "src"]
+    found = set()
+    for name in set(_FILENAME.findall(text)):
+        if name.startswith("test_"):
+            continue
+        matches = [q for root in roots if root.exists()
+                   for q in root.rglob(name) if "__pycache__" not in q.parts]
+        if len(matches) == 1:
+            found.add(matches[0].relative_to(ROOT).as_posix())
+    return sorted(found)
+
+
+def cmd_churn(args) -> int:
+    """How often the code this task names has already been REPAIRED.
+
+    Run before claiming a `fix`. The loop's failure mode is not that it patches
+    a defect badly -- in the case this was written for, every repair was
+    correct, gated and mutation-proved -- it is that it will patch the same
+    eleven lines indefinitely, because each repair is audited and each audit
+    finds the next thing. Nothing in the protocol notices that the SITE, rather
+    than the task, is what keeps coming back.
+
+    **Repair commits, not every commit, and the difference is the whole tool.**
+    Counting every commit made the first run demand a design review of
+    `softcad/api/ws.py` -- 3147 lines, touched by five of the seven features
+    that have shipped -- and of `tests/test_api.py`, which had twenty commits in
+    a week. A repair is a commit that closed at least one `fix` task, which the
+    queue already knows because `done --commit` writes the sha. Features and
+    chores do not count, so a file growing is not mistaken for a file being
+    fought.
+
+    Grouped BY COMMIT rather than by task, because one commit can close several
+    findings: 0f20d1d closed four at once, and counting tasks read the history
+    the limit is calibrated from as six repairs instead of three.
+
+    It prints the repairs with their titles rather than only a number, because
+    three repairs to one function is a design smell and three unrelated repairs
+    to a hub file is a Tuesday, and only a reader can tell those apart. It does
+    not refuse: whether a design is wrong is a judgement, and this exists to
+    make sure the judgement is asked for.
+    """
+    import subprocess
+
+    data = load()
+    task = _find(data, args.id)
+    text = " ".join(str(task.get(k, "")) for k in ("title", "why", "evidence"))
+    paths = _named_paths(text)
+    if not paths:
+        print(f"#{task['id']} names no product file, so there is nothing to count.")
+        return 0
+
+    repairs = [t for t in data.get("tasks", [])
+               if t.get("status") == "done" and t.get("kind") == "fix"
+               and t.get("commit")]
+
+    # One commit can close several findings, so the tasks are grouped by the
+    # commit that closed them: the unit is the repair, not the paperwork.
+    by_commit = {}
+    for t in sorted(repairs, key=lambda x: x.get("done_seq") or 0):
+        by_commit.setdefault(t["commit"], []).append(t)
+
+    recent = subprocess.run(
+        ["git", "log", f"--since={CHURN_WINDOW_DAYS}.days.ago", "--format=%H %h"],
+        cwd=ROOT, capture_output=True, text=True).stdout.split()
+
+    hot = []
+    for path in paths:
+        if not (ROOT / path).exists():
+            continue
+        touched = {}
+        for sha, tasks in by_commit.items():
+            if sha not in recent:
+                continue
+            changed = subprocess.run(
+                ["git", "show", "--name-only", "--format=", sha],
+                cwd=ROOT, capture_output=True, text=True).stdout.split()
+            if path in changed:
+                touched[sha] = tasks
+        mark = "   <-- at the repair limit" if len(touched) >= REPAIR_LIMIT else ""
+        print(f"  {path}: {len(touched)} repair commits in "
+              f"{CHURN_WINDOW_DAYS} days{mark}")
+        for sha, tasks in touched.items():
+            ids = ", ".join(f"#{t['id']}" for t in tasks)
+            print(f"      {sha} {ids} {tasks[0]['title'][:70]}")
+        if len(touched) >= REPAIR_LIMIT:
+            hot.append(path)
+
+    if hot:
+        print(f"\nREPAIR LIMIT REACHED: {', '.join(hot)}")
+        print("Read the titles above. If they are the same site being fought, "
+              "say why the DESIGN is right before patching it again, or file "
+              "the design question and take that instead -- see rule 10 in "
+              ".claude/LOOP.md. If they are unrelated repairs to a shared "
+              "module, say so and proceed.")
+    else:
+        print("\nBelow the repair limit; proceed.")
+    return 0
+
+
+def cmd_unblock(args) -> int:
+    """Record the answer to a parked question and return the task to the queue.
+
+    **The gap this fills.** `block` exists because the loop must not guess when
+    an assumption would reorder the roadmap, and it worked: two questions sat
+    parked for days rather than being answered by a machine that could not
+    answer them. But nothing could record the reply. The only routes back were
+    `skip`, which says the work stopped being right when it did not, and
+    `rewrite`, which refuses a blocked task by design so a parked question
+    cannot be silently reworded into an instruction.
+
+    So an answered question had nowhere to go, and the answer would have lived
+    in a chat message that the next session never reads. The decision is
+    prepended to the `why` rather than replacing it: what was asked is as much
+    of the record as what was decided, and a builder three cycles from now needs
+    the question to understand why the task is shaped the way it is.
+    """
+    data = load()
+    task = _find(data, args.id)
+    if task["status"] != "blocked":
+        raise SystemExit(
+            f"#{task['id']} is {task['status']}, not blocked: only a parked "
+            "question has an answer to record.")
+
+    question = task.pop("blocked_why", "")
+    task["decision"] = args.decision
+    task["decided_on"] = args.on or _date.today().isoformat()
+    task["why"] = (f"DECIDED {task['decided_on']}: {args.decision}\n\n"
+                   f"THE QUESTION AS PARKED, kept because it is half the "
+                   f"record: {question}\n\n{task.get('why', '')}")
+    task["status"] = "todo"
+    save(data)
+    print(f"unblocked #{task['id']}: {args.decision[:120]}")
+    return 0
+
+
 def cmd_validate(args) -> int:
     problems = validate(load())
     for p in problems:
@@ -623,6 +861,15 @@ def main(argv=None) -> int:
     p.set_defaults(func=cmd_rewrite)
 
     p = sub.add_parser("cadence"); p.set_defaults(func=cmd_cadence)
+
+    p = sub.add_parser("churn"); p.add_argument("id", type=int)
+    p.set_defaults(func=cmd_churn)
+
+    p = sub.add_parser("unblock")
+    p.add_argument("id", type=int)
+    p.add_argument("--decision", required=True)
+    p.add_argument("--on", default=None, help="ISO date, defaults to today")
+    p.set_defaults(func=cmd_unblock)
 
     p = sub.add_parser("validate"); p.set_defaults(func=cmd_validate)
 

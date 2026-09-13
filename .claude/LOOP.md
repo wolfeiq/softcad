@@ -111,7 +111,7 @@ Act on its verdict:
 |---|---|
 | `proceed` | continue to 3b |
 | `skip` | `workqueue.py skip <id> --why "<reason>" --superseded-by "<superseded_by>"`, then take the next task and triage that one |
-| `rewrite` | `workqueue.py rewrite <id> "<rewrite_to>" --why "<corrected_why>" --reason "<reason>"`, then triage the new task |
+| `rewrite` | `workqueue.py rewrite <id> "<rewrite_to>" --why "<corrected_why>" --reason "<reason>"`, then triage it again |
 | `block` | `workqueue.py block <id> --why "<blocked_question>"`, then take the next task |
 
 Each verdict is **one command and one atomic write**, so a verdict cannot
@@ -119,6 +119,17 @@ half-apply. That is why `rewrite` is its own subcommand rather than a `skip`
 followed by an `add`: two writes, and if the second failed the task was retired
 with no replacement — gone from the queue entirely, in an unattended loop, with
 nothing to notice.
+
+**A rewrite keeps the task's id.** It revises in place and appends what the
+task used to say to `revisions`, so `#94` stays `#94` however many times triage
+corrects it. It used to retire the old row and issue a new id, and that quietly
+rotted the queue: every reference to a task from anywhere else pointed at an
+obsolete row, and correcting a pointer meant another rewrite, which moved the
+pointed-at id again. One chain ran `#109 -> #112 -> #116 -> #123`: three
+rewrites producing four ids, two of them wording corrections and one — the
+step to #123 — a real change of the fix the task prescribed. The task filed to
+fix the rot cited four dead ids itself: three knowingly, as the rot it was
+reporting, and a fourth that died under it while it waited.
 
 `rewrite` carries `kind`, `severity`, `evidence`, `source` and the task's place
 in the queue across by itself. Do not re-file a rewritten task through `add`:
@@ -138,6 +149,48 @@ working code, because the task describes a world that no longer exists.
 Triage is calibrated to answer `proceed` and does not redesign the work — a gate
 that second-guesses every task never builds anything, and that failure looks
 like diligence from outside.
+
+### 3a·ii. Rule 10: a site repaired three times gets its design questioned
+
+Before claiming a `fix`:
+
+```bash
+python scripts/workqueue.py churn <id>
+```
+
+It counts REPAIR COMMITS to the files the task names — commits that closed at
+least one `fix` task, within `CHURN_WINDOW_DAYS` — and prints their titles and
+the findings each closed.
+
+The unit is the commit and not the task, because one commit can close several
+findings: `0f20d1d` closed four at once, so counting tasks reads `fab/mold.py`
+as six repairs where the history is three.
+
+**Three repairs to one file is not a rule against fixing it.** It is a rule
+against fixing it *without saying why the design is right*. The case this was
+written for: `fab/mold.py`'s `seat_reachability` was built once and repaired
+three times in under five hours. Every repair was correct, gated and mutation-proved,
+and every one was audited into the next defect — a proportional band, then a
+distance rule unsound on min/max fields, then components labelled on the wrong
+side of the parting surface. The task asking whether the *method* was wrong —
+mesh the halves and count bodies, which is what every one of those audits used
+as its own ground truth — was not filed until nine seconds after the third
+repair landed, and has sat unclaimed since, because a design question carries
+no severity and 3a·i hands the loop the highest-severity finding instead. Three
+repairs happened before anyone wrote the question down, which is the part this
+rule is meant to change.
+
+So when `churn` says the limit is reached, read the titles it prints and do one
+of two things:
+
+- they are the same site being fought → **file the design question and take
+  that instead**, or state in the commit why the design is right and patch on
+- they are unrelated repairs to a shared module — `api/ws.py` and
+  `components/Viewport.tsx` collect these by being hubs — → say so in one line
+  and proceed
+
+Either way it is written down. The failure this closes is not a bad repair; it
+is thirty cycles of good repairs to something that needed rethinking.
 
 ### 3b. Claim the task before touching anything
 
@@ -184,6 +237,49 @@ about.
 Every regression test must be confirmed to fail without its fix. Break the fix,
 watch the test fail, restore it. A regression test that passes against the bug
 it describes is worse than none.
+
+### 4b. Rule 11: check the claims before they become history
+
+**After the gate is green and before `git commit`**, hand the diff and the
+commit message you are about to use to the claim checker:
+
+> Use the Agent tool with `subagent_type: "claim-check"`. Give it the output of
+> `git diff` (staged and unstaged), and the full text of the commit message.
+> Tell it which commands you already ran, so it does not repeat them.
+>
+> **If that returns "Agent type 'claim-check' not found"**, the session started
+> before `.claude/agents/claim-check.md` existed — agent definitions are read
+> at session start, so a file added mid-session is not registered until a
+> restart. Fall back to `subagent_type: "general-purpose"` and open with:
+> *"Read `.claude/agents/claim-check.md` and follow it exactly as your brief."*
+> Same check, one extra hop. This happened on its first run.
+
+Fix anything it returns, then commit. If it reports `CLEAR`, commit.
+
+**Why this is a separate step from the auditor, which already exists.** The
+auditor runs *after* the commit and is the right shape for defects in code:
+those stay fixed once found. It is the wrong shape for defects in PROSE.
+A false sentence caught three cycles later is already in the log, already in a
+docstring the next reader trusts, and already the input to the reasoning that
+produced the next two commits — and correcting it costs a second commit that
+also has to be audited, which is how one wrong number becomes three cycles of
+work.
+
+**The evidence this is a real class and not a worry.** One session shipped six:
+a duration stated as `3h17m` whose four component numbers were in the same
+sentence and sum to 3h50m26s; "the RNG hash is identical in both runs" written
+with the two differing hashes two lines below it; a grep quoted over
+`softcad/geom`, which does not exist; 43.65 mm described as an obstacle pushing
+a mesh apart when the fixture had no support and it was a free body being
+launched, the real deformation being 1.18 mm; "a feature thinner than a cell is
+OVERESTIMATED" when a strut thin in two axes reads −100%; and `retained: True`
+described as taking down a panel that cannot receive the message at all. Every
+one had its contradiction on screen at the moment of writing. Not one needed
+cleverness to catch — each needed one command, and the command was not run
+because the sentence felt true.
+
+Claims are cheap to write and expensive to unwrite. This step is the only one
+in the protocol that runs on what the commit SAYS rather than what it does.
 
 ### 5. Commit. Every feature. No exceptions. **Never push.**
 
