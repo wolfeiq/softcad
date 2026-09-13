@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 161,
+  "next_id": 165,
   "tasks": [
     {
       "id": 1,
@@ -2120,6 +2120,54 @@
       "source": "auditor",
       "severity": "high",
       "evidence": "thickness_remesh.py, 40x20x20 shelled box (outer minus inner), resolution 24, wall 2.0mm: +0.0% nodes 3294 tets 9612; +0.1% nodes 3294 tets 9612; +1.0% nodes 3294 tets 9612; +10.0% nodes 3294 tets 9936. At +0.1% NEITHER count moved, so the solution vector does not change length there. The only jump observed was the ELEMENT count between +1% and +10%, at constant node count -- so no thickness tested moved the node count at all. Note for whoever writes this up: an earlier draft of the tier2.py correction asserted a node-count jump that this same measurement does not contain, and a second claim-check pass caught it. State only the element-count jump."
+    },
+    {
+      "id": 161,
+      "seq": 161,
+      "front": false,
+      "kind": "fix",
+      "title": "fraction_gradient and load_gradient are called without the solved model -- the app differentiates neo-Hookean against a Yeoh solve",
+      "why": "ws.py:2335 calls `fraction_gradient(snapshot.mesh, bcs, snapshot.result)` with no `model`/`coeffs`, so tier2.py:1837 assembles model='auto' -> 'neo_hookean', coeffs=None. But `_run_tier2` (ws.py:537-544) solves with the dominant material's own law, and EVERY soft preset in this repo is `yeoh` (ecoflex_00_30/50, dragon_skin_10/30, smooth_sil_950); tpu_95a is `mooney_rivlin`. So the energy the adjoint differentiates is not the energy the retained solve minimised, R(u*) != 0, and the user is told the WRONG CAUSE: the note says the state 'is not at equilibrium ... Re-solve before acting on these numbers', which cannot help, because re-solving reproduces the same Yeoh state. `certifiable` is False on essentially every real part. `Tier2Result.model` (tier2.py:145) already carries the answer and is ignored. THE SAME OMISSION IS IN `_run_load_sensitivity` (ws.py:2459), so one fix covers both -- and it means #86 shipped with this too. Fix by threading the result's own model and coeffs; add a wire test whose document and snapshot agree, which the new test does not (see evidence).",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "Shipped pair on a 60x10x10 ecoflex_00_30 beam, resolution 4, the test file's bcs: solve_static(model='yeoh', coeffs={'C10':12500,'C20':-717,'C30':63.1}) converged, peak 15.052 mm. `fraction_gradient(mesh, bcs, result)` -- the exact call ws.py makes -> at_equilibrium False, trustworthy False, residual_norm 3.408e-03 against the 1e-3*load_scale bar. `fraction_gradient(..., model='yeoh', coeffs=mat.coeffs)` -> at_equilibrium True, trustworthy True, residual 1.317e-08. The gradients differ by only 0.15% here, so the visible damage is the false 'not at equilibrium' verdict -- and it sits only 3.4x over a bar it could fall either side of on another part. tests/test_fraction_sensitivity.py:396 injects a snapshot solved with model='neo_hookean' while the document at line 341 assigns preset ecoflex_00_30 -- a document/snapshot pairing `_run_tier2` never produces, which is why the new wire test cannot see this."
+    },
+    {
+      "id": 162,
+      "seq": 162,
+      "front": false,
+      "kind": "fix",
+      "title": "The P2 guard in fraction_gradient cannot fire: a P2 result has the SAME node count as the P1 mesh",
+      "why": "tier2.py:1852-1857 refuses on `len(result.displacement) != len(mesh.vertices)`, with a comment claiming it is 'refused by name' and an error saying 'a P2 solve cannot be differentiated against a P1 assembly'. There is no name check, and the node-count check is DEAD for the case it names: p2.py:426 sets `corner = displacement_mm[:n_verts]` and returns `displacement=corner`, and `solve_tetmesh` returns the LINEAR mesh for order=2 (tier2.py:1583), so a tier2_p2 snapshot's displacement always has exactly len(mesh.vertices) rows. The regression test (tests/test_fraction_sensitivity.py:300-313) builds `np.vstack([displacement, displacement])`, a 2N-row array no solver here produces, so it passes against the bug it names. Only the `snapshot.quality != 'tier2'` string check in ws.py:2306 actually protects the app; a Python caller gets a plausible array. The same false claim already shipped at ws.py:2295 and ws.py:2429 ('a P2 result has a different node count'). Fix: check the tier by name as the docstring says, or drop the claim.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "solve_static_p2 on the test file's beam at resolution 3: 'P2 result displacement rows: (125, 3) vs len(mesh.vertices) = 125'. Then `tier2.fraction_gradient(mesh, bcs, p2_result)` -> 'NO RAISE. gradient shape (384,) finite True at_equilibrium False trustworthy False residual 18.69 min/max -3.6686 5.9186' -- against -0.0838 for the strongest entry at a genuine P1 equilibrium, about 70x, finite and returned. The at_equilibrium flag is what catches it, not the guard."
+    },
+    {
+      "id": 163,
+      "seq": 163,
+      "front": false,
+      "kind": "fix",
+      "title": "The fraction-1.0 regression gate tests a local transcription of fraction_energy, not the shipped function",
+      "why": "tests/test_fraction_sensitivity.py:116-130 defines its own `beside(u_free, fractions)` that is a byte-for-byte copy of `tier2.fraction_energy`'s body (tier2.py:1750-1758) and asserts THAT against `built.total_potential`. So the commit's stated gate (ii) -- 'the fraction-parameterised energy at fraction 1.0 equals built.total_potential bit-for-bit in eager evaluation, value and gradient' -- is not asserted of the function that ships, and `fraction_energy`'s docstring claim that it was lifted to module level 'so a test can exercise the composition that ships' is only half met. This is EXACTLY the defect the commit message says it found and fixed in the barrier test; that rewrite is real (line 188 calls `tier2.fraction_energy(built)`), but this second instance was not rewritten -- the fix was applied to the test that failed rather than to the class. Consequence: a regrouping of the shipped sum survives the whole file, because this test does not touch the shipped function, the barrier test compares at rel=1e-9 where the difference is ~1e-16, and the finite-difference test compares at rel=0.02.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "test lines 117-121 `pos, u_full = built.positions_from(u_free); elastic, J = built.elastic_density_of(pos); strain = jnp.sum((fractions*elastic + built.barrier_density_of(J)) * built.volumes_j); return (strain - jnp.sum(built.forces_j*u_full)) / built.energy_scale` is identical to tier2.py:1751-1757. The auditor reproduced 0.169%/0.683%/0.079% calling `tier2.fraction_energy` directly rather than a transcription, confirming the shipped function is what the assertion should run against."
+    },
+    {
+      "id": 164,
+      "seq": 164,
+      "front": false,
+      "kind": "fix",
+      "title": "The concentration basis says it does not depend on the adjoint being trustworthy, while its own mark is taken from exactly that",
+      "why": "report.py:1224-1229: the concentration Quantity's basis ends '...This is a property of the field, not of the solve, and does not depend on the adjoint being trustworthy', but the same Quantity is built with `trustworthy=trustworthy` where `trustworthy = bool(report.trustworthy and report.at_equilibrium)` (report.py:1191). The string is wrong twice: the mark it carries does depend on the adjoint, and so does the number -- the concentration is computed from the adjoint's own output, so a CG that did not converge gives a concentration of noise. Given the high finding above, this string will usually be read on a report marked unverified, telling the reader it need not be. I wrote that sentence reasoning about the ARITHMETIC (a ratio of sums needs no equilibrium) and stated it about the INPUT, which does.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "report.py:1191 `trustworthy = bool(report.trustworthy and report.at_equilibrium)`; report.py:1231 `trustworthy=trustworthy` on the concentration Quantity whose basis is that sentence. `Quantity.qualified` (report.py:418) treats only True as presentable without a mark, so the two statements are decidable and disagree."
     }
   ]
 }
