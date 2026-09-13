@@ -442,74 +442,151 @@ class TestWhatItCannotSee:
         assert fine < truth, "fine grids understate it"
         assert abs(fine - truth) < abs(coarse - truth), "refining still helps"
 
+class TestTheTrustMarksMeanSomething(TestItReachesTheApp):
+    """The gating has shipped wrong THREE times, because nothing tested it.
 
-class TestTheTrustMarksMeanSomething:
-    """The gating has now shipped wrong twice, in opposite ways, because nothing
-    tested it: the numbers stay identical and only the trust marks move.
+    v1 took trust from `contained` alone and ignored every gap it computed.
+    v2 gated the net force against the WEIGHT, so a near-neutral part passed
+    with an allowance nineteen times its own gap. v3 gated both on "the band
+    does not span zero", which is right for the net force and wrong for the
+    separation twice over -- it called a structural zero unconverged on a
+    rounding residue, and it PASSED a 14-order disagreement about stability
+    that the gate before it had caught.
 
-    First version took `trustworthy` from `contained` alone and ignored every
-    two-grid gap it had just computed. Second gated the net force against the
-    WEIGHT, which let a near-neutral part pass with a band spanning zero -- and
-    a swimmer is ballasted near-neutral on purpose. Both counter-examples are
-    pinned here.
-
-    The rule: for a SIGNED quantity whose meaning is its sign, converged means
-    the uncertainty band does not span zero.
+    The first attempt at these tests re-implemented the criterion locally and
+    asserted it against itself, so all three stayed green against every wrong
+    version. That is the same defect this project filed as #163 for
+    `fraction_sensitivity` -- a test exercising a transcription rather than the
+    shipped path -- repeated here. These drive the real handler over the wire
+    and read the `certifiable` and `trustworthy` the browser would get.
     """
 
-    @staticmethod
-    def _gates(part, coarse=32, fine=48):
-        c = buoyancy(part, resolution=coarse)
-        f = buoyancy(part, resolution=fine)
-        net_gap = abs(f.net_downward_force_n - c.net_downward_force_n)
-        sep_gap = abs(f.separation_mm - c.separation_mm)
-        return {
-            "fine": f,
-            "net_converged": net_gap < abs(f.net_downward_force_n),
-            "separation_converged": sep_gap < abs(f.separation_mm),
-            "net_gap": net_gap,
-            "sep_gap": sep_gap,
-        }
+    def _quantity(self, msg, fragment):
+        found = [q for q in msg["quantities"] if fragment in q["name"]]
+        assert len(found) == 1, [q["name"] for q in msg["quantities"]]
+        return found[0]
 
-    def test_a_near_neutral_part_whose_sign_is_undetermined_is_not_converged(self):
-        """The second version's counter-example.
+    def _inject(self, tmp_path, monkeypatch, name, part, params):
+        """Run the shipped handler against a part this test builds."""
+        from fastapi.testclient import TestClient
 
-        A part 0.05% off neutral buoyancy: the two grids report net forces of
-        opposite tendency, so "does it sink" has no answer. Gating against the
-        WEIGHT passed this, because the allowance was 19x the gap.
+        from softcad.api.app import app
+        from softcad.tree.document import Document
+
+        fresh = self._fresh_store(tmp_path, monkeypatch)
+        client = TestClient(app)
+        project = client.post("/projects", json={"name": name}).json()
+        record = fresh.get(project["id"])
+        record.document = Document()
+        # The handler compiles the document, so the part is injected by
+        # replacing `compile` rather than by rebuilding it as a node tree --
+        # the geometry under test is not expressible as one.
+        record.document.compile = lambda: part
+
+        with client.websocket_connect(f"/ws/{project['id']}") as ws:
+            ws.receive_json()
+            ws.receive_json()
+            ws.send_json({"type": "run_analysis", "kind": "buoyancy",
+                          "request_id": "buoyancy", "params": params})
+            return self._await_type(ws, "analysis", "error")
+
+    def test_a_uniform_part_is_certifiable_and_says_it_is_neutrally_oriented(
+            self, tmp_path, monkeypatch):
+        """A structural zero is an ANSWER, not a failure to measure.
+
+        A uniform part with no enclosed cavity has its centre of buoyancy
+        exactly on its centre of mass, because they are the same integral. v3
+        compared the two grids' float residues and called a sphere unconverged
+        while calling a box converged, 1e-17 apart, and emitted a note telling
+        the user to raise the resolutions.
         """
-        near_neutral = Material(name="near", E=2.0e5, nu=0.45, rho=1066.54)
+        part = sc.sphere(10.0).with_material(mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "uniform", part,
+                           {"resolutions": [32, 48]})
+
+        assert msg["type"] == "analysis", msg
+        separation = self._quantity(msg, "above centre of mass")
+        assert separation["trustworthy"] is True, (
+            "a structural zero is measured, not unmeasured")
+        assert msg["certifiable"] is True
+        joined = " ".join(msg["notes"])
+        assert "separation" not in joined.lower() or "disagree" not in joined.lower()
+
+    def test_a_leaking_cavity_that_flips_the_stability_answer_is_not_certifiable(
+            self, tmp_path, monkeypatch):
+        """The case v3 passed and the gate before it caught.
+
+        The coarse grid leaks the cavity and reports no separation; the fine one
+        finds it and reports +0.31mm. The two grids disagree about whether the
+        part hangs upright, and the band misses zero only by float noise.
+        """
+        part = (sc.box((20.0, 20.0, 20.0))
+                - sc.sphere(9.0, center=(0.0, 0.0, 0.5))).with_material(
+            mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "leak", part,
+                           {"resolutions": [32, 48]})
+
+        assert msg["type"] == "analysis", msg
+        separation = self._quantity(msg, "above centre of mass")
+        assert separation["trustworthy"] is False, (
+            "one grid says neutrally oriented and the other says stable; that "
+            "is the whole meaning of the quantity and it has not settled")
+        assert msg["certifiable"] is False
+
+    def test_a_near_neutral_part_is_not_certifiable(self, tmp_path, monkeypatch):
+        """The case v2 passed. 0.05% off neutral, and the two grids report net
+        forces whose band spans zero, so "does it sink" has no answer."""
+        near = Material(name="near", E=2.0e5, nu=0.45, rho=1066.54)
         part = (sc.box((20.0, 20.0, 20.0))
                 - sc.sphere(5.0, center=(0.0, 0.0, 3.0))).with_material(
-            mfield.uniform(near_neutral))
+            mfield.uniform(near))
+        msg = self._inject(tmp_path, monkeypatch, "neutral", part,
+                           {"resolutions": [32, 48]})
 
-        gates = self._gates(part)
-        assert gates["net_gap"] >= abs(gates["fine"].net_downward_force_n), (
-            "premise: the uncertainty band must span zero for this to test "
-            "anything")
-        assert gates["net_converged"] is False, (
-            "a net force whose sign the two grids disagree about cannot be "
-            "trustworthy, however small it is next to the part's weight")
+        assert msg["type"] == "analysis", msg
+        net = self._quantity(msg, "net downward force")
+        assert net["trustworthy"] is False
+        assert net["uncertainty"] >= abs(net["value"]), (
+            "premise: the band must span zero for this to test anything")
+        assert msg["certifiable"] is False
 
-    def test_two_grids_that_disagree_about_stability_are_not_converged(self):
-        """The separation gate was an absolute 0.05mm while the separation's
-        whole range here is 0.003-0.1mm, so it could never bind. These two grids
-        disagree about whether the part hangs upright."""
+    def test_a_clearly_sinking_part_is_certifiable_in_every_field(
+            self, tmp_path, monkeypatch):
+        """The gate must not simply refuse everything. An earlier version of
+        this test asserted only the net force and passed on a part whose
+        SEPARATION the gate was refusing — so the one guard against
+        over-refusal was blind to the half that over-refused."""
+        part = sc.sphere(10.0).with_material(mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "sinker", part,
+                           {"resolutions": [32, 48]})
+
+        assert msg["type"] == "analysis", msg
+        for quantity in msg["quantities"]:
+            assert quantity["trustworthy"] is True, quantity["name"]
+        assert msg["certifiable"] is True
+
+    def test_a_small_stability_disagreement_is_caught_too(self, tmp_path, monkeypatch):
+        """The case that distinguishes the rule from the absolute gate it replaced.
+
+        The previous test's grids disagree by 0.31mm, which an absolute 0.05mm
+        threshold also catches. This part's disagree by 0.031mm — one grid
+        reporting neutrally oriented and the other stable — which slips under
+        0.05mm and passed. A relative rule catches it because the gap is the
+        whole of the value, not because the value is large.
+
+        Without this case a mutation back to `separation_gap <= 0.05` survives
+        the entire class, which is how it was found.
+        """
         part = (sc.box((20.0, 20.0, 20.0))
                 - sc.sphere(9.0, center=(0.6, 0.0, 0.05))).with_material(
             mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "smallleak", part,
+                           {"resolutions": [32, 48]})
 
-        gates = self._gates(part)
-        assert gates["separation_converged"] is False, (
-            "one grid says stable and the other says not; that is the whole "
-            "meaning of the quantity and it has not settled")
-
-    def test_a_clearly_sinking_part_does_converge(self):
-        """The gate must not simply refuse everything: a part far from neutral
-        with no leaking cavity has a determined sign on both grids."""
-        part = sc.sphere(10.0).with_material(mfield.uniform(DENSE))
-
-        gates = self._gates(part)
-        assert gates["fine"].sinks is True
-        assert gates["net_converged"] is True
-        assert gates["net_gap"] < abs(gates["fine"].net_downward_force_n)
+        assert msg["type"] == "analysis", msg
+        separation = self._quantity(msg, "above centre of mass")
+        assert abs(separation["value"]) < 0.05, (
+            "premise: the disagreement must be smaller than the absolute gate "
+            "this replaced, or the test does not distinguish them")
+        assert separation["trustworthy"] is False
+        assert msg["certifiable"] is False
