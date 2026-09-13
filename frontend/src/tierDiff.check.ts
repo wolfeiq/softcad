@@ -3,8 +3,11 @@
  * The frontend has no test runner and no browser driver, so the RENDERING
  * cannot be checked at all. What can be checked is every decision the drawing
  * depends on — where each surface sits, what scale they share, and when the
- * view refuses — which is why that logic lives in an import-free module rather
- * than inside the component.
+ * view refuses — which is why that logic lives in a plain `.ts` module rather
+ * than inside the component. (This said "an import-free module" until #55.
+ * Import-freeness is not what makes it runnable: a `.ts` file importing `three`
+ * runs fine under `node --experimental-strip-types`. What the runner cannot
+ * load is a `.tsx` file, so the split is about the extension.)
  *
  * This does not amount to end-to-end coverage of the feature and the commit
  * says so.
@@ -146,8 +149,20 @@ check('a degenerate span still yields a usable gap',
   check('the framed row is centred on the model centre',
         Math.abs(bounds.min[0] + bounds.max[0]) < 1e-9,
         `min=${bounds.min[0]} max=${bounds.max[0]}`)
+  // UNEQUAL spans, deliberately. With two surfaces of the same width this
+  // check passes whether `laidOutBounds` pairs the baseline with offsets[0] or
+  // with offsets[1], so the one property its name asserts is the one it cannot
+  // fail on — and a swapped pairing would frame a real box that is not the
+  // drawn one, silently. The first version of this check used the equal-span
+  // pair above.
+  const wide = surface('tier1', -5, 5, 1)
+  const narrow = surface('tier2', -1, 1, 2)
+  const pairing = laidOutBounds(wide, narrow)
+  const offsets = diffLayout(wide, narrow).offsets
   check('the offsets it frames are the offsets diffLayout draws at',
-        Math.abs(bounds.min[0] - (diffLayout(a, b).offsets[0] - 5)) < 1e-9)
+        Math.abs(pairing.min[0] - (offsets[0] - 5)) < 1e-9 &&
+        Math.abs(pairing.max[0] - (offsets[1] + 1)) < 1e-9,
+        `min=${pairing.min[0]} max=${pairing.max[0]}`)
   // y and z are untouched by the layout, so neither must be inflated. BOTH
   // are asserted: an earlier version checked y alone, so an offset leaking
   // into z only would have passed a check named for the cross-axes.

@@ -252,11 +252,18 @@ function MeshView() {
  *
  * The side-by-side views — a material comparison, and a retained
  * different-tier result — are framed over the whole laid-out row rather than
- * one copy. Neither is in the dependency list, deliberately: they are reached
- * through the same `fitToken` and new-project gate as everything else, so
- * arriving at a pair does not move the camera on its own and pressing Fit
- * view frames what is actually drawn. Adding them to the deps would refit on
- * every solve, which is the swimming this whole rule exists to prevent.
+ * one copy. Neither is in the dependency list, deliberately: adding them would
+ * refit on every solve, which is the swimming this rule exists to prevent, so
+ * a pair appearing does not by itself move the camera and pressing Fit view
+ * frames what is drawn.
+ *
+ * Not quite never, and the exception is worth knowing rather than denying: a
+ * dep that IS listed can re-run the effect in a render where a pair has just
+ * become current. Clearing an animation does that — `animation` is a dep, and
+ * dropping it can reveal a retained different-tier pair in the same render, so
+ * the camera jumps to frame it. That is the same mechanism as the older
+ * `!comparison` term and is probably what a user wants there; it is recorded
+ * here so the next reader does not take the general rule as absolute.
  */
 function FitCamera() {
   const mesh = useDocStore((s) => s.mesh)
@@ -269,6 +276,14 @@ function FitCamera() {
   const projectId = useDocStore((s) => s.projectId)
   const { camera, controls } = useThree()
   const fittedFor = useRef<string | null>(null)
+  // `fitToken` is a monotonic counter that is never reset — not by `connect`,
+  // not by a project change. Testing `fitToken === 0` therefore disabled this
+  // whole guard permanently the first time the user pressed Fit view, and
+  // every mesh message refitted from then on. Dragging a slider sends an
+  // uncommitted `set_param` per tick and the server answers each with a mesh,
+  // so that is exactly the swimming the rule above forbids. Held in a ref, the
+  // same shape `fittedFor` already uses for the project.
+  const fittedToken = useRef(0)
 
   // The SAME predicate the view switch uses, in the same precedence: a
   // comparison or an animation wins, and only then does a retained
@@ -282,9 +297,10 @@ function FitCamera() {
   useEffect(() => {
     if (!mesh || mesh.vertices.length === 0) return
     const isNewProject = fittedFor.current !== projectId
-    if (!isNewProject && fitToken === 0 && !animation && !comparison && !diffPair)
-      return
+    const asked = fitToken !== fittedToken.current
+    if (!isNewProject && !asked && !animation && !comparison && !diffPair) return
     fittedFor.current = projectId
+    fittedToken.current = fitToken
 
     const box = new THREE.Box3()
     const point = new THREE.Vector3()
