@@ -1811,10 +1811,12 @@
       "kind": "fix",
       "title": "The mass_properties message sends `retained: True` where every other handler sends a list, and the panel throws on it",
       "why": "api/ws.py:2989 sends `\"retained\": True`. All eleven other handlers send `list(record.reports)` (ws.py:1087, 1309, 1467, 1686, 1869, 2092, 2256, 2364, 2533, 2806, 3146) and frontend/src/types.ts:229 declares the field as `string[]`. SweepPanel.tsx:240 does `(analysis?.retained ?? []).filter(...)`, and `??` only catches null and undefined, so `true` passes straight through and `true.filter` is a TypeError -- taking down the whole analysis panel, including the quantities that had just been computed. The comment above that very line says the default exists so a missing export list is 'not worth taking the results down for', which is exactly what this does. Neither new wire test asserts on `retained`, so it ships green. Send `list(record.reports)` and assert it.",
-      "status": "in_progress",
+      "status": "done",
       "source": "auditor",
       "severity": "high",
-      "evidence": "ws.py:2989 against the eleven sites listed. frontend/src/types.ts:229 `retained: string[]`. SweepPanel.tsx:240. Verified by reading all twelve handlers: this is the only one that does not send a list."
+      "evidence": "ws.py:2989 against the eleven sites listed. frontend/src/types.ts:229 `retained: string[]`. SweepPanel.tsx:240. Verified by reading all twelve handlers: this is the only one that does not send a list.",
+      "commit": "e95ecc0",
+      "done_seq": 41
     },
     {
       "id": 141,
