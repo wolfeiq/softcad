@@ -914,7 +914,7 @@ ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin",
                   "chamber_fill", "convergence", "curl_curve", "inverse_design",
                   "interface_strain", "material_fit", "rod", "load_sensitivity",
                   "mass_properties", "fraction_sensitivity", "buoyancy",
-                  "ballast_trim")
+                  "ballast_trim", "depth_envelope")
 
 #: The pair of grids a mass readout is integrated on. The coarse one is not
 #: decoration: the gap between them IS the reported uncertainty, and it is what
@@ -991,6 +991,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         return
     if kind == "ballast_trim":
         await _run_ballast_trim(websocket, record, params, request_id)
+        return
+    if kind == "depth_envelope":
+        await _run_depth_envelope(websocket, record, params, request_id)
         return
 
     node_id = params["node_id"]
@@ -1694,6 +1697,261 @@ async def _run_chamber_fill(websocket, record, params: dict, request_id) -> None
         # a tier that under-predicts pressure response by 8-11x. Certifying it
         # would be the exact failure `report.py` exists to prevent.
         "certifiable": False,
+        "notes": notes,
+        "retained": list(record.reports),
+    })
+
+
+async def _run_depth_envelope(websocket, record, params: dict, request_id) -> None:
+    """What the water takes back, and the depth at which it has taken all of it.
+
+    **The gap this closes is an answer the tool currently gets wrong by
+    omission.** `sim/pneumatic.py` is gauge-referenced to ATMOSPHERE
+    throughout -- its docstring says "a source above about 90 kPa gauge starts
+    choked when filling from atmosphere", its API takes `target_gauge_pressure`
+    and `source_gauge_pressure`, and it has an `ambient` parameter that
+    `_run_chamber_fill` has never passed. Nothing in that path knows about
+    depth. So every fill time and valve size the app reports is a DRY-AIR
+    figure, and the target morphology is a swimmer (Mary, 2026-09-13).
+
+    Submerged, the surroundings sit at `atmosphere + rho*g*h`, and what drives
+    a chamber wall is the difference across it. A chamber specified at 20 kPa
+    gauge -- the condition `library/actuators.py` quotes its headline figures
+    at, twelve of its lines including `BEST_MEASURED_CURVATURE` -- has nothing
+    left at 2.04 m in fresh water.
+
+    **The first analysis whose `certifiable` is COMPUTED from neither a solve
+    nor a grid.** The others that key it on something key it on a solver tier or
+    on two resolutions agreeing, because a geometric integral has no solver to
+    ask whether it converged; two more (`chamber_fill`, `curl_curve`) ship a
+    literal False, the second of them because its noise floor was never
+    measured. Here there is no integral: `rho*g*h` is closed form in three
+    stated numbers. The one assumption that can fail is constant density with
+    depth, so that is the whole of the test -- see
+    `depth.incompressible_depth_limit`.
+
+    **It reports pressure, never survival.** Whether a wall crushes needs a
+    shell-buckling analysis and a measured modulus, and this project has
+    neither. `PRODUCT.md:120` names the related unbuilt item.
+
+    **It does not retrofit `chamber_fill`.** That analysis stays a dry-air
+    figure until its own task is done; folding a silent correction into a
+    different kind would leave the wrong number on screen under the old name.
+    """
+    from ..depth import (FRESH_WATER_KG_M3, GRAVITY_M_S2, MAX_DENSITY_DRIFT,
+                         SEA_WATER_KG_M3, depth_envelope, hydrostatic_pressure,
+                         incompressible_depth_limit)
+    from ..report import TIER_ENVELOPES, Quantity
+    from ..sim.boundary import AppliedPressure
+
+    bcs = record.document.boundary_conditions()
+    pressures = [bc for bc in bcs if isinstance(bc, AppliedPressure)]
+    if not pressures:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "no pressure boundary condition -- a depth envelope is "
+                       "what a chamber has left to push with once the water has "
+                       "taken its share, so there has to be a chamber pressure "
+                       "for it to take from. Add an AppliedPressure first.",
+        })
+        return
+
+    # NO DEFAULT DEPTH, deliberately. Every other parameter here has a defensible
+    # default because it is a property of the tool or of water; the depth is a
+    # property of the user's design, and inventing one would put a number the
+    # tool made up at the top of a report about their part. Zero is accepted and
+    # means the surface.
+    if params.get("depth_m") is None:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "`depth_m` is required and has no default: how deep the "
+                       "part runs is a fact about the design, not about the "
+                       "tool, and a made-up depth would head a report about "
+                       "your part. Pass 0 for the surface.",
+        })
+        return
+    try:
+        depth_m = float(params["depth_m"])
+    except (TypeError, ValueError):
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"`depth_m` must be a number in metres; got "
+                       f"{params['depth_m']!r}.",
+        })
+        return
+    if depth_m < 0.0 or not math.isfinite(depth_m):
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"`depth_m` is {depth_m}, and a depth above the surface "
+                       "is not a depth. Zero is the surface.",
+        })
+        return
+
+    # TWO WAYS TO SAY IT, AND THE NAMED ONE EXISTS SO THE UI NEED NOT KNOW THE
+    # NUMBER. A density literal in the frontend is a second copy of a datasheet
+    # constant that lives in `buoyancy.py`, on the far side of a language
+    # boundary no test crosses -- so the panel sends "sea" and the server
+    # resolves it. `water_density_kg_m3` stays for anything that is neither.
+    named = {"fresh": FRESH_WATER_KG_M3, "sea": SEA_WATER_KG_M3}
+    water = params.get("water")
+    requested = params.get("water_density_kg_m3")
+    if water is not None and water not in named:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"`water` must be one of {sorted(named)}; got {water!r}. "
+                       "For anything else pass `water_density_kg_m3` instead.",
+        })
+        return
+    if water is not None and requested is not None and float(requested) != named[water]:
+        # Refused rather than silently preferring one. They are the same field
+        # said twice, and picking a winner would mean the report's basis line
+        # names a density the caller did not ask for.
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"`water` is {water!r} ({named[water]} kg/m^3) and "
+                       f"`water_density_kg_m3` is {float(requested)}; they "
+                       "disagree. Send one of them.",
+        })
+        return
+    # `is None`, not `or`: 0.0 is falsy, and the buoyancy handler shipped that
+    # bug -- `or` swallowed a requested zero and silently returned fresh water,
+    # past a guard written to reject exactly that.
+    if requested is not None:
+        density = float(requested)
+    elif water is not None:
+        density = named[water]
+    else:
+        density = FRESH_WATER_KG_M3
+    if density <= 0.0:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"`water_density_kg_m3` must be positive; fresh water is "
+                       f"{FRESH_WATER_KG_M3} and sea water {SEA_WATER_KG_M3}.",
+        })
+        return
+
+    # DISTINCT pressures, not one per boundary condition. Two chambers driven at
+    # the same value have the same envelope, and reporting it twice would read
+    # as two findings. `abs` because a vacuum chamber's sign says which way it
+    # pulls, not how much pressure the water has to cancel.
+    design_kpa = sorted({abs(float(bc.kilopascals)) for bc in pressures})
+    design_kpa = [p for p in design_kpa if p > 0.0]
+    if not design_kpa:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "every pressure boundary condition on this part is at "
+                       "zero kPa, so there is no design pressure for the water "
+                       "to cancel. Set one and run this again.",
+        })
+        return
+
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": 1})
+
+    column_pa = hydrostatic_pressure(depth_m, density)
+    envelopes = [depth_envelope(kpa * KPA_TO_PA, depth_m, density) for kpa in design_kpa]
+    limit_m = incompressible_depth_limit(density)
+    # One test, and it is a property of the depth rather than of any chamber, so
+    # it is the same for all of them. Asserted rather than assumed, because a
+    # per-chamber `trustworthy` would silently become a fifteen-way conjunction
+    # of the kind #184 is open about.
+    sound = all(e.trustworthy for e in envelopes)
+    assert sound == (depth_m <= limit_m), (
+        "`DepthEnvelope.trustworthy` is a function of depth and density only; "
+        "if it has become chamber-dependent this note and the `certifiable` "
+        "flag below are both describing something else"
+    )
+
+    basis = (f"rho*g*h, closed form: water at {density:g} kg/m^3 and g at "
+             f"{GRAVITY_M_S2} m/s^2, both datasheet values -- nothing in this "
+             f"project is measured -- with no mesh and no solver in the path")
+    built = [
+        Quantity(name="ambient pressure at depth (absolute)",
+                 value=envelopes[0].ambient_pa / KPA_TO_PA, unit="kPa",
+                 basis=f"atmosphere plus the column; {basis}", trustworthy=sound),
+        Quantity(name="water column at depth",
+                 value=column_pa / KPA_TO_PA, unit="kPa",
+                 basis=basis, trustworthy=sound),
+    ]
+    for kpa, env in zip(design_kpa, envelopes):
+        built.append(Quantity(
+            name=f"effective gauge at {kpa:g} kPa",
+            value=env.effective_gauge_pa / KPA_TO_PA, unit="kPa",
+            basis=f"the design gauge less the column, and negative is the "
+                  f"answer rather than an error; {basis}",
+            trustworthy=sound))
+        built.append(Quantity(
+            name=f"cancellation depth at {kpa:g} kPa",
+            value=env.cancellation_depth_m, unit="m",
+            basis=f"design gauge / (rho*g), the depth at which the effective "
+                  f"gauge reaches zero; {basis}",
+            trustworthy=sound))
+    quantities = [q.to_dict() for q in built]
+
+    notes = []
+    for kpa, env in zip(design_kpa, envelopes):
+        left = env.effective_gauge_pa / KPA_TO_PA
+        if env.cancelled:
+            notes.append(
+                f"A chamber at {kpa:g} kPa gauge is fully cancelled at "
+                f"{env.cancellation_depth_m:.2f} m in this water, and "
+                f"{depth_m:g} m is at or past that: the surroundings hold it at "
+                f"{left:+.2f} kPa, so there is nothing left to inflate it with.")
+        else:
+            notes.append(
+                f"A chamber at {kpa:g} kPa gauge keeps {left:.2f} kPa at "
+                f"{depth_m:g} m -- {env.fraction_remaining:.0%} of what it has "
+                f"on the bench -- and reaches zero at "
+                f"{env.cancellation_depth_m:.2f} m.")
+    notes.append(
+        "What deforms a wall is the pressure difference ACROSS it, and the "
+        "solver applies an AppliedPressure as exactly that, with no ambient of "
+        "its own. So at depth the number that belongs in the boundary condition "
+        "is the effective gauge above, not the design gauge -- the difference "
+        "is the whole of this analysis.")
+    notes.append(
+        "`sim/pneumatic.py` is gauge-referenced to atmosphere throughout, so "
+        "every fill time, valve size and air requirement the chamber-fill "
+        "analysis reports is a DRY-AIR figure. This analysis does not retrofit "
+        "them: that is a defect in `chamber_fill`, and it is filed as its own "
+        "task rather than folded into a different kind under the old name.")
+    notes.append(
+        "This says what pressure the surroundings apply and never whether the "
+        "part survives it. Whether a wall crushes is a shell-buckling question "
+        "needing a measured modulus, which this project does not have "
+        "(Mary, 2026-09-13); PRODUCT.md:120 records the unbuilt item.")
+    if len(design_kpa) > 1:
+        notes.append(
+            f"This part has {len(pressures)} pressure boundary conditions at "
+            f"{len(design_kpa)} distinct pressures, and each is reported "
+            "separately. They are independent: the water takes the same column "
+            "off every chamber, so the lowest design pressure is the one that "
+            "cancels first.")
+    if not sound:
+        notes.append(
+            f"At {depth_m:g} m the constant-density assumption behind rho*g*h "
+            f"has drifted past {100 * MAX_DENSITY_DRIFT:.1f}% -- water compresses by "
+            f"roughly P/K, and the limit for this fluid is {limit_m:.0f} m. The "
+            "numbers above are marked unverified for that reason and for no "
+            "other; the arithmetic is exact.")
+
+    _retain_report(record, "Depth envelope", "hydrostatic", built, notes,
+                   kind="depth_envelope")
+    await websocket.send_json({
+        "type": "analysis_progress", "request_id": request_id, "done": 1, "total": 1})
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "depth_envelope",
+        "quantities": quantities,
+        "series": [],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["hydrostatic"].to_dict(),
+        # Not a solve and not a grid, so this is not the two-resolution gate the
+        # geometric readouts use, and not a tier band either. `sound` is the
+        # single documented domain check on rho*g*h; below the depth limit the
+        # arithmetic is exact and there is nothing else to certify.
+        "certifiable": sound,
         "notes": notes,
         "retained": list(record.reports),
     })

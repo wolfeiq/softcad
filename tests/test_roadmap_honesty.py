@@ -141,7 +141,7 @@ class TestTheTableIsScopedToLiveClaims:
         """`solver=False` is what keeps them out of the capability table. A
         non-solver tier that forgot to say so would demand a row stating its
         accuracy against a closed form it has no solver to be measured against."""
-        for key in ("geometry", "fit"):
+        for key in ("geometry", "fit", "hydrostatic"):
             assert TIER_ENVELOPES[key].solver is False
         assert TIER_ENVELOPES["tier1"].solver is True
 

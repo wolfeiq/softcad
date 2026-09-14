@@ -250,6 +250,25 @@ TIER_ENVELOPES: Dict[str, TierEnvelope] = {
         ),
         solver=False,
     ),
+    "hydrostatic": TierEnvelope(
+        name="Hydrostatic (closed form)",
+        # Exact, and unlike `geometry` there is not even a grid: `rho*g*h` is
+        # evaluated once from three stated numbers. The error is in the inputs,
+        # not in the arithmetic.
+        fraction_of_closed_form=(1.0, 1.0),
+        basis="rho*g*h evaluated directly, with no mesh and no solver in the path",
+        caveats=(
+            "takes the water's density as constant with depth, which drifts by "
+            "P/K -- a tenth of a percent at about 225 m in fresh water, and "
+            "reported as untrustworthy below that depth rather than quietly",
+            "the densities are datasheet values, and the 2.7% between fresh "
+            "and sea water is larger than several effects this project reports",
+            "says what pressure the surroundings apply, never whether the part "
+            "survives it: that is a shell-buckling question needing a measured "
+            "modulus this project does not have",
+        ),
+        solver=False,
+    ),
 }
 
 #: Cell elongation above which `TIER_ENVELOPES["tier1"]` stops describing the

@@ -57,6 +57,7 @@ const ANALYSIS_LABELS: Record<string, string> = {
   fraction_sensitivity: 'Fraction sensitivity',
   buoyancy: 'Buoyancy',
   ballast_trim: 'Ballast and trim',
+  depth_envelope: 'Depth envelope',
   mass_properties: 'Mass properties',
 }
 
@@ -174,6 +175,7 @@ export default function SweepPanel() {
   const runLoadSensitivity = useDocStore((s) => s.runLoadSensitivity)
   const runFractionSensitivity = useDocStore((s) => s.runFractionSensitivity)
   const runBuoyancy = useDocStore((s) => s.runBuoyancy)
+  const runDepthEnvelope = useDocStore((s) => s.runDepthEnvelope)
   const projectId = useDocStore((s) => s.projectId)
 
   const [parameter, setParameter] = useState('')
@@ -194,6 +196,11 @@ export default function SweepPanel() {
   const [tubeDiameter, setTubeDiameter] = useState('2')
   const [sourcePressure, setSourcePressure] = useState('')
   const [sourceFlow, setSourceFlow] = useState('')
+  // Blank, and it stays blank. How deep the part runs is a fact about the
+  // design rather than about the tool, so the server refuses to invent one and
+  // the field does not pretend to know either. Zero is a legal answer and means
+  // the surface.
+  const [depth, setDepth] = useState('')
   // Geometric, ratio 2 -- what the observed order and the Richardson
   // extrapolation both assume.
   const [convResolutions, setConvResolutions] = useState('5, 10, 20')
@@ -400,6 +407,55 @@ export default function SweepPanel() {
         submerged part is still solved as a part in air, with no added mass and no drag, so a
         part this calls stable may still be unswimmable.
       </p>
+
+      <div className="param-group-label">depth envelope</div>
+      {!hasPressure ? (
+        <p className="param-note">
+          No pressure boundary condition on this part. A depth envelope is what a chamber has left
+          to push with once the water has taken its share, so there has to be a chamber pressure
+          for it to take from.
+        </p>
+      ) : (
+        <>
+          <label className="select-row">
+            <span>depth m</span>
+            <input type="number" min={0} step={0.5} value={depth}
+                   onChange={(e) => setDepth(e.target.value)} />
+          </label>
+          <button
+            disabled={running || depth === ''}
+            onClick={() => runDepthEnvelope(Number(depth), 'fresh')}
+            title="Ambient, effective gauge and cancellation depth in fresh water"
+          >
+            {running ? 'Working…' : 'Depth envelope (fresh)'}
+          </button>
+          <button
+            disabled={running || depth === ''}
+            onClick={() => runDepthEnvelope(Number(depth), 'sea')}
+            title="The same, in sea water — 2.7% denser, so it cancels 2.6% shallower"
+          >
+            {running ? 'Working…' : 'Depth envelope (sea)'}
+          </button>
+          <p className="param-note">
+            Every pressure in this app is <strong>gauge, referenced to atmosphere</strong>. Submerged,
+            the surroundings sit at atmosphere + &rho;gh, and what inflates a chamber is the
+            difference across its wall &mdash; so a chamber specified at 20 kPa, the condition the
+            actuator library quotes its headline figures at, has nothing left at 2.04 m in fresh
+            water.
+          </p>
+          <p className="param-note">
+            The depth field starts blank on purpose. It is the one input here the tool cannot guess:
+            a default depth would be a number this program made up about your design, sitting at the
+            top of a report about your part.
+          </p>
+          <p className="param-note">
+            This says what pressure the surroundings apply and <em>never</em> whether the part
+            survives it &mdash; that is a shell-buckling question needing a measured modulus, and
+            this project has none. It also does not correct the chamber-fill figures, which are
+            still dry-air numbers; that is a separate defect against chamber fill.
+          </p>
+        </>
+      )}
 
       <div className="param-group-label">fraction sensitivity</div>
       <button

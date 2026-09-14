@@ -121,6 +121,10 @@ interface DocState {
   runLoadSensitivity: () => void
   runFractionSensitivity: () => void
   runBuoyancy: (cavitiesFlooded?: boolean) => void
+  /** `water` names the fluid rather than sending a density: the numbers
+   *  live in `buoyancy.py` and a copy here would be a datasheet constant
+   *  duplicated across a language boundary no test crosses. */
+  runDepthEnvelope: (depthM: number, water?: 'fresh' | 'sea') => void
   runInverseDesign: (params: {
     node_id: string
     parameter: string
@@ -411,6 +415,16 @@ export const useDocStore = create<DocState>((set, get) => ({
           analysisProgress: { done: 0, total: 2 } })
     send({ type: 'run_analysis', kind: 'buoyancy', request_id: 'buoyancy',
            params: { cavities_flooded: cavitiesFlooded } })
+  },
+  runDepthEnvelope: (depthM, water) => {
+    // No solve and no grid -- rho*g*h in three stated numbers -- so the bar is
+    // one step and is finished before it renders. It goes through the same
+    // progress path as every other kind anyway, because the panel's running
+    // state clears on the analysis message and not on a timer.
+    set({ analysis: null, analysisRunning: true, errorMessage: null,
+          analysisProgress: { done: 0, total: 1 } })
+    send({ type: 'run_analysis', kind: 'depth_envelope', request_id: 'depth',
+           params: { depth_m: depthM, ...(water ? { water } : {}) } })
   },
   runCurlCurve: (pressures, axis) => {
     // Two solves per pressure — mirror.solve_debiased runs both cell-split
