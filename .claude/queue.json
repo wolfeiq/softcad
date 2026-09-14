@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 205,
+  "next_id": 209,
   "tasks": [
     {
       "id": 1,
@@ -2758,6 +2758,54 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "Resolution 48, box((10,20,60)) at the origin and at x=100, up=+X: here.cell_mm 1.261820, moved.cell_mm 1.287853, limits 4.416644 and 4.547183, drift 0.130539mm against an asserted bound of 1.261820mm. `tight_bounds` in softcad/sim/tetmesh.py scans 64 samples over `_auto_bounds`, which is not translation-equivariant."
+    },
+    {
+      "id": 205,
+      "seq": 205,
+      "front": false,
+      "kind": "fix",
+      "title": "The upright ballast mass is gated on separation convergence, which is vacuously true on the parts it matters for, and ships with no uncertainty while moving 21% between the two grids already run",
+      "why": "`ballast to hang upright` ships `trustworthy=True` and NO `uncertainty`, gated on `settled and separation_converged and not wall_unresolved`.\n\nTHE GATE IS VACUOUS EXACTLY WHERE THE NUMBER IS SHAKIEST. The value is `M * shortfall / (limit - shortfall)` where `limit` is `ballast_depth_limit_mm` -- a quantity `_buoyancy_convergence` does not test at all. And `separation_converged` is True by the 1e-9 floor whenever the separation is a structural zero, which is every uniform part. So the gate passes because the separation is noise, not because anything about the ballast figure agreed between grids.\n\nMEASURED on the commit's own test part, dense box 20x20x30 at [32,48]:\n\n    ballast_depth_limit_mm   coarse 14.5833   fine 14.7401   (1.06%)\n    separations              coarse -5.3e-16  fine -5.9e-18  (both float noise)\n\n    upright_mass_g at target  5mm:  12.5520 vs  12.3333   1.7%\n    upright_mass_g at target 10mm:  52.4907 vs  50.6859   3.4%\n    upright_mass_g at target 14mm: 577.4523 vs 454.4880  21.3%\n\nThe 21% case ships `value=454.488  uncertainty=None  trustworthy=True` and `certifiable: True`. As the target approaches the depth limit the denominator `limit - shortfall` goes to zero, so a 1% disagreement about the limit becomes an unbounded disagreement about the mass -- and nothing in the payload says so.\n\nTHIS IS THE DEFECT CLASS THE EXTRACTION WAS WRITTEN TO PREVENT. `_buoyancy_convergence` exists so a derived quantity inherits the gate that belongs to it. This quantity inherits a gate written for a different measurement and reports no band, which is worse than the copy it was meant to avoid.\n\nFIX. `coarse` is in scope where the quantity is built, so the sibling quantity's own pattern is available: compute `trim(coarse, ...)` and report `abs(fine_mass - coarse_mass)` as the uncertainty, gating on that gap against MASS_CONVERGED_CHANGE rather than on `separation_converged`. Gate on the depth limit's own two-grid gap too, since it is the other input and is currently untested.\n\nDO NOT simply add `volume_converged` or another existing term; the point is that no existing term measures this quantity.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "Dense box 20x20x30, resolutions [32,48], measured directly: ballast_depth_limit_mm 14.5833 (coarse) against 14.7401 (fine); separation_mm -5.320e-16 against -5.851e-18; upright_mass_g 12.5520/12.3333 at target 5mm, 52.4907/50.6859 at 10mm, 577.4523/454.4880 at 14mm. Over the wire at target 14mm the quantity is value=454.488, uncertainty=None, trustworthy=True, with certifiable True. `coarse` is in scope at the point the quantity is constructed."
+    },
+    {
+      "id": 206,
+      "seq": 206,
+      "front": false,
+      "kind": "fix",
+      "title": "ballast_trim is the only analysis kind that omits `retained`, so its result hides the export list for every other report",
+      "why": "The `ballast_trim` payload is built without `\"retained\": list(record.reports)`. All fourteen other kinds include it.\n\n`SweepPanel.tsx` does `(analysis?.retained ?? []).filter(...)`, so with a ballast_trim result on screen `others` is empty and the whole \"also still exportable\" block never renders. Every other report the server still holds becomes unreachable from the UI while that result is displayed.\n\nThat is exactly the regression the panel's own comment says the field exists to prevent: \"A sweep followed by a strain margin used to leave the sweep unexportable.\"\n\n`_retain_report` IS called, so the report exists server-side and is exportable by URL. Only the listing that makes it discoverable is missing -- which is the half a user can actually reach.\n\nThe commit's headline claim is that this kind reaches the browser correctly, and this is the part of \"reaching the browser\" it got wrong.\n\nFIX: add the key. Then consider whether the fifteen copies of it want a helper, since one omission out of fifteen is what a copied payload shape produces.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Driving the real websocket, the ballast_trim payload keys are ['certifiable','envelope','kind','notes','overlays','quantities','request_id','series','type'] -- no 'retained'. The other fourteen kinds each include it. `_retain_report(record, \"Ballast and trim\", \"geometry\", ...)` is called, so the report is retained; only the client-visible list is lost."
+    },
+    {
+      "id": 207,
+      "seq": 207,
+      "front": false,
+      "kind": "fix",
+      "title": "The INFEASIBLE upright figure ships 0.0 g marked trustworthy, byte-identical to the already-upright payload where 0.0 means none is needed",
+      "why": "When no ballast of any mass can reach the target, the quantity reports `value=0.0, trustworthy=True` -- the same dict the already-upright branch sends, where 0.0 genuinely means no ballast is needed.\n\n`Quantity`'s own docstring defines `trustworthy=True` as verified. Nothing verified 0.0 here, and 0.0 is the one value known to be WRONG: the note in the same payload says no mass works. A reader of the quantity table, or of the exported report's value rows, sees `ballast to hang upright: 0 g` with a clean mark and concludes the attitude is fine.\n\nThe note cannot carry that distinction, because the trust mark is what the UI keys on per quantity. And the three branches compute the identical trust expression, so the code itself makes no distinction between \"reached\" and \"unreachable\".\n\nFIX: `trustworthy=False`, or `None`, on the infeasible branch. Keep True for already-upright, where the number is a real answer. The commit message already says the note is what distinguishes them; that is the thing to stop relying on.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Wire run, dense box, target_separation_mm 500.0: quantity `ballast to hang upright` value=0, uncertainty=None, trustworthy=True, certifiable True, beside the note \"Attitude: INFEASIBLE. No ballast of any mass placed inside this part reaches a 500mm margin\". The already-upright run at target -5.0 produces the same quantity dict."
+    },
+    {
+      "id": 208,
+      "seq": 208,
+      "front": false,
+      "kind": "fix",
+      "title": "85c2481's message says three collected items under the new test class; four are collected",
+      "why": "The commit message states \"Verified: three collected items under the new class, no duplication added\", while two paragraphs earlier correctly saying \"Four wire-level\" tests. The class has four test methods and pytest collects four.\n\nThe count is the evidence offered for the no-duplication claim -- the claim that the standalone class does not re-collect the base class's six tests, which is #177's defect. A wrong count weakens the one check that claim rests on.\n\n#194 is already open as exactly this kind of item: a tally in a commit message that does not match what the fixture produces. Two in successive commits suggests the habit of quoting a count from memory rather than from the run.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "`pytest tests/test_buoyancy.py --collect-only -q --override-ini \"addopts=\"` returns 4 items matching TestBallastTrimReachesTheBrowser. README counts in the same commit are correct: 1650 collected, 1457 fast, 193 deselected."
     }
   ]
 }
