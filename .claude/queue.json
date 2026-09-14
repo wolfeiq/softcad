@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 203,
+  "next_id": 205,
   "tasks": [
     {
       "id": 1,
@@ -2732,6 +2732,30 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "Measured shortfalls: box30 0.2599 (r48) / 0.1031 (r96); sphere10 0.2831 / 0.1751; cylinder 0.1052 / 0.2317. Worst 0.2831 against the asserted bound of 1.0."
+    },
+    {
+      "id": 203,
+      "seq": 203,
+      "front": false,
+      "kind": "fix",
+      "title": "The `up` guards test only `norm == 0`, so an overflowing direction normalises to the zero axis and passes, an underflowing one is falsely refused, and the second guard is dead code",
+      "why": "Three related holes in the axis validation #196 added, all from testing `norm == 0.0` rather than testing that the normalised axis is finite and unit.\n\nOVERFLOW PASSES THE ZERO GUARD. For a vector whose squares overflow, `np.linalg.norm` returns inf and `axis = v / inf` is exactly (0,0,0). So the check written to say \"`up` must be a non-zero direction\" hands a zero direction straight through. Both sides normalise identically, so #196's new `allclose(displaced.up, _axis_check)` compares (0,0,0) to (0,0,0) and agrees.\n\nMEASURED, this commit's code, box(10,20,60) uniform rho=2000, resolution 24:\n    buoyancy(p, up=(1e200, 0, 0))  ->  NO EXCEPTION\n    up=(0.0, 0.0, 0.0)  separation_mm=0.0  ballast_depth_limit_mm=0.0\n\nThat contradicts `ballast_depth_limit_mm`'s own docstring, which says it is \"Positive; zero would mean the centre of mass is already at the deepest material\". And it is WIRE-REACHABLE: `_run_buoyancy` does `up = tuple(params.get(\"up\") or (0.0, 0.0, 1.0))` with no finiteness check. Worse, because coarse and fine both give exactly 0.0, `signed_converged` takes its float-noise floor branch and ships the separation with trustworthy=True.\n\nUNDERFLOW IS A FALSE REFUSAL, the mirror case. `np.linalg.norm(np.asarray([1e-200, 0, 0]))` is 0.0, so a legitimate direction is rejected as the zero vector. Measured: `buoyancy(p, up=(1e-200,0,0))` raises \"`up` must be a non-zero direction\".\n\nNaN IS A THIRD, and it produces a misleading message. `norm` is NaN, the `== 0.0` test misses it, and `allclose(nan, nan)` is False, so the caller gets the axis-MISMATCH error blaming a `displaced` that was measured with the same NaN.\n\nAND THE SECOND GUARD IS NOW DEAD. `buoyancy.py` validates `up` twice: the block #196 added near the `displaced_volume` call, and the original `if norm <= 0.0` further down. The first always runs first and tests the same thing, and a norm cannot be negative, so the second can never fire. I introduced that by adding a guard without removing the one it subsumes.\n\nFIX: test `np.isfinite(axis).all()` and that the normalised axis has unit norm, in the one place that survives; delete the other. The message should distinguish \"not a direction\" from \"not a finite direction\" -- a caller passing 1e200 has a different bug from one passing zeros.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "Measured on 9de6366, box((10,20,60)) rho=2000, resolution 24: buoyancy(up=(1e200,0,0)) returns without raising, up=(0.0,0.0,0.0), separation_mm 0.0, ballast_depth_limit_mm 0.0. buoyancy(up=(1e-200,0,0)) raises \"`up` must be a non-zero direction\". np.linalg.norm([1e200,0,0]) = inf (with a RuntimeWarning: overflow encountered in dot); np.linalg.norm([1e-200,0,0]) = 0.0. softcad/buoyancy.py's second guard reads `if norm <= 0.0: raise` and is preceded by an identical `norm == 0.0` test, so it is unreachable. softcad/api/ws.py builds `up` from client params with no finiteness check."
+    },
+    {
+      "id": 204,
+      "seq": 204,
+      "front": false,
+      "kind": "fix",
+      "title": "The translation-invariance test bounds drift by one part's cell size, but the two parts are not sampled on the same grid",
+      "why": "`test_it_does_not_move_when_the_part_does` asserts `drift <= here.cell_mm`, and its docstring says the only thing that may shift the limit is \"the lattice phase ... a fraction of a cell\".\n\nThe two parts do not share a cell size. `tight_bounds` derives its box from `_auto_bounds` and a 64-sample scan, which is not translation-equivariant, so the part at x=100 gets a 2.1% coarser grid. Measured at resolution 48: `here.cell_mm` 1.261820 against `moved.cell_mm` 1.287853.\n\nSo the bound is taken from the FINER of the two grids while most of the drift comes from the coarser one, and it is not an upper bound on the mechanism the docstring names. Each `lowest_solid_mm` is shallow by up to its own cell -- see #198, which measures that bound as a full cell rather than the half-cell the docstring claims -- so an adversarial lattice phase permits a drift of about (1.2618 + 1.2879)/2 = 1.275mm, above the asserted 1.2618mm. A correct implementation could fail this test.\n\nIt does not flake today: the measured drift is 0.130539mm, roughly 10x under the bound, and the test is mutation-proved against #196. So this is an inaccurate bound rather than a broken test, and the fix is to say what is actually true.\n\nFIX: bound with `max(here.cell_mm, moved.cell_mm)` and say in the docstring that the translation changes the sampling box as well as the phase, so the cell size moves too. That is a second reason the limit may drift and the current text denies it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "Resolution 48, box((10,20,60)) at the origin and at x=100, up=+X: here.cell_mm 1.261820, moved.cell_mm 1.287853, limits 4.416644 and 4.547183, drift 0.130539mm against an asserted bound of 1.261820mm. `tight_bounds` in softcad/sim/tetmesh.py scans 64 samples over `_auto_bounds`, which is not translation-equivariant."
     }
   ]
 }
