@@ -3804,8 +3804,8 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
     `buoyancy` to measure the real thing.
     """
     from ..buoyancy import (DEFAULT_UPRIGHT_MARGIN_MM, FRESH_WATER_KG_M3,
-                            GRAVITY_M_S2, AttitudeState, attitude_state,
-                            attitude_verdict, buoyancy, trim)
+                            GRAVITY_M_S2, AttitudeState, attitude_disagreement,
+                            attitude_state, attitude_verdict, buoyancy, trim)
     from ..report import TIER_ENVELOPES, Quantity
 
     resolutions = params.get("resolutions") or MASS_RESOLUTIONS
@@ -3944,6 +3944,9 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
     # The value, the mark, the band and the prose below all come from these.
     fine_state = attitude_state(report)
     coarse_state = attitude_state(coarse_report)
+    # The case AND the quantity it is about, chosen together so this function
+    # cannot pair them wrongly -- which it did three times (#205, #209, #214).
+    disagreement = attitude_disagreement(coarse_report, report, coarse, fine)
     upright_gap = None
     branches_agree = fine_state is coarse_state
     if not branches_agree:
@@ -4010,46 +4013,50 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
            "ballast and for removing material that leaves a SEALED pocket. ")
         + flooded_hint)
 
-    if not branches_agree:
-        # THREE unordered pairs, each naming different numbers. Until #209 this
-        # printed the depth-limit sentence for all of them, so a part whose
-        # grids straddled the TARGET was told its 1mm target fell between two
-        # limits near 14.7mm -- numbers with nothing to do with the case.
-        pair = {fine_state, coarse_state}
-        if pair == {AttitudeState.ALREADY, AttitudeState.FEASIBLE}:
+    if disagreement is not None:
+        # RENDERED FROM THE DESCRIPTOR, not chosen here. The numbers are the
+        # ones `attitude_disagreement` paired with this case; #214 shipped
+        # because this block picked them itself and picked the depth limits for
+        # a case bracketed by `separation + limit`. On a part with a real
+        # righting arm those differ by the separation, and the advice built on
+        # the wrong pair sent users to targets that were infeasible on both
+        # grids.
+        if disagreement.quantity == "separation":
+            low, high = disagreement.readings
             notes.append(
                 f"Attitude: UNDETERMINED, and the disagreement is about the "
                 f"TARGET rather than the part. The two grids put the centre of "
-                f"buoyancy {fine.separation_mm:+.4g}mm and "
-                f"{coarse.separation_mm:+.4g}mm above the centre of mass, which "
-                f"straddle the {report.target_separation_mm:g}mm asked for, so "
-                f"one says the part is already there and the other asks for a "
-                f"little ballast. The finer grid: {attitude_verdict(report)}. "
-                f"The coarser: {attitude_verdict(coarse_report)}. Both agree "
-                f"the answer is near zero; the part sits within a grid step of "
-                f"the target.")
-        elif pair == {AttitudeState.FEASIBLE, AttitudeState.INFEASIBLE}:
+                f"buoyancy {low:+.4g}mm and {high:+.4g}mm above the centre of "
+                f"mass, and the {disagreement.target_mm:g}mm asked for falls "
+                f"between them, so one grid says the part is already there and "
+                f"the other asks for a little ballast. The coarser grid: "
+                f"{attitude_verdict(coarse_report)}. The finer: "
+                f"{attitude_verdict(report)}. Both agree the answer is near "
+                f"zero; the part sits within a grid step of the target.")
+        elif disagreement.quantity == "reachable separation":
+            low, high = disagreement.readings
             notes.append(
-                f"Attitude: UNDETERMINED. The {report.target_separation_mm:g}mm "
-                f"target falls between the two grids' depth limits -- "
-                f"{coarse.ballast_depth_limit_mm:,.3f}mm at the coarse grid and "
-                f"{fine.ballast_depth_limit_mm:,.3f}mm at the fine one -- so "
-                f"whether ANY ballast reaches it is a meshing artefact rather "
-                f"than a property of the part. The finer grid: "
-                f"{attitude_verdict(report)}. The coarser: "
-                f"{attitude_verdict(coarse_report)}. Raise the resolutions, or "
-                f"pick a target clear of the limit.")
+                f"Attitude: UNDETERMINED. A ballast can lift the centre of "
+                f"buoyancy to at most {low:+.4g}mm on the coarse grid and "
+                f"{high:+.4g}mm on the fine one -- the separation plus the "
+                f"depth to the deepest solid point -- and the "
+                f"{disagreement.target_mm:g}mm asked for falls between those, "
+                f"so whether ANY ballast reaches it is a meshing artefact "
+                f"rather than a property of the part. The coarser grid: "
+                f"{attitude_verdict(coarse_report)}. The finer: "
+                f"{attitude_verdict(report)}. Raise the resolutions, or ask "
+                f"for a margin under {min(low, high):+.4g}mm, which both grids "
+                f"agree is reachable.")
         else:
+            (c_sep, c_reach), (f_sep, f_reach) = disagreement.readings
             notes.append(
-                f"Attitude: UNDETERMINED, and the two grids disagree about both "
-                f"the target and the limit. Separations "
-                f"{fine.separation_mm:+.4g}mm and {coarse.separation_mm:+.4g}mm "
-                f"against a {report.target_separation_mm:g}mm target; depth "
-                f"limits {fine.ballast_depth_limit_mm:,.3f}mm and "
-                f"{coarse.ballast_depth_limit_mm:,.3f}mm. The finer grid: "
-                f"{attitude_verdict(report)}. The coarser: "
-                f"{attitude_verdict(coarse_report)}. Nothing here is settled "
-                f"enough to act on.")
+                f"Attitude: UNDETERMINED, and the grids disagree about both "
+                f"boundaries. Separations {c_sep:+.4g}mm and {f_sep:+.4g}mm; "
+                f"reachable {c_reach:+.4g}mm and {f_reach:+.4g}mm; target "
+                f"{disagreement.target_mm:g}mm. The coarser grid: "
+                f"{attitude_verdict(coarse_report)}. The finer: "
+                f"{attitude_verdict(report)}. Nothing here is settled enough "
+                f"to act on.")
     elif fine_state is AttitudeState.ALREADY:
         notes.append(
             f"Attitude: already at or past the {report.target_separation_mm:g}mm "

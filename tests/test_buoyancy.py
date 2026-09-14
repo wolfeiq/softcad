@@ -795,20 +795,25 @@ class TestBallastTrimReachesTheBrowser:
 
     def test_every_attitude_branch_renders_its_own_state(
             self, tmp_path, monkeypatch):
-        """#209's branch table. Its absence is why a wrong note shipped twice.
+        """#217's branch table, on a part with a REAL righting arm.
 
-        Before this test no assertion anywhere touched an attitude note --
-        `grep` for UNDETERMINED, "already at or past" or INFEASIBLE across
-        tests/ returned nothing -- so a29a485 replaced a note that reported the
-        wrong number with one that invented a cause, and the gate stayed green
-        both times.
+        The previous version ran on a uniform box whose separation is ~1e-16.
+        On that part `ballast_depth_limit_mm` and `reachable_separation_mm`
+        differ by the separation -- i.e. by nothing -- and both format to the
+        same "14.583"/"14.740". So an assertion naming those strings passed
+        whichever quantity the note printed, and #214 shipped a note that
+        bracketed the target with the depth limits when feasibility is
+        `target < separation + limit`. Three highs in this handler were the
+        same mistake: the right case identified, the wrong numbers named for
+        it. A test that cannot tell two quantities apart cannot catch that.
 
-        Five reachable cases on one part. The last two are DISAGREEMENTS, and
-        they name different numbers: straddling the target is about the
-        separations, straddling the depth limit is about the limits. Printing
-        the limit sentence for both is the defect this closes.
+        This part has a 1.47mm righting arm, so separation, limit and reachable
+        are all distinct -- 1.47 / 18.2 / 19.6 -- and each assertion below
+        fails if the note names a different one.
         """
-        part = sc.box((20.0, 20.0, 30.0)).with_material(mfield.uniform(DENSE))
+        part = (sc.box((20.0, 20.0, 40.0))
+                - sc.sphere(8.0, center=(0.0, 0.0, 10.0))).with_material(
+            mfield.uniform(DENSE))
 
         def run(target):
             msg = self._inject(tmp_path, monkeypatch, f"b{target}", part,
@@ -819,50 +824,89 @@ class TestBallastTrimReachesTheBrowser:
             assert len(note) == 1, msg["notes"]
             return msg, self._quantity(msg, "hang upright"), note[0]
 
-        # ALREADY on both grids: 0.0 is a real answer, and it keeps its mark.
+        # ALREADY on both: 0.0 is a real answer and keeps its mark.
         msg, q, note = run(-5.0)
         assert "already at or past" in note
         assert q["value"] == 0.0 and q["trustworthy"] is True
-        assert q["uncertainty"] is None
 
-        # FEASIBLE on both: a mass, a band, and a mark.
-        msg, q, note = run(1.0)
+        # FEASIBLE on both: a mass and a band. NOT trustworthy, and that is
+        # correct rather than a defect -- on this part the upright mass moves
+        # 2.75% between the two grids, above the 2% threshold. It does not
+        # converge at the shipped defaults either (2.76% at [64,96]), and the
+        # movement is not monotonic, because the dominant input is the depth
+        # limit: a cell-centre extremum that jitters with lattice phase rather
+        # than an integral that settles. Filed separately. The uniform box row
+        # in the floor test covers the trustworthy-FEASIBLE case; this part
+        # cannot, and pretending otherwise is what the old fixture did.
+        msg, q, note = run(10.0)
         assert "placed" in note and "below the centre of mass" in note
-        assert q["value"] > 0.0 and q["trustworthy"] is True
-        assert q["uncertainty"] is not None
+        assert q["value"] > 0.0
+        assert q["uncertainty"] is not None, (
+            "the band is what makes the refusal legible -- without it the "
+            "user sees only a bare untrustworthy mark")
+        assert q["trustworthy"] is False, (
+            "2.75% against a 2% threshold; if this ever passes, either the "
+            "threshold moved or the depth limit started converging")
 
-        # INFEASIBLE on both: 0.0 is the ABSENCE of an answer (#207), so the
-        # mark must not say otherwise -- it did until this commit.
+        # INFEASIBLE on both: 0.0 is the ABSENCE of an answer.
         msg, q, note = run(500.0)
         assert "INFEASIBLE" in note
-        assert q["value"] == 0.0 and q["trustworthy"] is False, (
-            "0 g here means no mass works, not none needed; a clean mark on "
-            "that exports a row reading `ballast to hang upright: 0 g`")
+        assert q["value"] == 0.0 and q["trustworthy"] is False
 
-        # Straddling the DEPTH LIMIT: names the limits, no band.
-        msg, q, note = run(14.70)
-        assert "UNDETERMINED" in note and "depth limits" in note
-        assert "14.583" in note and "14.740" in note
+        # Straddling the SEPARATION: the note names the separations, and the
+        # target really does lie between them.
+        msg, q, note = run(1.48)
+        assert "about the TARGET" in note, note
+        assert "1.472" in note and "1.494" in note, note
+        assert "18.1" not in note and "19.6" not in note, (
+            "this disagreement is bracketed by the separations; naming the "
+            "limits or the reachable separations is the #214 defect")
+        assert q["trustworthy"] is False and q["uncertainty"] is not None
+
+        # Straddling the REACHABLE separation. This is #214: the note used to
+        # print the depth limits, 18.173 and 18.391, and assert a target of
+        # 19.76 fell between them. It does not -- it is above both.
+        msg, q, note = run(19.7647)
+        assert "19.65" in note or "19.64" in note, note
+        assert "19.88" in note, note
+        assert "18.17" not in note and "18.39" not in note, (
+            "feasibility is `target < separation + limit`, so the bracket is "
+            "the reachable separation; the depth limits do not bracket this "
+            "target at all and telling the user to clear them sends them to "
+            "an infeasible margin")
         assert q["trustworthy"] is False and q["uncertainty"] is None
 
-        # Straddling the TARGET: names the separations, and HAS a band --
-        # both grids agree the answer is near zero. This is the case that
-        # rendered the depth-limit sentence with numbers near 14.7mm for a
-        # target of 1e-16, and called an already-upright part "no".
-        msg, q, note = run(-1e-16)
-        assert "UNDETERMINED" in note and "about the TARGET" in note
-        assert "depth limits" not in note, (
-            "the limits have nothing to do with this disagreement; naming "
-            "them is the #209 defect")
-        assert "needs none" in note and "yes," in note, (
-            "the two grids' verdicts must READ differently -- `needs none` "
-            "and `unreachable` both printed as the bare word `no` before")
-        # The numbers, not just the phrasing: this note names the two
-        # SEPARATIONS, and naming the limits instead is the #209 defect.
-        assert "-5.851e-18" in note and "-5.32e-16" in note, note
-        assert q["trustworthy"] is False
-        assert q["uncertainty"] is not None, (
-            "unlike the limit straddle, this disagreement has a finite band")
+    def test_the_advice_in_the_reachable_straddle_note_is_actually_reachable(
+            self, tmp_path, monkeypatch):
+        """The note tells the user a margin both grids agree on. It must be one.
+
+        #214's advice was "pick a target clear of the limit". On a part whose
+        cavity sits low, a user following it picks 20.5 -- 0.78mm clear below
+        both printed limits -- and gets INFEASIBLE on both grids, the opposite
+        of what was promised. Advice that names a number has to be checked
+        against the thing it promises.
+        """
+        part = (sc.box((20.0, 20.0, 40.0))
+                - sc.sphere(8.0, center=(0.0, 0.0, 10.0))).with_material(
+            mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "advice", part,
+                           {"resolutions": [32, 48],
+                            "target_separation_mm": 19.7647})
+        note = [n for n in msg["notes"] if n.startswith("Attitude:")][0]
+        assert "both grids agree is reachable" in note, note
+
+        import re
+        quoted = re.search(r"under ([+-][\d.]+)mm", note)
+        assert quoted, note
+        suggested = float(quoted.group(1)) - 0.01
+
+        follow = self._inject(tmp_path, monkeypatch, "advice2", part,
+                              {"resolutions": [32, 48],
+                               "target_separation_mm": suggested})
+        followed = [n for n in follow["notes"] if n.startswith("Attitude:")][0]
+        assert "UNDETERMINED" not in followed and "INFEASIBLE" not in followed, (
+            f"the note suggested a margin under {quoted.group(1)}mm; taking it "
+            f"gave: {followed[:160]}")
 
     def test_the_attitude_state_is_exclusive_by_construction(self):
         """`already` and `feasible` cannot both hold, and it is asserted.

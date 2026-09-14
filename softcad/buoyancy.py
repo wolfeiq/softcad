@@ -425,3 +425,81 @@ def attitude_verdict(report: "Trim") -> str:
     # degenerate parts this state arises on are exactly where that happens.
     return (f"unreachable, caps at "
             f"{report.reachable_separation_mm:+.4g}mm")
+
+
+@dataclass(frozen=True)
+class AttitudeDisagreement:
+    """Which quantity two grids straddle, and what each read for it.
+
+    THE INVARIANT THIS EXISTS TO ENFORCE: a disagreement is ABOUT a quantity,
+    and the numbers shown to the user must be that quantity's. Three highs in
+    `_run_ballast_trim` were the same mistake -- #205 gated the upright mass on
+    a term measuring the separation, #209 described one of three disagreements,
+    #214 bracketed the target with the depth limits when feasibility is
+    `target < separation + limit`. Each time the case was identified correctly
+    and the wrong numbers were named for it, because the pairing lived in an
+    f-string where nothing could check it.
+
+    Here the case and its quantity are chosen together and returned as one
+    value, so a renderer cannot pick a different pair.
+    """
+
+    #: The two states, unordered, that disagree.
+    states: frozenset
+    #: What the two grids straddle: "target separation", "reachable
+    #: separation", or "both" when the pair disagrees about each.
+    quantity: str
+    #: The coarse and fine readings OF THAT QUANTITY, in that order.
+    readings: tuple
+    #: The value being straddled -- the target the caller asked for.
+    target_mm: float
+
+
+def attitude_disagreement(coarse: "Trim", fine: "Trim",
+                          coarse_result, fine_result) -> Optional[AttitudeDisagreement]:
+    """What the two grids disagree about, or None when they agree.
+
+    `coarse_result` and `fine_result` are the `Buoyancy` each `Trim` came from,
+    because the separations live there rather than on `Trim`.
+
+    WHICH QUANTITY EACH PAIR STRADDLES, and this is the whole point:
+
+      ALREADY vs FEASIBLE     the SEPARATION. `already` is
+                              `target - separation <= 0`, so the boundary
+                              between "needs none" and "needs some" is the
+                              separation itself.
+      FEASIBLE vs INFEASIBLE  the REACHABLE separation, `separation + limit`.
+                              `feasible` is `target - separation < limit`,
+                              i.e. `target < separation + limit`. NOT the
+                              depth limit, which is what #214 printed -- on a
+                              part with a real righting arm the two differ by
+                              exactly the separation, and the limit is not a
+                              bound on the target at all.
+      ALREADY vs INFEASIBLE   both boundaries at once.
+    """
+    coarse_state = attitude_state(coarse)
+    fine_state = attitude_state(fine)
+    if coarse_state is fine_state:
+        return None
+
+    pair = frozenset((coarse_state, fine_state))
+    target = float(fine.target_separation_mm)
+    if pair == frozenset((AttitudeState.ALREADY, AttitudeState.FEASIBLE)):
+        return AttitudeDisagreement(
+            states=pair, quantity="separation",
+            readings=(float(coarse_result.separation_mm),
+                      float(fine_result.separation_mm)),
+            target_mm=target)
+    if pair == frozenset((AttitudeState.FEASIBLE, AttitudeState.INFEASIBLE)):
+        return AttitudeDisagreement(
+            states=pair, quantity="reachable separation",
+            readings=(float(coarse.reachable_separation_mm),
+                      float(fine.reachable_separation_mm)),
+            target_mm=target)
+    return AttitudeDisagreement(
+        states=pair, quantity="both",
+        readings=((float(coarse_result.separation_mm),
+                   float(coarse.reachable_separation_mm)),
+                  (float(fine_result.separation_mm),
+                   float(fine.reachable_separation_mm))),
+        target_mm=target)
