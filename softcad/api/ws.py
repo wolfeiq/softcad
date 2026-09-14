@@ -2128,6 +2128,8 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
     """
     from ..report import TIER_ENVELOPES, Quantity
     from ..waterline import FRESH_WATER_KG_M3, SEA_WATER_KG_M3, waterline
+    from ..waterplane import (MAX_WATERPLANE_DRIFT, metacentric_height,
+                              waterplane_at)
 
     resolutions = params.get("resolutions") or MASS_RESOLUTIONS
     try:
@@ -2188,8 +2190,11 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
     await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
                                "done": 0, "total": total})
 
+    sliced_field = None
+
     def run():
-        field = record.document.compile()
+        nonlocal sliced_field
+        sliced_field = field = record.document.compile()
         common = dict(bounds=bounds, water_density_kg_m3=density, up=up,
                       cavities_flooded=flooded)
         return (waterline(field, resolution=coarse_res, **common),
@@ -2226,6 +2231,54 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
                        "here only on sealed air.",
         })
         return
+
+    # --- METACENTRIC HEIGHT ------------------------------------------------
+    #
+    # `GM = KB + BM - KG` with `BM = I_waterplane / V_submerged`. This is the
+    # OPPOSITE criterion from the one `buoyancy()` ships: a floating hull can
+    # be stable with B below G, because the waterplane supplies a righting
+    # moment as it heels, and a fully submerged body cannot.
+    #
+    # GATED ON WHAT THE SLICE DOES ACROSS ONE CELL OF THE VOLUME GRID, which is
+    # the uncertainty `waterline_mm` already carries. NOT on a slice-pair
+    # resolution study: `I_min` against sample count does not settle
+    # monotonically, so a two-resolution gap there reads noise. And not on
+    # `awash`, which was this task's first design and is a fig leaf -- on a
+    # waisted part (two 30x30x10 boxes joined by a 3mm stalk, rho=505) the root
+    # error is -0.41mm, does not converge, `awash` is False, `root_is_interval`
+    # is False, and there is 10mm of freeboard, while the slice lands in the
+    # stalk instead of the box 0.4mm above it: area 7.07mm^2 against 504.8.
+    #
+    # TWO CONDITIONS, AND THE SECOND IS THE ONE THAT MATTERS. `abs(GM) >
+    # spread` alone -- the shape the horizontal-offset gate below uses -- does
+    # NOT catch that part: its readings are -19.52 / -19.52 / -12.21, so 19.52
+    # beats a spread of 7.31 and the flag would come back True. GM survives
+    # there only because `KB` dominates it, which is luck rather than a check.
+    # `I_min` across the same three heights is what separates the cases: 1.7e4
+    # on the waisted part against 1.0000 on the raft and on the tall box. An
+    # earlier version of this comment claimed the band caught it; rule 11
+    # measured that it did not, before it shipped.
+    def _gm_at(height: float):
+        section = waterplane_at(
+            sliced_field, height, fine.up, fine.grid.centres,
+            fine.grid.enclosed, fine.cell_mm, fine.grid.bounds)
+        return metacentric_height(section, fine), section
+
+    gm_centre, section = _gm_at(fine.waterline_mm)
+    gm_low, section_low = _gm_at(fine.waterline_mm - fine.cell_mm)
+    gm_high, section_high = _gm_at(fine.waterline_mm + fine.cell_mm)
+    readings = [g for g in (gm_centre, gm_low, gm_high) if g is not None]
+    gm_spread = (max(readings) - min(readings)) if len(readings) == 3 else float("inf")
+    # `abs(GM) > spread`, the same shape as `offset_resolved` below and for the
+    # same reason: GM's interesting value is zero, so a GM smaller than the
+    # band it moves across is indistinguishable from neutral.
+    sections = [s for s in (section_low, section, section_high) if s is not None]
+    moments = [s.i_min_mm4 for s in sections if s.area_mm2 > 0.0]
+    waterplane_steady = (
+        len(moments) == 3 and min(moments) > 0.0
+        and max(moments) / min(moments) <= 1.0 + MAX_WATERPLANE_DRIFT)
+    gm_resolved = (gm_centre is not None and len(readings) == 3
+                   and abs(gm_centre) > gm_spread and waterplane_steady)
 
     def gap(attribute) -> float:
         return abs(float(getattr(fine, attribute)) - float(getattr(coarse, attribute)))
@@ -2286,9 +2339,41 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
                  trustworthy=offset_resolved, uncertainty=offset_gap),
         Quantity(name="trimming moment", value=fine.trimming_moment_n_mm,
                  unit="N.mm",
+    # GM LAST, AND ONLY WHEN IT MEANS SOMETHING. Two cases get the waterplane
+    # area instead, and the gate below is exactly those two:
+    #
+    #   * the section AT THE WATERLINE is empty, so there is no BM to divide;
+    #   * `root_is_interval` -- the waterline is a flat BAND, so the surface
+    #     sits in empty space between two bodies and GM would collapse to
+    #     KB - KG, the SUBMERGED rule wearing the floating one's name, with no
+    #     NaN and nothing flagged.
+    #
+    # An empty section at z_w +/- cell is NOT one of them: it makes the spread
+    # infinite and so lands `trustworthy` False, which is the right answer and
+    # a different one. An earlier version of this comment said otherwise.
                  basis=f"weight times the horizontal offset; {basis}",
                  trustworthy=offset_resolved),
     ]
+    if gm_centre is not None and not fine.root_is_interval:
+        built.append(Quantity(
+            name="metacentric height GM", value=gm_centre, unit="mm",
+            basis=f"KB + BM - KG with BM = I/V, I the SMALLER PRINCIPAL second "
+                  f"moment of a {section.samples}x{section.samples} slice at "
+                  f"the waterline, cavities classified by the volume grid's 3D "
+                  f"fill. Positive is stable, and it is the OPPOSITE rule from "
+                  f"the submerged one -- a floating hull can be stable with B "
+                  f"below G. The uncertainty is how far GM moves when the slice "
+                  f"height moves by one cell, not a resolution study; {basis}",
+            trustworthy=gm_resolved, uncertainty=gm_spread))
+    else:
+        built.append(Quantity(
+            name="waterplane area", value=section.area_mm2, unit="mm^2",
+            basis=f"the cut at the waterline, {section.samples} samples per "
+                  f"axis. GM is NOT reported for this part: "
+                  f"{'the waterline is a flat band, so the surface lies in empty space between two bodies' if fine.root_is_interval else 'the section at the waterline is empty'}"
+                  f"; {basis}",
+            trustworthy=False))
+
     quantities = [q.to_dict() for q in built]
 
     notes = list(solver_notes)

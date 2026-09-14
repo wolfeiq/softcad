@@ -80,6 +80,23 @@ FLAT_ROOT_FRACTION = 1.0e-6
 
 
 @dataclass(frozen=True)
+class CoarseGrid:
+    """The volume grid a `Waterline` was solved on, for a second integrator.
+
+    Deliberately not the whole of `_grow_until_contained`'s output: a
+    waterplane needs the centres, the enclosed mask and the box, and carrying
+    more would invite a caller to redo the volume integral on it.
+    """
+
+    #: Cell centres, (N, 3), mm.
+    centres: np.ndarray
+    #: Whether each cell is inside an ENCLOSED void, (N,).
+    enclosed: np.ndarray
+    #: The sampling box, ((lo), (hi)), mm.
+    bounds: Tuple[Tuple[float, float, float], Tuple[float, float, float]]
+
+
+@dataclass(frozen=True)
 class Waterline:
     """One part, one fluid, one attitude -- the vertical answer only."""
 
@@ -146,6 +163,19 @@ class Waterline:
     awash: bool
     #: The grid's cell size, mm -- the scale every figure here is uncertain by.
     cell_mm: float
+
+    #: The sampling grid this answer came from: cell centres, the 3D enclosed
+    #: mask, and the bounds, carried so a downstream integrator does not
+    #: re-derive them.
+    #:
+    #: CARRIED RATHER THAN REBUILT BECAUSE OF #255, which was filed against a
+    #: test in this module's own suite for re-deriving the grid and then
+    #: asserting a property of its own copy. A waterplane measured on a
+    #: different sampling box from the one the waterline was solved on is a
+    #: property of two bodies, not one -- the same mistake one level up.
+    #:
+    #: `None` on the sinking path, where there is no waterline to cut at.
+    grid: Optional["CoarseGrid"] = None
 
     @property
     def submerged_fraction(self) -> float:
@@ -401,4 +431,10 @@ def waterline(
         band_low_mm=float(below), band_high_mm=float(above),
         interval_mm=interval,
         awash=bool(highest_solid - z_w <= cell),
-        cell_mm=float(cell))
+        cell_mm=float(cell),
+        grid=CoarseGrid(
+            centres=centres,
+            enclosed=(enclosed if not cavities_flooded
+                      else np.zeros(len(centres), dtype=bool)),
+            bounds=(tuple(float(v) for v in centres.min(axis=0)),
+                    tuple(float(v) for v in centres.max(axis=0)))))

@@ -358,6 +358,184 @@ class TestTheDegenerateCasesAreNamedRatherThanAveraged:
         assert w.freeboard_mm <= w.cell_mm
 
 
+class TestMetacentricHeight:
+    """#260. `GM = KB + BM - KG`, and it is the OPPOSITE rule from the
+    submerged one `buoyancy()` ships: a floating hull can be stable with B
+    below G, because the waterplane supplies a righting moment as it heels.
+
+    THE CLOSED FORM. For a prismatic box floating upright, `BM = I/V` with
+    `I = b^3 * l / 12` over the submerged volume, and `KB` is half the draft
+    below the centre. That makes the whole chain checkable: a tall narrow box
+    is UNSTABLE upright (it tips onto its side) and a flat raft is stable, and
+    the sign is what a user acts on.
+    """
+
+    def _gm(self, part, resolution=48, samples=256):
+        """CALLS THE SHIPPED ASSEMBLY, and that is not incidental.
+
+        The first version of this helper recomputed `KB + BM - KG` itself. The
+        mutation round then showed what that cost: flipping the sign of BM in
+        the handler failed NO test, because no test was reading the handler's
+        arithmetic. That is #255 -- a test proving a property of its own copy
+        -- committed again inside the commit that cites it. `metacentric_height`
+        exists so this line can be a call.
+        """
+        from softcad.waterplane import metacentric_height, waterplane_at
+
+        w = waterline(part, resolution=resolution)
+        section = waterplane_at(part, w.waterline_mm, w.up, w.grid.centres,
+                                w.grid.enclosed, w.cell_mm, w.grid.bounds,
+                                samples=samples)
+        return metacentric_height(section, w), w, section
+
+    def test_a_tall_narrow_box_is_unstable_and_a_flat_raft_is_stable(self):
+        """THE SIGN IS THE ANSWER, and it is not intuitive from the numbers:
+        both boxes float, both have the same density, and one of them capsizes.
+        A stability readout that got this backwards would be worse than none.
+        """
+        tall = _box(size=(30.0, 30.0, 40.0), material=CORK)
+        flat = _box(size=(60.0, 60.0, 12.0), material=CORK)
+
+        gm_tall, _, _ = self._gm(tall)
+        gm_flat, _, _ = self._gm(flat)
+        assert gm_tall < 0.0, f"a 30x30x40 box floating upright must capsize; GM={gm_tall}"
+        assert gm_flat > 0.0, f"a 60x60x12 raft must be stable; GM={gm_flat}"
+
+    @pytest.mark.parametrize("size,expected", [
+        ((30.0, 30.0, 40.0), -6.2387),
+        ((60.0, 60.0, 12.0), +46.9154),
+    ])
+    def test_gm_matches_the_closed_form(self, size, expected):
+        """`KB + I/V - KG` worked out by hand for a prism, against the measured
+        slice. Loose to 0.5mm because the slice is a fixed 256 here and the
+        volume grid is 48 -- this pins the physics, not the discretisation."""
+        gm, _, _ = self._gm(_box(size=size, material=CORK))
+        assert gm == pytest.approx(expected, abs=0.5), (
+            f"{size}: measured {gm:.4f} against closed form {expected:.4f}")
+
+    def test_i_is_the_smaller_PRINCIPAL_moment_not_the_smaller_axis_one(self):
+        """THE CORRECTION THAT MADE THIS TASK WORTH TRIAGING TWICE.
+
+        For a section whose product of area is non-zero -- any part not aligned
+        with the axes, which is the normal case -- BOTH coordinate-axis moments
+        exceed the minimum principal moment. Using `min(I_xx, I_yy)` therefore
+        reports a BM and a GM that are too LARGE, which calls a capsizing part
+        stable. Here a rectangular raft is rotated 30 degrees in plan, so the
+        two readings differ and the principal one is provably the smaller.
+        """
+        from softcad.waterplane import waterplane_at
+
+        raft = sc.rotate(sc.box((80.0, 20.0, 12.0)), "z", 30.0).with_material(
+            mfield.uniform(CORK))
+        w = waterline(raft, resolution=48)
+        section = waterplane_at(raft, w.waterline_mm, w.up, w.grid.centres,
+                                w.grid.enclosed, w.cell_mm, w.grid.bounds,
+                                samples=256)
+        # A long thin section rolls most easily about its LONG axis, so the two
+        # principal moments are far apart -- that separation is what the naive
+        # reading would lose.
+        assert section.i_max_mm4 > 5.0 * section.i_min_mm4, (
+            f"I_min={section.i_min_mm4:.4g} I_max={section.i_max_mm4:.4g}")
+        # And the weak axis is a unit vector lying in the waterplane.
+        weak = np.asarray(section.weak_axis)
+        assert np.linalg.norm(weak) == pytest.approx(1.0, abs=1e-9)
+        assert abs(float(weak @ np.asarray(w.up))) < 1e-9
+
+    def test_a_sealed_cavity_is_part_of_the_waterplane(self):
+        """THE CAVITY LOOKUP, pinned. A sealed void is part of the displacing
+        body, so it is part of the section the water cuts. Ignoring it would
+        measure a waterplane full of holes and divide it by a submerged volume
+        computed on the envelope -- two different bodies.
+
+        A hollow box: the outer section is 40x40 = 1600mm^2, and the void
+        subtracts 900 of it if cavities are dropped.
+        """
+        from softcad.waterplane import waterplane_at
+
+        shell = (sc.box((40.0, 40.0, 40.0)) - sc.box((30.0, 30.0, 30.0)))
+        part = shell.with_material(mfield.uniform(
+            Material(name="heavy", E=2.0e5, nu=0.45, rho=1400.0)))
+        w = waterline(part, resolution=48)
+        assert w.floats is True, "a sealed shell of dense material floats on air"
+        section = waterplane_at(part, w.waterline_mm, w.up, w.grid.centres,
+                                w.grid.enclosed, w.cell_mm, w.grid.bounds,
+                                samples=256)
+        # The whole 40x40 envelope, not the 1600-900 = 700mm^2 of wall.
+        assert section.area_mm2 == pytest.approx(1600.0, rel=0.05), (
+            f"{section.area_mm2:.1f}mm^2 -- dropping the cavity would give ~700")
+
+    def test_a_narrow_waterplane_is_not_trusted(self, tmp_path, monkeypatch):
+        """THE CASE THE FIRST GATE MISSED, and it is why there is a second one.
+
+        Two 30x30x10 boxes joined by a 3mm stalk. Everything reads clean: the
+        root error is -0.41mm and does not converge, `awash` is False,
+        `root_is_interval` is False, and there is 10mm of freeboard. But the
+        slice lands in the STALK rather than the box 0.4mm above it -- 7.07mm^2
+        against 504.8 -- so BM is out by four orders of magnitude.
+
+        `abs(GM) > spread` does NOT catch it: the readings are -19.52 / -19.52
+        / -12.21, so 19.52 beats a spread of 7.31 and the flag would come back
+        True. GM survives there only because KB dominates it, which is luck.
+        `I_min` across the same three heights is 1.7e4 against 1.0000 on sound
+        parts, which is what `MAX_WATERPLANE_DRIFT` tests.
+        """
+        from softcad.api import ws as ws_module
+
+        lower = sc.box((30.0, 30.0, 10.0), center=(0.0, 0.0, -20.0))
+        upper = sc.box((30.0, 30.0, 10.0), center=(0.0, 0.0, +20.0))
+        stalk = sc.cylinder(1.5, 30.0)
+        part = (lower | upper | stalk).with_material(mfield.uniform(
+            Material(name="waisted", E=2.0e5, nu=0.45, rho=505.0)))
+
+        msg = TestTheWaterlineReachesTheBrowser()._run(
+            tmp_path, monkeypatch, part, {"resolutions": [48, 64]})
+        assert msg["type"] == "analysis", msg
+        gm = [q for q in msg["quantities"] if "metacentric" in q["name"]]
+        assert gm, [q["name"] for q in msg["quantities"]]
+        assert gm[0]["trustworthy"] is False, (
+            f"GM={gm[0]['value']} was marked trustworthy on a part whose "
+            f"waterplane changes by four orders across one cell")
+
+    def test_a_sound_part_is_still_trusted(self, tmp_path, monkeypatch):
+        """The other half: a gate that refused everything would be useless."""
+        msg = TestTheWaterlineReachesTheBrowser()._run(
+            tmp_path, monkeypatch, _box(size=(60.0, 60.0, 12.0), material=CORK),
+            {"resolutions": [24, 32]})
+        gm = [q for q in msg["quantities"] if "metacentric" in q["name"]]
+        assert gm and gm[0]["trustworthy"] is True, msg["quantities"]
+
+    def test_gm_is_refused_for_an_empty_section(self):
+        """`metacentric_height` returns None rather than collapsing to KB - KG.
+
+        With `I` exactly zero the arithmetic produces a finite number that is
+        the SUBMERGED criterion wearing the floating one's name, with no NaN
+        and nothing flagged. That is the silent case, so it is refused at the
+        source rather than in the handler.
+        """
+        from softcad.waterplane import Waterplane, metacentric_height
+
+        empty = Waterplane(height_mm=0.0, area_mm2=0.0,
+                           centroid_mm=(0.0, 0.0, 0.0), i_min_mm4=0.0,
+                           i_max_mm4=0.0, weak_axis=(1.0, 0.0, 0.0), samples=8)
+        assert metacentric_height(empty, waterline(_box(), resolution=24)) is None
+
+    def test_a_square_section_has_equal_principal_moments(self):
+        """The degenerate case, which is where an eigen-decomposition is most
+        likely to return something arbitrary. A 30mm square has I = 30^4/12 in
+        every direction, so both eigenvalues must agree."""
+        from softcad.waterplane import waterplane_at
+
+        w = waterline(_box(size=(30.0, 30.0, 40.0), material=CORK), resolution=48)
+        part = _box(size=(30.0, 30.0, 40.0), material=CORK)
+        section = waterplane_at(part, w.waterline_mm, w.up, w.grid.centres,
+                                w.grid.enclosed, w.cell_mm, w.grid.bounds,
+                                samples=256)
+        exact = 30.0 ** 4 / 12.0
+        assert section.area_mm2 == pytest.approx(900.0, rel=1e-3)
+        assert section.i_min_mm4 == pytest.approx(exact, rel=1e-3)
+        assert section.i_max_mm4 == pytest.approx(exact, rel=1e-3)
+
+
 class TestTheWaterlineReachesTheBrowser:
     """The plan requires a wire test for every analysis kind: a capability that
     stops at the Python layer is the defect this phase exists to fix."""
@@ -467,6 +645,39 @@ class TestTheWaterlineReachesTheBrowser:
         source = inspect.getsource(ws._run_buoyancy)
         assert "nothing here does that" not in source
         assert "`waterline` analysis now does that half" in source
+
+    def test_gm_reaches_the_browser_with_its_sign(self, tmp_path, monkeypatch):
+        """#260 over the wire. The sign is what a user acts on, so it is what
+        the wire test asserts."""
+        msg = self._run(tmp_path, monkeypatch,
+                        _box(size=(60.0, 60.0, 12.0), material=CORK),
+                        {"resolutions": [24, 32]})
+        assert msg["type"] == "analysis", msg
+        gm = self._quantity(msg, "metacentric height")
+        assert gm["unit"] == "mm"
+        assert gm["value"] > 0.0, "a 60x60x12 raft is stable"
+        assert "SMALLER PRINCIPAL" in gm["basis"]
+        assert "OPPOSITE rule" in gm["basis"]
+
+    def test_a_flat_band_waterline_gets_no_gm_at_all(self, tmp_path, monkeypatch):
+        """THE CASE THAT WOULD HAVE SHIPPED SILENTLY. Two bodies with a gap put
+        the water surface in EMPTY SPACE, so the section is empty, `I` is
+        exactly 0, `BM` is exactly 0, and `GM` collapses to `KB - KG` -- the
+        SUBMERGED criterion -- with no NaN, no division by zero and nothing
+        flagged. It would have looked like an answer.
+        """
+        lower = sc.box((30.0, 30.0, 10.0), center=(0.0, 0.0, -20.0))
+        upper = sc.box((30.0, 30.0, 10.0), center=(0.0, 0.0, +20.0))
+        half = Material(name="half", E=2.0e5, nu=0.45,
+                        rho=FRESH_WATER_KG_M3 / 2.0)
+        part = (lower | upper).with_material(mfield.uniform(half))
+
+        msg = self._run(tmp_path, monkeypatch, part, {"resolutions": [24, 32]})
+        assert msg["type"] == "analysis", msg
+        names = [q["name"] for q in msg["quantities"]]
+        assert "metacentric height GM" not in names, names
+        assert "waterplane area" in names, names
+        assert self._quantity(msg, "waterplane area")["trustworthy"] is False
 
     def test_it_is_a_retainable_report_kind(self, tmp_path, monkeypatch):
         from softcad.api import ws
