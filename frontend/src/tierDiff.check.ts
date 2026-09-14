@@ -14,7 +14,7 @@
  * says so.
  */
 import {
-  diffLayout, laidOutBounds, legendScale, rescaleToSharedPeak, sharedPeakOf,
+  diffLayout, labelAnchor, laidOutBounds, legendScale, rescaleToSharedPeak, sharedPeakOf,
   shouldDrawDiff, spanOf, type DiffSurface,
 } from './tierDiff.ts'
 
@@ -195,6 +195,50 @@ check('a degenerate span still yields a usable gap',
         bounds.max[0] > bounds.min[0] &&
         Number.isFinite(bounds.min[0]) && Number.isFinite(bounds.max[0]),
         `min=${bounds.min[0]} max=${bounds.max[0]}`)
+}
+
+{
+  // #56: the caption hangs at the top of the part, centred in plan -- NOT at
+  // the group origin, which for anything extruded up from z = 0 is inside the
+  // geometry and hides the label in the mesh.
+  const vertices = new Float32Array([
+    0, 0, 0,
+    4, 0, 0,
+    4, 6, 0,
+    0, 6, 0,
+    0, 0, 10,
+    4, 0, 10,
+    4, 6, 10,
+    0, 6, 10,
+  ])
+  const [x, y, z] = labelAnchor(vertices)
+  check('the caption centres in plan and sits at the top',
+        Math.abs(x - 2) < 1e-9 && Math.abs(y - 3) < 1e-9 && z === 10,
+        `anchor=(${x}, ${y}, ${z})`)
+  check('the anchor is at the TOP of the part, not the origin it was authored around',
+        z === 10, `z=${z}`)
+}
+
+{
+  // A part authored entirely below z = 0 -- the case a hardcoded origin gets
+  // wrong in the other direction, putting the caption above a part that is
+  // nowhere near it.
+  const below = new Float32Array([0, 0, -20, 2, 0, -20, 2, 2, -5])
+  const [, , z] = labelAnchor(below)
+  check('the top of a part below the origin is its own top, not zero',
+        z === -5, `z=${z}`)
+}
+
+{
+  // An empty surface draws no mesh either, so the position is moot -- but a
+  // a non-finite value propagates into a matrix rather than staying in one
+  // label, which is why this returns the origin rather than its reduction.
+  // Defensive: `TierSurface` returns null on an empty surface before any
+  // caption renders, and nothing here can exercise three.js to prove it.
+  const [x, y, z] = labelAnchor(new Float32Array([]))
+  check('an empty surface yields a finite anchor, not -Infinity',
+        Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z),
+        `anchor=(${x}, ${y}, ${z})`)
 }
 
 if (failures) {

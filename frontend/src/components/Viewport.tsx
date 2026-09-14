@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls, GizmoHelper, GizmoViewport, Grid, Html } from '@react-three/drei'
 import * as THREE from 'three'
-import { useDocStore } from '../store'
-import { diffLayout, laidOutBounds, rescaleToSharedPeak, shouldDrawDiff } from '../tierDiff'
+import { tierLabel, useDocStore } from '../store'
+import {
+  diffLayout, labelAnchor, laidOutBounds, rescaleToSharedPeak, shouldDrawDiff,
+} from '../tierDiff'
 
 /** What `TierSurface` needs from a solve, which is less than a `SolveData`. */
 interface SolveLike {
@@ -96,12 +98,26 @@ function TierSurface({
     return geo
   }, [surface, sharedPeak])
 
+  // WHICH SURFACE IS WHICH, ON SCREEN. `diffLayout` places the pair
+  // symmetrically about the origin, so before this the only thing telling a
+  // reader which side held the retained tier was left/right ordering — and
+  // the toolbar readout names both tiers without naming a side. The same
+  // `Html` caption the material comparison already uses, so this adds no
+  // dependency and no new CSS.
+  const labelAt = useMemo(() => labelAnchor(surface.vertices), [surface.vertices])
+
   if (!geometry) return null
   return (
     <group position={[offsetX, 0, 0]}>
       <mesh geometry={geometry}>
         <meshStandardMaterial vertexColors side={THREE.DoubleSide} roughness={0.55} metalness={0.05} />
       </mesh>
+      <Html position={labelAt} center distanceFactor={140} className="compare-label">
+        <div className="compare-label-name">{tierLabel(surface.quality)}</div>
+        <div className="compare-label-meta">
+          peak {surface.maxDisplacement.toFixed(2)} mm
+        </div>
+      </Html>
     </group>
   )
 }

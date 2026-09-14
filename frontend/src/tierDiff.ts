@@ -96,7 +96,10 @@
  */
 
 export interface DiffSurface {
-  /** Which tier produced it, for the label. */
+  /** Which tier produced it. Rendered by `TierSurface` through `tierLabel`,
+   *  beside the peak — this promised a label from 3d2d1d0 (2026-09-11) until
+   *  #56, through three repairs of this file and sixty-eight task commits,
+   *  while nothing drew one. */
   quality: string
   /** Peak displacement in mm — the number the toolbar readout quotes. */
   maxDisplacement: number
@@ -148,6 +151,48 @@ export function diffLayout(baseline: DiffSurface, current: DiffSurface): DiffLay
     offsets: [-spacing / 2, spacing / 2],
     sharedPeak: sharedPeakOf(baseline, current),
   }
+}
+
+/** Where a surface's caption hangs: centred in plan, at the top of the part.
+ *
+ * IN THIS MODULE RATHER THAN IN THE COMPONENT, for the reason the header
+ * gives: `npm run check` can execute a `.ts` module and cannot execute a
+ * `.tsx` component, so anything with an answer that can be wrong lives here
+ * and `Viewport.tsx` only renders it. Three lines of mean-and-max is small,
+ * and it is exactly the size of thing that ships subtly wrong — a label
+ * pinned to the group origin lands wherever the model happens to be authored
+ * around, which for anything extruded up from z = 0 is inside the geometry.
+ *
+ * FROM THE DEFORMED VERTICES, and there is no alternative here. The material
+ * comparison takes its anchor from the REST frame (`Viewport.tsx`'s
+ * `labelAt`) so the caption stays put while the part animates under it. A
+ * retained tier has no rest frame — it is a finished solve, one set of
+ * vertices — and the diff view does not animate, so the anchor is static per
+ * solve and the rest-frame trick is neither available nor needed.
+ *
+ * The empty case returns the origin rather than the `-Infinity` its own
+ * reduction would produce. DEFENSIVE, NOT OBSERVED: `TierSurface` returns
+ * `null` when `vertices.length === 0`, before any caption renders, so nothing
+ * in the app reaches this branch today and nothing here can measure what
+ * three.js would do with a non-finite transform -- `npm run check` executes
+ * this module with no renderer, and 3d2d1d0 recorded the repo's position that
+ * "there is no browser driver and no frontend test runner". The reason to
+ * return a finite triple anyway is that a non-finite one propagates into a
+ * matrix rather than staying in one label, and the cost of being wrong about
+ * that is a blank scene against three lines of guard.
+ */
+export function labelAnchor(vertices: Float32Array): [number, number, number] {
+  if (vertices.length === 0) return [0, 0, 0]
+  let sumX = 0
+  let sumY = 0
+  let top = -Infinity
+  const n = vertices.length / 3
+  for (let i = 0; i < vertices.length; i += 3) {
+    sumX += vertices[i]
+    sumY += vertices[i + 1]
+    if (vertices[i + 2] > top) top = vertices[i + 2]
+  }
+  return [sumX / n, sumY / n, top]
 }
 
 /** The corners of the box enclosing BOTH surfaces where they are drawn.
