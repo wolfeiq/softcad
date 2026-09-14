@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 255,
+  "next_id": 259,
   "tasks": [
     {
       "id": 1,
@@ -3434,6 +3434,54 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "Derived from FitCamera and drei's distanceFactor on loaded_finger: span 23.74mm, spacing 32.05, distance 108.7, 8.89 px/mm at H=800, anchor gap 285px, drei scale 1.555 so a 100 CSS-px caption renders 156px. Threshold span < W_css*36.92/(0.356*H). `.compare-label` has `white-space: nowrap`."
+    },
+    {
+      "id": 255,
+      "seq": 255,
+      "front": false,
+      "kind": "fix",
+      "title": "The bracket identity test never calls `waterline()` -- it rebuilds the bracket and the integrand itself, so it passes with the defect restored",
+      "why": "`TestTheBracketCoversTheWholeIntegrand` never imports or calls `waterline`. Its `_support_identities` helper re-derives the grid, re-writes `displacing = maximum(fraction, enclosed) * volume_per_cell`, re-writes the bracket as `heights[support].min() - cell` / `.max() + cell`, and re-writes `submerged_at` as its own closure -- then asserts the identities on that copy.\n\nVERIFIED BY RESTORING THE DEFECT: put `low_bound = lowest_solid - cell; high_bound = highest_solid + cell` back into `softcad/waterline.py` and `test_the_bracket_ends_are_empty_and_full_exactly` still reports `4 passed`. It is not reading that file.\n\nTWO SHIPPED CLAIMS REST ON IT AND CANNOT. The bracket comment says \"`test_the_bracket_covers_the_whole_integrand` pins both identities\" -- which is also a name that does not exist; that is the CLASS, and the test is `test_the_bracket_ends_are_empty_and_full_exactly`. And the class docstring says \"this class is what makes them so\". Neither is true of a test that checks its own arithmetic.\n\nTHE HELPER'S OWN DOCSTRING SAYS THE OPPOSITE OF WHAT IT DOES: \"Reaches into the module's own helpers rather than re-implementing the grid: a test that rebuilt the sampling box would be checking its own arithmetic, not the function's.\" It re-implements the bracket, the integrand and the height projection -- which IS the arithmetic under test. Reusing `_grow_until_contained` does not help when the three lines being tested are the three lines copied.\n\nTHE DEFECT IS STILL PINNED, by `test_a_near_neutral_part_no_longer_lands_on_its_own_bracket`, which drives the real function and does fail against the old bracket. So this is not an unguarded regression -- it is a test that claims to establish a property it cannot, in the commit whose subject is a property asserted rather than tested. That is why it is worth a finding rather than a shrug.\n\nAND IT CANNOT COVER THE PATHS THAT MATTER MOST. Hardcoding `centres @ [0,0,1]` and the sealed `displacing` branch means it never exercises `up=`, `cavities_flooded=True` or `bounds=`. The auditor probed the shipped function directly across solid/hollow x sealed/flooded x two `up` axes at three resolutions -- 22 cases -- and both identities hold bit-for-bit in all of them. So the identities are TRUE on the uncovered paths; the test simply does not establish them.\n\nFIX: call `waterline()` and assert against what it used. The bracket ends are not currently returned, so either expose them on `Waterline` -- they are as much a property of the answer as `band_low_mm` is -- or have the test monkeypatch `submerged_at`'s inputs. Exposing them is better and costs two fields. Then parametrise over `cavities_flooded` and a non-axis `up`, which is where a reimplementation would silently diverge.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Restoring the sign-mask bracket in `softcad/waterline.py` and running `pytest tests/test_waterline.py::TestTheBracketCoversTheWholeIntegrand::test_the_bracket_ends_are_empty_and_full_exactly` gives `4 passed`. `grep -n \"test_the_bracket_covers_the_whole_integrand\" softcad/waterline.py` -> line 338, a name that exists only as the class `TestTheBracketCoversTheWholeIntegrand`. The helper imports only `softcad.measure` and `softcad.sim.tetmesh`; `waterline` appears nowhere in the class."
+    },
+    {
+      "id": 256,
+      "seq": 256,
+      "front": false,
+      "kind": "fix",
+      "title": "The `V_flat` universal that rule 11 removed from `FLAT_ROOT_FRACTION` survives 55 lines away in the band field doc, in the same commit that reports it as fixed",
+      "why": "`softcad/waterline.py`'s band field doc asserts: \"`V(z)` is exactly constant across an empty layer, so `V_flat` never equals `required_mm3` in floating point and the bisection walks THROUGH the band\".\n\n`FLAT_ROOT_FRACTION`'s comment, rewritten by the SAME commit 55 lines above, says the opposite: \"That holds whether or not `V_flat` happens to equal `required_mm3` ... An earlier draft of this comment asserted that the two can never be equal in floating point, which is a universal nothing here tests and which the conclusion does not need.\"\n\nSo one file carries both the retracted universal and its retraction, one commit apart. fada38c's message reports this as a rule-11 catch -- \"It also flagged a universal I had no test for ... The comment now argues that instead of asserting the universal\" -- and the correction reached one of the two places. THIS IS THE THIRD COMMIT RUNNING to retract a figure or claim in its message and leave an instance in the tree; #241 and #249 are the earlier two, and #249 was closed by this very commit.\n\nTHE \"SO\" IS ALSO A NON-SEQUITUR, independently of whether the universal is true: `V` being constant across a layer implies nothing whatever about whether that constant equals `required_mm3`. The two statements are about different things.\n\nFIX: replace the clause with the argument the other comment now uses -- `V(mid) < required` has the same answer at every height in the band, so one side of the bracket walks the whole way across regardless. And when a claim is retracted, grep the file for it rather than correcting the instance that was reported.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`grep -n \"never equals \\`required_mm3\\`\" softcad/waterline.py` -> line 131, present at fada38c. Against `softcad/waterline.py:70-75`, rewritten in the same commit: \"That holds whether or not `V_flat` happens to equal `required_mm3` ... a universal nothing here tests\"."
+    },
+    {
+      "id": 257,
+      "seq": 257,
+      "front": false,
+      "kind": "fix",
+      "title": "The corrected root now puts the waterline up to 1.5 cells above the body, which falsifies the one-cell bound two shipped strings state",
+      "why": "The new bracket is right, and BECAUSE it is right `z_w` in the near-neutral regime is no longer pinned to `highest_solid + cell`. It now lands further above the part than the old defect allowed.\n\nTwo shipped strings assert a one-cell bound this commit falsifies:\n\n  * the freeboard `Quantity` basis -- \"UNDERSTATED by its own extent error of up to one cell\"\n  * the awash note -- \"the waterline is within one cell (Xmm) of the top of the body\"\n\nMEASURED on box(30,30,40) in fresh water, new code:\n\n    rho=997  res 64   freeboard -0.846072  cell 0.636377  -> 1.33 cells  awash True\n    rho=998  res 64   freeboard -0.936483  cell 0.636377  -> 1.47 cells  awash True\n    rho=998  res 96   freeboard -0.581261  cell 0.424251  -> 1.37 cells  awash True\n\nThe same sweep against the PRE-#245 bracket never exceeded 1.000 cells -- the old worst case was exactly `-cell`, the pinned endpoint. So `|freeboard| > cell` is NEWLY REACHABLE, as a direct consequence of the correct fix.\n\nAND `awash` HAS NO FLOOR. It is `highest_solid - z_w <= cell`, a one-sided ceiling, so an arbitrarily large NEGATIVE freeboard still reads as awash and still prints \"within one cell of the top\".\n\nTHIS IS NOT #246 RESTATED. #246 is that freeboard goes negative at all. This is that the ERROR BOUND two notes state is now exceeded -- a claim about magnitude, not sign, and one that was true before this commit and is false after it. Whoever takes #246 should take this with it: they are the same lines and the fix for one decides the wording of the other.\n\nFIX: bound `awash` from below as well, and state the freeboard's error as what it is -- the extent's one cell PLUS whatever the root-find's own error is in this regime, which #246 measured at up to 4.5x the extent's.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "box(30,30,40) fresh water, post-fada38c: rho=997 res 64 freeboard -0.846072 / cell 0.636377 = 1.33 cells; rho=998 res 64 -0.936483 = 1.47 cells; rho=998 res 96 -0.581261 / 0.424251 = 1.37 cells; awash True in all three. Pre-#245 sweep over rho 995/996/997/997.5/998 x res 32/48/64/96: max |freeboard|/cell = 1.000 exactly. `awash = bool(highest_solid - z_w <= cell)` in `softcad/waterline.py`."
+    },
+    {
+      "id": 258,
+      "seq": 258,
+      "front": false,
+      "kind": "fix",
+      "title": "The band fields' \"equal to `waterline_mm` when the root is a point\" is false on the sinking path and unenforced for a one-step walk",
+      "why": "The band field doc states, unqualified: \"Equal to `waterline_mm` on both sides when the root is a point.\"\n\nTWO CASES IT DOES NOT COVER:\n\n(1) THE SINKING PATH sets `band_low_mm` and `band_high_mm` to NaN while `interval_mm` is 0.0. So the identity the new test pins on the two-body fixture -- `interval_mm == band_high_mm - band_low_mm` -- is FALSE there: 0.0 against NaN. Measured on a dense box (rho=2000) at resolution 32: `floats=False`, both band fields NaN, `interval_mm` 0.0, and the comparison returns False.\n\n(2) `root_is_interval = interval > step` classifies `interval == step` as a POINT -- one walk step taken, so a band end sits a full `cell/8` from `waterline_mm` while the doc promises equality.\n\nNOTHING IS WRONG DOWNSTREAM TODAY: no consumer reads the band fields outside `if fine.root_is_interval`, and every point-root case measured does come back equal as documented -- box rho=500 at four resolutions and three non-axis `up` vectors, all exactly equal. The gap is in the STATEMENT, which is a universal with two known exceptions.\n\nFIX: say \"when the root is a point and the part floats\", and either make the sinking path carry `waterline_mm`'s NaN consistently (it already does) or note that all four fields are NaN together there. For (2), either document the `> step` boundary or make `root_is_interval` use `>=`.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "Dense box rho=2000 res 32: floats False, band_low_mm nan, band_high_mm nan, interval_mm 0.0, `interval_mm == band_high_mm - band_low_mm` False. Point-root cases (box rho=500 at res 32/48/64/96; up=(0,0.3,1), (1,1,1), (0,1,0) at res 32): band_low == band_high == waterline_mm exactly in all. `root_is_interval = interval > step` in `softcad/waterline.py`."
     }
   ]
 }
