@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 245,
+  "next_id": 251,
   "tasks": [
     {
       "id": 1,
@@ -759,10 +759,12 @@
       "kind": "fix",
       "title": "Either draw the per-surface tier labels or drop the docstring that says they exist",
       "why": "tierDiff.ts:25-26 documents the field as '/** Which tier produced it, for the label. */ quality: string', and the queue task 3d2d1d0 closes required 'each labelled with its tier and peak in mm'. Nothing renders a label: TierSurface (Viewport.tsx:70-105) renders only a <group> with a <mesh>, and quality is read in exactly one place -- the same-tier refusal at tierDiff.ts:91. tierLabel() is exported by tierDelta.ts and is not imported by Viewport.tsx. The consequence is not only a false comment: the two surfaces are drawn symmetrically about the origin with no on-screen mark, so which one is the retained tier is conveyed by nothing but left/right ordering, and the toolbar readout names tiers without naming sides. [audit of 3d2d1d0, re-run after the 06:59 Windows Update reboot lost the original]",
-      "status": "todo",
+      "status": "done",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "Viewport.tsx:478-483 shows the pattern the repo already uses for the same layout: <Html position={labelAt} center distanceFactor={140} className=\"compare-label\"><div className=\"compare-label-name\">{material.name}</div>... . grep -n 'Html|tierLabel' frontend/src/components/Viewport.tsx returns no hit inside TierSurface or TierDiffView."
+      "evidence": "Viewport.tsx:478-483 shows the pattern the repo already uses for the same layout: <Html position={labelAt} center distanceFactor={140} className=\"compare-label\"><div className=\"compare-label-name\">{material.name}</div>... . grep -n 'Html|tierLabel' frontend/src/components/Viewport.tsx returns no hit inside TierSurface or TierDiffView.",
+      "commit": "692ec50",
+      "done_seq": 68
     },
     {
       "id": 57,
@@ -3299,6 +3301,78 @@
       ],
       "commit": "2028f0f",
       "done_seq": 67
+    },
+    {
+      "id": 245,
+      "seq": 245,
+      "front": false,
+      "kind": "fix",
+      "title": "The bisection can run off the TOP of its bracket and still report `floats=True`: the sink test uses `displacing_mm3`, not the displacement actually reachable",
+      "why": "`softcad/waterline.py` refuses a root only when `required_mm3 >= displacing_mm3`, and the comment above the bisection claims \"the bracket is the whole body plus a cell either side, so the root is inside it by construction\". IT IS NOT.\n\n`displacing` includes cells with `fraction > 0` but `distance > 0` -- the sliver layer straddling the top face -- whose centres sit up to a cell ABOVE `highest_solid`, which is a cell CENTRE (`occupied = distance <= 0`). At the top of the bracket those cells clip to as little as 0.5, so `V(highest_solid + cell) < displacing_mm3`. When `required_mm3` lands in that band the 200-iteration loop drives `high` down onto the bracket's end and returns `z_w = highest_solid + cell`: A COORDINATE OF THE GRID, NOT OF THE PART. That is the same failure the commit message boasts of refusing at the BOTTOM of the sampling box, mirrored at the top and not refused at all.\n\n`floats` comes back True, the waterline ships, and the identity the `displacement at the waterline` basis string asserts \"by construction\" is silently violated.\n\nMEASURED, 30x30x40 box at rho=995, resolution 64: `freeboard_mm = -0.636377` against `cell_mm = 0.636377` -- freeboard is exactly `-cell`, i.e. `z_w == highest_solid + cell`, the bracket's upper end. `submerged_mm3 = 35906.1224` against a required 35917.6502, a relative error of 3.21e-04 where every other resolution returns 0 or 2e-16.\n\nThe same part at 32, 48 and 96 finds a real root, so this is a BRACKETING failure rather than discretisation -- which is why no convergence gate catches it.\n\nFIX: bracket on what is reachable. `submerged_at(highest_solid + cell)` is the largest displacement the bisection can actually produce, and the sink test must compare against that rather than against `displacing_mm3`. Then either widen the bracket until it contains the root or refuse, but do not return its endpoint as a measurement.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "`waterline(box(30,30,40) at rho=995, resolution=64)` -> freeboard_mm -0.636377, cell_mm 0.636377, floats True, submerged_mm3 35906.1224 against mass_g/998.2*1e6 = 35917.6502 (rel 3.21e-04). Resolutions 32/48/96 on the same part find an interior root."
+    },
+    {
+      "id": 246,
+      "seq": 246,
+      "front": false,
+      "kind": "fix",
+      "title": "Freeboard ships NEGATIVE near neutral buoyancy and draft errs DEEP, both contradicting the basis string that says the error is one-sided and shallow",
+      "why": "`freeboard_mm = highest_solid - z_w` measures from the highest occupied cell CENTRE, which is up to a cell below the true top. For a part close to the water's density the true waterline legitimately sits above that centre, so THE SHIPPED NUMBER GOES THROUGH ZERO and the handler prints, verbatim:\n\n    \"It floats: 99.7% of the body is under water, drawing 40.09mm with\n     -0.21mm proud.\"\n\nA negative length named \"how much stands proud\" is not a caveated number, it is a wrong one.\n\nIN THE SAME REGIME `draft_mm` COMES OUT DEEPER THAN CLOSED FORM, which falsifies the `Quantity` basis I ship -- \"SHALLOW by up to one cell ... the extent's error\" -- and falsifies the one-sided assertion in `test_draft_is_shallow_by_under_one_cell_and_never_deep`, which asserts `error <= 0.0`. That test only ever runs at CORK's rho=500, so the claim is untested exactly where it fails.\n\nAND THE AWASH TEST READS GREEN ON IT. `test_a_barely_floating_part_is_flagged_awash` picks rho=995 -- the failing regime -- and asserts `freeboard_mm <= cell_mm`, which ANY negative freeboard satisfies. The test written for the near-neutral case passes because of the defect rather than in spite of it.\n\nMEASURED on a 30x30x40 box at rho=995, exact draft 39.8718mm:\n\n    res 32   draft 39.9180  error +0.0463 (+0.036 cells, DEEP)  freeboard -0.4626\n    res 48   draft 40.0869  error +0.2151 (+0.254 cells, DEEP)  freeboard -0.2073\n    res 64                                                      freeboard -0.6364\n    res 96                                                      freeboard -0.1456\n\nFreeboard is negative at all four. At rho=998.19, resolution 48, the reported draft is 40.303mm on a 40mm-tall part.\n\nFIX: clamp is NOT the fix -- a freeboard reported as 0.00 for a part whose waterline is above its highest sampled centre is the same lie rounded. Either take the extent from the fraction field rather than from cell centres, or report freeboard with its own one-cell band and say plainly when the band contains zero. And the one-sided draft test must run at a near-neutral density, where the sign it asserts is the one that fails.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "box(30,30,40), rho=995: freeboard_mm = -0.4626 / -0.2073 / -0.6364 / -0.1456 at resolutions 32/48/64/96, `awash` True at all four. Draft error +0.0463 at res 32 and +0.2151 at res 48, both DEEP, against `assert error <= 0.0` in the draft test (which runs only at rho=500). `test_a_barely_floating_part_is_flagged_awash` asserts `freeboard_mm <= cell_mm` and passes on every negative value above."
+    },
+    {
+      "id": 247,
+      "seq": 247,
+      "front": false,
+      "kind": "fix",
+      "title": "\"The figure above is its middle\" is false: the bisection converges to an END of the flat band, so the user reconstructs the interval half a width away",
+      "why": "The handler's note tells the user the reported waterline is the middle of the flat interval, and `FLAT_ROOT_FRACTION`'s comment says the same (\"it is the midpoint of a range\").\n\nIT IS NOT THE MIDPOINT. `V(z)` is exactly constant across the gap, so `V_flat` can never equal `required_mm3` in floating point. The bisection therefore pushes `low` (or `high`) all the way through the flat band and converges to ONE OF ITS EDGES. The interval walk then takes zero steps in one direction and walks the full band in the other -- which is why `interval_mm` comes out right while the position does not.\n\nOnly `interval_mm`, a width, is reported. A user told \"the figure is the middle\" reconstructs the band in the wrong place by half its width.\n\nMEASURED on the commit's own fixture -- two 30x30x10 boxes at z = -20 and +20, rho = 998.2/2, resolution 48:\n\n    z_w    = 14.58904669166191\n    below  = -14.589046294941765\n    above  = 14.58904669166191      <- bit-identical to z_w: not one step upward\n    interval_mm = 29.178 = exactly 2 * z_w\n\nThe true band is [-14.589, +14.589]; the note's reading puts it at [0, 29.18]. `required - V_flat = 3.64e-12`, non-zero, which is why the root lands on the edge rather than anywhere inside.\n\nFIX: report the band's ENDS, not a width and a claim about the middle -- the walk already computes `below` and `above`. Or centre `z_w` on them explicitly after the walk. Either way the note must stop asserting a midpoint the code does not produce.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "Two 30x30x10 boxes at z=-20/+20, rho=499.1, resolution 48, instrumented: z_w 14.58904669166191, below -14.589046294941765, above 14.58904669166191 (== z_w exactly), interval_mm 29.178. required - V_flat = 3.64e-12."
+    },
+    {
+      "id": 248,
+      "seq": 248,
+      "front": false,
+      "kind": "fix",
+      "title": "`test_an_offset_mass_gives_an_offset_and_a_moment` builds a UNIFORM part and asserts only the implementation restated, so nothing tests the horizontal offset",
+      "why": "The graded material is `mfield.blend(...) if hasattr(mfield, \"blend\") else mfield.uniform(NEARLY)`. `softcad.materials.field` HAS NO `blend`, so the fallback always fires and the part is uniform. Nothing is heavy on one side, and the docstring's claim -- \"the centre of mass moves in plan and the submerged centroid does not follow it, so the part would trim\" -- is not exercised at all.\n\nThe single assertion sits inside `if w.floats:` and is `trimming == mass_g*1e-3*9.81*offset`, which is line-for-line the implementation and identical to the neighbouring `test_the_moment_is_weight_times_offset`. There is no assertion that `horizontal_offset_mm > 0`.\n\nSO THE ONLY TEST THAT COULD CATCH A BROKEN HORIZONTAL OFFSET IS THE SYMMETRIC ONE, WHICH ASSERTS IT IS ZERO. A version of `waterline()` that always returned an offset of 0.0 would pass the entire suite.\n\nMEASURED: `hasattr(mfield, \"blend\")` is False. The test's construction at resolution 48 gives `horizontal_offset_mm = 4.63e-04` against `cell_mm = 1.2618` -- three and a half orders under the cell -- with CB (-0.0130, -0.0101, -0.9849) against CM (-0.0129, -0.0097, -0.0097): the two centres are coincident in plan.\n\nFIX: build the offset with geometry rather than with a material gradient that does not exist -- an asymmetric SHAPE offsets the submerged centroid from the centre of mass without needing a graded field at all -- and assert the offset is a real number of millimetres, not just that the moment is its own formula.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`'blend' in dir(softcad.materials.field)` -> False. The test's part at resolution 48: horizontal_offset_mm 4.63e-04, cell_mm 1.2618, CB (-0.0130, -0.0101, -0.9849), CM (-0.0129, -0.0097, -0.0097). The only other offset assertion in the suite is `== approx(0.0, abs=1e-5)`."
+    },
+    {
+      "id": 249,
+      "seq": 249,
+      "front": false,
+      "kind": "fix",
+      "title": "The stale freeboard figures the commit message retracts are still in `test_the_convergence_gate_is_on_freeboard_not_the_waterline_height`'s docstring",
+      "why": "That docstring says \"the same 0.79mm grid-to-grid move is 1.7% of the waterline height and 5.5% of the freeboard\". 2028f0f's own message retracts both halves -- \"The 14.31mm and 5.5% a triage pass reported ... are neither the measured length nor the measured percentage\" -- and `_run_waterline`'s docstring carries the corrected numbers.\n\nSo the claim-check pass fixed `ws.py` and left the test. THIS IS THE SECOND COMMIT RUNNING where a figure was retracted in the message and left in the tree; #241 is the first, still open.\n\nIt is not even the same move: the freeboard moves a DIFFERENT amount from the waterline. Measured on `closing_gripper` at 64/96: waterline 46.7191 -> 45.9333, gap 0.785806, 1.711%; freeboard 13.0175 -> 13.9708, gap 0.953317, 6.824%.\n\nThe test docstring is the one place a reader goes to find out why the gate is where it is, so a wrong number there is worse than a wrong number in a log entry.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`tests/test_waterline.py`, the gate test's docstring, against `closing_gripper` at 64/96: freeboard gap 0.953317mm and 6.824%, not 0.79mm and 5.5%. MASS_CONVERGED_CHANGE = 0.02, so the pass/fail verdicts hold either way."
+    },
+    {
+      "id": 250,
+      "seq": 250,
+      "front": false,
+      "kind": "fix",
+      "title": "`volume_converged` is the MASS convergence test in different units, yet it is the sole trust mark on the waterline height and the submerged fraction",
+      "why": "`submerged_mm3` is driven to `mass_g / rho_water * 1e6` by the root-find at every resolution -- the basis string says exactly that, \"equals mass/rho_water by construction\". So `volume_gap` measures only HOW MUCH THE MASS MOVED between grids. It carries no information about where the waterline landed, and none about the envelope volume.\n\nIt is nonetheless used as `trustworthy` for \"waterline height\", and for \"submerged fraction\" -- whose DENOMINATOR, `displacing_mm3`, is never compared between grids at all. And `displacing_mm3` is the sealed-cavity envelope: the very quantity the notes say flips the float/sink verdict when a thin wall leaks.\n\nMEASURED on `closing_gripper` at 64/96: `submerged_mm3` relative gap 2.494e-04 and `mass_g` relative gap 2.494e-04 -- identical to four digits, because they are the same number scaled. Meanwhile `waterline_mm` moved 0.786mm, `displacing_mm3` moved 57344.8 -> 58026.4 (1.175%), and `submerged_fraction` moved 0.82857 -> 0.81905 (1.16%). None of that is visible to the gate that certifies them.\n\nFIX: gate the waterline height on its own two-grid gap in millimetres against the cell, not on a volume identity; and gate the submerged fraction on the convergence of BOTH its numerator and its denominator. The envelope volume deserves a gap of its own regardless -- it is the number the float/sink verdict turns on.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`closing_gripper` at 64/96: submerged_mm3 rel gap 2.494e-04, mass_g rel gap 2.494e-04 (identical); waterline_mm moved 0.786mm; displacing_mm3 57344.8 -> 58026.4 (1.175%); submerged_fraction 0.82857 -> 0.81905 (1.16%). `volume_converged` is the `trustworthy` for both \"waterline height\" and \"submerged fraction\"."
     }
   ]
 }
