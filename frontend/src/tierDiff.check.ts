@@ -74,8 +74,19 @@ check('the span is taken across both surfaces',
 
 // --- when it refuses ----------------------------------------------------------
 
-check('two surfaces of the same tier are refused',
+check('two surfaces of the same QUALITY are refused',
       !shouldDrawDiff(surface('tier2', 0, 1, 1), surface('tier2', 0, 1, 1)))
+// THE FIXTURE ABOVE CANNOT CATCH #57's DEFECT, which is why this one exists.
+// A quality against ITSELF -- `tier2`/`tier2` here, `accurate`/`accurate` at
+// the legend check below -- reads the same whichever of the two the code
+// compares, so no repeated-quality fixture can separate them. `preview` against
+// `accurate` is one TIER and two QUALITIES -- (16 substeps, 12 iterations)
+// against (32, 25), and 45.1% against 10.6% FROM closed form under pressure,
+// the solver landing ABOVE it in both cases -- so it is a real
+// comparison and must be DRAWN. A check that only ever tested the coinciding
+// pair is how three docstrings came to say "tier" while the code said quality.
+check('preview against accurate is drawn -- one tier, two qualities',
+      shouldDrawDiff(surface('preview', 0, 1, 1), surface('accurate', 0, 1, 1)))
 check('a missing baseline is refused', !shouldDrawDiff(null, tier2))
 check('a missing current is refused', !shouldDrawDiff(tier1, null))
 check('an empty surface is refused',
@@ -111,7 +122,7 @@ check('with no current solve the legend claims nothing', soloScale.peak === 0)
 check('and does not call that a shared scale', !soloScale.shared)
 
 const refused = legendScale(surface('accurate', 0, 20, 99.0), tier1)
-check('a same-tier pair is refused, so the legend names the current solve alone',
+check('a repeated-QUALITY pair is refused, so the legend names the current solve alone',
       refused.peak === tier1.maxDisplacement, `peak=${refused.peak}`)
 check('and does not call that a shared scale', !refused.shared)
 

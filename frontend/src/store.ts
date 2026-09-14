@@ -70,8 +70,10 @@ interface DocState {
   errorMessage: string | null
   viewMode: ViewMode
   solve: SolveData | null
-  /** The last solve of a *different* tier on this same geometry, kept so the
-   *  accurate tier can be read against the approximate one it replaced.
+  /** The last solve of a *different* QUALITY on this same geometry, kept so
+   *  the accurate one can be read against the approximate one it replaced.
+   *  QUALITY, not tier: `preview` and `accurate` are two qualities of Tier 1
+   *  and retaining across them is exactly what this is for (#57).
    *
    *  Running the accurate tier used to overwrite `solve` outright, which threw
    *  away the only thing that says how wrong the fast tier was — and the fast
@@ -250,10 +252,10 @@ export const useDocStore = create<DocState>((set, get) => ({
           showSolved: true,
           solve: next,
           // Demote the outgoing result to the baseline when it came from a
-          // different tier. Re-running the SAME tier is a repeat rather than a
-          // comparison, so it keeps whichever other tier is already held —
-          // otherwise a second click of Solve would quietly erase the contrast
-          // by making both slots the same tier.
+          // different QUALITY. Re-running the SAME quality is a repeat rather
+          // than a comparison, so it keeps whichever other quality is already
+          // held — otherwise a second click of Solve would quietly erase the
+          // contrast by making both slots the same quality.
           baselineSolve: retainBaseline(state.solve, state.baselineSolve, next),
         }))
       } else if (msg.type === 'animation_started') {

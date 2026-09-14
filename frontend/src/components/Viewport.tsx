@@ -130,7 +130,7 @@ function TierSurface({
  * `baselineSolve` holds. Both Tier 1 qualities mesh the part identically (191
  * nodes on `loaded_finger`), but Tier 2 goes through tetgen and produced 42705
  * elements on that same part, so there is no vertex correspondence to difference
- * across five of the six tier pairs.
+ * across five of the six QUALITY pairs.
  */
 function TierDiffView() {
   const solve = useDocStore((s) => s.solve)
@@ -267,7 +267,7 @@ function MeshView() {
  * parameter change.
  *
  * The side-by-side views — a material comparison, and a retained
- * different-tier result — are framed over the whole laid-out row rather than
+ * different-QUALITY result — are framed over the whole laid-out row rather than
  * one copy. Neither is in the dependency list, deliberately: adding them would
  * refit on every solve, which is the swimming this rule exists to prevent, so
  * a pair appearing does not by itself move the camera and pressing Fit view
@@ -276,7 +276,7 @@ function MeshView() {
  * Not quite never, and the exception is worth knowing rather than denying: a
  * dep that IS listed can re-run the effect in a render where a pair has just
  * become current. Clearing an animation does that — `animation` is a dep, and
- * dropping it can reveal a retained different-tier pair in the same render, so
+ * dropping it can reveal a retained different-quality pair in the same render, so
  * the camera jumps to frame it. That is the same mechanism as the older
  * `!comparison` term and is probably what a user wants there; it is recorded
  * here so the next reader does not take the general rule as absolute.
@@ -303,7 +303,7 @@ function FitCamera() {
 
   // The SAME predicate the view switch uses, in the same precedence: a
   // comparison or an animation wins, and only then does a retained
-  // different-tier result turn the solved view into a side-by-side pair.
+  // different-quality result turn the solved view into a side-by-side pair.
   // Asking `shouldDrawDiff` rather than re-testing the qualities here is the
   // point — a camera that decided for itself when a pair is drawn would frame
   // the wrong thing exactly when the two rules disagreed.
@@ -726,8 +726,8 @@ function Scene() {
   // them.
   if (comparison) return <ComparisonView />
   if (animation) return <AnimationView />
-  // A retained result from a DIFFERENT tier turns the solved view into a
-  // comparison. `shouldDrawDiff` refuses a same-tier pair: that is the same
+  // A retained result of a DIFFERENT QUALITY turns the solved view into a
+  // comparison. `shouldDrawDiff` refuses a repeated QUALITY: that is the same
   // answer twice, and drawing it side by side invites the reader to find a
   // difference that is not there.
   if (showSolved && shouldDrawDiff(baselineSolve, solve)) return <TierDiffView />

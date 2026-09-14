@@ -41,11 +41,17 @@ export function tierLabel(quality: string): string {
 
 /** Which result to keep as the baseline when `next` arrives.
  *
- * Only a *different* tier is worth holding: re-running the same one is a
- * repeat, not a comparison, so it keeps whichever other tier is already
+ * Only a *different* QUALITY is worth holding: re-running the same one is a
+ * repeat, not a comparison, so it keeps whichever other quality is already
  * held. Without that clause a second click of Solve would move the current
- * tier into the baseline slot, leave both slots on the same tier, and erase
- * the contrast — silently, since the readout would simply stop rendering.
+ * result into the baseline slot, leave both slots on the same quality, and
+ * erase the contrast — silently, since the readout would simply stop
+ * rendering.
+ *
+ * QUALITY AND NOT TIER, which the code has always done and this sentence
+ * called a tier until #57. `preview` and `accurate` are one tier and two
+ * qualities, they differ by (16 substeps, 12 iterations) against (32, 25),
+ * and retaining across that pair is the case this function was written for.
  */
 export function retainBaseline(
   current: SolveData | null,
@@ -59,7 +65,8 @@ export function retainBaseline(
 export interface SolveDelta {
   current: SolveData
   baseline: SolveData
-  /** `current / baseline`, so 1.6 reads "the accurate tier found 1.6x". */
+  /** `current / baseline`, so 1.6 reads "the accurate QUALITY found 1.6x" —
+   *  and `accurate` is a quality of Tier 1, not a tier of its own. */
   ratio: number
   /** Signed fraction, for the sign and the percentage in the readout. */
   fraction: number

@@ -173,9 +173,15 @@ class TestTheTierDiffViewIsBoundToTheStore:
         assert "TierDiffView" in source
 
     def test_the_diff_is_gated_on_shouldDrawDiff(self):
-        """Not on `baselineSolve` being truthy. A same-tier pair is the same
+        """Not on `baselineSolve` being truthy. A repeated QUALITY is the same
         answer twice, and drawing it side by side invites the reader to find a
-        difference that is not there."""
+        difference that is not there.
+
+        QUALITY RATHER THAN TIER, which this docstring said until #57 while the
+        code said quality. `preview` and `accurate` are both Tier 1 and differ
+        by (16 substeps, 12 iterations) against (32, 25) — comparing them is the
+        case A5 exists
+        for, and refusing it would blank a view that draws correctly."""
         source = self._viewport()
         assert "shouldDrawDiff(baselineSolve, solve)" in source
         assert source.index("shouldDrawDiff(baselineSolve") < source.index("<SolvedView />")

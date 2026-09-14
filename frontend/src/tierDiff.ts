@@ -90,9 +90,11 @@
  * `loaded_finger`, bit-for-bit, since the client sends no resolution override —
  * but Tier 2 routes through tetgen and produced 42705 elements on that same
  * part, and `tier2` and `tier2_p2` differ from each other again. Five of the
- * six tier pairs have no vertex correspondence at all, and `retainBaseline`
- * keeps only a *different* tier, so the pair a user actually produces is
- * usually the incomparable one.
+ * six QUALITY pairs have no vertex correspondence at all, and `retainBaseline`
+ * keeps only a *different* QUALITY — which is not the same rule, since
+ * `preview` and `accurate` are two qualities of one tier — so the pair a user
+ * actually produces is usually the incomparable one. The exception is exactly
+ * that Tier 1 pair, which corresponds bit-for-bit at 191 nodes.
  */
 
 export interface DiffSurface {
@@ -248,10 +250,21 @@ export function sharedPeakOf(baseline: DiffSurface, current: DiffSurface): numbe
 
 /** Whether a side-by-side is worth drawing at all.
  *
- * Refuses a pair from the same tier. `retainBaseline` already keeps only a
- * different tier, so this should not arise — but two surfaces of the same tier
- * at the same settings are the same answer twice, and drawing them side by side
- * would invite the reader to find a difference that is not there.
+ * REFUSES A REPEATED QUALITY, NOT A REPEATED TIER, and the distinction is the
+ * whole of #57. `preview` and `accurate` are both Tier 1 and are NOT the same
+ * answer twice: `xpbd.py`'s `QUALITY_LEVELS` gives them (16 substeps, 12
+ * iterations) against (32, 25), `PRESSURISED_PRESET_ERROR` records errors FROM
+ * closed form of 0.451 against 0.106 -- the solver lands ABOVE it, not under --
+ * and that module's own rule is that two solves are comparable only at equal
+ * substeps. They are also the ONLY pair in the matrix with vertex
+ * correspondence — see the header — and comparing them is the case A5 was
+ * built for ("keep the tier you were reading, so the accurate one can be
+ * checked against it").
+ *
+ * So a tier comparison here would blank a view that draws correctly today.
+ * What IS the same answer twice is the same QUALITY at the same settings, and
+ * that is what this refuses. `retainBaseline` keeps only a different quality,
+ * so it should not arise.
  */
 export function shouldDrawDiff(
   baseline: DiffSurface | null,
