@@ -52,6 +52,7 @@ from .measure import (MAX_CELLS, MAX_GROWTHS, _cell_size, _counts,
 __all__ = [
     "FRESH_WATER_KG_M3",
     "SEA_WATER_KG_M3",
+    "PointBallast",
     "Waterline",
     "waterline",
 ]
@@ -77,6 +78,34 @@ __all__ = [
 #: reported as `band_low_mm` and `band_high_mm` rather than a width and a
 #: claim about the centre.
 FLAT_ROOT_FRACTION = 1.0e-6
+
+
+@dataclass(frozen=True)
+class PointBallast:
+    """A lump of ballast with mass and a position, and NO VOLUME.
+
+    The zero-volume idealisation is the same one `buoyancy.Trim` makes and
+    documents, and it fails in the same direction: a real insert displaces
+    water, so it adds buoyancy this does not model, and its centroid cannot sit
+    exactly where a point can. Both make the mass reported here a LOWER BOUND
+    on what a real insert needs. Place it with `RigidInclusion` and re-run to
+    check a real one.
+
+    It changes `mass_g`, `centre_of_mass_mm` and therefore `required_mm3` and
+    the horizontal offset. It does NOT change `displacing_mm3`, because a point
+    pushes no water aside -- which is exactly why the part can SINK under
+    ballast that a volumetric insert would float.
+    """
+
+    #: Grams. Must be positive; a negative ballast is not "remove material",
+    #: it is a different question with a different answer, because removing
+    #: material also removes displacement.
+    mass_g: float
+    #: Where it sits, mm, in the part's own frame. Nothing checks that this is
+    #: INSIDE the part -- `station_limit_mm` is what a caller compares against,
+    #: and it is reported rather than enforced because a caller may be asking
+    #: what an external weight would do.
+    position_mm: Tuple[float, float, float]
 
 
 @dataclass(frozen=True)
@@ -141,6 +170,38 @@ class Waterline:
     #: The moment that offset produces, N.mm. `weight * offset`.
     trimming_moment_n_mm: float
 
+    #: The ballast this solve carried, g. `0.0` when none, and then every
+    #: figure above is bit-identical to the unballasted solve.
+    #:
+    #: `mass_g` above is the TOTAL that was balanced, part plus ballast, so the
+    #: part's own mass is `mass_g - ballast_g`. Reported this way round because
+    #: `mass_g` is what `required_mm3` comes from, and a reader checking the
+    #: force balance should find the number that balances.
+    ballast_g: float
+    #: Where that ballast sat, mm. `None` when there was none.
+    ballast_position_mm: Optional[Tuple[float, float, float]]
+
+    #: Unit vector in the horizontal plane pointing from the centre of MASS to
+    #: the centre of BUOYANCY -- the direction ballast has to go to level the
+    #: part, because ballast pulls G toward itself and G must move toward B.
+    #:
+    #: `(0.0, 0.0, 0.0)` when the offset is exactly zero and on the sinking
+    #: path. A caller must check `horizontal_offset_mm` against its own
+    #: two-grid uncertainty before trusting this direction: the norm being
+    #: small is precisely when the direction is noise.
+    offset_direction: Tuple[float, float, float]
+    #: How far the solid reaches along `offset_direction`, measured in plan
+    #: from the centre of mass, mm. The horizontal analogue of
+    #: `Buoyancy.ballast_depth_limit_mm`, and a CAP rather than a
+    #: recommendation: ballast placed at the limit does the most work per gram,
+    #: and a real insert has to sit somewhere a mould can reach.
+    #:
+    #: Measured over the same `occupied` mask as `draft_mm` and `freeboard_mm`,
+    #: so it is a property of cell CENTRES and is SHORT by up to one cell --
+    #: the conservative direction, since a short station overstates the ballast
+    #: needed. `nan` on the sinking path.
+    station_limit_mm: float
+
     #: True when `V(z)` is flat at the root, so the waterline is a range.
     root_is_interval: bool
     #: The ENDS of that range, mm, and they are reported rather than a claimed
@@ -191,6 +252,7 @@ def waterline(
     up: Sequence[float] = (0.0, 0.0, 1.0),
     water_density_kg_m3: float = FRESH_WATER_KG_M3,
     cavities_flooded: bool = False,
+    ballast: Optional[PointBallast] = None,
 ) -> Waterline:
     """Solve `rho_water * V_submerged(z) = M` for the height `z`.
 
@@ -285,8 +347,42 @@ def waterline(
     # wrong here would produce a plausible waterline.
     grams = solid_weight * density * 1e-6
     mass_g = float(grams.sum())
-    centre_of_mass = tuple(
-        float(v) for v in (grams[:, None] * centres).sum(0) / mass_g)
+    com = (grams[:, None] * centres).sum(0) / mass_g
+
+    # BALLAST IS A POINT MASS AND ENTERS IN EXACTLY THREE PLACES: the mass, the
+    # centre of mass, and -- through the mass -- the required displacement. It
+    # does NOT enter `displacing`, because a point pushes no water aside. That
+    # asymmetry is the whole reason a ballasted part can sink: `required_mm3`
+    # grows and `displacing_mm3` does not, so the refusal below is reachable by
+    # adding ballast to a part that floated without it.
+    #
+    # `mass_g` from here down is the TOTAL being balanced. With `ballast=None`
+    # the whole block below is SKIPPED -- not executed with a zero mass, which
+    # is what an earlier version of this comment said -- so `mass_g` and `com`
+    # reach the solve exactly as they did before this parameter existed.
+    #
+    # BIT-IDENTITY WAS MEASURED AGAINST THE PRE-CHANGE MODULE, at resolutions
+    # 48, 64 and 96 over all ten reported figures, and it holds exactly.
+    # `test_the_unballasted_path_still_gives_the_recorded_figures` pins it
+    # going forward with the values from that comparison. The sibling test
+    # `test_two_identical_calls_agree` pins only determinism: it compares two
+    # unballasted calls to each other and would pass however this path
+    # changed, which is what rule 11 caught this comment claiming otherwise.
+    ballast_g = 0.0
+    ballast_position = None
+    if ballast is not None:
+        ballast_g = float(ballast.mass_g)
+        if not ballast_g > 0.0:
+            raise ValueError(
+                f"ballast mass must be positive; got {ballast_g}. A negative "
+                "ballast is not 'remove material' -- removing material also "
+                "removes its displacement, which this point-mass model does "
+                "not represent.")
+        ballast_position = tuple(float(v) for v in ballast.position_mm)
+        total = mass_g + ballast_g
+        com = (com * mass_g + np.asarray(ballast_position) * ballast_g) / total
+        mass_g = float(total)
+    centre_of_mass = tuple(float(v) for v in com)
 
     # The displacement the part needs to float, in mm^3: its mass over the
     # water's density. 1 g of fresh water is 1/0.9982 cm^3 = 1002 mm^3.
@@ -317,6 +413,9 @@ def waterline(
             centre_of_mass_mm=centre_of_mass,
             horizontal_offset_mm=float("nan"),
             trimming_moment_n_mm=float("nan"),
+            ballast_g=ballast_g, ballast_position_mm=ballast_position,
+            offset_direction=(0.0, 0.0, 0.0),
+            station_limit_mm=float("nan"),
             root_is_interval=False, band_low_mm=float("nan"),
             band_high_mm=float("nan"), interval_mm=0.0, awash=False,
             cell_mm=float(cell))
@@ -409,10 +508,33 @@ def waterline(
         p = np.asarray(point, dtype=np.float64)
         return p - (p @ axis) * axis
 
-    offset = float(np.linalg.norm(
-        horizontal(centre_of_buoyancy) - horizontal(centre_of_mass)))
+    separation = horizontal(centre_of_buoyancy) - horizontal(centre_of_mass)
+    offset = float(np.linalg.norm(separation))
     # W = m g, with grams -> kg and the offset already in mm.
     trimming = float(mass_g * 1.0e-3 * GRAVITY_M_S2 * offset)
+
+    # THE DIRECTION BALLAST HAS TO GO, and it is toward B, not away from it.
+    # Ballast pulls the centre of mass toward itself, and levelling means
+    # moving G until it sits under B -- so the ballast goes on B's side. Adding
+    # it on the far side makes the offset worse, which is why this is derived
+    # here from the same vector the norm comes from rather than reconstructed
+    # by a caller who has only the norm and has to guess at a sign.
+    #
+    # Exactly zero offset gives no direction and gets the zero vector rather
+    # than a normalisation by zero. A caller must compare `offset` against its
+    # own two-grid gap before using this: a direction is noise exactly when the
+    # length it came from is.
+    direction = (separation / offset) if offset > 0.0 else np.zeros(3)
+
+    # HOW FAR THE SOLID REACHES THAT WAY, from the centre of mass, in plan.
+    # Same `occupied` mask as draft and freeboard, so it inherits their
+    # cell-centre extent error -- SHORT by up to one cell, which overstates the
+    # ballast needed and is therefore the safe direction to be wrong in.
+    if offset > 0.0:
+        reach = (centres[occupied] - np.asarray(centre_of_mass)) @ direction
+        station_limit = float(reach.max())
+    else:
+        station_limit = float("nan")
 
     return Waterline(
         water_density_kg_m3=float(water_density_kg_m3),
@@ -427,6 +549,9 @@ def waterline(
         centre_of_mass_mm=centre_of_mass,
         horizontal_offset_mm=offset,
         trimming_moment_n_mm=trimming,
+        ballast_g=ballast_g, ballast_position_mm=ballast_position,
+        offset_direction=tuple(float(v) for v in direction),
+        station_limit_mm=station_limit,
         root_is_interval=root_is_interval,
         band_low_mm=float(below), band_high_mm=float(above),
         interval_mm=interval,

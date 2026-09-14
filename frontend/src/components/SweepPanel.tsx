@@ -59,6 +59,7 @@ const ANALYSIS_LABELS: Record<string, string> = {
   ballast_trim: 'Ballast and trim',
   depth_envelope: 'Depth envelope',
   waterline: 'Waterline',
+  level_trim: 'Level trim',
   mass_properties: 'Mass properties',
 }
 

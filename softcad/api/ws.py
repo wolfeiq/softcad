@@ -914,7 +914,8 @@ ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin",
                   "chamber_fill", "convergence", "curl_curve", "inverse_design",
                   "interface_strain", "material_fit", "rod", "load_sensitivity",
                   "mass_properties", "fraction_sensitivity", "buoyancy",
-                  "ballast_trim", "depth_envelope", "waterline")
+                  "ballast_trim", "depth_envelope", "waterline",
+                  "level_trim")
 
 #: The pair of grids a mass readout is integrated on. The coarse one is not
 #: decoration: the gap between them IS the reported uncertainty, and it is what
@@ -1011,6 +1012,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         return
     if kind == "waterline":
         await _run_waterline(websocket, record, params, request_id)
+        return
+    if kind == "level_trim":
+        await _run_level_trim(websocket, record, params, request_id)
         return
 
     node_id = params["node_id"]
@@ -2098,6 +2102,319 @@ async def _run_depth_envelope(websocket, record, params: dict, request_id) -> No
     })
 
 
+async def _run_level_trim(websocket, record, params: dict, request_id) -> None:
+    """The ballast that makes the drawn attitude an equilibrium.
+
+    THE HALF `_run_waterline` NAMED AND LEFT OPEN. That route tells the user
+    "IT DOES NOT FLOAT LEVEL AS DRAWN ... Every figure above describes the part
+    as drawn, not as it will sit", and then stops. This one answers it, in the
+    same shape `ballast_trim` answers the submerged question: a mass, a place
+    to put it, and what it actually achieves.
+
+    **The residual is the point, not a caveat on it.** The closed form assumes
+    the centre of buoyancy holds still while the ballast moves the centre of
+    mass, and it does not -- more mass means more draft, and more draft on an
+    asymmetric hull moves B sideways. So this route RE-SOLVES at the ballasted
+    mass and reports the offset that re-solve measured. On the sponson fixture
+    at resolution 96 the ballast leaves 12.6% of the offset at the default
+    station; a route that quoted the mass and stopped would have implied zero.
+
+    **Gated on the same two-grid rule as the offset it corrects.** A ballast
+    computed from an offset indistinguishable from zero is noise with a unit.
+    The gate is applied HERE rather than inside `level_trim`, once, against the
+    gap between the two grids -- neither solve can know what the other found,
+    so `offset_floor_mm` stays at its 0.0 default on both. When the offset is
+    inside that gap this route reports NO quantities and says so in the note,
+    and the note is careful about which claim it is making: declining to
+    measure is not the same as measuring zero, and it does NOT say the part
+    floats level.
+    """
+    from ..report import TIER_ENVELOPES, Quantity
+    from ..leveltrim import level_trim
+
+    try:
+        coarse_res, fine_res, density, flooded, up, bounds = _flotation_params(params)
+    except ValueError as exc:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id, "message": str(exc)})
+        return
+
+    station = params.get("station_mm")
+    if station is not None:
+        try:
+            station = float(station)
+        except (TypeError, ValueError):
+            await websocket.send_json({
+                "type": "error", "request_id": request_id,
+                "message": f"`station_mm` must be a number; got {station!r}."})
+            return
+        if not station > 0.0:
+            await websocket.send_json({
+                "type": "error", "request_id": request_id,
+                "message": f"`station_mm` must be positive; got {station}. It "
+                           "is measured from the centre of mass ALONG the "
+                           "offset direction, and ballast on the far side "
+                           "makes the trim worse rather than better."})
+            return
+
+    total = 4
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": total})
+
+    def run():
+        field = record.document.compile()
+        common = dict(bounds=bounds, water_density_kg_m3=density, up=up,
+                      cavities_flooded=flooded, station_mm=station)
+        # BOTH GRIDS, because the offset this corrects is only believable to
+        # the extent the two agree, and the residual has to be gated the same
+        # way. `offset_floor_mm` stays 0.0 here -- the gate is applied below,
+        # once, against the gap measured between these two answers, rather
+        # than each grid guessing at its own floor.
+        return (level_trim(field, resolution=coarse_res, **common),
+                level_trim(field, resolution=fine_res, **common))
+
+    try:
+        (coarse, fine), solver_notes = await asyncio.to_thread(
+            _capturing_solver_notes, run)
+    except ValueError as exc:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id, "message": str(exc)})
+        return
+
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": total, "total": total})
+
+    reading = "flooded" if flooded else "sealed"
+
+    if not fine.drawn.floats:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"this part sinks as drawn, so there is no attitude to "
+                       f"level: at {fine.drawn.mass_g:.4g} g it needs "
+                       f"{fine.drawn.mass_g / density * 1.0e6:,.0f} mm^3 of "
+                       f"displacement and the whole body is only "
+                       f"{fine.drawn.displacing_mm3:,.0f} mm^3 with cavities "
+                       f"taken as {reading}. Ballast can only make that worse — "
+                       "a point mass adds weight and no displacement at all."})
+        return
+
+    offset_gap = abs(fine.offset_before_mm - coarse.offset_before_mm)
+    offset_resolved = abs(fine.offset_before_mm) > offset_gap
+
+    basis = (f"two waterline solves on one cell-centred grid, {fine_res} cells "
+             f"along the longest axis against {coarse_res}; cavities taken as "
+             f"{reading}; water at {density:g} kg/m^3, a datasheet value — "
+             f"nothing in this project is measured")
+
+    if not offset_resolved:
+        level_notes = list(solver_notes) + [
+            f"NOTHING TO CORRECT THAT THESE GRIDS CAN SEE. The horizontal "
+            f"offset is {fine.offset_before_mm:.4g}mm against a grid-to-grid "
+            f"gap of {offset_gap:.4g}mm, so it is indistinguishable from zero "
+            f"and any ballast computed from it would be noise with a unit on "
+            f"it. That is NOT a claim that the part floats level — it is this "
+            f"tool declining to invent a correction. Raise the resolution if "
+            f"you need the finer answer; {basis}."]
+        _retain_report(record, "Level trim", "geometry", [], level_notes,
+                       kind="level_trim")
+        await websocket.send_json({
+            "type": "analysis",
+            "request_id": request_id,
+            "kind": "level_trim",
+            "quantities": [],
+            "series": [],
+            "overlays": [],
+            "envelope": TIER_ENVELOPES["geometry"].to_dict(),
+            # NOT certifiable, and the reason is the finding itself: the route
+            # declined to compute anything, so there is no number here for a
+            # reader to act on.
+            "certifiable": False,
+            "notes": level_notes,
+            "retained": list(record.reports),
+        })
+        return
+
+    if not fine.feasible:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"no ballast anywhere in this part levels it. The offset "
+                       f"is {fine.offset_before_mm:.4g}mm and the solid reaches "
+                       f"only {fine.station_limit_mm:.4g}mm that way from the "
+                       f"centre of mass, so the mass that would cancel it has "
+                       f"to sit at or inside the point it is trying to move the "
+                       f"centre of mass to. That is the floating analogue of "
+                       "`ballast_trim`'s `upright_feasible`, and it is a "
+                       "property of the shape rather than of the grid."})
+        return
+
+    if fine.sank:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"the ballast that would level this part SINKS it: "
+                       f"{fine.ballast_g:.4g} g at a {fine.station_mm:.4g}mm "
+                       f"station, against a part that displaces only "
+                       f"{fine.drawn.displacing_mm3:,.0f} mm^3 in total. A "
+                       f"point ballast adds weight and no displacement of its "
+                       f"own, so this refusal is reachable by moving the "
+                       f"station closer in — try a station further out, where "
+                       "the same correction costs less mass."})
+        return
+
+    built = [
+        Quantity(name="levelling ballast", value=fine.ballast_g, unit="g",
+                 basis=f"m = M * offset / (station - offset), the mass whose "
+                       f"moment about the centre of mass cancels the drawn "
+                       f"offset, placed {fine.station_mm:.4g}mm from it along "
+                       f"the offset direction. A POINT mass: a real insert "
+                       f"displaces water and cannot have its centroid at a "
+                       f"point, so this is a LOWER BOUND, the same limitation "
+                       f"`ballast_trim` reports; {basis}",
+                 trustworthy=fine.improved,
+                 uncertainty=abs(fine.ballast_g - coarse.ballast_g)
+                 if coarse.ballast_g is not None else None),
+        Quantity(name="horizontal offset as drawn", value=fine.offset_before_mm,
+                 unit="mm",
+                 basis=f"centre of buoyancy to centre of mass in plan, before "
+                       f"any ballast; {basis}",
+                 trustworthy=offset_resolved, uncertainty=offset_gap),
+        Quantity(name="horizontal offset after ballast", value=fine.offset_after_mm,
+                 unit="mm",
+                 basis=f"MEASURED by re-solving the waterline at the ballasted "
+                       f"mass, not assumed to be zero. The closed form above "
+                       f"holds the centre of buoyancy still and it does not "
+                       f"move: ballast deepens the draft, and a deeper draft on "
+                       f"an asymmetric hull shifts B sideways — which is the "
+                       f"quantity being cancelled; {basis}",
+                 trustworthy=fine.improved,
+                 uncertainty=abs(fine.offset_after_mm - coarse.offset_after_mm)),
+        Quantity(name="offset remaining", value=100.0 * fine.residual_fraction,
+                 unit="%",
+                 basis=f"the measured residual over the offset it started from. "
+                       f"Below 100% the ballast helped; at or above it the "
+                       f"first-order answer overshot, which happens as the "
+                       f"station comes in and the ballast needed grows; {basis}",
+                 trustworthy=fine.improved),
+        Quantity(name="ballast station", value=fine.station_mm, unit="mm",
+                 basis=f"from the centre of mass along the offset direction. "
+                       f"The solid reaches {fine.station_limit_mm:.4g}mm that "
+                       f"way, measured over cell CENTRES so it is SHORT by up "
+                       f"to one cell — which overstates the ballast needed, the "
+                       f"safe direction. A CAP, not a recommendation: a real "
+                       f"insert has to sit where a mould can reach; {basis}",
+                 trustworthy=True),
+    ]
+
+    notes = list(solver_notes)
+    notes.append(
+        f"PLACE {fine.ballast_g:.4g} g AT {fine.station_mm:.4g}mm FROM THE "
+        f"CENTRE OF MASS, along the direction from the centre of mass toward "
+        f"the centre of buoyancy — ballast pulls G toward itself, and levelling "
+        f"means moving G under B, so it goes on B's side. In the part's own "
+        f"frame that is "
+        f"({fine.ballast_position_mm[0]:.4g}, {fine.ballast_position_mm[1]:.4g}, "
+        f"{fine.ballast_position_mm[2]:.4g}) mm.")
+    if fine.improved:
+        notes.append(
+            f"THE OFFSET DOES NOT GO TO ZERO, AND THIS IS THE MEASURED FIGURE "
+            f"RATHER THAN THE ALGEBRA'S. It falls from {fine.offset_before_mm:.4g}mm "
+            f"to {fine.offset_after_mm:.4g}mm — {100.0 * fine.residual_fraction:.1f}% "
+            f"of it is still there, against a grid-to-grid gap of "
+            f"{offset_gap:.4g}mm, so the remainder is real and not rounding. "
+            "This is a FIRST-ORDER trim: one closed form and one re-solve. "
+            "Re-running this analysis on the ballasted part would shrink what "
+            "is left again.")
+    else:
+        notes.append(
+            f"THIS BALLAST MAKES THE TRIM WORSE, AND THE ROUTE IS TELLING YOU "
+            f"SO RATHER THAN QUOTING THE MASS AND STOPPING. The offset goes "
+            f"from {fine.offset_before_mm:.4g}mm to {fine.offset_after_mm:.4g}mm "
+            f"— {100.0 * fine.residual_fraction:.1f}% of where it started. The "
+            f"closed form assumes the centre of buoyancy holds still, and at "
+            f"this station the ballast needed is large enough to move it more "
+            f"than the correction is worth. Move the station further out: the "
+            f"same correction costs less mass there and perturbs less. The "
+            f"solid reaches {fine.station_limit_mm:.4g}mm.")
+    notes.append(
+        "LEVEL IS NOT THE SAME AS STABLE. This makes the drawn attitude an "
+        "EQUILIBRIUM — no trimming moment, so the part sits as drawn. Whether "
+        "it STAYS there under a disturbance is the metacentric height, which "
+        "the `waterline` analysis reports for the same part; a part can be "
+        "perfectly level and capsize at the first nudge.")
+
+    # CERTIFIABLE ONLY WHEN THE TRIM ACTUALLY HELPED AND THE OFFSET IT
+    # CORRECTS IS RESOLVED. `improved` is measured, not assumed: at a close
+    # station the first-order answer overshoots and leaves the part further
+    # from level than it started, and a payload that called that certifiable
+    # would be certifying an answer this very route reports as wrong.
+    certifiable = bool(offset_resolved and fine.improved)
+
+    _retain_report(record, "Level trim", "geometry", built, notes,
+                   kind="level_trim")
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "level_trim",
+        "quantities": [q.to_dict() for q in built],
+        "series": [],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["geometry"].to_dict(),
+        "certifiable": certifiable,
+        "notes": notes,
+        "retained": list(record.reports),
+    })
+
+
+def _flotation_params(params: dict):
+    """Validate the arguments every flotation route takes, or raise.
+
+    SHARED BY `waterline` AND `level_trim` because a level trim is two
+    waterline solves, and two routes that parse the same arguments differently
+    is a defect waiting on someone to notice the answers disagree. It raises
+    rather than writing to the socket so that it stays a pure function and the
+    caller keeps its own error shape.
+    """
+    from ..waterline import FRESH_WATER_KG_M3, SEA_WATER_KG_M3
+
+    resolutions = params.get("resolutions") or MASS_RESOLUTIONS
+    try:
+        coarse_res, fine_res = (int(r) for r in resolutions)
+    except (TypeError, ValueError):
+        raise ValueError(
+            "`resolutions` must be two integers, coarse then fine — the gap "
+            "between them is what makes the number certifiable or not.")
+    if coarse_res < 8 or fine_res <= coarse_res:
+        raise ValueError(
+            f"resolutions must rise and start at 8 or more; got {coarse_res} "
+            f"then {fine_res}.")
+
+    named = {"fresh": FRESH_WATER_KG_M3, "sea": SEA_WATER_KG_M3}
+    water = params.get("water")
+    requested = params.get("water_density_kg_m3")
+    if water is not None and water not in named:
+        raise ValueError(
+            f"`water` must be one of {sorted(named)}; got {water!r}.")
+    if water is not None and requested is not None and float(requested) != named[water]:
+        raise ValueError(
+            f"`water` is {water!r} ({named[water]} kg/m^3) and "
+            f"`water_density_kg_m3` is {float(requested)}; they disagree. "
+            "Send one of them.")
+    if requested is not None:
+        density = float(requested)
+    elif water is not None:
+        density = named[water]
+    else:
+        density = FRESH_WATER_KG_M3
+    if density <= 0.0:
+        raise ValueError("`water_density_kg_m3` must be positive.")
+
+    flooded = bool(params.get("cavities_flooded", False))
+    up = tuple(params.get("up") or (0.0, 0.0, 1.0))
+    bounds = params.get("bounds")
+    if bounds is not None:
+        bounds = (tuple(bounds[0]), tuple(bounds[1]))
+    return coarse_res, fine_res, density, flooded, up, bounds
+
+
 async def _run_waterline(websocket, record, params: dict, request_id) -> None:
     """Where a floating part sits, and whether it floats in the attitude drawn.
 
@@ -2131,60 +2448,12 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
     from ..waterplane import (MAX_WATERPLANE_DRIFT, metacentric_height,
                               waterplane_at)
 
-    resolutions = params.get("resolutions") or MASS_RESOLUTIONS
     try:
-        coarse_res, fine_res = (int(r) for r in resolutions)
-    except (TypeError, ValueError):
+        coarse_res, fine_res, density, flooded, up, bounds = _flotation_params(params)
+    except ValueError as exc:
         await websocket.send_json({
-            "type": "error", "request_id": request_id,
-            "message": "`resolutions` must be two integers, coarse then fine — "
-                       "the gap between them is what makes the number "
-                       "certifiable or not.",
-        })
+            "type": "error", "request_id": request_id, "message": str(exc)})
         return
-    if coarse_res < 8 or fine_res <= coarse_res:
-        await websocket.send_json({
-            "type": "error", "request_id": request_id,
-            "message": f"resolutions must rise and start at 8 or more; got "
-                       f"{coarse_res} then {fine_res}.",
-        })
-        return
-
-    named = {"fresh": FRESH_WATER_KG_M3, "sea": SEA_WATER_KG_M3}
-    water = params.get("water")
-    requested = params.get("water_density_kg_m3")
-    if water is not None and water not in named:
-        await websocket.send_json({
-            "type": "error", "request_id": request_id,
-            "message": f"`water` must be one of {sorted(named)}; got {water!r}.",
-        })
-        return
-    if water is not None and requested is not None and float(requested) != named[water]:
-        await websocket.send_json({
-            "type": "error", "request_id": request_id,
-            "message": f"`water` is {water!r} ({named[water]} kg/m^3) and "
-                       f"`water_density_kg_m3` is {float(requested)}; they "
-                       "disagree. Send one of them.",
-        })
-        return
-    if requested is not None:
-        density = float(requested)
-    elif water is not None:
-        density = named[water]
-    else:
-        density = FRESH_WATER_KG_M3
-    if density <= 0.0:
-        await websocket.send_json({
-            "type": "error", "request_id": request_id,
-            "message": "`water_density_kg_m3` must be positive.",
-        })
-        return
-
-    flooded = bool(params.get("cavities_flooded", False))
-    up = tuple(params.get("up") or (0.0, 0.0, 1.0))
-    bounds = params.get("bounds")
-    if bounds is not None:
-        bounds = (tuple(bounds[0]), tuple(bounds[1]))
 
     total = 2
     await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
