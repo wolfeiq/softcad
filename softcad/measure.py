@@ -200,10 +200,28 @@ class DisplacedVolume:
     #: one for every number this returns, and this pair exists only so a caller
     #: can tell "no cavity" from "a cavity whose wall was missed".
     conservative_cavity_count: int
-    #: Void volume of those components. A BOUND on what a missed cavity could
-    #: be, not a measurement of one -- it is read off a deliberately generous
-    #: mask.
+    #: Whole-cell volume of ALL of them, resolved chambers included. Each
+    #: component is individually a LOWER bound on the void it stands for --
+    #: the mask treats every cell within half a cell of the surface as solid,
+    #: so a component is strictly smaller than its void and approaches it from
+    #: below -- but the SUM bounds nothing in particular, because it adds up
+    #: voids the sign mask measured correctly alongside any it missed. On the
+    #: two-chamber part this reads 1307.2mm3 while the cavity actually missed
+    #: is 520.5mm3: 2.5x ABOVE it, not below. Use `unseen_cavity_mm3` for the
+    #: leak. Kept because it says how much void the generous mask enclosed in
+    #: total, which is what `conservative_cavity_count` counts.
     conservative_cavity_mm3: float
+    #: Of those components, the ones no sign-mask cavity covers -- the leak
+    #: signature. This is the count the rule reads, NOT the two totals above.
+    unseen_cavity_count: int
+    #: Their whole-cell volume, and a genuine LOWER bound on what was missed,
+    #: since every one of these components is a missed void and each is smaller
+    #: than the void it stands for. Measured: 471.7mm3 against an analytic
+    #: 520.5mm3 on the two-chamber part, and 3521 / 3684 / 3781 / 3874mm3 at
+    #: resolutions 32 / 48 / 64 / 96 against an analytic 4064mm3 on a
+    #: 0.1mm-walled sphere-in-box, always below and rising toward it. This is
+    #: the number the shipped note quotes; it said "up to" until #186.
+    unseen_cavity_mm3: float
 
     @property
     def has_enclosed_void(self) -> bool:
@@ -211,19 +229,37 @@ class DisplacedVolume:
 
     @property
     def wall_unresolved(self) -> bool:
-        """Did the conservative mask find a cavity where the sign mask found none?
+        """Did the conservative mask enclose a region the sign mask never saw?
 
-        ASYMMETRIC ON PURPOSE. Equality of the two counts is the wrong test and
-        fires where nothing is wrong: `pneunet_finger` reads 1 by sign and 5 by
-        the conservative mask at resolution 32, because the conservative mask
-        swallows the deliberate 2.5mm supply channel that joins its chambers --
-        the sign mask's 1 is the CORRECT answer there. Rebuild the same part
-        without that channel and the sign mask reports 5 at both grids.
+        PER COMPONENT, not per part. Until #186 this asked "the conservative
+        mask found something AND the sign mask found no cavity at all", which
+        made one resolved chamber immunise every other chamber in the same
+        part. Measured, box(20,20,30) minus sphere(6.0) at z=+5 minus
+        sphere(4.99) at z=-10 -- one 4mm wall, one 0.01mm wall -- read sign 1,
+        conservative 2, and did not fire, shipping a separation of +0.382mm
+        where the sealed analytic answer is -0.064mm. The part hangs upside
+        down and the old rule certified it upright. A hollow swimmer is that
+        shape by construction.
 
-        Only "the generous mask found enclosed volume where the strict one
-        found NO cavity at all" is the leak signature, and that is this.
+        NOT A COUNT COMPARISON EITHER. `conservative_count > len(cavities)`
+        fires on `pneunet_finger`, which reads 1 by sign and 5 by the
+        conservative mask at resolutions 32 and 48 because the generous mask
+        seals the deliberate 2.5mm supply channel joining its chambers. The
+        sign mask's 1 is correct there, and refusing that part is wrong.
+
+        WHAT IT COSTS, and it is a real cost paid deliberately. A part with a
+        RESOLVED cavity plus a genuine passage narrower than about two cells is
+        now refused, where before it was immune. Measured at both shipped
+        grids: box(80,40,40) minus sphere(8.0) at z=+10 (sealed) minus
+        sphere(3.0) at x=25,z=-8 vented by a real 1.6mm duct reads sign 1,
+        conservative 2, one unseen -- every convergence test green, the sign
+        mask right on both grids, and this rule refuses it. Two masks cannot
+        tell a sub-two-cell seal from a sub-two-cell passage; that is the
+        bracket `_conservative_enclosed` documents, and it errs in both
+        directions. Separating them needs a third measurement or a modelled
+        "this port is intentional", and neither exists.
         """
-        return self.conservative_cavity_count > 0 and not self.cavities
+        return self.unseen_cavity_count > 0
 
 
 def _enclosed_mask(distance: np.ndarray, counts: np.ndarray) -> np.ndarray:
@@ -307,8 +343,11 @@ def _conservative_enclosed(distance: np.ndarray, counts: np.ndarray,
     part can read as enclosed here -- measured, a sphere cavity with a real
     r=0.6mm vent duct reads 0 by sign and 1 by this mask at resolution 32, and
     `pneunet_finger`'s deliberate 2.5mm supply channel does the same at 32 and
-    48. That is why the caller's rule is ASYMMETRIC: only conservative-found-
-    where-sign-found-NONE is the leak signature.
+    48. That is why the caller's rule is asked PER COMPONENT: only a component
+    that no sign-mask cavity covers is the leak signature. Both of those cases
+    ARE covered by a cavity, so neither fires. (Until #186 the rule asked
+    whether the sign mask had found nothing AT ALL, which made one resolved
+    chamber immunise every other chamber in the same part.)
 
     And in the other direction a sealed cavity under about TWO cells across
     keeps no cell centre far enough from a surface to form a component at all,
@@ -322,8 +361,9 @@ def _conservative_enclosed(distance: np.ndarray, counts: np.ndarray,
     so the first thickness this mask registers is about 2.3 cells, and at 1.23
     and below the SIGN mask has lost it too -- that column is the leak this
     function exists to catch. Between them is a band where the sign mask finds
-    the cavity and this one does not, which is harmless: the caller's rule only
-    asks about the case where the sign mask found NOTHING.
+    the cavity and this one does not, which is harmless -- not because of what
+    the caller asks, but because a cavity this mask forms no component for
+    produces no unseen component either, and the rule reads unseen components.
 
     The band that is NOT harmless is a sealed cavity under ~2 cells inside a
     part whose wall is also sub-cell: both masks then read zero and nothing
@@ -588,22 +628,58 @@ def displaced_volume(
     envelope_centroid = tuple(
         float(v) for v in (envelope_weight[:, None] * centres).sum(0) / envelope_volume)
 
-    # The leak check. A flood fill plus a second `label` and one masked sum,
-    # over arrays already in memory. Measured on the leaky part, median of five
-    # warm runs: 0.0013s at resolution 48 and 0.0081s at 96, against a sampling
-    # pass of 0.0421s and 0.0980s -- 3.1% and 8.3%. (An earlier version of this
-    # comment timed only the flood fill, 0.0009s and 0.0047s, and labelled it as
-    # the cost of the whole block.)
+    # The leak check: which conservative components the SIGN mask never saw.
+    #
+    # Asking that per component rather than per part is the whole of #186. The
+    # first version asked `conservative_count > 0 and no sign cavities`, so one
+    # resolved chamber made a part immune -- a body with one good chamber and
+    # one sub-cell-walled chamber certified a flipped stability sign.
+    #
+    # `bincount` rather than `ndimage.sum`/`ndimage.maximum` per label: the two
+    # give bit-identical output, verified, and the ndimage spelling costs about
+    # twenty times more. Absolute penalties vary by machine -- two runs here gave
+    # +1.6ms and +3.0ms at r48, +13.9ms and +29.0ms at r96, against +0.07ms to
+    # +0.11ms and +0.52ms to +0.90ms for bincount -- so trust the ratio, not the
+    # milliseconds.
+    #
+    # Median of five warm runs on the two-chamber part: this whole block is
+    # 1.24ms at resolution 48 and 7.53ms at 96. What #186 ADDED to it is
+    # +0.07ms and +0.90ms, which is 2.45% and 3.64% of one sampling pass. The
+    # block as a whole is about a third of a sampling pass, or 2.4% and 6.6% of
+    # a full `displaced_volume` call. An earlier version of this comment
+    # attached the delta's percentages to the block total, understating it
+    # roughly tenfold.
     conservative = _conservative_enclosed(distance, counts, cell).reshape(-1)
     conservative_count = 0
     conservative_mm3 = 0.0
+    unseen_count = 0
+    unseen_mm3 = 0.0
     if conservative.any():
         from scipy import ndimage
 
-        _, conservative_count = ndimage.label(conservative.reshape(tuple(counts)))
-        # The VOID share of each cell, matching how `cavities` below is summed,
-        # so the two volumes are the same kind of quantity and comparable.
-        conservative_mm3 = float((1.0 - fraction[conservative]).sum()) * volume_per_cell
+        cons_labels, conservative_count = ndimage.label(
+            conservative.reshape(tuple(counts)))
+        cons_flat = cons_labels.reshape(-1)[conservative]
+        # Whole cells, not the void share: a conservative cell has
+        # `distance >= cell/2`, so `fraction` is identically 0 there. The
+        # `cavities` sum below DOES carry partial boundary cells, so these two
+        # volumes are not the same kind of quantity and must not be compared.
+        # (An earlier comment here claimed they were.)
+        per_component = np.bincount(
+            cons_flat, weights=1.0 - fraction[conservative],
+            minlength=conservative_count + 1) * volume_per_cell
+        conservative_mm3 = float(per_component[1:].sum())
+
+        # Seen-ness. Every conservative component is WHOLLY inside `enclosed` or
+        # wholly outside it -- never partly -- because the conservative void is
+        # a subset of the sign void, so a component is connected within one
+        # sign-void component, and being enclosed is a property of that whole
+        # component. So `> 0` and `== size` agree, and this counts either.
+        seen = np.bincount(cons_flat[enclosed[conservative]],
+                           minlength=conservative_count + 1)
+        unseen_labels = np.flatnonzero(seen[1:] == 0) + 1
+        unseen_count = int(unseen_labels.size)
+        unseen_mm3 = float(per_component[unseen_labels].sum())
 
     cavities: List[Cavity] = []
     if enclosed.any():
@@ -642,4 +718,6 @@ def displaced_volume(
         cell_mm=cell,
         conservative_cavity_count=int(conservative_count),
         conservative_cavity_mm3=conservative_mm3,
+        unseen_cavity_count=int(unseen_count),
+        unseen_cavity_mm3=unseen_mm3,
     )

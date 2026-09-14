@@ -92,9 +92,14 @@ class Buoyancy:
     #: holds a `Buoyancy`, never the `DisplacedVolume` it was built from, so
     #: without this hop the handler cannot see it.
     wall_unresolved: bool
-    #: Void volume the conservative mask enclosed. When `wall_unresolved` is
-    #: True this BOUNDS the cavity that was missed; it does not measure it.
-    conservative_cavity_mm3: float
+    #: Whole-cell volume of the conservative components no sign-mask cavity
+    #: covers. When `wall_unresolved` is True this is a LOWER bound on what was
+    #: missed -- the generous mask erodes the void by half a cell, so its
+    #: component is strictly smaller than the cavity it stands for. It is not a
+    #: measurement of the cavity and it is not an upper bound; the field was
+    #: described as one until #186, including in the sentence shipped to the
+    #: user.
+    unseen_cavity_mm3: float
 
     @property
     def sinks(self) -> bool:
@@ -182,5 +187,5 @@ def buoyancy(
         cavity_count=len(displaced.cavities),
         cavity_volume_mm3=float(sum(c.volume_mm3 for c in displaced.cavities)),
         wall_unresolved=bool(displaced.wall_unresolved),
-        conservative_cavity_mm3=float(displaced.conservative_cavity_mm3),
+        unseen_cavity_mm3=float(displaced.unseen_cavity_mm3),
     )

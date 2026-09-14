@@ -601,6 +601,142 @@ class TestTheTrustMarksMeanSomething(TestItReachesTheApp):
             "cavity, or it is refusing everything rather than discriminating")
         assert "cavity may have been missed" not in " ".join(msg["notes"]).lower()
 
+    def test_a_leaking_chamber_beside_a_resolved_one_is_not_hidden_by_it(
+            self, tmp_path, monkeypatch):
+        """The #186 defect: one good chamber used to immunise every other one.
+
+        `wall_unresolved` asked "the generous mask found something AND the sign
+        mask found no cavity at all". The second clause made the gate
+        unreachable for any part with one detected cavity, however many more
+        the generous mask found. A hollow body is that shape by construction,
+        which is the morphology this project is for.
+
+        This part has a 4mm wall around one chamber -- resolved at both grids --
+        and a 0.01mm wall around another, which leaks at both. Measured before
+        the fix, at the SHIPPED resolutions: sign 1, conservative 2, gate
+        silent, separation +0.38227mm shipped certifiable. Sealed, the analytic
+        separation is -0.06437mm: the part hangs UPSIDE DOWN and the old rule
+        certified it upright, sign flipped and every mark green.
+
+        The information was present and discarded -- conservative 2 against
+        sign 1, at both grids.
+        """
+        part = (sc.box((20.0, 20.0, 30.0))
+                - sc.sphere(6.0, center=(0.0, 0.0, 5.0))
+                - sc.sphere(4.99, center=(0.0, 0.0, -10.0))).with_material(
+            mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "twochamber", part, {})
+
+        assert msg["type"] == "analysis", msg
+        assert msg["certifiable"] is False, (
+            "one resolved chamber must not certify a part whose other chamber "
+            "leaked; the reported separation has the wrong sign")
+        joined = " ".join(msg["notes"]).lower()
+        assert "cavity may have been missed" in joined, msg["notes"]
+        assert "at least" in joined, (
+            "the generous mask shrinks what it encloses, so its volume is a "
+            "lower bound on the missed cavity and the note must say so")
+
+    def test_the_unseen_volume_counts_only_the_components_no_cavity_covers(self):
+        """Reporting the whole generous mask would name the resolved chamber.
+
+        On the two-chamber part the generous mask encloses both chambers. Only
+        one of them went missing. Summing the whole mask would tell the user
+        1307mm3 was unaccounted for when the real figure is 472mm3, naming a
+        chamber the sign mask measured correctly as part of what it missed.
+        """
+        part = (sc.box((20.0, 20.0, 30.0))
+                - sc.sphere(6.0, center=(0.0, 0.0, 5.0))
+                - sc.sphere(4.99, center=(0.0, 0.0, -10.0)))
+        d = displaced_volume(part, resolution=96)
+
+        assert len(d.cavities) == 1 and d.conservative_cavity_count == 2, d
+        assert d.unseen_cavity_count == 1, d.unseen_cavity_count
+        assert d.unseen_cavity_mm3 < d.conservative_cavity_mm3, (
+            "the unseen sum must exclude the resolved chamber")
+        # Analytic V_B = 4/3*pi*4.99^3 = 520.5mm3. A LOWER bound, so under it.
+        assert 400.0 < d.unseen_cavity_mm3 < 520.5, d.unseen_cavity_mm3
+
+    def test_a_generous_component_is_wholly_seen_or_wholly_unseen(self):
+        """The invariant the containment rule rests on, asserted not assumed.
+
+        The conservative void (`distance >= cell/2`) is a SUBSET of the sign
+        void (`distance > 0`), so a conservative component is connected within
+        one sign-void component; and being enclosed is a property of a whole
+        component, not of a cell. A conservative component therefore cannot
+        straddle the boundary -- it is entirely inside the sign-enclosed set or
+        entirely outside it.
+
+        That is what makes `no cell of this component is sign-enclosed` an
+        EXACT test rather than a threshold, and it is what rules out the
+        obvious false negative: a generous component cannot span a leaking
+        cavity and a sealed one at once.
+        """
+        import numpy as np
+        from scipy import ndimage
+
+        from softcad.measure import (_cell_size, _conservative_enclosed,
+                                     _enclosed_mask, _grow_until_contained)
+        from softcad.sim.tetmesh import tight_bounds
+
+        parts = [
+            sc.box((20.0, 20.0, 30.0)) - sc.sphere(6.0, center=(0.0, 0.0, 5.0))
+            - sc.sphere(4.99, center=(0.0, 0.0, -10.0)),
+            sc.box((20.0, 20.0, 30.0)) - sc.sphere(9.9, center=(0.0, 0.0, 5.0)),
+            sc.box((20.0, 20.0, 20.0)) - sc.sphere(4.0, center=(0.0, 0.0, 3.0)),
+        ]
+        checked = 0
+        for field in parts:
+            for resolution in (32, 64):
+                lo, hi = (np.asarray(b, dtype=float) for b in tight_bounds(field))
+                cell = _cell_size(lo, hi, resolution)
+                _, fraction, distance, _, counts, _ = _grow_until_contained(
+                    field, lo, hi, cell, 2, 6)
+                enclosed = _enclosed_mask(distance, counts)
+                conservative = _conservative_enclosed(distance, counts, cell)
+                labels, count = ndimage.label(conservative)
+                for index in range(1, count + 1):
+                    picked = labels == index
+                    seen = int(enclosed[picked].sum())
+                    assert seen in (0, int(picked.sum())), (
+                        f"component {index} of {count} straddles the boundary: "
+                        f"{seen} of {int(picked.sum())} cells sign-enclosed. "
+                        "The subset argument is wrong and the containment test "
+                        "is not exact.")
+                    checked += 1
+        assert checked > 0, "the invariant was never exercised"
+
+    def test_a_real_narrow_passage_beside_a_resolved_cavity_is_refused(
+            self, tmp_path, monkeypatch):
+        """What #186's rule COSTS, pinned so it is a decision and not a surprise.
+
+        The generous mask seals a passage narrower than about two cells. So a
+        part with one resolved cavity and one genuinely vented chamber reads as
+        two generous components, one of them covered by no cavity -- and is
+        refused, though the sign mask is right about it at both grids and every
+        convergence test is green.
+
+        Before #186 this part certified, because any resolved cavity made the
+        gate unreachable. That immunity is exactly what let a leaking chamber
+        hide behind a good one, so this refusal is the price of catching that.
+        Two masks cannot tell a sub-two-cell seal from a sub-two-cell passage;
+        separating them needs a third measurement, or a way to say in the model
+        that a port is intentional, and neither exists.
+        """
+        part = (sc.box((80.0, 40.0, 40.0))
+                - sc.sphere(8.0, center=(0.0, 0.0, 10.0))
+                - sc.sphere(3.0, center=(25.0, 0.0, -8.0))
+                - sc.cylinder(0.8, 20.0, center=(25.0, 0.0, -16.0),
+                              axis="z")).with_material(mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "ventedbeside", part, {})
+
+        assert msg["type"] == "analysis", msg
+        assert msg["certifiable"] is False, (
+            "documented cost of #186: a real narrow vent beside a resolved "
+            "cavity is refused. If this ever passes, the containment rule has "
+            "been weakened and the two-chamber leak should be re-checked")
+        assert "cavity may have been missed" in " ".join(msg["notes"]).lower()
+
     def test_a_coarse_grid_too_blind_to_bracket_does_not_suppress_the_fine_one(
             self, tmp_path, monkeypatch):
         """The case a `coarse AND fine` gate let through, at the SHIPPED defaults.
@@ -646,10 +782,16 @@ class TestTheTrustMarksMeanSomething(TestItReachesTheApp):
         rebuild the same finger without that channel and the sign mask reports
         five at both grids.
 
-        So the rule is not "the two masks agree". It is "the generous mask
-        found enclosed volume where the strict one found NONE", which is the
-        leak signature and nothing else. A part with a resolved cavity must
-        stay certifiable no matter how the two counts differ.
+        So the rule is not "the two masks agree". It is "some generous
+        component is covered by no cavity at all", which is the leak signature
+        and nothing else. How many components the generous mask splits a
+        resolved cavity into does not matter.
+
+        Note what this does NOT promise. Until #186 a part with any resolved
+        cavity was immune to the gate outright, and that was the defect: one
+        good chamber hid a leaking one. A part with a resolved cavity AND a
+        genuine sub-two-cell passage is now refused -- see
+        `test_a_real_narrow_passage_beside_a_resolved_cavity_is_refused`.
         """
         sealed = (sc.box((20.0, 20.0, 20.0))
                   - sc.sphere(4.0, center=(0.0, 0.0, 3.0))).with_material(

@@ -3297,22 +3297,38 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
     #   only the unconditional cell-size warning every buoyancy result carries.
     #   That is exactly the defect this gate exists to catch, and `and` let it
     #   through.
+    #
+    # #186 then changed what `wall_unresolved` MEANS, per component rather than
+    # per part: it had asked "the generous mask found something and the sign
+    # mask found no cavity at all", so one resolved chamber immunised every
+    # other chamber in the same part and a two-chamber body shipped a flipped
+    # stability sign. It now fires when some generous component is covered by no
+    # cavity at all. That refuses one class of part it used to pass -- a
+    # resolved cavity beside a genuine sub-two-cell passage -- which is stated
+    # on `wall_unresolved` with its measured example.
     wall_unresolved = bool(fine.wall_unresolved)
     if wall_unresolved:
-        bound = fine.conservative_cavity_mm3
+        # The unseen components only, not the whole conservative mask. On a part
+        # with one resolved chamber and one leaking one the whole mask carries
+        # both, and reporting that total would name the resolved chamber as part
+        # of what went missing -- 1307.2mm3 against the 471.7mm3 actually
+        # unaccounted for, measured.
+        bound = fine.unseen_cavity_mm3
         notes.append(
-            f"A cavity may have been missed. Sampling at {fine.cell_mm:.3g}mm "
-            f"cells found no enclosed void, but a deliberately generous mask -- "
-            f"one that treats any cell within half a cell of the surface as "
-            f"solid -- enclosed up to {bound:,.1f}mm3. That brackets two cases "
-            f"and does not tell them apart: a sealed cavity whose wall is "
-            f"thinner than a cell and so was walked through, or a real passage "
-            f"narrower than about two cells that the generous mask sealed shut. "
-            f"Displaced volume, buoyant force and the centre of buoyancy are "
-            f"all reported for the first reading -- no cavity -- so if the part "
-            f"is in fact sealed they are wrong by that cavity's worth. Raise "
-            f"the resolution until {fine.cell_mm:.3g}mm is under the thinnest "
-            f"wall, or state the cavity in the model.")
+            f"A cavity may have been missed. At {fine.cell_mm:.3g}mm cells a "
+            f"deliberately generous mask -- one that treats any cell within "
+            f"half a cell of the surface as solid -- enclosed a region no "
+            f"cavity found here covers, of at least {bound:,.1f}mm3. That "
+            f"brackets two cases and does not tell them apart: a sealed cavity "
+            f"whose wall is thinner than a cell and so was walked through, or a "
+            f"real passage narrower than about two cells that the generous mask "
+            f"sealed shut. Displaced volume, buoyant force and the centre of "
+            f"buoyancy are all reported as though that region were open, so if "
+            f"it is in fact sealed they are wrong by its worth -- and "
+            f"{bound:,.1f}mm3 is a LOWER bound on that, since the generous mask "
+            f"shrinks what it encloses. Raise the resolution until "
+            f"{fine.cell_mm:.3g}mm is under the thinnest wall, or state the "
+            f"cavity in the model.")
 
     certifiable = bool(settled and volume_converged and net_converged
                        and separation_converged and not wall_unresolved)
