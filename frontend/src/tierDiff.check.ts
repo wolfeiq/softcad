@@ -81,9 +81,11 @@ check('two surfaces of the same QUALITY are refused',
 // the legend check below -- reads the same whichever of the two the code
 // compares, so no repeated-quality fixture can separate them. `preview` against
 // `accurate` is one TIER and two QUALITIES -- (16 substeps, 12 iterations)
-// against (32, 25), and 45.1% against 10.6% FROM closed form under pressure,
-// the solver landing ABOVE it in both cases -- so it is a real
-// comparison and must be DRAWN. A check that only ever tested the coinciding
+// against (32, 25), reaching measurably different growth on identical geometry
+// under pressure -- so it is a real comparison and must be DRAWN.
+// `PRESSURISED_PRESET_ERROR` is deliberately NOT quoted here as a distance
+// from a closed form: its own annotation retracts that reading, and only the
+// relative difference between the two settings survives it (#266). A check that only ever tested the coinciding
 // pair is how three docstrings came to say "tier" while the code said quality.
 check('preview against accurate is drawn -- one tier, two qualities',
       shouldDrawDiff(surface('preview', 0, 1, 1), surface('accurate', 0, 1, 1)))

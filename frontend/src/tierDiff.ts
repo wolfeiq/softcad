@@ -253,10 +253,35 @@ export function sharedPeakOf(baseline: DiffSurface, current: DiffSurface): numbe
  * REFUSES A REPEATED QUALITY, NOT A REPEATED TIER, and the distinction is the
  * whole of #57. `preview` and `accurate` are both Tier 1 and are NOT the same
  * answer twice: `xpbd.py`'s `QUALITY_LEVELS` gives them (16 substeps, 12
- * iterations) against (32, 25), `PRESSURISED_PRESET_ERROR` records errors FROM
- * closed form of 0.451 against 0.106 -- the solver lands ABOVE it, not under --
- * and that module's own rule is that two solves are comparable only at equal
- * substeps. They are also the ONLY pair in the matrix with vertex
+ * iterations) against (32, 25), and `PRESSURISED_PRESET_ERROR` records that
+ * they reach measurably different growth on IDENTICAL geometry under pressure.
+ *
+ * THAT CONSTANT IS NOT QUOTED AS AN ACCURACY HERE, AND MUST NOT BE. Its own
+ * annotation retracts exactly that reading -- "RETRACTED as a distance from a
+ * closed form ... But '45% from the closed form' does not" -- because the
+ * figures were taken with a `FixedSupport` box clamping one side of the
+ * sphere, which is not the symmetric problem Lame describes. What the
+ * retraction explicitly preserves is the RELATIVE comparison between solver
+ * settings on the same part, and that relative difference is the whole of what
+ * this paragraph needs. #266 is filed against a draft of this sentence that
+ * revived the retracted framing, and added "the solver lands ABOVE it" on top
+ * -- which the same module contradicts twice, recording Tier 1 UNDER-predicting
+ * growth by 8-17% and re-anchored ratios of 0.4516 and 0.4818.
+ *
+ * On comparability: `xpbd.py` states that two solves are comparable only at
+ * equal substeps, and preview and accurate differ in substeps -- so that rule
+ * says this pair is NOT interchangeable as answers, and `compare_materials`
+ * enforces it WHEN RANKING TWO OR MORE MATERIALS, raising on a non-accurate
+ * quality there. (Only then: one material at `preview` solves fine, because
+ * the guard is about a RANKING being decided by a speed dial, not about the
+ * quality being unusable.) THIS VIEW IS THE
+ * OTHER USE: it exists to show HOW FAR APART the two are on one part, which is
+ * the gap the rule warns about made visible rather than relied upon. Drawing
+ * them is not a claim that either is right. (#268 is filed for the earlier
+ * version of this paragraph, which cited that rule as support for its own
+ * conclusion.)
+ *
+ * They are also the only pair in the matrix with vertex
  * correspondence — see the header — and comparing them is the case A5 was
  * built for ("keep the tier you were reading, so the accurate one can be
  * checked against it").
