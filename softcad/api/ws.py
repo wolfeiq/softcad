@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import warnings
+from dataclasses import dataclass
 from dataclasses import replace
 
 import numpy as np
@@ -911,7 +912,8 @@ COMPLIANCE_SAMPLE_FRACTIONS = (0.25, 0.5)
 ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin",
                   "chamber_fill", "convergence", "curl_curve", "inverse_design",
                   "interface_strain", "material_fit", "rod", "load_sensitivity",
-                  "mass_properties", "fraction_sensitivity", "buoyancy")
+                  "mass_properties", "fraction_sensitivity", "buoyancy",
+                  "ballast_trim")
 
 #: The pair of grids a mass readout is integrated on. The coarse one is not
 #: decoration: the gap between them IS the reported uncertainty, and it is what
@@ -985,6 +987,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         return
     if kind == "buoyancy":
         await _run_buoyancy(websocket, record, params, request_id)
+        return
+    if kind == "ballast_trim":
+        await _run_ballast_trim(websocket, record, params, request_id)
         return
 
     node_id = params["node_id"]
@@ -3105,35 +3110,20 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
     # within a float-noise floor as converged on a structural zero. Comparing
     # against the larger is what catches the leaking cavity -- the fine value
     # alone cannot see that the coarse one is noise.
-    volume_gap = gap("displaced_mm3")
-    volume_converged = volume_gap <= MASS_CONVERGED_CHANGE * abs(fine.displaced_mm3)
-
-    def signed_converged(attribute, floor):
-        """Do the two grids agree about a signed quantity, sign included?"""
-        a = float(getattr(coarse, attribute))
-        b = float(getattr(fine, attribute))
-        scale = max(abs(a), abs(b))
-        if scale <= floor:
-            # Both are zero to within float noise. For the separation that is a
-            # real answer and not a failure to measure: a uniform part with no
-            # enclosed cavity has its centre of buoyancy exactly on its centre
-            # of mass, so it is neutrally oriented and the grids agree.
-            return True
-        # A sign flip fails this automatically: opposite signs put the gap at
-        # or above the scale, which no fraction of the scale admits.
-        return abs(b - a) <= MASS_CONVERGED_CHANGE * scale
-
-    net_gap = gap("net_downward_force_n")
-    # Newtons. Nothing here is structurally zero -- a part weighing exactly its
-    # own displacement is a coincidence, not an identity -- so the floor only
-    # keeps an exact 0.0/0.0 from dividing the comparison by nothing.
-    net_converged = signed_converged("net_downward_force_n", 1e-15)
-    separation_gap = gap("separation_mm")
-    # Millimetres. The floor is float noise, NOT a physical tolerance: measured
-    # separations in this project run 0.003 to 0.45 mm, all far above it.
-    separation_converged = signed_converged("separation_mm", 1e-9)
-    moment_gap = gap("righting_moment_n_mm_per_rad")
-    settled = fine.contained
+    # Extracted to `_buoyancy_convergence` so `ballast_trim` inherits this rule
+    # rather than carrying a second copy. Every ballast figure is derived from
+    # the net force and the separation, so it has to be gated on exactly what
+    # gates those -- and a second copy of a gate that has already been rewritten
+    # four times is how the copies drift apart.
+    convergence = _buoyancy_convergence(coarse, fine)
+    volume_gap = convergence.volume_gap
+    volume_converged = convergence.volume_converged
+    net_gap = convergence.net_gap
+    net_converged = convergence.net_converged
+    separation_gap = convergence.separation_gap
+    separation_converged = convergence.separation_converged
+    moment_gap = convergence.moment_gap
+    settled = convergence.settled
     built = [
         Quantity(
             name=f"displaced volume ({reading})",
@@ -3683,4 +3673,318 @@ async def _run_rod(websocket, record, params: dict, request_id) -> None:
         "certifiable": bool(result.converged),
         "notes": notes,
         "retained": list(record.reports),
+    })
+
+
+@dataclass(frozen=True)
+class _BuoyancyConvergence:
+    """Whether each buoyancy quantity has stopped moving between two grids."""
+
+    volume_gap: float
+    volume_converged: bool
+    net_gap: float
+    net_converged: bool
+    separation_gap: float
+    separation_converged: bool
+    moment_gap: float
+    settled: bool
+
+
+def _buoyancy_convergence(coarse, fine) -> _BuoyancyConvergence:
+    """The two-grid rule every buoyancy-derived quantity is gated on.
+
+    Split out of `_run_buoyancy` for `ballast_trim`, which derives every number
+    it reports from the net force and the separation and so must inherit the
+    same gate. A second copy would be worse than useless here: this rule has
+    been rewritten four times -- trust from containment alone, net force against
+    the weight, a band-does-not-span-zero sign test, then the max-scale rule
+    below -- and each revision introduced the defect the next audit found. Two
+    copies would have to be corrected in step, which is exactly what this
+    project's history says does not happen.
+
+    **Compare the gap against the LARGER of the two magnitudes.** Against the
+    fine value alone, a leaking cavity passes: coarse reads 1.4e-15 and fine
+    0.3057, a 14-order disagreement about whether the part hangs upright, and
+    the band misses zero only by float noise. The fine value cannot see that
+    the coarse one is noise; the larger magnitude can.
+
+    **A floor, and both grids under it means converged.** For the separation
+    that is a real answer rather than a failure to measure: a uniform part with
+    no enclosed cavity has its centre of buoyancy exactly on its centre of
+    mass, because they are the same integral, so it IS neutrally oriented. An
+    earlier version compared the two float residues and called a sphere
+    unconverged while calling a box converged, 1e-17 apart.
+
+    A sign flip fails automatically: opposite signs put the gap at or above the
+    scale, which no fraction of the scale admits.
+    """
+
+    def gap(attribute):
+        return abs(float(getattr(fine, attribute))
+                   - float(getattr(coarse, attribute)))
+
+    def signed_converged(attribute, floor):
+        a = float(getattr(coarse, attribute))
+        b = float(getattr(fine, attribute))
+        scale = max(abs(a), abs(b))
+        if scale <= floor:
+            return True
+        return abs(b - a) <= MASS_CONVERGED_CHANGE * scale
+
+    volume_gap = gap("displaced_mm3")
+    return _BuoyancyConvergence(
+        volume_gap=volume_gap,
+        volume_converged=volume_gap <= MASS_CONVERGED_CHANGE * abs(fine.displaced_mm3),
+        net_gap=gap("net_downward_force_n"),
+        # Newtons. Nothing here is structurally zero -- a part weighing exactly
+        # its own displacement is a coincidence, not an identity -- so the floor
+        # only guards an exact 0.0 against 0.0.
+        net_converged=signed_converged("net_downward_force_n", 1e-15),
+        separation_gap=gap("separation_mm"),
+        # Millimetres. Float noise, NOT a physical tolerance: measured
+        # separations in this project run 0.003 to 0.45 mm, all far above it.
+        separation_converged=signed_converged("separation_mm", 1e-9),
+        moment_gap=gap("righting_moment_n_mm_per_rad"),
+        settled=bool(fine.contained),
+    )
+
+
+def _neutral_scale(report, fine) -> float:
+    """How much a newton of net force is worth in the reported neutral mass.
+
+    1.0 for the zero-volume reading, and `1/(1 - rho_water/rho_ballast)` when a
+    ballast density was supplied -- the same factor the value itself carries,
+    so the uncertainty is quoted on the value's scale rather than on the
+    zero-volume one.
+    """
+    if report.density_kg_m3 is None:
+        return 1.0
+    return 1.0 / (1.0 - float(fine.water_density_kg_m3) / float(report.density_kg_m3))
+
+
+async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None:
+    """What to add or remove so the part hangs level and upright.
+
+    `buoyancy` answers "does it sink, and which way up does it hang". This
+    answers what follows, which `PRODUCT.md:110` names when it lists ballast
+    among the typed rigid inclusions.
+
+    **Closed form over the same measurement.** It runs the same two-grid pair
+    on the same parameters and gates on `_buoyancy_convergence`, the rule the
+    buoyancy readout itself uses, with the same terms -- so a number here
+    agrees with the number shown there for the same part and the same params.
+    That last clause is load-bearing: an earlier version parsed
+    `water_density_kg_m3` with `or` where the buoyancy handler uses `is None`,
+    so a requested 0.0 was silently replaced by fresh water here and refused
+    there, and the two kinds disagreed about the same part.
+
+    **Neutral trim is two numbers.** `net / g` assumes the mass has no volume.
+    Removing material that leaves a FLOODED void takes its displacement too, so
+    the mass that must go is larger by `1 / (1 - rho_water/rho_solid)` -- about
+    11x for a silicone in fresh water. Which applies depends on whether the
+    cavity floods, a design fact this cannot see, so both are reported.
+
+    **Every mass is a POINT mass**, which makes the upright figure a lower
+    bound: a real insert drags the centre of buoyancy down as well as the
+    centre of mass. Place a `RigidInclusion` of kind `ballast` and re-run
+    `buoyancy` to measure the real thing.
+    """
+    from ..buoyancy import (DEFAULT_UPRIGHT_MARGIN_MM, FRESH_WATER_KG_M3,
+                            GRAVITY_M_S2, buoyancy, trim)
+    from ..report import TIER_ENVELOPES, Quantity
+
+    resolutions = params.get("resolutions") or MASS_RESOLUTIONS
+    try:
+        coarse_res, fine_res = (int(r) for r in resolutions)
+    except (TypeError, ValueError):
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "`resolutions` must be two integers, coarse then fine."})
+        return
+    if coarse_res < 8 or fine_res <= coarse_res:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "`resolutions` must be at least 8 and increasing."})
+        return
+
+    # `is None`, not `or`: 0.0 is falsy, so `or` swallows a requested zero and
+    # silently returns fresh water, past the guard on the next line -- which is
+    # then unreachable for the one value it exists to catch. `_run_buoyancy`
+    # carries this same comment because it made this mistake first; this
+    # handler copied the surrounding shape and reproduced it four lines away.
+    requested = params.get("water_density_kg_m3")
+    density = FRESH_WATER_KG_M3 if requested is None else float(requested)
+    if density <= 0.0:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "`water_density_kg_m3` must be positive."})
+        return
+    target = float(params.get("target_separation_mm", DEFAULT_UPRIGHT_MARGIN_MM))
+    ballast_density = params.get("ballast_density_kg_m3")
+    solid_density = params.get("solid_density_kg_m3")
+    for label, value in (("ballast_density_kg_m3", ballast_density),
+                         ("solid_density_kg_m3", solid_density)):
+        if value is not None and float(value) <= 0.0:
+            await websocket.send_json({
+                "type": "error", "request_id": request_id,
+                "message": f"`{label}` must be positive."})
+            return
+
+    flooded = bool(params.get("cavities_flooded", False))
+    up = tuple(params.get("up") or (0.0, 0.0, 1.0))
+    bounds = params.get("bounds")
+    if bounds is not None:
+        bounds = (tuple(bounds[0]), tuple(bounds[1]))
+
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": 2})
+
+    def run():
+        field = record.document.compile()
+        common = dict(bounds=bounds, water_density_kg_m3=density, up=up,
+                      cavities_flooded=flooded)
+        return (buoyancy(field, resolution=coarse_res, **common),
+                buoyancy(field, resolution=fine_res, **common))
+
+    try:
+        (coarse, fine), solver_notes = await asyncio.to_thread(
+            _capturing_solver_notes, run)
+    except ValueError as exc:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id, "message": str(exc)})
+        return
+
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 2, "total": 2})
+
+    try:
+        report = trim(fine, target_separation_mm=target,
+                      density_kg_m3=(None if ballast_density is None
+                                     else float(ballast_density)),
+                      solid_density_kg_m3=(None if solid_density is None
+                                           else float(solid_density)))
+    except ValueError as exc:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id, "message": str(exc)})
+        return
+
+    convergence = _buoyancy_convergence(coarse, fine)
+    reading = "flooded" if fine.cavities_flooded else "sealed"
+    basis = (f"closed form over the buoyancy readout at {fine_res} cells against "
+             f"{coarse_res}; cavities taken as {reading}; water at "
+             f"{fine.water_density_kg_m3:g} kg/m^3, a datasheet value")
+    trusted = bool(convergence.settled and convergence.net_converged
+                   and not fine.wall_unresolved)
+
+    notes = list(solver_notes)
+    flooded_hint = (
+        f"Removing material that leaves a FLOODED void instead needs "
+        f"{report.neutral_mass_g_flooded:+,.2f} g, because the displacement "
+        f"goes with the material."
+        if report.neutral_mass_g_flooded is not None else
+        "Pass `solid_density_kg_m3` for the flooded-removal figure, which is "
+        "larger and is the one that bites when a cavity floods.")
+    built = [Quantity(
+        name="ballast for neutral buoyancy",
+        value=float(report.neutral_mass_g),
+        unit="g",
+        basis=basis,
+        trustworthy=trusted,
+        # Scaled the same way the VALUE is. `net_gap` is newtons; dividing by g
+        # and multiplying by 1000 gives grams, but only on the zero-volume
+        # scale. When a ballast density is supplied the value carries the
+        # `1/(1 - rho_water/rho_ballast)` factor -- about 11x for a silicone --
+        # and an unscaled band would understate the uncertainty by exactly that
+        # much, which is the reassuring direction.
+        uncertainty=abs(_neutral_scale(report, fine) * convergence.net_gap
+                        / GRAVITY_M_S2 * 1000.0))]
+
+    if report.already_upright:
+        upright_value, upright_trust = 0.0, bool(
+            convergence.settled and convergence.separation_converged
+            and not fine.wall_unresolved)
+    elif report.upright_feasible:
+        upright_value, upright_trust = float(report.upright_mass_g), bool(
+            convergence.settled and convergence.separation_converged
+            and not fine.wall_unresolved)
+    else:
+        upright_value, upright_trust = 0.0, bool(
+            convergence.settled and convergence.separation_converged
+            and not fine.wall_unresolved)
+    built.append(Quantity(
+        name="ballast to hang upright",
+        value=upright_value,
+        unit="g",
+        basis=basis,
+        trustworthy=upright_trust))
+
+    notes.append(
+        f"Neutral trim: {report.neutral_mass_g:+,.2f} g, POSITIVE means ADD and "
+        f"negative means REMOVE. "
+        + (f"Assumes ballast at {report.density_kg_m3:,.0f} kg/m^3. "
+           if report.density_kg_m3 is not None else
+           "Assumes a mass of negligible volume, which is right for dense "
+           "ballast and for removing material that leaves a SEALED pocket. ")
+        + flooded_hint)
+
+    if report.already_upright:
+        notes.append(
+            f"Attitude: already at or past the {report.target_separation_mm:g}mm "
+            f"margin -- the centre of buoyancy sits {fine.separation_mm:+.4g}mm "
+            "above the centre of mass, so no ballast is needed for it.")
+    elif report.upright_feasible:
+        notes.append(
+            f"Attitude: {report.upright_mass_g:,.3f} g placed "
+            f"{report.upright_depth_mm:,.3f}mm below the centre of mass, at the "
+            f"deepest solid this part has along the up axis, where a given mass "
+            f"does the most work. This is a LOWER BOUND: a real insert has "
+            f"volume, so it drags the centre of buoyancy down too and recovers "
+            f"less than a point mass would. It also moves the neutral figure "
+            f"above by its own mass -- the two are coupled, not independent.")
+    else:
+        notes.append(
+            f"Attitude: INFEASIBLE. No ballast of any mass placed inside this "
+            f"part reaches a {report.target_separation_mm:g}mm margin -- the "
+            f"centre of mass cannot go below the deepest solid point, which "
+            f"caps the separation at {report.reachable_separation_mm:+.4g}mm "
+            f"however heavy the insert. This one needs displacement added "
+            f"higher up, or its mass moved, rather than ballast.")
+
+    if fine.wall_unresolved:
+        notes.append(
+            "NOT certifiable: the buoyancy readout underneath found a region no "
+            "cavity covers, so the displaced volume may be wrong by that "
+            "region's worth, and every figure here is a difference of two "
+            "forces that error moves.")
+
+    notes.append(
+        "These are POINT masses and this is the estimate that tells you what to "
+        "place. Place it as a `RigidInclusion` of kind `ballast` and re-run the "
+        "buoyancy analysis to measure the real thing: that path integrates the "
+        "density field and sees the insert's own displacement.")
+
+    # The SAME terms `_run_buoyancy` uses, `volume_converged` included. An
+    # earlier version of this line dropped it on the reasoning that ballast
+    # figures come from the net force and the separation -- but the buoyant
+    # force IS the displaced volume times the water density, so a volume that
+    # has not settled is a net force that has not settled, and #195 says to
+    # carry `certifiable` through unchanged. Constructed pair: volume moving
+    # 10% between grids with net and separation both under 2% gives buoyancy
+    # certifiable False and, under the dropped term, ballast_trim True.
+    certifiable = bool(convergence.settled and convergence.volume_converged
+                       and convergence.net_converged
+                       and convergence.separation_converged
+                       and not fine.wall_unresolved)
+    _retain_report(record, "Ballast and trim", "geometry", built, notes,
+                   kind="ballast_trim")
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "ballast_trim",
+        "quantities": [q.to_dict() for q in built],
+        "series": [],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["geometry"].to_dict(),
+        "certifiable": certifiable,
+        "notes": notes,
     })

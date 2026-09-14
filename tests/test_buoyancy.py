@@ -565,6 +565,135 @@ class TestTheTrimAlgebra:
             trim(result, density_kg_m3=result.water_density_kg_m3 * 0.5)
 
 
+class TestBallastTrimReachesTheBrowser:
+    """#195's capability, driven over the real websocket.
+
+    The plan requires a wire-level test for every new analysis kind, because a
+    capability that stops at the Python layer is the defect the whole phase
+    exists to fix. `trim()` was correct and unreachable for two cycles.
+
+    STANDALONE ON PURPOSE, not inheriting the class whose `_inject` this
+    borrows. #177 is open against exactly that: subclassing a test class
+    re-collects every one of its test methods, so the six websocket tests on
+    `TestItReachesTheApp` already run twice and are counted twice in the README.
+    Two small helpers are duplicated here rather than making that three times.
+    """
+
+    _fresh_store = staticmethod(TestItReachesTheApp._fresh_store)
+    _await_type = staticmethod(TestItReachesTheApp._await_type)
+
+    def _quantity(self, msg, fragment):
+        found = [q for q in msg["quantities"] if fragment in q["name"]]
+        assert len(found) == 1, [q["name"] for q in msg["quantities"]]
+        return found[0]
+
+    def _inject(self, tmp_path, monkeypatch, name, part, params):
+        """Run the shipped handler against a part this test builds."""
+        from fastapi.testclient import TestClient
+
+        from softcad.api.app import app
+        from softcad.tree.document import Document
+
+        fresh = self._fresh_store(tmp_path, monkeypatch)
+        client = TestClient(app)
+        project = client.post("/projects", json={"name": name}).json()
+        record = fresh.get(project["id"])
+        record.document = Document()
+        record.document.compile = lambda: part
+
+        with client.websocket_connect(f"/ws/{project['id']}") as ws:
+            ws.receive_json()
+            ws.receive_json()
+            ws.send_json({"type": "run_analysis", "kind": "ballast_trim",
+                          "request_id": "trim", "params": params})
+            return self._await_type(ws, "analysis", "error")
+
+    def test_the_two_figures_and_their_coupling_reach_the_browser(
+            self, tmp_path, monkeypatch):
+        """A dense part that sinks: remove mass, and it needs attitude ballast."""
+        part = sc.box((20.0, 20.0, 30.0)).with_material(mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "trim", part,
+                           {"resolutions": [32, 48], "solid_density_kg_m3": 2000.0})
+
+        assert msg["type"] == "analysis", msg
+        assert msg["kind"] == "ballast_trim"
+        names = [q["name"] for q in msg["quantities"]]
+        assert "ballast for neutral buoyancy" in names, names
+        assert "ballast to hang upright" in names, names
+
+        neutral = self._quantity(msg, "neutral buoyancy")
+        assert neutral["value"] < 0.0, (
+            "this part sinks, so mass has to come OUT and the sign says so")
+        assert neutral["unit"] == "g"
+
+        joined = " ".join(msg["notes"]).lower()
+        # The FIGURE, not the word. The note shown when `solid_density_kg_m3`
+        # is absent also says "flooded" -- it invites the caller to pass one --
+        # so asserting the word alone passes whether or not the second reading
+        # was computed. At rho=2000 in 998.2 water the factor is 1.9964, so the
+        # flooded figure is about twice the -12.03g zero-volume one.
+        assert "-24.0" in " ".join(msg["notes"]), (
+            "the flooded-removal figure is the one that bites -- about 2x here "
+            "and 11x for a silicone -- and it must reach the user as a number, "
+            "not as an invitation to ask for it")
+        assert "flooded" in joined
+        assert "lower bound" in joined, (
+            "a point mass understates what a real insert needs")
+        assert "rigidinclusion" in joined.replace("`", ""), (
+            "the readout must say what checks it: place the ballast and "
+            "re-run buoyancy")
+
+    def test_a_requested_zero_water_density_is_refused_as_buoyancy_refuses_it(
+            self, tmp_path, monkeypatch):
+        """The two kinds must not disagree about the same part and params.
+
+        Parsing with `or` instead of `is None` swallows a falsy 0.0 and
+        silently substitutes fresh water, past the guard on the next line --
+        which is then unreachable for the one value it exists to catch.
+        `_run_buoyancy` carries a comment about making exactly this mistake;
+        this handler copied the surrounding shape and reproduced it four lines
+        away. Measured before the fix: `buoyancy` errored and `ballast_trim`
+        returned an analysis quoting water at 998.2 kg/m^3.
+        """
+        part = sc.box((20.0, 20.0, 30.0)).with_material(mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "zerodensity", part,
+                           {"resolutions": [32, 48], "water_density_kg_m3": 0.0})
+        assert msg["type"] == "error", msg
+        assert "positive" in msg["message"]
+
+    def test_an_infeasible_target_says_so_rather_than_returning_a_number(
+            self, tmp_path, monkeypatch):
+        """Past `separation + depth limit` no ballast of any mass can work."""
+        part = sc.box((20.0, 20.0, 30.0)).with_material(mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "infeasible", part,
+                           {"resolutions": [32, 48],
+                            "target_separation_mm": 500.0})
+
+        assert msg["type"] == "analysis", msg
+        assert self._quantity(msg, "hang upright")["value"] == 0.0
+        joined = " ".join(msg["notes"]).lower()
+        assert "infeasible" in joined, msg["notes"]
+        assert "caps the separation" in joined
+
+    def test_it_inherits_the_leak_refusal_rather_than_certifying_past_it(
+            self, tmp_path, monkeypatch):
+        """Every ballast figure is a difference of two forces a leak corrupts.
+
+        The 0.1mm-walled part is the one #175 and #186 were filed about. If the
+        buoyancy readout cannot certify it, neither can anything derived from
+        it -- and the note has to say why rather than leaving a bare False.
+        """
+        part = (sc.box((20.0, 20.0, 30.0))
+                - sc.sphere(9.9, center=(0.0, 0.0, 5.0))).with_material(
+            mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "leaktrim", part,
+                           {"resolutions": [32, 48]})
+
+        assert msg["type"] == "analysis", msg
+        assert msg["certifiable"] is False
+        assert "not certifiable" in " ".join(msg["notes"]).lower(), msg["notes"]
+
+
 class TestWhatItCannotSee:
     """Limitations pinned as tests, so they cannot be re-asserted away.
 

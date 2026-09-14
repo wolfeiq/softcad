@@ -56,6 +56,7 @@ const ANALYSIS_LABELS: Record<string, string> = {
   load_sensitivity: 'Load sensitivity',
   fraction_sensitivity: 'Fraction sensitivity',
   buoyancy: 'Buoyancy',
+  ballast_trim: 'Ballast and trim',
   mass_properties: 'Mass properties',
 }
 
