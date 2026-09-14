@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 234,
+  "next_id": 239,
   "tasks": [
     {
       "id": 1,
@@ -3153,6 +3153,66 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "h = 224.665 m, P0 = rho*g*h = 2.200000e6 Pa, drift P0/K = 1.000e-3. Exact column with rho(P) = rho0*exp(P/K): P = -K*ln(1 - rho0*g*h/K) = 2.201101e6 Pa, so (P - P0)/P = 5.0008e-4 -- ratio to the density drift 0.5000. `depth.py:66-71` against `depth.py:76-85`."
+    },
+    {
+      "id": 234,
+      "seq": 234,
+      "front": false,
+      "kind": "fix",
+      "title": "`_run_chamber_fill` takes the same `abs()` on `bc.kilopascals` that #230 just removed next door: a suction chamber gets a fill time for inflating it",
+      "why": "THE SAME DEFECT, ONE HANDLER OVER, AND #230 DID NOT LOOK. `softcad/api/ws.py:1540-1541`:\n\n    # Default the target to what the part is already driven at, so the analysis\n    # describes the design on screen rather than a hypothetical one.\n    target_kpa = float(params.get(\"target_pressure\", max(\n        abs(bc.kilopascals) for bc in pressures)))\n\nA part whose only chamber is authored at -20 kPa gets a fill time, a valve size and an air requirement for pressurising it to +20 kPa -- the opposite operation -- with no note anywhere in the payload. The comment is false for any negative chamber, and false for a mixed part too: a part at (-50, +20) defaults to 50 kPa, a pressure no chamber on it is driven at.\n\nAND THE GUARD WRITTEN FOR THIS CANNOT FIRE. Line 1543 is `if target_kpa <= 0`, which exists to catch exactly a non-positive target -- and `abs()` has already made it positive. A guard made unreachable by the line above it is the shape #230's own `abs()` had.\n\nREACHABLE BY THE SAME ROUTE #230 ESTABLISHED: `sim/boundary.py:170-179` has no validator, `tree/nodes.py:401` no sign guard, `ws.py:191` forwards `msg[\"value\"]` unvalidated. The panel hardcodes `target_pressure` from a `useState('20')` (SweepPanel.tsx:194, 691), so the defaulting path is reached from API, SDK and script callers rather than from the UI -- which is worse, not better: those are the callers with nothing on screen to contradict the number.\n\nINDEPENDENTLY OF THE DEFAULT, the compliance measurement is wrong for a suction part whatever target is passed. `volume_at` (ws.py:1591-1592) sets EVERY `AppliedPressure` to the positive sample value, so `dV/dP` for a chamber the document evacuates is measured by inflating it. That is a second, separate half.\n\nWHY THIS IS HIGH AND NOT MEDIUM: it is the fill time and the pump size. A user sizing a valve against it sizes it for the wrong direction, and `fill_report` cannot warn because it never sees a negative number.\n\nFIX: keep the sign in the default, let the `<= 0` guard do its job, and decide explicitly what a fill means for a suction chamber -- `fill_report` refuses a non-positive target and is right to, so the honest answer is probably a named refusal that says an evacuated chamber is vented rather than filled, not a silently mirrored number.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "`max(abs(k) for k in (-20.0,))` -> 20.0; for (-50.0, 20.0) -> 50.0. ws.py:1540-1543 shows `abs()` immediately followed by `if target_kpa <= 0:`. Compare ws.py:1856 as this commit left it: `design_kpa = sorted({float(bc.kilopascals) for bc in pressures if float(bc.kilopascals) != 0.0})`."
+    },
+    {
+      "id": 235,
+      "seq": 235,
+      "front": false,
+      "kind": "fix",
+      "title": "`load_factor` has an `abs()` in it, so a pressure chamber reads 1.0 both at the surface and at twice the cancellation depth -- opposite loads, one number",
+      "why": "THE PROPERTY ADDED TO REPLACE AN `abs()` CONTAINS ONE. `load_factor` is `abs(effective)/abs(design)`, and its docstring claims it \"is the one ratio that means the same thing for both signs: 1.0 at the surface, falling to 0.0 at the cancellation depth for a pressure chamber, rising through 2.0 at the load-doubling depth for a suction one\".\n\nIt does not mean the same thing. For a suction chamber the map is monotone and one-to-one. For a pressure chamber it is TWO-TO-ONE: it falls to 0.0 at the cancellation depth and then climbs back, reading exactly 1.0 again at twice that depth -- where the wall carries the full bench load in the OPPOSITE direction.\n\nMEASURED, a 20 kPa chamber in fresh water:\n\n    0.0000 m   load_factor 1.0000   effective +20.00 kPa\n    2.0424 m   load_factor 0.0000   effective  +0.00 kPa\n    4.0848 m   load_factor 1.0000   effective -20.00 kPa\n    6.0000 m   load_factor 1.9377   effective -38.75 kPa\n\nThe readings at 0 m and 4.0848 m are indistinguishable and describe opposite loads. The docstring stops at \"falling to 0.0\" and never mentions the return leg, so a renderer that reads `load_factor` for a pressure chamber at depth gets a magnitude with the direction silently removed -- which is the exact failure mode of the `abs()` that commit a45d4db exists to delete, one level up.\n\nAND THE NEW TEST CANNOT SEE IT. `test_load_factor_means_one_thing_for_both_signs` samples 0.0 m and 1.0 m only, both above the cancellation depth, so the whole return leg is untested. A test that samples one side of a turning point is not a test of a monotone claim.\n\nFIX: either document the two-to-one map and say `load_factor` is a magnitude that must be read beside the signed `effective_gauge_pa`, or make it signed and rename it. The second is probably right -- a number a renderer can use alone is worth more than one that needs a companion -- but the docstring's current claim has to go either way.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`depth_envelope(20e3, h).load_factor` for h = 0.0, 2.04241232587669, 4.08482465175338, 6.0 gives 1.0, 0.0, 1.0, 1.9377, with `effective_gauge_pa/1e3` = +20.00, +0.00, -20.00, -38.75. `test_load_factor_means_one_thing_for_both_signs` asserts only at 0.0 m and 1.0 m."
+    },
+    {
+      "id": 236,
+      "seq": 236,
+      "front": false,
+      "kind": "fix",
+      "title": "`_run_curl_curve` overwrites the document's own sign and sweeps a suction actuator at positive pressures, reporting the inflated mirror as its curl",
+      "why": "`ws.py:2265-2272` never looks at the document's pressure at all: it takes `pressures` from params, defaulting to `DEFAULT_CURL_PRESSURES`, and refuses any non-positive value with \"a zero-pressure curl is zero by definition\". Then `ws.py:2293-2294` does `replace(bc, kilopascals=kilopascals)` over every `AppliedPressure`.\n\nSo a part authored at -20 kPa is swept at +5..+40 kPa, and the returned sweep angle, curvature-per-kPa and plateau spread describe the inflated mirror of the user's design, with nothing in the payload recording that the sign was discarded.\n\nAND THE RIGHT ANSWER IS UNREACHABLE. `sim/curvature.py:actuator_curve` re-raises on `np.any(pressures <= 0)`, so a suction actuator cannot be swept in its own direction at all. The only answer the tool will give is the wrong one -- which is worse than a refusal, and a refusal is available.\n\nTHE SAME FAMILY AS #230 AND #231's chamber-fill half, and worth deciding once rather than three times: what does an analysis do when the document's sign is outside what its physics module accepts? Refuse by name, or sweep the magnitude and say so. Silently mirroring is the one answer that is never right.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "ws.py:2266 `if len(pressures) < 2 or any(p <= 0 for p in pressures):` -- the guard is on the REQUESTED sweep, not on the document. ws.py:2293-2294 `driven = [replace(bc, kilopascals=kilopascals) if isinstance(bc, AppliedPressure) else bc for bc in bcs]`. `sim/curvature.py:actuator_curve` raises on `np.any(pressures <= 0)`."
+    },
+    {
+      "id": 237,
+      "seq": 237,
+      "front": false,
+      "kind": "fix",
+      "title": "`cancellation_depth`'s new negative-design message divides by the density before `_check_density` runs, so a bad density raises ZeroDivisionError instead",
+      "why": "In the `if design_gauge_pa < 0.0` branch added by a45d4db, the error message's f-string computes `design_gauge_pa / (water_density_kg_m3 * GRAVITY_M_S2)` to quote the above-surface root -- and `_check_density` is only called AFTER that branch.\n\nSo a zero or negative density combined with a negative design gauge raises `ZeroDivisionError: float division by zero` instead of the ValueError that names the real problem. It is the one path in this module where the \"refuse with an explanation\" contract does not hold, and the explanation is what the module is for: every other guard in `depth.py` says what to do instead.\n\nMEASURED:\n\n    cancellation_depth(-20e3, 0.0)  -> ZeroDivisionError: float division by zero\n    cancellation_depth( 20e3, 0.0)  -> ValueError: water_density_kg_m3 is 0.0; it must be positive\n\nThe same ordering exists in `load_doubling_depth` and is harmless there only because its message does no arithmetic -- which makes it luck rather than design.\n\nFIX: move `_check_density(water_density_kg_m3)` above the sign branch in both functions.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "`.venv/Scripts/python.exe -c \"from softcad.depth import cancellation_depth; cancellation_depth(-20e3, 0.0)\"` -> ZeroDivisionError; the same call at +20e3 -> ValueError naming the density."
+    },
+    {
+      "id": 238,
+      "seq": 238,
+      "front": false,
+      "kind": "fix",
+      "title": "Both depth-envelope button tooltips still promise a cancellation depth, two lines above the paragraph saying a suction chamber has none",
+      "why": "`SweepPanel.tsx:428` and `:434` were not touched by a45d4db:\n\n    title=\"Ambient, effective gauge and cancellation depth in fresh water\"\n    title=\"The same, in sea water -- 2.7% denser, so it cancels 2.6% shallower\"\n\nThe paragraph added at `:447-451` says that for a chamber driven below its surroundings there is a load-doubling depth INSTEAD of a cancellation depth, and the handler now emits no cancellation quantity at all on that branch (`ws.py:1920-1926`). For a suction-only part both tooltips name a number the report will not contain, and they are the first thing a user reads -- a tooltip is what they hover before they click.\n\nThe density arithmetic in the second tooltip is correct (2.685% denser, 2.615% shallower, which round to the 2.7 and 2.6 printed). Only the promised quantity is stale.\n\nFIX: name both quantities, or name neither -- \"what the water leaves a chamber, in fresh water\" covers both branches without promising either.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "SweepPanel.tsx:428 and :434 against :448-450 (\"so instead of a cancellation depth there is a load-doubling depth\") and ws.py:1920-1926, where the suction branch emits `load-doubling depth at N kPa` and no cancellation quantity. Density check: 1025.0/998.2 - 1 = 2.685%; 1 - 1.9890107157952313/2.04241232587669 = 2.615%."
     }
   ]
 }
