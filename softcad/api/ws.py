@@ -3778,9 +3778,15 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
     among the typed rigid inclusions.
 
     **Closed form over the same measurement.** It runs the same two-grid pair
-    on the same parameters and gates on `_buoyancy_convergence`, the rule the
-    buoyancy readout itself uses, with the same terms -- so a number here
-    agrees with the number shown there for the same part and the same params.
+    on the same parameters and inherits `_buoyancy_convergence`, the rule the
+    buoyancy readout uses. It does NOT gate on the same terms, and #211 exists
+    because this sentence said it did: the upright quantity adds its own
+    two-grid mass gap, and reads `limit_converged` -- a term the rule computes
+    but `_run_buoyancy` never consults, since no quantity it reports depends on
+    the depth limit. So `certifiable` here can be False where the buoyancy
+    readout's is True.
+    Measured on a dense 20x20x30 box at [32,48] with a 14mm target: buoyancy
+    certifies, and this does not, on a 21.3% disagreement about the mass.
     That last clause is load-bearing: an earlier version parsed
     `water_density_kg_m3` with `or` where the buoyancy handler uses `is None`,
     so a requested 0.0 was silently replaced by fresh water here and refused
@@ -3798,7 +3804,8 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
     `buoyancy` to measure the real thing.
     """
     from ..buoyancy import (DEFAULT_UPRIGHT_MARGIN_MM, FRESH_WATER_KG_M3,
-                            GRAVITY_M_S2, buoyancy, trim)
+                            GRAVITY_M_S2, AttitudeState, attitude_state,
+                            attitude_verdict, buoyancy, trim)
     from ..report import TIER_ENVELOPES, Quantity
 
     resolutions = params.get("resolutions") or MASS_RESOLUTIONS
@@ -3933,17 +3940,27 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
     # and because `limit - shortfall` shrinks as the target approaches the
     # limit, the mass moves 1.7% at a 5mm target, 3.4% at 10mm, 21.3% at 14mm
     # and 49x at 14.58mm -- all shipped trustworthy with no band.
+    # ONE STATE, read four times instead of two booleans re-derived four ways.
+    # The value, the mark, the band and the prose below all come from these.
+    fine_state = attitude_state(report)
+    coarse_state = attitude_state(coarse_report)
     upright_gap = None
-    branches_agree = (
-        (report.already_upright, report.upright_feasible)
-        == (coarse_report.already_upright, coarse_report.upright_feasible))
+    branches_agree = fine_state is coarse_state
     if not branches_agree:
-        # The target falls BETWEEN the two grids' depth limits, so feasibility
-        # itself is a meshing artefact -- measured, 14.70mm is infeasible at 32
-        # and feasible at 48. There is no finite uncertainty for that, so none
-        # is invented.
         upright_trust = False
-    elif report.upright_feasible:
+        # Not every disagreement is bandless. When the grids straddle the
+        # TARGET -- one says already upright, the other says a ballast is
+        # needed -- they agree the answer is near zero and the feasible grid's
+        # own mass IS the band. When they straddle the depth LIMIT they
+        # disagree about whether any mass works at all, and no finite number
+        # spans that, so none is invented.
+        straddling_target = {fine_state, coarse_state} == {
+            AttitudeState.ALREADY, AttitudeState.FEASIBLE}
+        if straddling_target:
+            feasible_report = (report if fine_state is AttitudeState.FEASIBLE
+                               else coarse_report)
+            upright_gap = abs(float(feasible_report.upright_mass_g))
+    elif fine_state is AttitudeState.FEASIBLE:
         upright_gap = abs(float(report.upright_mass_g)
                           - float(coarse_report.upright_mass_g))
         scale = max(abs(float(report.upright_mass_g)),
@@ -3960,16 +3977,22 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
                              and convergence.limit_converged
                              and not fine.wall_unresolved)
     else:
-        # Already upright, or infeasible on both grids. 0.0 is a real answer in
-        # the first case and "no answer" in the second, so only the first is
-        # marked trustworthy -- the note cannot carry that, because the mark is
-        # what the UI keys on per quantity.
-        upright_trust = bool(report.already_upright and convergence.settled
+        # ALREADY or INFEASIBLE on both grids. 0.0 is a real answer in the
+        # first case -- none is needed -- and the ABSENCE of one in the second,
+        # where the note says no mass works. Only the first is marked, because
+        # the mark is what the UI and the exported report key on per quantity;
+        # the note cannot carry that distinction (#207).
+        upright_trust = bool(fine_state is AttitudeState.ALREADY
+                             and convergence.settled
                              and convergence.separation_converged
                              and not fine.wall_unresolved)
 
+    # `Quantity` refuses a non-finite value and types the field `float`, so
+    # there is no "no answer" to report here: 0.0 stands in for it, and the
+    # mark and the band are what separate the three states.
     upright_value = (float(report.upright_mass_g)
-                     if report.upright_feasible and branches_agree else 0.0)
+                     if fine_state is AttitudeState.FEASIBLE and branches_agree
+                     else 0.0)
     built.append(Quantity(
         name="ballast to hang upright",
         value=upright_value,
@@ -3988,23 +4011,46 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
         + flooded_hint)
 
     if not branches_agree:
-        # The grids disagree about whether ANY mass works, so neither branch's
-        # prose is the answer. Saying it plainly beats reporting the fine
-        # grid's number as though it were settled -- which is what this note
-        # did until the claim-check read the payload rather than the quantity.
-        notes.append(
-            f"Attitude: UNDETERMINED. The target of "
-            f"{report.target_separation_mm:g}mm falls between the two grids' "
-            f"depth limits -- {coarse.ballast_depth_limit_mm:,.3f}mm at the "
-            f"coarse grid and {fine.ballast_depth_limit_mm:,.3f}mm at the fine "
-            f"one -- so whether ANY ballast reaches it is a meshing artefact "
-            f"rather than a property of the part. The finer grid says "
-            f"{('yes, ' + format(report.upright_mass_g, ',.3f') + ' g')
-               if report.upright_feasible else 'no'}; the coarser says "
-            f"{('yes, ' + format(coarse_report.upright_mass_g, ',.3f') + ' g')
-               if coarse_report.upright_feasible else 'no'}. Raise the "
-            f"resolutions, or pick a target clear of the limit.")
-    elif report.already_upright:
+        # THREE unordered pairs, each naming different numbers. Until #209 this
+        # printed the depth-limit sentence for all of them, so a part whose
+        # grids straddled the TARGET was told its 1mm target fell between two
+        # limits near 14.7mm -- numbers with nothing to do with the case.
+        pair = {fine_state, coarse_state}
+        if pair == {AttitudeState.ALREADY, AttitudeState.FEASIBLE}:
+            notes.append(
+                f"Attitude: UNDETERMINED, and the disagreement is about the "
+                f"TARGET rather than the part. The two grids put the centre of "
+                f"buoyancy {fine.separation_mm:+.4g}mm and "
+                f"{coarse.separation_mm:+.4g}mm above the centre of mass, which "
+                f"straddle the {report.target_separation_mm:g}mm asked for, so "
+                f"one says the part is already there and the other asks for a "
+                f"little ballast. The finer grid: {attitude_verdict(report)}. "
+                f"The coarser: {attitude_verdict(coarse_report)}. Both agree "
+                f"the answer is near zero; the part sits within a grid step of "
+                f"the target.")
+        elif pair == {AttitudeState.FEASIBLE, AttitudeState.INFEASIBLE}:
+            notes.append(
+                f"Attitude: UNDETERMINED. The {report.target_separation_mm:g}mm "
+                f"target falls between the two grids' depth limits -- "
+                f"{coarse.ballast_depth_limit_mm:,.3f}mm at the coarse grid and "
+                f"{fine.ballast_depth_limit_mm:,.3f}mm at the fine one -- so "
+                f"whether ANY ballast reaches it is a meshing artefact rather "
+                f"than a property of the part. The finer grid: "
+                f"{attitude_verdict(report)}. The coarser: "
+                f"{attitude_verdict(coarse_report)}. Raise the resolutions, or "
+                f"pick a target clear of the limit.")
+        else:
+            notes.append(
+                f"Attitude: UNDETERMINED, and the two grids disagree about both "
+                f"the target and the limit. Separations "
+                f"{fine.separation_mm:+.4g}mm and {coarse.separation_mm:+.4g}mm "
+                f"against a {report.target_separation_mm:g}mm target; depth "
+                f"limits {fine.ballast_depth_limit_mm:,.3f}mm and "
+                f"{coarse.ballast_depth_limit_mm:,.3f}mm. The finer grid: "
+                f"{attitude_verdict(report)}. The coarser: "
+                f"{attitude_verdict(coarse_report)}. Nothing here is settled "
+                f"enough to act on.")
+    elif fine_state is AttitudeState.ALREADY:
         notes.append(
             f"Attitude: already at or past the {report.target_separation_mm:g}mm "
             f"margin -- the centre of buoyancy sits {fine.separation_mm:+.4g}mm "

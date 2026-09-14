@@ -714,6 +714,21 @@ class TestBallastTrimReachesTheBrowser:
             "a structural-zero ballast is a real answer, and the relative gap "
             "between two float residues must not unseat it")
 
+        # #210: ASSERT THE BRANCH, not just the outcome. Both assertions above
+        # also hold on the ALREADY branch, where the floor is never consulted
+        # -- so if the two structural-zero residues came out positive instead
+        # of negative this test would pass with the floor deleted, which is
+        # the defect it was written for one branch over. Only the FEASIBLE
+        # branch sets a band, so the band's presence is the branch.
+        assert upright["uncertainty"] is not None, (
+            "this must land on the FEASIBLE branch for the 1e-9 g floor to be "
+            "exercised at all; a band is what distinguishes it from ALREADY, "
+            "where the floor is never reached")
+        attitude = [n for n in msg["notes"] if n.startswith("Attitude:")][0]
+        assert "already at or past" not in attitude, (
+            "the ALREADY branch would satisfy both assertions above while "
+            "testing nothing about the floor")
+
     def test_a_target_between_the_two_grids_limits_is_not_given_a_band(
             self, tmp_path, monkeypatch):
         """Feasibility itself can be a meshing artefact.
@@ -777,6 +792,102 @@ class TestBallastTrimReachesTheBrowser:
             "the earlier report must still be listed, or the panel filters an "
             "empty list and its export links vanish")
         assert "ballast_trim" in msg["retained"], msg["retained"]
+
+    def test_every_attitude_branch_renders_its_own_state(
+            self, tmp_path, monkeypatch):
+        """#209's branch table. Its absence is why a wrong note shipped twice.
+
+        Before this test no assertion anywhere touched an attitude note --
+        `grep` for UNDETERMINED, "already at or past" or INFEASIBLE across
+        tests/ returned nothing -- so a29a485 replaced a note that reported the
+        wrong number with one that invented a cause, and the gate stayed green
+        both times.
+
+        Five reachable cases on one part. The last two are DISAGREEMENTS, and
+        they name different numbers: straddling the target is about the
+        separations, straddling the depth limit is about the limits. Printing
+        the limit sentence for both is the defect this closes.
+        """
+        part = sc.box((20.0, 20.0, 30.0)).with_material(mfield.uniform(DENSE))
+
+        def run(target):
+            msg = self._inject(tmp_path, monkeypatch, f"b{target}", part,
+                               {"resolutions": [32, 48],
+                                "target_separation_mm": target})
+            assert msg["type"] == "analysis", msg
+            note = [n for n in msg["notes"] if n.startswith("Attitude:")]
+            assert len(note) == 1, msg["notes"]
+            return msg, self._quantity(msg, "hang upright"), note[0]
+
+        # ALREADY on both grids: 0.0 is a real answer, and it keeps its mark.
+        msg, q, note = run(-5.0)
+        assert "already at or past" in note
+        assert q["value"] == 0.0 and q["trustworthy"] is True
+        assert q["uncertainty"] is None
+
+        # FEASIBLE on both: a mass, a band, and a mark.
+        msg, q, note = run(1.0)
+        assert "placed" in note and "below the centre of mass" in note
+        assert q["value"] > 0.0 and q["trustworthy"] is True
+        assert q["uncertainty"] is not None
+
+        # INFEASIBLE on both: 0.0 is the ABSENCE of an answer (#207), so the
+        # mark must not say otherwise -- it did until this commit.
+        msg, q, note = run(500.0)
+        assert "INFEASIBLE" in note
+        assert q["value"] == 0.0 and q["trustworthy"] is False, (
+            "0 g here means no mass works, not none needed; a clean mark on "
+            "that exports a row reading `ballast to hang upright: 0 g`")
+
+        # Straddling the DEPTH LIMIT: names the limits, no band.
+        msg, q, note = run(14.70)
+        assert "UNDETERMINED" in note and "depth limits" in note
+        assert "14.583" in note and "14.740" in note
+        assert q["trustworthy"] is False and q["uncertainty"] is None
+
+        # Straddling the TARGET: names the separations, and HAS a band --
+        # both grids agree the answer is near zero. This is the case that
+        # rendered the depth-limit sentence with numbers near 14.7mm for a
+        # target of 1e-16, and called an already-upright part "no".
+        msg, q, note = run(-1e-16)
+        assert "UNDETERMINED" in note and "about the TARGET" in note
+        assert "depth limits" not in note, (
+            "the limits have nothing to do with this disagreement; naming "
+            "them is the #209 defect")
+        assert "needs none" in note and "yes," in note, (
+            "the two grids' verdicts must READ differently -- `needs none` "
+            "and `unreachable` both printed as the bare word `no` before")
+        # The numbers, not just the phrasing: this note names the two
+        # SEPARATIONS, and naming the limits instead is the #209 defect.
+        assert "-5.851e-18" in note and "-5.32e-16" in note, note
+        assert q["trustworthy"] is False
+        assert q["uncertainty"] is not None, (
+            "unlike the limit straddle, this disagreement has a finite band")
+
+    def test_the_attitude_state_is_exclusive_by_construction(self):
+        """`already` and `feasible` cannot both hold, and it is asserted.
+
+        `trim` computes `feasible = (not already) and shortfall < limit`, so a
+        fourth combination means that branch logic changed -- and a silent
+        fall-through would render as whichever arm the reader wrote first,
+        which is how ALREADY and INFEASIBLE came to print the same word.
+        """
+        import dataclasses
+
+        from softcad.buoyancy import AttitudeState, attitude_state
+
+        part = sc.box((20.0, 20.0, 30.0)).with_material(mfield.uniform(DENSE))
+        result = buoyancy(part, resolution=32)
+        seen = set()
+        for target in (-5.0, 1.0, 500.0):
+            seen.add(attitude_state(trim(result, target_separation_mm=target)))
+        assert seen == set(AttitudeState), seen
+
+        impossible = dataclasses.replace(
+            trim(result, target_separation_mm=1.0),
+            already_upright=True, upright_feasible=True)
+        with pytest.raises(AssertionError, match="exclusive by construction"):
+            attitude_state(impossible)
 
     def test_the_coarse_trim_call_lives_in_the_ballast_handler(self):
         """The mistake this guards was silent and cost seventeen tests.

@@ -31,6 +31,7 @@ mass readout. Everything here describes the part as drawn.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Optional, Sequence, Tuple
 
 import numpy as np
@@ -362,3 +363,65 @@ def trim(
         target_separation_mm=float(target_separation_mm),
         reachable_separation_mm=reachable,
     )
+
+
+class AttitudeState(str, Enum):
+    """Which of three answers a `Trim` gives about hanging upright.
+
+    The state is THREE-WAY and was carried as two booleans -- `already_upright`
+    and `upright_feasible` -- re-derived independently for the reported value,
+    the trust mark, the uncertainty and the prose. Four readings of one fact is
+    how #207, #209 and #210 all arrived: the note printed the same word for
+    ALREADY and INFEASIBLE, which are opposite answers; the infeasible branch
+    marked 0.0 g trustworthy; and a test meant to pin one branch only reached
+    it by the sign of a float residue.
+
+    Naming it once is the fix. Everything downstream reads this.
+    """
+
+    #: The part meets the target already. 0.0 g is a real answer: none needed.
+    ALREADY = "already"
+    #: A ballast reaches the target. `upright_mass_g` is the smallest that does.
+    FEASIBLE = "feasible"
+    #: No mass placed inside this part reaches it. 0.0 g is NOT an answer here,
+    #: it is the absence of one, and the trust mark has to say so.
+    INFEASIBLE = "infeasible"
+
+
+def attitude_state(report: "Trim") -> AttitudeState:
+    """The one place the two booleans are turned into a state.
+
+    `(already=True, feasible=True)` is unreachable by construction -- `trim`
+    computes `feasible = (not already) and shortfall < limit`, so the second
+    conjunct cannot hold when the first does. It is asserted rather than
+    handled: a fourth case appearing means `trim`'s own branch logic changed,
+    and a silent fall-through would render as whichever arm came first.
+    """
+    already = bool(report.already_upright)
+    feasible = bool(report.upright_feasible)
+    assert not (already and feasible), (
+        "already_upright and upright_feasible are exclusive by construction in "
+        "`trim`; both set means that branch logic changed and every reader of "
+        "the attitude state is now guessing")
+    if already:
+        return AttitudeState.ALREADY
+    return AttitudeState.FEASIBLE if feasible else AttitudeState.INFEASIBLE
+
+
+def attitude_verdict(report: "Trim") -> str:
+    """One grid's answer, in words that distinguish the three states.
+
+    ALREADY and INFEASIBLE both rendered as the single word "no" until #209 --
+    "needs none" and "no mass reaches it" written identically, which is how a
+    part that already hung upright was told uprightness might be unreachable.
+    """
+    state = attitude_state(report)
+    if state is AttitudeState.ALREADY:
+        return "needs none"
+    if state is AttitudeState.FEASIBLE:
+        return f"yes, {report.upright_mass_g:,.3f} g"
+    # `:+.4g`, matching how `ws.py` formats the same quantity in its INFEASIBLE
+    # note. `:+.4f` renders a structural-zero cap as "+0.0000mm", and the
+    # degenerate parts this state arises on are exactly where that happens.
+    return (f"unreachable, caps at "
+            f"{report.reachable_separation_mm:+.4g}mm")
