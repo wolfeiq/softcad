@@ -3688,6 +3688,12 @@ class _BuoyancyConvergence:
     separation_converged: bool
     moment_gap: float
     settled: bool
+    #: The deepest-solid-point depth. Nothing read this until #205, and it is
+    #: an input to the ballast figures rather than to anything the buoyancy
+    #: readout reports -- which is how it went untested while every quantity
+    #: derived from it was marked trustworthy.
+    limit_gap: float
+    limit_converged: bool
 
 
 def _buoyancy_convergence(coarse, fine) -> _BuoyancyConvergence:
@@ -3746,6 +3752,8 @@ def _buoyancy_convergence(coarse, fine) -> _BuoyancyConvergence:
         separation_converged=signed_converged("separation_mm", 1e-9),
         moment_gap=gap("righting_moment_n_mm_per_rad"),
         settled=bool(fine.contained),
+        limit_gap=gap("ballast_depth_limit_mm"),
+        limit_converged=signed_converged("ballast_depth_limit_mm", 1e-9),
     )
 
 
@@ -3868,6 +3876,17 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
             "type": "error", "request_id": request_id, "message": str(exc)})
         return
 
+    # The SAME arguments on the coarse grid, so the upright mass has a two-grid
+    # gap of its own. `trim` raises only out of `mass_for`, which depends on the
+    # caller's densities and on `water_density_kg_m3` -- and both grids were
+    # given that from one `common` dict -- so this raises if and only if the
+    # call above did. No new error path, and no solver: `trim` is closed form.
+    coarse_report = trim(coarse, target_separation_mm=target,
+                         density_kg_m3=(None if ballast_density is None
+                                        else float(ballast_density)),
+                         solid_density_kg_m3=(None if solid_density is None
+                                              else float(solid_density)))
+
     convergence = _buoyancy_convergence(coarse, fine)
     reading = "flooded" if fine.cavities_flooded else "sealed"
     basis = (f"closed form over the buoyancy readout at {fine_res} cells against "
@@ -3899,24 +3918,65 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
         uncertainty=abs(_neutral_scale(report, fine) * convergence.net_gap
                         / GRAVITY_M_S2 * 1000.0))]
 
-    if report.already_upright:
-        upright_value, upright_trust = 0.0, bool(
-            convergence.settled and convergence.separation_converged
-            and not fine.wall_unresolved)
+    # GATED ON ITS OWN GAP, not on the separation's.
+    #
+    # This quantity is `M * shortfall / (limit - shortfall)`, and `limit` is the
+    # depth to the deepest solid point -- which `_buoyancy_convergence` does not
+    # test at all. It was gated on `separation_converged`, which is worse than
+    # untested: `signed_converged` returns True whenever both grids read under
+    # its 1e-9 floor, and on any uniform part the separation IS a structural
+    # zero. So the gate passed because the separation was noise, never because
+    # the ballast figure had settled, and it could not fail on precisely the
+    # parts whose mass is most grid-sensitive.
+    #
+    # Measured on a dense 20x20x30 box at [32,48]: the depth limit moves 1.06%,
+    # and because `limit - shortfall` shrinks as the target approaches the
+    # limit, the mass moves 1.7% at a 5mm target, 3.4% at 10mm, 21.3% at 14mm
+    # and 49x at 14.58mm -- all shipped trustworthy with no band.
+    upright_gap = None
+    branches_agree = (
+        (report.already_upright, report.upright_feasible)
+        == (coarse_report.already_upright, coarse_report.upright_feasible))
+    if not branches_agree:
+        # The target falls BETWEEN the two grids' depth limits, so feasibility
+        # itself is a meshing artefact -- measured, 14.70mm is infeasible at 32
+        # and feasible at 48. There is no finite uncertainty for that, so none
+        # is invented.
+        upright_trust = False
     elif report.upright_feasible:
-        upright_value, upright_trust = float(report.upright_mass_g), bool(
-            convergence.settled and convergence.separation_converged
-            and not fine.wall_unresolved)
+        upright_gap = abs(float(report.upright_mass_g)
+                          - float(coarse_report.upright_mass_g))
+        scale = max(abs(float(report.upright_mass_g)),
+                    abs(float(coarse_report.upright_mass_g)))
+        # The floor is not decoration. At a target the part already meets, both
+        # grids return a structural zero -- measured 8.78e-16 g against
+        # 9.54e-18 g, a 98.9% RELATIVE gap -- and a bare relative gate would
+        # stamp untrustworthy on every part needing no ballast. Max-scale for
+        # the reason `_buoyancy_convergence` gives: the fine value alone cannot
+        # see that the coarse one is noise.
+        converged = (scale <= 1e-9
+                     or upright_gap <= MASS_CONVERGED_CHANGE * scale)
+        upright_trust = bool(convergence.settled and converged
+                             and convergence.limit_converged
+                             and not fine.wall_unresolved)
     else:
-        upright_value, upright_trust = 0.0, bool(
-            convergence.settled and convergence.separation_converged
-            and not fine.wall_unresolved)
+        # Already upright, or infeasible on both grids. 0.0 is a real answer in
+        # the first case and "no answer" in the second, so only the first is
+        # marked trustworthy -- the note cannot carry that, because the mark is
+        # what the UI keys on per quantity.
+        upright_trust = bool(report.already_upright and convergence.settled
+                             and convergence.separation_converged
+                             and not fine.wall_unresolved)
+
+    upright_value = (float(report.upright_mass_g)
+                     if report.upright_feasible and branches_agree else 0.0)
     built.append(Quantity(
         name="ballast to hang upright",
         value=upright_value,
         unit="g",
         basis=basis,
-        trustworthy=upright_trust))
+        trustworthy=upright_trust,
+        uncertainty=upright_gap))
 
     notes.append(
         f"Neutral trim: {report.neutral_mass_g:+,.2f} g, POSITIVE means ADD and "
@@ -3927,7 +3987,24 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
            "ballast and for removing material that leaves a SEALED pocket. ")
         + flooded_hint)
 
-    if report.already_upright:
+    if not branches_agree:
+        # The grids disagree about whether ANY mass works, so neither branch's
+        # prose is the answer. Saying it plainly beats reporting the fine
+        # grid's number as though it were settled -- which is what this note
+        # did until the claim-check read the payload rather than the quantity.
+        notes.append(
+            f"Attitude: UNDETERMINED. The target of "
+            f"{report.target_separation_mm:g}mm falls between the two grids' "
+            f"depth limits -- {coarse.ballast_depth_limit_mm:,.3f}mm at the "
+            f"coarse grid and {fine.ballast_depth_limit_mm:,.3f}mm at the fine "
+            f"one -- so whether ANY ballast reaches it is a meshing artefact "
+            f"rather than a property of the part. The finer grid says "
+            f"{('yes, ' + format(report.upright_mass_g, ',.3f') + ' g')
+               if report.upright_feasible else 'no'}; the coarser says "
+            f"{('yes, ' + format(coarse_report.upright_mass_g, ',.3f') + ' g')
+               if coarse_report.upright_feasible else 'no'}. Raise the "
+            f"resolutions, or pick a target clear of the limit.")
+    elif report.already_upright:
         notes.append(
             f"Attitude: already at or past the {report.target_separation_mm:g}mm "
             f"margin -- the centre of buoyancy sits {fine.separation_mm:+.4g}mm "
@@ -3971,9 +4048,17 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
     # carry `certifiable` through unchanged. Constructed pair: volume moving
     # 10% between grids with net and separation both under 2% gives buoyancy
     # certifiable False and, under the dropped term, ballast_trim True.
+    # `upright_trust` is ANDed in, not `separation_converged` alone. The whole
+    # point of #205 is that the separation term is vacuous on a structural zero
+    # and measures a different quantity; leaving `certifiable` on it would fix
+    # the per-quantity mark and leave the headline flag saying the same wrong
+    # thing. Measured before this line changed: a target of 14.70mm, where the
+    # two grids disagree about whether any ballast works at all, still shipped
+    # certifiable True.
     certifiable = bool(convergence.settled and convergence.volume_converged
                        and convergence.net_converged
                        and convergence.separation_converged
+                       and upright_trust
                        and not fine.wall_unresolved)
     _retain_report(record, "Ballast and trim", "geometry", built, notes,
                    kind="ballast_trim")
@@ -3987,4 +4072,10 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
         "envelope": TIER_ENVELOPES["geometry"].to_dict(),
         "certifiable": certifiable,
         "notes": notes,
+        # #206: this was the one kind of fifteen that omitted it, and the panel
+        # does `(analysis?.retained ?? []).filter(...)`, so a ballast result on
+        # screen emptied the "also still exportable" list and every other
+        # report the server still held became unreachable from the UI. The
+        # panel's own comment says that is what this field exists to prevent.
+        "retained": list(record.reports),
     })

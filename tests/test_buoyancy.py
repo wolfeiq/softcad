@@ -661,6 +661,143 @@ class TestBallastTrimReachesTheBrowser:
         assert msg["type"] == "error", msg
         assert "positive" in msg["message"]
 
+    def test_the_upright_mass_carries_its_own_band_and_is_refused_when_it_moves(
+            self, tmp_path, monkeypatch):
+        """#205: it was gated on the separation, which is noise on these parts.
+
+        The value is `M * shortfall / (limit - shortfall)`, so as the target
+        approaches the depth limit a 1% disagreement about the limit becomes an
+        unbounded one about the mass. Measured on this part at [32,48]: 1.7% at
+        a 5mm target, 3.4% at 10mm, 21.3% at 14mm. All three shipped
+        trustworthy with no uncertainty, because `separation_converged` is True
+        from its 1e-9 floor whenever the separation is a structural zero --
+        which it is for every uniform part.
+        """
+        part = sc.box((20.0, 20.0, 30.0)).with_material(mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "band", part,
+                           {"resolutions": [32, 48], "target_separation_mm": 14.0})
+
+        assert msg["type"] == "analysis", msg
+        upright = self._quantity(msg, "hang upright")
+        assert upright["uncertainty"] is not None, (
+            "a figure that moves 21% between the grids already run must ship "
+            "the band it moved by")
+        assert upright["uncertainty"] > 1.0, upright
+        assert upright["trustworthy"] is False, (
+            "21% is ten times MASS_CONVERGED_CHANGE; nothing about this has "
+            "settled")
+
+    def test_a_part_needing_no_ballast_is_not_refused_by_the_relative_gate(
+            self, tmp_path, monkeypatch):
+        """The absolute floor, and it is not decoration.
+
+        A target of 0.0 on a uniform part is FEASIBLE -- the separation is a
+        structural zero, so the shortfall is a float residue and the ballast
+        that closes it is one too. Both grids return one: measured 8.78e-16 g
+        against 9.54e-18 g, a 98.9% RELATIVE gap between two numbers that are
+        both zero. A bare relative gate would stamp untrustworthy on a part
+        that needs no ballast, which is a worse regression than the defect the
+        gate was added for.
+
+        The target matters: -5.0 would take the already-upright branch and
+        never reach the floor at all, which is how an earlier version of this
+        test passed with the floor removed.
+        """
+        part = sc.box((20.0, 20.0, 30.0)).with_material(mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "floor", part,
+                           {"resolutions": [32, 48], "target_separation_mm": 0.0})
+
+        assert msg["type"] == "analysis", msg
+        upright = self._quantity(msg, "hang upright")
+        assert abs(upright["value"]) < 1e-6, upright
+        assert upright["trustworthy"] is True, (
+            "a structural-zero ballast is a real answer, and the relative gap "
+            "between two float residues must not unseat it")
+
+    def test_a_target_between_the_two_grids_limits_is_not_given_a_band(
+            self, tmp_path, monkeypatch):
+        """Feasibility itself can be a meshing artefact.
+
+        The depth limit is 14.5833mm at resolution 32 and 14.7401mm at 48, so a
+        target of 14.70mm is infeasible on one grid and feasible on the other.
+        There is no finite uncertainty for that disagreement, so none is
+        invented -- the mark goes False and the band stays None.
+        """
+        part = sc.box((20.0, 20.0, 30.0)).with_material(mfield.uniform(DENSE))
+        msg = self._inject(tmp_path, monkeypatch, "between", part,
+                           {"resolutions": [32, 48], "target_separation_mm": 14.70})
+
+        assert msg["type"] == "analysis", msg
+        upright = self._quantity(msg, "hang upright")
+        assert upright["trustworthy"] is False, upright
+        assert upright["uncertainty"] is None, (
+            "the two grids disagree about whether ANY mass works; a number "
+            "would be inventing a band across that")
+
+    def test_the_payload_lists_the_other_retained_reports(
+            self, tmp_path, monkeypatch):
+        """#206: this was the one kind of fifteen that omitted `retained`.
+
+        The panel does `(analysis?.retained ?? []).filter((k) => k !== kind)`,
+        so a ballast result on screen emptied the "also still exportable" list
+        and every OTHER report the server still held became unreachable from
+        the UI -- the regression the panel's own comment says the field exists
+        to prevent.
+
+        Two analyses on one socket, because that is the only way to exercise
+        the word "other". A single-kind session leaves `retained` holding just
+        this kind, and an assertion that this kind is in it passes against a
+        hardcoded list -- which is what the first version of this test did.
+        """
+        from fastapi.testclient import TestClient
+
+        from softcad.api.app import app
+        from softcad.tree.document import Document
+
+        part = sc.box((20.0, 20.0, 30.0)).with_material(mfield.uniform(DENSE))
+        fresh = self._fresh_store(tmp_path, monkeypatch)
+        client = TestClient(app)
+        project = client.post("/projects", json={"name": "retained"}).json()
+        record = fresh.get(project["id"])
+        record.document = Document()
+        record.document.compile = lambda: part
+
+        with client.websocket_connect(f"/ws/{project['id']}") as ws:
+            ws.receive_json()
+            ws.receive_json()
+            for kind in ("buoyancy", "ballast_trim"):
+                ws.send_json({"type": "run_analysis", "kind": kind,
+                              "request_id": kind,
+                              "params": {"resolutions": [32, 48]}})
+                msg = self._await_type(ws, "analysis", "error")
+                assert msg["type"] == "analysis", msg
+
+        assert "retained" in msg, sorted(msg)
+        assert "buoyancy" in msg["retained"], (
+            "the earlier report must still be listed, or the panel filters an "
+            "empty list and its export links vanish")
+        assert "ballast_trim" in msg["retained"], msg["retained"]
+
+    def test_the_coarse_trim_call_lives_in_the_ballast_handler(self):
+        """The mistake this guards was silent and cost seventeen tests.
+
+        `convergence = _buoyancy_convergence(coarse, fine)` appears in BOTH
+        handlers, so a one-shot replace put the new `trim(coarse, ...)` call
+        into `_run_buoyancy`, which does not import `trim`. The suite caught it
+        as `name 'trim' is not defined`, but only indirectly -- nothing said
+        where the call belonged.
+        """
+        import inspect
+
+        from softcad.api import ws
+
+        assert "trim(coarse" in inspect.getsource(ws._run_ballast_trim), (
+            "the coarse-grid trim call is what gives the upright mass its "
+            "two-grid band; without it the quantity has no uncertainty")
+        assert "trim(coarse" not in inspect.getsource(ws._run_buoyancy), (
+            "`_run_buoyancy` does not import `trim`, so a call there is a "
+            "NameError on every buoyancy request")
+
     def test_an_infeasible_target_says_so_rather_than_returning_a_number(
             self, tmp_path, monkeypatch):
         """Past `separation + depth limit` no ballast of any mass can work."""
