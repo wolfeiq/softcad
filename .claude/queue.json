@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 266,
+  "next_id": 270,
   "tasks": [
     {
       "id": 1,
@@ -3588,6 +3588,54 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "closing_gripper drift over [z_w, z_w-cell, z_w+cell]: res 48 gives 11.15% / 10.86% / 11.71% / 11.62% at n = 128/256/512/1024; res 64 gives 2.11%; res 96 gives 0.66%. pneunet_finger: 0.41% / 0.61% / 0.00% at res 48/64/96. pneumatic_gripper: 0.00% at all three."
+    },
+    {
+      "id": 266,
+      "seq": 266,
+      "front": false,
+      "kind": "fix",
+      "title": "`PRESSURISED_PRESET_ERROR` is quoted as a distance from a closed form in two new shipped sites, and `xpbd.py` formally RETRACTED that framing",
+      "why": "`frontend/src/tierDiff.ts` now says \"`PRESSURISED_PRESET_ERROR` records errors FROM closed form of 0.451 against 0.106 -- the solver lands ABOVE it, not under\", and `frontend/src/tierDiff.check.ts` repeats it as \"45.1% against 10.6% FROM closed form under pressure, the solver landing ABOVE it in both cases\".\n\n`softcad/sim/xpbd.py`, in the annotation block DIRECTLY ABOVE that constant, forbids both halves:\n\n    **RETRACTED as a distance from a closed form.** ... The underlying growth\n    figures are reproducible, and the *relative* comparison between solver\n    settings on the identical geometry still says something about the solver.\n    But \"45% from the closed form\" does not: the field varies 35x across the\n    sphere and its mean only happens to land near 1.0. Anchor the whole outer\n    surface before quoting any number here as accuracy.\n\nAND THE DIRECTION IS BACKWARDS TOO, contradicted twice in the same file: `xpbd.py:701-702` says \"At the pressure where the closed form is actually in its domain, Tier 1 UNDER-predicts growth by 8-17%\", and `xpbd.py:709-711` records that re-anchoring the whole outer surface leaves the ratio at 0.4516 (20 kPa) and 0.4818 (2 kPa) -- BELOW 1.0, not above. The 1.4507/1.1062 ratios the \"ABOVE\" clause rests on are the box-clamped rows the retraction withdraws.\n\nHOW IT HAPPENED, AND IT IS THE WORSE HALF. Rule 11 flagged that the first draft said \"45.1% of closed form\" and that the direction read as under-predicting; I corrected \"of\" to \"FROM\" and added \"the solver lands ABOVE it\". That fixed the preposition and shipped a retracted framing plus a false direction, in the load-bearing specification of `shouldDrawDiff`, in the commit whose whole subject was prose that disagreed with code. A correction that does not check whether the underlying claim is still live is not a correction.\n\nFIX: the comparison that survives the retraction is the RELATIVE one -- preview against accurate on identical geometry -- which is all this docstring needs. Say that preview and accurate differ measurably on the same part under pressure, cite the ratio between them rather than either number as an accuracy, and do not restate a distance from closed form anywhere. Check the annotation block before quoting the constant again.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "`softcad/sim/xpbd.py` immediately before `PRESSURISED_PRESET_ERROR = {\"preview\": 0.451, \"accurate\": 0.106}` carries the RETRACTED note quoted above. `xpbd.py:701-702` and `:709-711` give under-prediction of 8-17% and re-anchored ratios 0.4516 / 0.4818, both below 1.0. The new sites are `frontend/src/tierDiff.ts` (shouldDrawDiff's docstring) and `frontend/src/tierDiff.check.ts` (the new preview-vs-accurate check's comment)."
+    },
+    {
+      "id": 267,
+      "seq": 267,
+      "front": false,
+      "kind": "fix",
+      "title": "`PROBLEMS.md` A5 still states the retained-TIER rule, so the completeness sweep stopped at the frontend in the commit whose subject is partial fixes",
+      "why": "d6431a1's own message says \"A wording fix that corrects most of the sites is the defect it is fixing\", and makes a checkable claim -- that grepping the frontend for the rule's wrong noun returns nothing. THAT CLAIM HOLDS. The sweep was scoped to the frontend, and `PROBLEMS.md` is not.\n\n`PROBLEMS.md:268-270` still reads: \"`store.ts` keeps `baselineSolve` -- the last result from a *different* tier -- and the toolbar reads ... Only a different tier is retained, so a repeat solve cannot quietly collapse the pair.\" Under the fix's own reasoning that is false: `retainBaseline` retains across preview/accurate, which is one tier.\n\n`PROBLEMS.md:283` also still reads \"five of the six tier pairs have no vertex correspondence\" -- the sentence this same commit corrected to \"QUALITY pairs\" at `tierDiff.ts:93` and `Viewport.tsx:133`.\n\nWHY IT MATTERS MORE THAN A STALE DOC. `PROBLEMS.md` is where the A5 feature is SPECIFIED, and it names `retainBaseline` and `tierDiff.ts` directly. A reader who goes there for the rule now reads the opposite of every site in the code -- so the repo has two canonical statements that disagree, which is the condition the commit set out to remove rather than relocate.\n\nFIX: correct both sentences in `PROBLEMS.md` A5, and when a rule is restated across a repo, sweep the documents that specify it rather than only the files that implement it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`PROBLEMS.md:268-270` and `:283` against `frontend/src/tierDelta.ts` `retainBaseline`, `frontend/src/tierDiff.ts:93` and `frontend/src/components/Viewport.tsx:133` as d6431a1 left them. `git grep -niI \"same tier|different tier|same-tier|different-tier|tier pairs\" -- frontend` returns nothing, so the frontend half of the claim is true."
+    },
+    {
+      "id": 268,
+      "seq": 268,
+      "front": false,
+      "kind": "fix",
+      "title": "`shouldDrawDiff`'s docstring cites xpbd.py's comparability rule as SUPPORT for drawing the pair, and that rule's own conclusion is the opposite",
+      "why": "`frontend/src/tierDiff.ts` lists, among the reasons preview/accurate must be drawn, \"that module's own rule is that two solves are comparable only at equal substeps\". preview is 16 substeps and accurate is 32 -- SO THAT RULE SAYS THIS PAIR IS NOT COMPARABLE. It is evidence against the paragraph's conclusion, offered as evidence for it.\n\nAND THE RULE IS LIVE ELSEWHERE, WHICH MAKES THIS A TAKEN SIDE RATHER THAN A SLIP. `xpbd.py:439-443` states the rule and says it is \"the measured basis for the guard `compare_materials` already applies\"; `softcad/sim/compare.py:153-163` raises `ValueError(\"compare_materials needs quality='accurate', ...\")` whenever quality is not accurate and more than one material is compared. So the SERVER refuses a non-accurate solve in a comparison while the VIEWPORT now documents the mixed pair as the case it exists for.\n\nTHE SIDE IS DEFENSIBLE AND THAT IS WHY THIS IS MEDIUM, NOT HIGH. The A5 view's purpose is to show HOW WRONG the fast quality was -- a different use from ranking designs against each other, which is what `compare_materials` guards. But #57's commit claimed in terms that it was not taking a side (\"this is an independent defect in `shouldDrawDiff`'s own specification\"), and it took one in the single place that claims otherwise.\n\nFIX: say the distinction out loud in the docstring -- comparing preview against accurate to SEE the gap is exactly what the substep rule warns you about, and that is the point of the view, whereas using either number as an answer is what the rule forbids. Cite `compare_materials`' guard as the contrast rather than leaving the two silently opposed.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`softcad/sim/xpbd.py:439-443`: \"two solves are comparable only at equal substeps ... `preview` and `accurate` answers are not interchangeable -- which is the measured basis for the guard `compare_materials` already applies.\" `softcad/sim/compare.py:153-163` raises on `quality != 'accurate'` with more than one material. `frontend/src/tierDiff.ts` cites the first sentence as a reason to draw the pair."
+    },
+    {
+      "id": 269,
+      "seq": 269,
+      "front": false,
+      "kind": "fix",
+      "title": "d6431a1's message cites `Toolbar.tsx:111-112` for the inline tier derivation; it is at 112-113",
+      "why": "The substance is right and was correctly retracted in that commit: an unnamed `tierOf()` does exist in three places, so #56's premise that the tier concept lives \"only as a string prefix inside `TIER_LABELS` and at `ws.py:754`\" was overstated. The `ws.py` coordinates are exact.\n\nOnly the Toolbar line is off by one: `Toolbar.tsx:112` is `const envelope = envelopes.find(` and `:113` carries the ternary; `:111` is `}, [])`.\n\nNo consequence beyond a reader landing two lines short, and it is in the commit message rather than in code -- filed because this session has now shipped four line-number citations that moved, and a cheap habit of pasting the grep output rather than transcribing it would end the class.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "`frontend/src/components/Toolbar.tsx:111` is `}, [])`; `:112-113` hold the `envelopes.find` call and the `quality === 'accurate' || quality === 'preview' ? 'tier1' : quality` ternary. `softcad/api/ws.py:1053-1054` and `:1094-1095` are as cited."
     }
   ]
 }
