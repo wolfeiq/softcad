@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 275,
+  "next_id": 279,
   "tasks": [
     {
       "id": 1,
@@ -3727,6 +3727,54 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "`softcad/api/ws.py`: the note is appended unconditionally in `_run_waterline`\n(search for \"WHETHER IT STAYS UPRIGHT IS NOT ANSWERED\"; it follows the\n`if offset_resolved:`/`else:` pair and is not itself guarded). The same `built` list\nappends `Quantity(name=\"metacentric height GM\", ...)` when\n`gm_centre is not None and not fine.root_is_interval`, with a basis reading\n\"KB + BM - KG with BM = I/V ... cavities classified by the volume grid's 3D fill\".\nBoth reach the browser in one `analysis` message. Line numbers deliberately omitted:\nthey moved when #273 inserted `_run_level_trim` above them, and citing the pre-#273\npositions is how a reference rots."
+    },
+    {
+      "id": 275,
+      "seq": 275,
+      "front": false,
+      "kind": "fix",
+      "title": "`station_limit_mm` is a supporting-plane distance, not a reach along the ray, so the default ballast position can land OUTSIDE the solid",
+      "why": "`softcad/waterline.py` computes `reach = (centres[occupied] - com) @ direction` and takes `reach.max()` -- the maximum PROJECTION onto the offset direction over every occupied cell. That is the distance to the SUPPORTING PLANE perpendicular to the direction, and it is attained at whichever corner sticks out furthest, which is not on the ray through the centre of mass.\n\n`leveltrim.py` then uses it as the default `station_mm` and places the ballast at `com + station * direction` -- a point ON that ray. So whenever the offset direction is off-axis, the station exceeds the distance the ray actually travels inside the part, and the route prints \"PLACE x g AT (...) mm\" naming a point outside the solid.\n\nTHE DOCSTRINGS ASSERT THE OPPOSITE ERROR DIRECTION, WHICH IS WHAT MAKES THIS HIGH RATHER THAN MEDIUM. `waterline.py` says it is \"measured over the same `occupied` mask as `draft_mm` and `freeboard_mm`, so it is a property of cell CENTRES and is SHORT by up to one cell -- the conservative direction, since a short station overstates the ballast needed\". The `ballast station` basis in `ws.py` repeats it. Both are wrong in the unsafe direction: the figure is LONG, not short, and a long station UNDERSTATES the ballast needed, because `m = M * offset / (station - offset)` shrinks as the station grows. So the route hands the user too little ballast AND a place to put it that is not inside the part.\n\nTHE GAP IS UNBOUNDED, NOT A CELL. For a box of half-extents (a, b) and a direction at angle t, the max-projection is `a*cos t + b*sin t` while the ray exits at `min(a/cos t, b/sin t)`. The difference grows with the transverse extent and has no bound in cells at all. The one-cell claim describes the `occupied`-mask discretisation only, which is the smaller of the two errors and the only one I thought about.\n\nFIX: measure the distance the RAY travels, not the projection. Either march the ray from the centre of mass and take the last occupied sample, or accept the supporting-plane figure and stop calling it a reach -- but then the default station must not be placed on the ray, and the note must not name a position. The first is what the feature promises. Whichever way it goes, `test_it_follows_the_offset_direction_rather_than_an_axis` needs a companion that asserts the default ballast position is INSIDE the solid, which is the property no current test checks and the one that would have caught this.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "Sponson fixture at res 64: `dir=(-0.99762, 0.06892, 0)`, `com_x=3.1204`, `station_limit=23.7053` -> ballast x = -20.5286 against a hull face at x = -20, so the field reads sdf = +0.5286mm (outside), and 0.5286 > half a cell (0.4397). A diagonal-pod variant (hull 60x20x30, pod at (36,14,-6), same cavity) at res 96: `dir=(-0.8825,-0.4703,0)`, station 33.7855, position (-27.05,-14.81,-0.46), sdf = +4.81mm = 6.25 cells outside, against a claimed bound of one cell."
+    },
+    {
+      "id": 276,
+      "seq": 276,
+      "front": false,
+      "kind": "fix",
+      "title": "`improved` is a bare comparison with no noise floor, so `certifiable` and three `trustworthy` flags turn on a difference smaller than the route's own uncertainty",
+      "why": "`leveltrim.py` sets `improved=bool(after < offset)` with no tolerance. `ws.py` derives `certifiable = bool(offset_resolved and fine.improved)` from it, and it is also the `trustworthy` flag on THREE quantities: `levelling ballast`, `horizontal offset after ballast` and `offset remaining`.\n\nEVERY OTHER VERDICT IN THIS ROUTE IS GATED AGAINST THE TWO-GRID GAP. `offset_resolved` is `abs(fine.offset_before_mm) > offset_gap`, and the route even attaches `uncertainty=abs(fine.offset_after_mm - coarse.offset_after_mm)` to the very number `improved` is computed from -- and then compares that number without it. The uncertainty is measured, reported, and ignored one line later.\n\nThis is the shape this project keeps filing against itself: a threshold decided on the wrong side of its own noise floor. It is medium rather than high because the failure is a verdict flipping near zero improvement, where the practical answer (\"this station barely helps\") is the same either way -- but the flag is what the panel colours on, and `certifiable` is what `_retain_report` carries into the export.\n\nFIX: `improved = (offset - after) > gap`, with the gap passed in the way `offset_floor_mm` already is, or computed in the handler where both grids are in scope. Note that this makes `improved` three-valued in effect -- better, worse, or indistinguishable -- and the third case deserves its own note rather than being folded into one of the other two.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Sponson at the production 64/96 pair. `station_mm=2.8`: before 0.33089mm, after 0.33448mm, difference 0.00359mm against a reported uncertainty of 0.00445mm -- 0.81x -- and the route emits \"THIS BALLAST MAKES THE TRIM WORSE\" with `certifiable=False`. `station_mm=2.9`: gain 0.00783mm against a gap of 0.00429mm, 1.83x, and the route returns `certifiable=True` with three `trustworthy=True` marks."
+    },
+    {
+      "id": 277,
+      "seq": 277,
+      "front": false,
+      "kind": "fix",
+      "title": "the infeasible refusal blames the part's shape when the CALLER supplied the station, and its own two numbers contradict it",
+      "why": "`leveltrim.py` returns `feasible=False` whenever `station <= offset`, and `station` may be the caller's own `station_mm` rather than the reach limit. `ws.py` then sends: \"no ballast anywhere in this part levels it ... the solid reaches only {station_limit_mm}mm that way from the centre of mass ... That is the floating analogue of `ballast_trim`'s `upright_feasible`, and it is a property of the shape rather than of the grid.\"\n\nWhen the station came from the request, BOTH claims are false. Ballast elsewhere in the part levels it fine, and the cause is the argument, not the shape. Worse, the message quotes `station_limit_mm` as the reach -- so it reports a reach 208x larger than the offset it has just said cannot be cancelled, in the same sentence.\n\nTHE TWO CASES ARE GENUINELY DIFFERENT and want different messages: a reach limit below the offset IS a property of the shape and IS the `upright_feasible` analogue; a supplied station below the offset is a bad argument and should say so, and should say what the reach limit is so the caller can pick a workable one.\n\nFIX: separate them in `LevelTrim` -- the infeasibility is `station_limit_mm <= offset`, and a supplied station inside the offset is its own refusal. The handler already knows which it has, because `params.get(\"station_mm\")` is right there.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Over the wire, seed `closing_gripper`, params `{\"resolutions\":[24,32], \"station_mm\":0.05}`: \"no ballast anywhere in this part levels it. The offset is 0.1191mm and the solid reaches only 24.72mm that way from the centre of mass... it is a property of the shape rather than of the grid.\" A ballast at the default 24.72mm station levels the same part (offset_resolved passes by 9.25x). 24.72 / 0.1191 = 208x."
+    },
+    {
+      "id": 278,
+      "seq": 278,
+      "front": false,
+      "kind": "fix",
+      "title": "`ballast station` ships `trustworthy=True` with no uncertainty, while the two grids the route already ran disagree on it by more than a cell",
+      "why": "`ws.py` reports `ballast station` with `trustworthy=True` and no `uncertainty`, and its basis claims the reach is \"SHORT by up to one cell\". When `station_mm` is not supplied the value IS `station_limit_mm`, which depends on the grid twice over -- through the `occupied` mask AND through the offset direction that the reach is projected onto. The route holds `coarse.station_limit_mm` and neither compares it nor reports it.\n\nEvery other quantity in this payload carries a two-grid gate. An unconditional `True` on a number nothing verified is exactly the trust-mark pattern this project keeps finding, and here it sits on the number a user would physically act on -- where to drill the hole.\n\nRELATED TO THE HIGH FINDING BUT SEPARATE. That one is about the quantity being the wrong geometric measure; this one is about it being unverified even on its own terms. Fixing the measure does not make it converged, and the gap below is measured on the figure as it currently stands.\n\nFIX: gate it like the rest -- `abs(fine - coarse)` as the uncertainty and a relative comparison for `trustworthy` -- and correct the basis, which asserts a one-cell bound the measurement does not support.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Sponson: `station_limit_mm` = 23.705299 at res 64 and 22.706357 at res 96, a 0.99894mm (4.4%) disagreement against cells of 0.8794mm and 0.5863mm -- 1.14 and 1.70 cells. The direction itself moves from (-0.99762, +0.06892, 0) to (-0.99999, -0.00264, 0), the y-component changing sign."
     }
   ]
 }
