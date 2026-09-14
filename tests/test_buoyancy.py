@@ -433,6 +433,63 @@ class TestTheDeepestSolidPoint:
         assert result.ballast_depth_limit_mm > 0.0
 
 
+class TestTheDepthLimitIsOnTheAskedAxis:
+    """#196: it was measured along +Z and used against any `up`."""
+
+    def test_it_is_conservative_on_every_axis_not_just_z(self):
+        """`buoyancy()` did not pass `up` to `displaced_volume`, so the depth
+        was always a +Z projection while the subtraction used the caller's
+        axis. Measured before the fix: box(10,20,60) with up=+X reported a
+        29.653mm limit against a true 5.0mm -- six times too DEEP, which is the
+        direction that promises a ballast placement the part cannot hold.
+        """
+        cases = [
+            (sc.box((10.0, 20.0, 60.0)), (1.0, 0.0, 0.0), 5.0),
+            (sc.box((60.0, 20.0, 10.0)), (1.0, 0.0, 0.0), 30.0),
+            (sc.box((60.0, 20.0, 10.0)), (0.0, 1.0, 0.0), 10.0),
+            (sc.box((20.0, 20.0, 30.0)), (0.0, 0.0, 1.0), 15.0),
+        ]
+        for shape, up, true_limit in cases:
+            result = buoyancy(shape.with_material(mfield.uniform(DENSE)),
+                              resolution=48, up=up)
+            assert result.ballast_depth_limit_mm <= true_limit + 1e-9, (
+                f"up={up} reports {result.ballast_depth_limit_mm} against a true "
+                f"{true_limit}: depth the part does not have")
+            assert result.ballast_depth_limit_mm > 0.5 * true_limit
+
+    def test_it_does_not_move_when_the_part_does(self):
+        """A depth below the centre of mass is translation-invariant.
+
+        This is the assertion that makes the defect obvious rather than merely
+        wrong-looking: before the fix, moving the part 100mm along the up axis
+        moved its "depth below the centre of mass" by 99.315mm. Only the
+        lattice phase may shift it, which is a fraction of a cell.
+        """
+        material = mfield.uniform(DENSE)
+        here = buoyancy(sc.box((10.0, 20.0, 60.0)).with_material(material),
+                        resolution=48, up=(1.0, 0.0, 0.0))
+        moved = buoyancy(
+            sc.box((10.0, 20.0, 60.0), center=(100.0, 0.0, 0.0)).with_material(material),
+            resolution=48, up=(1.0, 0.0, 0.0))
+        drift = abs(moved.ballast_depth_limit_mm - here.ballast_depth_limit_mm)
+        assert drift <= here.cell_mm, (
+            f"the limit moved {drift}mm under a rigid translation, more than "
+            f"the {here.cell_mm}mm cell: the depth and the separation are being "
+            "projected on different axes")
+
+    def test_a_displaced_volume_from_another_axis_is_refused(self):
+        """The `up` field exists to make this checkable, so it is checked.
+
+        A caller passing `displaced=` to reuse a measurement can hand over one
+        taken on a different axis. Silently subtracting it gives a number that
+        is not a depth, which is exactly how #196 shipped.
+        """
+        part = sc.box((10.0, 20.0, 60.0)).with_material(mfield.uniform(DENSE))
+        elsewhere = displaced_volume(part, resolution=48, up=(0.0, 0.0, 1.0))
+        with pytest.raises(ValueError, match="measured along"):
+            buoyancy(part, resolution=48, up=(1.0, 0.0, 0.0), displaced=elsewhere)
+
+
 class TestTheTrimAlgebra:
     """Closed form over an already-measured `Buoyancy`. No solver, no sampling."""
 

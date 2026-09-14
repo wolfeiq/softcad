@@ -655,7 +655,7 @@ def displaced_volume(
     axis = np.asarray(up, dtype=np.float64)
     norm = float(np.linalg.norm(axis))
     if norm == 0.0:
-        raise ValueError("`up` must not be the zero vector")
+        raise ValueError("`up` must be a non-zero direction")
     axis = axis / norm
     occupied = distance <= 0.0
     if not occupied.any():

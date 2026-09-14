@@ -145,9 +145,32 @@ def buoyancy(
     the bounds.
     """
     if displaced is None:
-        displaced = displaced_volume(field, resolution=resolution, bounds=bounds)
+        displaced = displaced_volume(field, resolution=resolution,
+                                     bounds=bounds, up=up)
     if mass is None:
         mass = mass_properties(field, resolution=resolution, bounds=bounds)
+
+    # The depth below is a projection on `up`, and `displaced.lowest_solid_mm`
+    # is a projection on whatever axis IT was measured along. Subtracting one
+    # from the other across two axes is not a depth: measured, box(10,20,60)
+    # with up=+X reported a 29.653mm limit against a true 5.0mm, and moving the
+    # part 100mm in x moved the "depth below the centre of mass" by 99.315mm,
+    # which a depth cannot do. That is what this check exists to catch, and the
+    # `up` field on DisplacedVolume exists to make it checkable.
+    _axis_check = np.asarray(up, dtype=np.float64)
+    _axis_norm = float(np.linalg.norm(_axis_check))
+    if _axis_norm == 0.0:
+        raise ValueError("`up` must be a non-zero direction")
+    _axis_check = _axis_check / _axis_norm
+    if not np.allclose(np.asarray(displaced.up, dtype=np.float64),
+                       _axis_check, atol=1e-9):
+        raise ValueError(
+            f"the displaced volume was measured along {tuple(displaced.up)} but "
+            f"buoyancy was asked for {tuple(float(v) for v in _axis_check)}. The "
+            "depth to the deepest solid point is a projection on one axis and "
+            "the separation is a projection on the other, so combining them "
+            "gives a number that is not a depth. Re-measure `displaced` with "
+            "the same `up`, or let this compute it.")
 
     if mass.centre_of_mass_mm is None or mass.mass_g is None:
         raise ValueError(
