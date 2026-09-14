@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 191,
+  "next_id": 195,
   "tasks": [
     {
       "id": 1,
@@ -2581,6 +2581,54 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "box(120,30,30) - sphere(10) - cylinder(r=vent/2, axis=\"z\") through the wall. vent 2.0mm: r64 cell 1.9149, vent 1.04 cells, sign 1 conservative 1, wall_unresolved False; r96 cell 1.2766, vent 1.57 cells, sign 0 conservative 1, wall_unresolved True. vent 2.5mm: r96 vent 1.96 cells, sign 0 conservative 1, True. vent 6.0mm clear at both. pneunet_finger's supply channel is radius max(wall/2, 0.8) = 1.25mm, i.e. 2.5mm across, per softcad/library/actuators.py:487-490."
+    },
+    {
+      "id": 191,
+      "seq": 191,
+      "front": false,
+      "kind": "fix",
+      "title": "unseen_cavity_mm3 is documented as a lower bound on what was missed, unconditionally, and the commit's own false-positive part disproves it",
+      "why": "`softcad/measure.py` says `unseen_cavity_mm3` is \"a genuine LOWER bound on what was missed, since every one of these components is a missed void\", and `softcad/buoyancy.py` says \"When `wall_unresolved` is True this is a LOWER bound on what was missed\". Both unconditional.\n\nThe same commit documents and PINS a case where nothing was missed and the field is still non-zero -- the vented-beside part, where the sign mask is right at both shipped grids and the unseen component is a real open duct. Measured at HEAD:\n\n    box(80,40,40) - sphere(8.0,z=+10) - sphere(3.0,(25,0,-8)) - cylinder(r=0.8,h=20,(25,0,-16))\n      r64:  unseen 1  unseen_mm3  54.2  fires True\n      r96:  unseen 1  unseen_mm3  69.2  fires True\n      r128: unseen 0  unseen_mm3   0.0  fires False\n      r192: unseen 0                    fires False\n\nThe duct resolves at 128, so the part is genuinely open and nothing is missed at any resolution. At 64 and 96 the \"lower bound on what was missed\" is bounding a void of ZERO. A caller reading either docstring takes the number as a bound on a real error and could size ballast against it.\n\nTHIS IS THE SAME OVERCLAIM #187 WAS FILED TO REMOVE, RELOCATED. 22ee9cd correctly narrowed `conservative_cavity_mm3` -- the whole-mask sum bounds nothing in particular -- and then asserted the one-directional claim about the unseen sum instead. `_conservative_enclosed`'s own docstring says the mask \"errs in both directions\"; `unseen_cavity_mm3`'s says it only errs in one.\n\n`ws.py`'s shipped note gets this right: it says the reading \"brackets two cases and does not tell them apart\". The two dataclass docstrings that feed it do not.\n\nFIX: say it bounds from below the void of the components no cavity covers, and that whether those components correspond to a missed cavity or to a real passage the mask sealed is exactly what the bracket cannot decide. Do not weaken the note, which is already correct.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Measured at HEAD with `displaced_volume`: the vented-beside part reads unseen 1 / 54.2mm3 at r64, unseen 1 / 69.2mm3 at r96, unseen 0 at r128 and r192. tests/test_buoyancy.py's `test_a_real_narrow_passage_beside_a_resolved_cavity_is_refused` pins this part as a documented false positive, so the commit asserts both that nothing was missed and that the field lower-bounds what was missed."
+    },
+    {
+      "id": 192,
+      "seq": 192,
+      "front": false,
+      "kind": "fix",
+      "title": "The leak note and the gate ignore cavities_flooded, so a flooded reading that a missed cavity cannot corrupt is told its numbers are wrong and is refused",
+      "why": "`ws.py` ships \"Displaced volume, buoyant force and the centre of buoyancy are all reported as though that region were open, so if it is in fact sealed they are wrong by its worth\", and sets `certifiable = ... and not wall_unresolved`. Neither consults `fine.cavities_flooded`.\n\nUnder the FLOODED reading `buoyancy()` returns `displaced.solid_mm3` and `displaced.solid_centroid_mm`. Those are integrals of `fraction` alone -- no flood fill, no `enclosed`, no cavity detection enters them. A missed cavity cannot corrupt them. So for that reading the sentence is false and the refusal is unearned.\n\nMEASURED at HEAD on the two-chamber part, rho=2000, r96:\n\n    flooded=True :  displaced 10576.50mm3   separation -0.00000mm   wall_unresolved True\n    flooded=False:  displaced 11464.16mm3   separation +0.38227mm   wall_unresolved True\n    analytic solid = 20*20*30 - 4/3*pi*6^3 - 4/3*pi*4.99^3 = 10574.76mm3\n\nThe flooded reading is right to 0.016% and its separation is the correct structural zero for a uniform solid. The SEALED reading is the one that is wrong (+0.38227 against an analytic -0.06437). The gate refuses both and the note tells the user both are suspect.\n\n#186 MAKES THIS NEWLY REACHABLE. Before it, any part with a resolved cavity was immune to the gate, so a flooded caller on a multi-chamber part never saw this. That is the hollow-swimmer shape, and a swimmer's chambers flooding is a real design case rather than a corner.\n\nFIX, and it is small: gate and note only on the sealed reading. When `cavities_flooded` is True the bracket is still worth REPORTING -- the caller may have chosen flooded wrongly -- but as \"these chambers may not be sealed the way you said\", not as \"your numbers are wrong by this much\", and it should not touch `certifiable` for quantities that cannot depend on it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`buoyancy()` under the flooded branch returns `displaced.solid_mm3`/`solid_centroid_mm`, which `displaced_volume` computes as `fraction * volume_per_cell` sums -- `_enclosed_mask` and `_conservative_enclosed` feed only the envelope and the cavity fields. Measured r96 on box(20,20,30)-sphere(6.0,z=5)-sphere(4.99,z=-10) at rho=2000: flooded displaced 10576.50mm3, separation -0.00000mm, wall_unresolved True, and the analytic solid is 10574.76mm3."
+    },
+    {
+      "id": 193,
+      "seq": 193,
+      "front": false,
+      "kind": "fix",
+      "title": "Three places call 471.7mm3 the volume actually unaccounted for; it is a lower bound and the real figure is 520.5mm3",
+      "why": "`ws.py`'s comment calls it \"the 471.7mm3 actually unaccounted for, measured\", and `test_the_unseen_volume_counts_only_the_components_no_cavity_covers`'s docstring says \"the real figure is 472mm3\". The commit message repeats the ws.py wording.\n\n`measure.py` and the same test's own inline comment four lines below say the opposite, correctly: \"Analytic V_B = 4/3*pi*4.99^3 = 520.5mm3. A LOWER bound, so under it.\"\n\nThe volume the envelope actually fails to account for is 520.5mm3. 471.7 is what the eroded mask forms, which bounds it from below. Naming the bound as the quantity is the same upper/lower confusion #187 was filed to remove, surviving in the prose that describes the fix.\n\nFIX: \"471.7mm3, which bounds from below the 520.5mm3 actually unaccounted for\".",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "Recomputed at r96 on the two-chamber part: the unseen component is 15292 cells, 471.70mm3, with zero sign-enclosed cells; the analytic sphere(4.99) is 520.46mm3. The test's assertion `400.0 < d.unseen_cavity_mm3 < 520.5` already encodes the correct relationship while its docstring calls 472 the real figure."
+    },
+    {
+      "id": 194,
+      "seq": 194,
+      "front": false,
+      "kind": "fix",
+      "title": "22ee9cd's message reports the invariant test as five seen and three unseen components; it is four and four",
+      "why": "The commit message says `test_a_generous_component_is_wholly_seen_or_wholly_unseen` \"walks every component of three parts at two resolutions -- eight components, five wholly seen and three wholly unseen\". Eight is right, the split is not.\n\nNothing asserts the split, so nothing breaks. But the tally is the evidence offered for how much of the invariant the test exercises, and it is off by one in each direction -- which matters only because that test is the whole reason the containment predicate is called exact rather than heuristic.\n\nRe-ran the test's exact fixture loop: part0 has 2 components at each resolution (1 seen, 1 unseen each), part1 has 1 at each (unseen, the 0.1mm wall leaks at both), part2 has 1 at each (seen). Total 8, seen 4, unseen 4.\n\nFIX: correct it wherever the tally is repeated. Consider asserting the split in the test so the number cannot drift from the fixture again.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "The three fixtures at resolutions 32 and 64 via `_grow_until_contained(field, lo, hi, cell, 2, 6)`: 8 components total, 4 wholly seen and 4 wholly unseen, against the message's \"five wholly seen and three wholly unseen\"."
     }
   ]
 }
