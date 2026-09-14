@@ -444,6 +444,13 @@ export default function SweepPanel() {
             water.
           </p>
           <p className="param-note">
+            A chamber driven <em>below</em> its surroundings is the opposite case and gets its own
+            reading. The water does not cancel a suction, it adds to it &mdash; so instead of a
+            cancellation depth there is a <strong>load-doubling depth</strong>, where the column
+            alone matches the design suction and the wall carries twice what it carried on the
+            bench. A &minus;20 kPa chamber reaches that at the same 2.04 m.
+          </p>
+          <p className="param-note">
             The depth field starts blank on purpose. It is the one input here the tool cannot guess:
             a default depth would be a number this program made up about your design, sitting at the
             top of a report about your part.

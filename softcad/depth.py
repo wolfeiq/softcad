@@ -28,6 +28,17 @@ That is what separates this from the drag tier, deferred again here because a
 quadratic drag law needs a `Cd` this project has no basis to choose. #195
 records the prior deferral on the same grounds.
 
+**Both signs, and they are different questions.** A positive design gauge is a
+chamber pushed above its surroundings, and the water takes from it until
+nothing is left -- that is `cancellation_depth`. A NEGATIVE one is a chamber
+held below its surroundings, and the water does not take from it at all; it
+pushes the same way the chamber already pulls, so the load only grows. Those
+are opposite behaviours and they get separately named quantities, because the
+alternative -- one field whose meaning depends on a sign the reader has to
+notice -- is a near relative of the failure `buoyancy.py:461-467` records
+against itself: "each time the case was identified correctly and the wrong
+numbers were named for it".
+
 **It reports pressure, never survival.** Whether a wall crushes under external
 pressure is a shell-buckling question needing a measured modulus, and this
 project has none -- Mary's answer of 2026-09-13. `PRODUCT.md:120` names the
@@ -40,6 +51,7 @@ fails, and nothing in this module says it does.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Optional
 
 from .buoyancy import FRESH_WATER_KG_M3, GRAVITY_M_S2, SEA_WATER_KG_M3
 from .sim.pneumatic import ATMOSPHERIC_PRESSURE
@@ -57,6 +69,7 @@ __all__ = [
     "effective_gauge",
     "hydrostatic_pressure",
     "incompressible_depth_limit",
+    "load_doubling_depth",
 ]
 
 #: Isothermal bulk modulus of water near 20 C, Pa. A datasheet value like every
@@ -114,13 +127,16 @@ def effective_gauge(design_gauge_pa: float, depth_m: float,
                     water_density_kg_m3: float = FRESH_WATER_KG_M3) -> float:
     """What a chamber held at `design_gauge_pa` has left against its surroundings.
 
-    The design gauge minus the column. NEGATIVE IS ALLOWED AND IS THE ANSWER:
-    below the cancellation depth the surroundings squeeze harder than the
-    chamber pushes, and returning a clamped zero would hide exactly the case
-    this function exists to expose.
+    The design gauge minus the column, and it is correct for EITHER sign of
+    `design_gauge_pa`: the wall sees `chamber_absolute - ambient`, which is
+    `(atm + design) - (atm + rho*g*h)`, and the atmospheres cancel whatever
+    the design gauge is doing.
 
-    `design_gauge_pa` must be positive for the same reason `fill_report` insists
-    on it -- a chamber driven at or below atmosphere is not being filled.
+    A NEGATIVE RESULT IS ALLOWED AND IS THE ANSWER. For a pressure chamber it
+    means the surroundings squeeze harder than the chamber pushes, past the
+    cancellation depth; for a suction chamber it is the answer at every depth,
+    growing. Returning a clamped zero would hide exactly the cases this
+    function exists to expose.
     """
     _check_design(design_gauge_pa)
     return design_gauge_pa - hydrostatic_pressure(depth_m, water_density_kg_m3)
@@ -135,10 +151,55 @@ def cancellation_depth(design_gauge_pa: float,
     quotes its headline figures at -- twelve of its lines, `BEST_MEASURED_CURVATURE`
     included -- reaches zero effective gauge at 2.04 m in fresh water and
     1.99 m in sea water: wading depth.
+
+    POSITIVE DESIGN GAUGES ONLY, and the refusal is the physics rather than a
+    convenience. Setting `effective_gauge(design, h) = 0` gives
+    `h = design / (rho*g)`, which for a negative design gauge is a depth ABOVE
+    the surface -- a place `_check_depth` refuses to call a depth at all. A
+    suction chamber is never cancelled by the water at any depth; it is
+    deepened. `load_doubling_depth` is the question that has an answer there.
     """
     _check_design(design_gauge_pa)
+    if design_gauge_pa < 0.0:
+        raise ValueError(
+            f"design_gauge_pa is {design_gauge_pa}, a chamber held BELOW its "
+            "surroundings, and the water never cancels such a load -- it adds "
+            "to it at every depth. The root of the cancellation equation is "
+            f"{design_gauge_pa / (water_density_kg_m3 * GRAVITY_M_S2):.4g} m, "
+            "above the surface. Ask `load_doubling_depth` instead."
+        )
     _check_density(water_density_kg_m3)
     return design_gauge_pa / (water_density_kg_m3 * GRAVITY_M_S2)
+
+
+def load_doubling_depth(design_gauge_pa: float,
+                        water_density_kg_m3: float = FRESH_WATER_KG_M3) -> float:
+    """Depth at which a SUCTION chamber's wall load has doubled, in metres.
+
+    `|design_gauge| / (rho*g)`, which is the same arithmetic as
+    `cancellation_depth` and emphatically not the same fact -- so it has its
+    own name. Where a pressure chamber loses all of its load at that depth, a
+    chamber held below its surroundings has gained an equal one: the column
+    alone now matches the design suction, and the wall carries twice what it
+    carried on the bench.
+
+    Measured, a chamber at -20 kPa in fresh water: at 2.0424 m the wall sees
+    exactly -40.00 kPa against the -20 kPa it was drawn for. The bug this replaces
+    printed the same 2.04 m as a CANCELLATION depth, which is the opposite
+    reading of the same number.
+
+    Negative design gauges only, for the mirror of the reason
+    `cancellation_depth` takes positive ones.
+    """
+    _check_design(design_gauge_pa)
+    if design_gauge_pa > 0.0:
+        raise ValueError(
+            f"design_gauge_pa is {design_gauge_pa}, a chamber held ABOVE its "
+            "surroundings, whose load the water reduces rather than doubles. "
+            "Ask `cancellation_depth` instead."
+        )
+    _check_density(water_density_kg_m3)
+    return -design_gauge_pa / (water_density_kg_m3 * GRAVITY_M_S2)
 
 
 @dataclass(frozen=True)
@@ -163,10 +224,28 @@ class DepthEnvelope:
     design_gauge_pa: float
     #: Absolute pressure of the surroundings at `depth_m`, Pa.
     ambient_pa: float
-    #: What is left to push with, Pa. Negative below `cancellation_depth_m`.
+    #: The load across the wall, Pa, signed. For a pressure chamber it falls
+    #: with depth and goes negative past `cancellation_depth_m`; for a suction
+    #: chamber it is negative everywhere and grows in magnitude.
     effective_gauge_pa: float
-    #: Depth at which `effective_gauge_pa` reaches zero, metres.
-    cancellation_depth_m: float
+    #: Depth at which `effective_gauge_pa` reaches zero, metres -- or None for
+    #: a suction chamber, which never reaches it. `None` rather than a number
+    #: with a footnote: a reader who sees a figure here is entitled to read it
+    #: as a cancellation, and the bug this field was corrected for printed
+    #: exactly that for a chamber that has none.
+    cancellation_depth_m: Optional[float]
+    #: Depth at which a SUCTION chamber's wall load reaches twice its bench
+    #: value, metres -- or None for a pressure chamber, whose load falls.
+    load_doubling_depth_m: Optional[float]
+
+    @property
+    def suction(self) -> bool:
+        """Whether this chamber is held BELOW its surroundings.
+
+        The sign of the design gauge, named once so that no other property has
+        to re-derive it and no renderer has to notice it.
+        """
+        return self.design_gauge_pa < 0.0
 
     @property
     def cancelled(self) -> bool:
@@ -175,8 +254,28 @@ class DepthEnvelope:
         `<= 0`, so the cancellation depth itself counts as cancelled: at
         exactly that depth the chamber and its surroundings are at the same
         pressure and there is no net push either way.
+
+        FALSE FOR A SUCTION CHAMBER AT EVERY DEPTH, including zero. The
+        bare `effective_gauge_pa <= 0.0` test would read True for every
+        negative design gauge everywhere, putting a chamber that was never
+        being inflated under "the surroundings hold it at X, so there is
+        nothing left to inflate it with" -- both wrong and the most misleading
+        sentence available. It never rendered, because the module refused a
+        negative design gauge before it could; admitting the sign is what makes
+        this test necessary.
         """
-        return self.effective_gauge_pa <= 0.0
+        return not self.suction and self.effective_gauge_pa <= 0.0
+
+    @property
+    def load_factor(self) -> float:
+        """Wall load as a multiple of what the chamber carries on the bench.
+
+        `|effective| / |design|`, and it is the one ratio that means the same
+        thing for both signs: 1.0 at the surface, falling to 0.0 at the
+        cancellation depth for a pressure chamber, rising through 2.0 at the
+        load-doubling depth for a suction one.
+        """
+        return abs(self.effective_gauge_pa) / abs(self.design_gauge_pa)
 
     @property
     def fraction_remaining(self) -> float:
@@ -185,7 +284,20 @@ class DepthEnvelope:
         1.0 at the surface, 0.0 at the cancellation depth, negative below it.
         A ratio rather than a difference because it is the form a reader can
         carry between chambers at different design pressures.
+
+        A PRESSURE CHAMBER'S QUANTITY, and it raises rather than answering for
+        a suction one. The arithmetic returns `1 + column/|design|` there --
+        greater than one, growing with depth -- and the word "remaining" makes
+        that read as a chamber gaining capability as it sinks. Use
+        `load_factor`, which is the same magnitude under a name that is true.
         """
+        if self.suction:
+            raise ValueError(
+                "fraction_remaining is meaningless for a chamber held below "
+                "its surroundings: nothing is being spent, so nothing remains. "
+                f"The wall load is {self.load_factor:.4g}x its bench value -- "
+                "ask `load_factor`."
+            )
         return self.effective_gauge_pa / self.design_gauge_pa
 
     @property
@@ -200,14 +312,25 @@ class DepthEnvelope:
 
 def depth_envelope(design_gauge_pa: float, depth_m: float,
                    water_density_kg_m3: float = FRESH_WATER_KG_M3) -> DepthEnvelope:
-    """The whole envelope for one chamber, in one call."""
+    """The whole envelope for one chamber, in one call.
+
+    Exactly one of `cancellation_depth_m` and `load_doubling_depth_m` is set,
+    decided by the sign of the design gauge. Two fields rather than one
+    sign-dependent field, because a single number whose MEANING flips on a
+    sign is the failure this project spent three cycles on in `buoyancy.py`.
+    """
+    design = float(design_gauge_pa)
+    suction = design < 0.0
     return DepthEnvelope(
         depth_m=float(depth_m),
         water_density_kg_m3=float(water_density_kg_m3),
-        design_gauge_pa=float(design_gauge_pa),
+        design_gauge_pa=design,
         ambient_pa=ambient_at_depth(depth_m, water_density_kg_m3),
-        effective_gauge_pa=effective_gauge(design_gauge_pa, depth_m, water_density_kg_m3),
-        cancellation_depth_m=cancellation_depth(design_gauge_pa, water_density_kg_m3),
+        effective_gauge_pa=effective_gauge(design, depth_m, water_density_kg_m3),
+        cancellation_depth_m=(None if suction
+                              else cancellation_depth(design, water_density_kg_m3)),
+        load_doubling_depth_m=(load_doubling_depth(design, water_density_kg_m3)
+                               if suction else None),
     )
 
 
@@ -232,9 +355,29 @@ def _check_density(water_density_kg_m3: float) -> None:
 
 
 def _check_design(design_gauge_pa: float) -> None:
-    if design_gauge_pa <= 0.0:
+    """Zero is refused, either sign is accepted, and full vacuum is the floor.
+
+    NEGATIVE USED TO BE REFUSED HERE and that was the defect: `sim/xpbd.py`,
+    `sim/tier2.py` and `sim/p2.py` all apply an `AppliedPressure` as
+    `forces -= area * kilopascals*1e3`, linear and signed, so a chamber held
+    below its surroundings is a load this project can already solve. Refusing
+    it here pushed the caller into taking `abs()`, which silently reported a
+    suction chamber as a pressure one.
+
+    `fill_report` still refuses a non-positive TARGET, and that is right for
+    it: a fill is a fill. This is a different question about the same number.
+    """
+    if design_gauge_pa == 0.0:
         raise ValueError(
-            f"design_gauge_pa is {design_gauge_pa}; it must be positive, in Pa "
-            "GAUGE. A chamber at or below atmosphere is not being filled, which "
-            "is the same guard `fill_report` applies to its target."
+            "design_gauge_pa is zero, so the chamber sits at its surroundings "
+            "and there is no design pressure for the water to act on. A "
+            "boundary condition at 0 kPa is not a driven chamber."
+        )
+    if design_gauge_pa < -ATMOSPHERIC_PRESSURE:
+        raise ValueError(
+            f"design_gauge_pa is {design_gauge_pa}, a suction deeper than full "
+            f"vacuum: the chamber's absolute pressure would be "
+            f"{ATMOSPHERIC_PRESSURE + design_gauge_pa:g} Pa, which is below "
+            "zero and does not exist. A perfect vacuum is "
+            f"{-ATMOSPHERIC_PRESSURE:g} Pa gauge and is the floor."
         )

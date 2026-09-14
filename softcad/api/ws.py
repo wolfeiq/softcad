@@ -1730,6 +1730,14 @@ async def _run_depth_envelope(websocket, record, params: dict, request_id) -> No
     depth, so that is the whole of the test -- see
     `depth.incompressible_depth_limit`.
 
+    **Both signs of `kilopascals`, and they are opposite questions.** A chamber
+    above its surroundings loses load with depth and is eventually cancelled; a
+    chamber below them gains load and never is. `sim/xpbd.py`, `sim/tier2.py`
+    and `sim/p2.py` all apply an `AppliedPressure` as `forces -= area * P`,
+    linear and signed, so a suction chamber is a load this project already
+    solves -- and for one cycle this handler took `abs()` of it and reported it
+    as its own opposite.
+
     **It reports pressure, never survival.** Whether a wall crushes needs a
     shell-buckling analysis and a measured modulus, and this project has
     neither. `PRODUCT.md:120` names the related unbuilt item.
@@ -1738,9 +1746,9 @@ async def _run_depth_envelope(websocket, record, params: dict, request_id) -> No
     figure until its own task is done; folding a silent correction into a
     different kind would leave the wrong number on screen under the old name.
     """
-    from ..depth import (FRESH_WATER_KG_M3, GRAVITY_M_S2, MAX_DENSITY_DRIFT,
-                         SEA_WATER_KG_M3, depth_envelope, hydrostatic_pressure,
-                         incompressible_depth_limit)
+    from ..depth import (ATMOSPHERIC_PRESSURE, FRESH_WATER_KG_M3, GRAVITY_M_S2,
+                         MAX_DENSITY_DRIFT, SEA_WATER_KG_M3, depth_envelope,
+                         hydrostatic_pressure, incompressible_depth_limit)
     from ..report import TIER_ENVELOPES, Quantity
     from ..sim.boundary import AppliedPressure
 
@@ -1832,16 +1840,40 @@ async def _run_depth_envelope(websocket, record, params: dict, request_id) -> No
 
     # DISTINCT pressures, not one per boundary condition. Two chambers driven at
     # the same value have the same envelope, and reporting it twice would read
-    # as two findings. `abs` because a vacuum chamber's sign says which way it
-    # pulls, not how much pressure the water has to cancel.
-    design_kpa = sorted({abs(float(bc.kilopascals)) for bc in pressures})
-    design_kpa = [p for p in design_kpa if p > 0.0]
+    # as two findings.
+    #
+    # THE SIGN IS KEPT. This line took `abs()` for one cycle, under a comment
+    # claiming a vacuum chamber's sign "says which way it pulls, not how much
+    # pressure the water has to cancel" -- wrong physics, stated confidently,
+    # one line above the code it justified. A negative `kilopascals` is a
+    # chamber held BELOW its surroundings, and the column does not cancel that
+    # load, it adds to it: -20 kPa at 1 m is -29.79 kPa across the wall, where
+    # `abs()` reported +10.21 kPa cancelled at 2.04 m. Out by 40 kPa and in the
+    # wrong direction, marked certifiable.
+    #
+    # Sorted ascending on the SIGNED value, so the suction chambers come first
+    # and the note about which cancels first can say what it means.
+    design_kpa = sorted({float(bc.kilopascals) for bc in pressures
+                         if float(bc.kilopascals) != 0.0})
     if not design_kpa:
         await websocket.send_json({
             "type": "error", "request_id": request_id,
             "message": "every pressure boundary condition on this part is at "
-                       "zero kPa, so there is no design pressure for the water "
-                       "to cancel. Set one and run this again.",
+                       "zero kPa, so the chambers sit at their surroundings and "
+                       "there is no design pressure for the water to act on. "
+                       "Set one and run this again.",
+        })
+        return
+    too_deep = [kpa for kpa in design_kpa
+                if kpa * KPA_TO_PA < -ATMOSPHERIC_PRESSURE]
+    if too_deep:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"a chamber at {too_deep[0]:g} kPa gauge is a suction "
+                       f"deeper than full vacuum -- its absolute pressure would "
+                       f"be below zero. A perfect vacuum is "
+                       f"{-ATMOSPHERIC_PRESSURE / KPA_TO_PA:.3f} kPa gauge and "
+                       "is the floor.",
         })
         return
 
@@ -1880,18 +1912,49 @@ async def _run_depth_envelope(websocket, record, params: dict, request_id) -> No
             basis=f"the design gauge less the column, and negative is the "
                   f"answer rather than an error; {basis}",
             trustworthy=sound))
-        built.append(Quantity(
-            name=f"cancellation depth at {kpa:g} kPa",
-            value=env.cancellation_depth_m, unit="m",
-            basis=f"design gauge / (rho*g), the depth at which the effective "
-                  f"gauge reaches zero; {basis}",
-            trustworthy=sound))
+        # TWO NAMES, NOT ONE FIELD WITH A SIGN. `|design| / (rho*g)` is the
+        # same arithmetic on both branches and emphatically not the same fact:
+        # a pressure chamber has lost all of its load at that depth, a suction
+        # chamber has gained an equal one. Printing both under "cancellation
+        # depth" is what the repaired defect did.
+        if env.suction:
+            built.append(Quantity(
+                name=f"load-doubling depth at {kpa:g} kPa",
+                value=env.load_doubling_depth_m, unit="m",
+                basis=f"|design gauge| / (rho*g), the depth at which the column "
+                      f"alone matches the design suction, so the wall carries "
+                      f"twice its bench load; {basis}",
+                trustworthy=sound))
+        else:
+            built.append(Quantity(
+                name=f"cancellation depth at {kpa:g} kPa",
+                value=env.cancellation_depth_m, unit="m",
+                basis=f"design gauge / (rho*g), the depth at which the effective "
+                      f"gauge reaches zero; {basis}",
+                trustworthy=sound))
     quantities = [q.to_dict() for q in built]
 
     notes = []
     for kpa, env in zip(design_kpa, envelopes):
         left = env.effective_gauge_pa / KPA_TO_PA
-        if env.cancelled:
+        if env.suction:
+            # NOT the cancelled branch. Letting the sign through on its own
+            # would have routed every suction chamber here at every depth
+            # including zero, since `cancelled` was a bare `effective <= 0` --
+            # telling a user that a chamber which was never being inflated has
+            # "nothing left to inflate it with". That never shipped: the old
+            # `_check_design` refused a negative design gauge outright, which
+            # is what pushed the handler into `abs()` in the first place. It is
+            # the trap the fix had to avoid, not a bug it repaired.
+            notes.append(
+                f"A chamber at {kpa:g} kPa gauge is held BELOW its "
+                f"surroundings, and the water does not cancel that load -- it "
+                f"adds to it. At {depth_m:g} m the wall carries "
+                f"{left:+.2f} kPa, {env.load_factor:.2f}x its bench value, and "
+                f"it keeps growing with depth. It reaches twice the bench load "
+                f"at {env.load_doubling_depth_m:.2f} m. There is no depth at "
+                f"which this chamber is cancelled.")
+        elif env.cancelled:
             notes.append(
                 f"A chamber at {kpa:g} kPa gauge is fully cancelled at "
                 f"{env.cancellation_depth_m:.2f} m in this water, and "
@@ -1921,12 +1984,18 @@ async def _run_depth_envelope(websocket, record, params: dict, request_id) -> No
         "needing a measured modulus, which this project does not have "
         "(Mary, 2026-09-13); PRODUCT.md:120 records the unbuilt item.")
     if len(design_kpa) > 1:
+        # "the lowest cancels first" was true only while every design pressure
+        # was positive. With the sign kept, the lowest is the deepest SUCTION,
+        # which never cancels at all.
+        positives = [kpa for kpa in design_kpa if kpa > 0.0]
+        order = (f"the smallest positive one, {min(positives):g} kPa, is the "
+                 f"first to be cancelled" if positives else
+                 "none of them is a pressure the water can cancel")
         notes.append(
             f"This part has {len(pressures)} pressure boundary conditions at "
             f"{len(design_kpa)} distinct pressures, and each is reported "
             "separately. They are independent: the water takes the same column "
-            "off every chamber, so the lowest design pressure is the one that "
-            "cancels first.")
+            f"off every chamber, so {order}.")
     if not sound:
         notes.append(
             f"At {depth_m:g} m the constant-density assumption behind rho*g*h "

@@ -28,7 +28,8 @@ from softcad.depth import (ATMOSPHERIC_PRESSURE, FRESH_WATER_KG_M3,
                            MAX_DENSITY_DRIFT, SEA_WATER_KG_M3,
                            WATER_BULK_MODULUS_PA, ambient_at_depth,
                            cancellation_depth, depth_envelope, effective_gauge,
-                           hydrostatic_pressure, incompressible_depth_limit)
+                           hydrostatic_pressure, incompressible_depth_limit,
+                           load_doubling_depth)
 
 #: The pressure this project's own actuator figures are quoted at.
 DESIGN_PA = 20.0e3
@@ -107,6 +108,82 @@ class TestTheSignIsTheAnswer:
         assert env.cancelled is False
 
 
+class TestASuctionChamberIsTheOppositeCaseAndSaysSo:
+    """#230. `abs()` on the design pressure reported a suction chamber as a
+    pressure one, and the whole 27-test suite passed because every test used a
+    positive pressure. The sign is the one thing this module cannot get wrong
+    quietly, so it is pinned in both directions.
+
+    THE PHYSICS, stated once: the wall sees `chamber_absolute - ambient`, which
+    is `(atm + design) - (atm + rho*g*h) = design - rho*g*h` for either sign.
+    For a positive design gauge the column SUBTRACTS from the load; for a
+    negative one it adds, because the surroundings push the same way the
+    chamber already pulls.
+    """
+
+    def test_the_column_deepens_a_suction_instead_of_cancelling_it(self):
+        """The measured number from #230's filing, to the digit."""
+        assert effective_gauge(-20.0e3, 1.0) == pytest.approx(-29792.342, rel=1e-9)
+        # The magnitude GROWS with depth, where a pressure chamber's falls.
+        assert abs(effective_gauge(-20.0e3, 2.0)) > abs(effective_gauge(-20.0e3, 1.0))
+        assert abs(effective_gauge(20.0e3, 2.0)) < abs(effective_gauge(20.0e3, 1.0))
+
+    def test_a_suction_chamber_has_no_cancellation_depth_at_all(self):
+        """Not a large one, not a negative one -- none. Solving
+        `effective_gauge(h) = 0` for a negative design gauge puts the root
+        ABOVE the surface, which `_check_depth` refuses to call a depth."""
+        with pytest.raises(ValueError, match="never cancels"):
+            cancellation_depth(-20.0e3)
+        assert depth_envelope(-20.0e3, 1.0).cancellation_depth_m is None
+        # And the mirror, so neither field can quietly answer for both cases.
+        with pytest.raises(ValueError, match="reduces rather than doubles"):
+            load_doubling_depth(20.0e3)
+        assert depth_envelope(20.0e3, 1.0).load_doubling_depth_m is None
+
+    def test_the_load_doubling_depth_is_where_the_wall_carries_twice(self):
+        """The number the bug printed as a CANCELLATION depth, under the name
+        of what it actually is. Same arithmetic, opposite fact."""
+        doubling = load_doubling_depth(-20.0e3)
+        assert doubling == pytest.approx(2.04241232587669, rel=1e-12)
+        env = depth_envelope(-20.0e3, doubling)
+        assert env.effective_gauge_pa == pytest.approx(-40.0e3, rel=1e-9)
+        assert env.load_factor == pytest.approx(2.0, rel=1e-12)
+
+    def test_cancelled_is_false_for_a_suction_chamber_at_every_depth(self):
+        """On a bare `effective <= 0` test this would be True everywhere,
+        including at the surface, routing the handler into the note saying
+        there is "nothing left to inflate it with" about a chamber that was
+        never being inflated -- the worst available sentence.
+
+        A TRAP RATHER THAN A REPAIR: it never rendered, because the module
+        refused a negative design gauge before it could. Admitting the sign is
+        what makes this test load-bearing."""
+        for depth in (0.0, 1.0, 50.0, 200.0):
+            assert depth_envelope(-20.0e3, depth).cancelled is False
+        assert depth_envelope(20.0e3, 0.0).cancelled is False
+        assert depth_envelope(20.0e3, 5.0).cancelled is True
+
+    def test_fraction_remaining_refuses_rather_than_reading_backwards(self):
+        """The arithmetic returns `1 + column/|design|` for a suction chamber:
+        greater than one and GROWING with depth, so under the word "remaining"
+        it reads as a chamber gaining capability as it sinks. `load_factor` is
+        the same magnitude under a name that is true."""
+        env = depth_envelope(-20.0e3, 1.0)
+        with pytest.raises(ValueError, match="meaningless"):
+            env.fraction_remaining
+        assert env.load_factor == pytest.approx(1.4896171, rel=1e-6)
+        # The ratio the raising property would have returned, for the record.
+        assert env.effective_gauge_pa / env.design_gauge_pa == pytest.approx(
+            1.4896171, rel=1e-6)
+
+    def test_load_factor_means_one_thing_for_both_signs(self):
+        """1.0 at the surface either way, then opposite directions."""
+        assert depth_envelope(20.0e3, 0.0).load_factor == pytest.approx(1.0)
+        assert depth_envelope(-20.0e3, 0.0).load_factor == pytest.approx(1.0)
+        assert depth_envelope(20.0e3, 1.0).load_factor < 1.0
+        assert depth_envelope(-20.0e3, 1.0).load_factor > 1.0
+
+
 class TestTheOneAssumptionThatCanFail:
     """Constant density with depth -- bounded, stated, and tested."""
 
@@ -141,12 +218,36 @@ class TestItRefusesRatherThanReturningSomethingPlausible:
         with pytest.raises(ValueError, match="above the surface"):
             hydrostatic_pressure(-1.0)
 
-    def test_a_chamber_at_or_below_atmosphere_is_not_being_filled(self):
-        """The same guard `fill_report` applies to its own target."""
-        with pytest.raises(ValueError, match="must be positive"):
+    def test_a_chamber_at_its_surroundings_is_not_a_driven_chamber(self):
+        """Zero is the only value refused for being what it is.
+
+        There is a second refusal below -- a floor at full vacuum -- so "only
+        zero is refused" would be false; what is true is that no value is
+        refused any more merely for its SIGN.
+
+        THIS TEST USED TO PIN THE DEFECT. It asserted that `effective_gauge`
+        refused a NEGATIVE design gauge "the same guard `fill_report` applies
+        to its own target" -- and that refusal is what pushed the handler into
+        taking `abs()`, which reported a suction chamber as its own opposite.
+        A fill is a fill and `fill_report` is right to insist; this module
+        answers a different question about the same number and must not.
+        """
+        with pytest.raises(ValueError, match="is zero"):
             cancellation_depth(0.0)
-        with pytest.raises(ValueError, match="must be positive"):
-            effective_gauge(-1.0, 1.0)
+        with pytest.raises(ValueError, match="is zero"):
+            effective_gauge(0.0, 1.0)
+        # The sign that used to raise now answers.
+        assert effective_gauge(-20.0e3, 1.0) == pytest.approx(-29792.342, rel=1e-9)
+
+    def test_a_suction_deeper_than_full_vacuum_does_not_exist(self):
+        """The floor is a real one: below -101.325 kPa gauge the chamber's
+        ABSOLUTE pressure is negative, which is not a pressure."""
+        with pytest.raises(ValueError, match="deeper than full vacuum"):
+            effective_gauge(-ATMOSPHERIC_PRESSURE - 1.0, 1.0)
+        # A perfect vacuum itself is legal -- it is a pressure, just the
+        # smallest one.
+        assert effective_gauge(-ATMOSPHERIC_PRESSURE, 0.0) == pytest.approx(
+            -ATMOSPHERIC_PRESSURE)
 
     def test_water_is_not_a_specification(self):
         with pytest.raises(ValueError, match="must be positive"):
@@ -339,7 +440,7 @@ class TestTheDepthEnvelopeReachesTheBrowser:
             self, tmp_path, monkeypatch):
         """Reported per distinct design pressure. Two chambers at the SAME
         pressure share one envelope -- printing it twice would read as two
-        findings -- and the note says the lowest cancels first."""
+        findings -- and the note names which one the water reaches first."""
         msg = self._run(tmp_path, monkeypatch, {"depth_m": 1.0},
                         kilopascals=(20.0, 50.0, 20.0))
         assert msg["type"] == "analysis", msg
@@ -347,7 +448,53 @@ class TestTheDepthEnvelopeReachesTheBrowser:
         assert "cancellation depth at 20 kPa" in names, names
         assert "cancellation depth at 50 kPa" in names, names
         assert len([n for n in names if n.startswith("cancellation")]) == 2, names
-        assert any("cancels first" in n for n in msg["notes"]), msg["notes"]
+        assert any("first to be cancelled" in n for n in msg["notes"]), msg["notes"]
+
+    def test_a_suction_chamber_reaches_the_browser_as_its_own_case(
+            self, tmp_path, monkeypatch):
+        """#230 over the wire. The payload must carry a load-doubling depth and
+        NO cancellation depth, and the note must say the water adds."""
+        msg = self._run(tmp_path, monkeypatch, {"depth_m": 1.0},
+                        kilopascals=(-20.0,))
+        assert msg["type"] == "analysis", msg
+        names = [q["name"] for q in msg["quantities"]]
+        assert "load-doubling depth at -20 kPa" in names, names
+        assert not [n for n in names if n.startswith("cancellation")], names
+
+        left = self._quantity(msg, "effective gauge")
+        assert left["value"] == pytest.approx(-29.792342, rel=1e-6), (
+            "the column ADDS to a suction; `abs()` reported +10.21 here")
+        doubling = self._quantity(msg, "load-doubling depth")
+        assert doubling["value"] == pytest.approx(2.04241232587669, rel=1e-9)
+
+        joined = " ".join(msg["notes"])
+        assert "does not cancel that load -- it adds to it" in joined, joined
+        assert "no depth at which this chamber is cancelled" in joined, joined
+        assert "nothing left to inflate it with" not in joined, (
+            "that sentence is for a cancelled pressure chamber, and a suction "
+            "chamber was never being inflated")
+
+    def test_a_suction_deeper_than_full_vacuum_is_refused_over_the_wire(
+            self, tmp_path, monkeypatch):
+        msg = self._run(tmp_path, monkeypatch, {"depth_m": 1.0},
+                        kilopascals=(-150.0,))
+        assert msg["type"] == "error", msg
+        assert "deeper than full vacuum" in msg["message"]
+
+    def test_a_mixed_part_names_which_chamber_the_water_reaches_first(
+            self, tmp_path, monkeypatch):
+        """Suction and pressure on one part. "the lowest design pressure
+        cancels first" was true only while every pressure was positive -- with
+        the sign kept, the lowest is the deepest suction, which never cancels."""
+        msg = self._run(tmp_path, monkeypatch, {"depth_m": 1.0},
+                        kilopascals=(-30.0, 20.0, 50.0))
+        assert msg["type"] == "analysis", msg
+        names = [q["name"] for q in msg["quantities"]]
+        assert "load-doubling depth at -30 kPa" in names, names
+        assert "cancellation depth at 20 kPa" in names, names
+        assert "cancellation depth at 50 kPa" in names, names
+        joined = " ".join(msg["notes"])
+        assert "the smallest positive one, 20 kPa, is the first to be cancelled" in joined, joined
 
     def test_the_note_names_the_dry_air_figures_it_does_not_correct(
             self, tmp_path, monkeypatch):
