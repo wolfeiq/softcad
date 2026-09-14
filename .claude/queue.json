@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 271,
+  "next_id": 273,
   "tasks": [
     {
       "id": 1,
@@ -3662,6 +3662,30 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "`softcad/sim/xpbd.py:214-231` carries the \"do not reproduce\" / \"not independently reproducible\" annotation above `TIER1_PRESSURE_UNDERPREDICTION = (0.09, 0.13)`, including \"may be overstating Tier 1's error by roughly an order of magnitude\" and the rebuilt readings 0.7572 / 0.5920 at resolution 12, plus 0.45-0.48x at resolution 16. `frontend/src/components/SweepPanel.tsx:717` states 0.09-0.13 flatly and derives \"an 8-11x under-prediction\"; `frontend/src/components/Toolbar.tsx:440` states it beside the live bending band."
+    },
+    {
+      "id": 271,
+      "seq": 271,
+      "front": false,
+      "kind": "fix",
+      "title": "`Toolbar.tsx:93` still quotes the retracted ~45% as a measured error -- a THIRD live site, and it falsifies dd80fd8's own checkable sweep claim",
+      "why": "`frontend/src/components/Toolbar.tsx:92-94` states the exact framing #266 exists to remove: preview's \"measured error on a pressurised part is ~45%\". That is `PRESSURISED_PRESET_ERROR`'s 0.451 quoted as an accuracy, which `softcad/sim/xpbd.py:668-676` formally retracts -- \"Anchor the whole outer surface before quoting any number here as accuracy.\"\n\nAND IT FALSIFIES A CHECKABLE CLAIM IN dd80fd8'S OWN MESSAGE. That message says: \"the two sites corrected here are the only ones quoting `PRESSURISED_PRESET_ERROR`'s clamped shell -- verified, a grep for its figures returns nothing outside them\". False. The sweep grepped for \"closed form\", and this site expresses the same withdrawn number WITHOUT that phrase -- \"measured error on a pressurised part is ~45%\".\n\nSo the commit whose subject is a partial sweep shipped a partial sweep, and said so in terms that sounded exhaustive. The lesson is specific rather than general: grepping for the PROSE FORM of a claim misses every paraphrase of it. Grep for the FIGURES -- `45.1`, `0.451`, `10.6`, `0.106`, `45%`, `1.4507`, `1.1062` -- which returns exactly three hits: this site, and the two inside the new quoted-and-attributed retraction in `tierDiff.ts`.\n\nIT IS A THIRD INSTANCE, WHICH ANSWERS THE QUESTION I ASKED. With `PRESSURISED_PRESET_ERROR` (#266, fixed) and `TIER1_PRESSURE_UNDERPREDICTION` (#270, open), this makes three withdrawn or unreproducible figures found live in the UI within two commits. That is a CLASS, not two accidents: when a constant in `sim/` is annotated as retracted, nothing sweeps the places that quote it.\n\nIt predates the retraction -- `f79629d`, 2026-09-06 -- and was never revisited when the annotation was written.\n\nFIX: correct or delete the sentence, and then grep by figure rather than by phrase. Worth considering as part of #270's fix rather than alone, since both are the same sweep done properly.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`grep -rn '45\\.1|0\\.451|10\\.6|0\\.106|45%|1\\.4507|1\\.1062' frontend/src` returns three hits: `Toolbar.tsx:93` (`// and its measured error on a pressurised part is ~45%, so it is a preview`) and `tierDiff.ts:261` and `:269`, both inside the quoted retraction dd80fd8 added. `xpbd.py:675-676`: `But \"45% from the closed form\" does not: the field varies 35x across the sphere and its mean only happens to land near 1.0.` Introduced by f79629d, 2026-09-06."
+    },
+    {
+      "id": 272,
+      "seq": 272,
+      "front": false,
+      "kind": "fix",
+      "title": "`tests/test_sim.py` pins the retracted reading as a GREEN assertion, so the gate now defends the direction dd80fd8 removed from the frontend as false",
+      "why": "`tests/test_sim.py:2226-2244`, `test_preset_accuracy_figures_are_uniaxial_and_understate_pressure`, states in its NAME, its docstring and its assertions exactly what `xpbd.py` withdrew.\n\nIts docstring says \"On the Lame shell `preview` is 45% out and `accurate` 11%\" -- a distance from closed form, quoted as accuracy. And line 2244 asserts:\n\n    assert ratio > 1.0, name        # too compliant in both benchmarks\n\n`ratio > 1.0` IS THE \"SOLVER LANDS ABOVE IT, NOT UNDER\" DIRECTION -- the one #266 filed as false and dd80fd8 deleted from the frontend. `xpbd.py:709-711` records that re-anchoring the whole outer surface leaves the ratio at 0.4516 (20 kPa) and 0.4818 (2 kPa), both BELOW 1.0, and `xpbd.py:702` that Tier 1 UNDER-predicts growth by 8-17% at the pressure where the closed form is in its domain. The `> 1.0` assertion is true only of the `FixedSupport`-clamped rows the retraction withdraws.\n\nSO AFTER dd80fd8 THE FRONTEND AND THE TEST SUITE ARE ON OPPOSITE SIDES OF ONE RETRACTION, and the test is the side that runs in the gate. A green assertion defending a withdrawn reading is worse than a stale comment: it will fail the next person who corrects the constant, and they will read the failure as their own mistake.\n\nNOT ALL OF THE TEST IS WRONG. The bookkeeping half -- `measured == approx(PRESSURISED_PRESET_ERROR[name])` -- is fine and worth keeping: it pins that the constant matches what the solver produces. It is the ACCURACY claim in the docstring and the DIRECTION claim in the `> 1.0` assertion that have to go.\n\nFIX: keep the bookkeeping assertion, drop or invert the direction one with the annotation's own figures, and rewrite the docstring to say what the retraction preserves -- the relative gap between the presets on identical geometry -- rather than a distance from a closed form.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`tests/test_sim.py:2244`: `assert ratio > 1.0, name        # too compliant in both benchmarks`, with the docstring at :2226-2232 quoting \"45% out\" and \"11%\". Against `softcad/sim/xpbd.py:709-711` (ratios 0.4516 and 0.4818, both below 1.0) and `:702` (under-predicts by 8-17%)."
     }
   ]
 }
