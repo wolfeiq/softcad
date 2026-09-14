@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 251,
+  "next_id": 255,
   "tasks": [
     {
       "id": 1,
@@ -3373,6 +3373,54 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "`closing_gripper` at 64/96: submerged_mm3 rel gap 2.494e-04, mass_g rel gap 2.494e-04 (identical); waterline_mm moved 0.786mm; displacing_mm3 57344.8 -> 58026.4 (1.175%); submerged_fraction 0.82857 -> 0.81905 (1.16%). `volume_converged` is the `trustworthy` for both \"waterline height\" and \"submerged fraction\"."
+    },
+    {
+      "id": 251,
+      "seq": 251,
+      "front": false,
+      "kind": "fix",
+      "title": "drei's inline transform overrides `.compare-label`'s `translateY(-52px)`, so both captions sit ON the part's top face instead of above it",
+      "why": "`<Html center className=\"compare-label\">` renders ONE div carrying both the `className` and an INLINE `style` whose `transform` is `translate3d(-50%,-50%,0)`. Verified in `node_modules/@react-three/drei/web/Html.js`: the transform goes into `styles`, and the render call is `React.createElement(\"div\", { style: styles, className, children })` -- same element. An inline declaration beats an author stylesheet rule with no `!important`, so `App.css`'s `transform: translateY(-52px)` on `.compare-label` NEVER APPLIES.\n\nThe caption is therefore centred exactly ON its anchor. For the tier diff that anchor is the top face of the mesh, so roughly half the caption lands over the geometry rather than clear of it.\n\nIT IS NOT ONLY THE NEW SITE. The material comparison has been doing this since `.compare-label` was written, and `Viewport.tsx`'s standing comment there -- \"Sit the caption above the part's own top\" -- is false for the same reason. My commit propagated an existing defect to a second site rather than introducing it, which is worth separating: the fix belongs to the shared class, not to the tier diff.\n\nMEASURED on the `loaded_finger` diff view, from `FitCamera`'s own arithmetic: `laidOutBounds` gives a size of (55.79, 12.04, 44.41), radius 36.16, distance 36.16/sin(22.5 deg)*1.15 = 108.7. drei's `distanceFactor={140}` then yields a scale of 140/(2*tan(22.5 deg)*108.7) = 1.555, so the lost 52px of lift is 81 screen pixels, about 9.1mm of world offset. The caption is roughly 34 CSS px tall, 53 rendered, so about half of it sits over the mesh.\n\nFIX: the lift has to go where drei cannot overwrite it -- an inner wrapper div inside the `<Html>`, or `transform: translateY(-52px) !important`, or drop the CSS lift and raise the ANCHOR instead, which for the tier diff means `labelAnchor` returning `top + margin`. Prefer the wrapper: it fixes both call sites at once and leaves the anchor meaning what its name says. Whichever is chosen, correct the standing comment at the material-comparison site.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`node_modules/@react-three/drei/web/Html.js`: `transform: center ? 'translate3d(-50%,-50%,0)' : 'none'` spread into `styles`, then `React.createElement(\"div\", { style: styles, className: className, ... })`. `App.css` `.compare-label { transform: translateY(-52px); }` with no `!important`. FitCamera arithmetic on loaded_finger: size (55.79, 12.04, 44.41) -> radius 36.16 -> distance 108.7 -> drei scale 1.555 -> 52px * 1.555 = 81px = 9.1mm of lift that does not happen."
+    },
+    {
+      "id": 252,
+      "seq": 252,
+      "front": false,
+      "kind": "fix",
+      "title": "The second new check is a conjunct of the first, so #56 added three independent assertions and a count of four",
+      "why": "`tierDiff.check.ts` asserts, on one fixture and one `labelAnchor` call:\n\n    check('the caption centres in plan and sits at the top',\n          Math.abs(x - 2) < 1e-9 && Math.abs(y - 3) < 1e-9 && z === 10, ...)\n    check('the anchor is at the TOP of the part, not the origin ...',\n          z === 10, ...)\n\nThe second is a strict conjunct of the first. No mutation of `labelAnchor` can fail it without already failing the first, so it adds no coverage -- only an assertion to the count.\n\nTHE COMMIT MESSAGE LEANS ON THAT COUNT TWICE: \"four of them new here\", and a mutation table whose \"take the BOTTOM of the part instead of the top -> FAILS (good)\" rests on a probe the FIRST check catches by itself. The probe result is true; the implication that the second check earned it is not.\n\nWorth filing rather than shrugging at, because padding an assertion count is the cheap version of the thing the mutation round exists to prevent -- and I have now twice this week reported test counts that overstated coverage (#248 is the vacuous-offset test on the waterline).\n\nNOT A DEFECT IN THE EXACT-EQUALITY ITSELF: 10, -5 and -20 are exactly representable in binary32, so `z === 10` through a `Float32Array` round-trip is sound rather than lucky. Only the redundancy is the problem.\n\nFIX: either delete the second check, or retarget it at something the first does not cover -- a part whose top face is a single vertex against one that is a flat plateau would be the useful version, since that is where a vertex-centroid anchor is most likely to behave unexpectedly.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "`tierDiff.check.ts`, the two checks share `const [x, y, z] = labelAnchor(vertices)` on the 8-vertex box fixture; the second's condition `z === 10` appears verbatim inside the first's `&&` chain."
+    },
+    {
+      "id": 253,
+      "seq": 253,
+      "front": false,
+      "kind": "fix",
+      "title": "The caption prints the headline peak with no convergence qualifier, and `SolveLike` is narrowed so it structurally cannot carry one",
+      "why": "`TierSurface` prints `peak {surface.maxDisplacement.toFixed(2)} mm` on each surface. `SolveLike` declares only `quality`, `maxDisplacement`, `vertices`, `faces`, `displacementNormalized` -- it drops `converged` and `notes`, which the real `SolveData` carries. So the caption cannot show either, by construction rather than by omission.\n\nThe toolbar attaches `(not converged)` and ` baseline not converged` to exactly this number. `PROBLEMS.md` C2 records that peak displacement is \"wrong by a factor nobody has pinned down\" and \"the most quotable thing on screen\", and `xpbd.PEAK_COHERENCE_LIMIT`'s warning says that above the limit `max_displacement` \"describes one node, not the part\" -- a warning that reaches `solve.notes` and never `baselineSolve.notes`, which no component renders at all.\n\nLOW BECAUSE THE QUALIFIER IS STILL ON SCREEN in the toolbar, and this commit did not remove it. But the caption is now the closest thing on screen to the number, sitting on the geometry it describes, and it says the least about it of anything that prints it.\n\nFIX: widen `SolveLike` to carry `converged` and mark the peak when it is false -- the interface was narrowed for a component that only needed geometry, and printing a headline number changed what it needs.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "`Viewport.tsx` `interface SolveLike` has no `converged` and no `notes`, against `Toolbar.tsx`'s `{!solve.converged && <span className=\"warn\"> (not converged)</span>}` on the same `maxDisplacement`. `grep -rn baselineSolve frontend/src/components` shows `baselineSolve.notes` is read by nothing."
+    },
+    {
+      "id": 254,
+      "seq": 254,
+      "front": false,
+      "kind": "fix",
+      "title": "The two captions collide for any part narrower than about 12mm: the anchor gap is a fixed fraction of canvas height, the caption width is not",
+      "why": "`distanceFactor={140}` makes the caption's screen size inversely proportional to camera distance, and `FitCamera` sets that distance proportional to the part's size -- so the caption GROWS as the part shrinks. The gap between the two anchors does not: `gap_px = spacing * px_per_mm = 1.35*span * H/(2*tan(22.5 deg)*dist)`, and `dist` is proportional to `span`, so `gap_px` is about `0.356*H` whatever the part's size.\n\nBelow roughly 12mm of part width the two captions overlap each other, which defeats the point of the commit -- saying which side is which. `.compare-label` sets `white-space: nowrap`, so they cannot wrap out of the way.\n\nMEASURED on the `loaded_finger` seed: span 23.74mm -> spacing 32.05 -> distance 108.7 -> 8.89 px/mm at H=800 -> anchor gap 285px, against a 100 CSS-px caption rendered at 156px. Clear, but by less than 2x. The overlap threshold is `span < W_css*36.92/(0.356*H)`: 11.7mm for a 90px caption, 14.3mm for a 110px one.\n\nThe auditor did not measure the rendered text width, so the threshold moves linearly with it -- the SHAPE of the result (constant gap, growing caption) is the part that does not depend on that.\n\nFIX: `distanceFactor` is what couples the caption to the camera; dropping it in favour of a fixed screen size, or clamping it, makes the caption a constant fraction of the canvas and removes the crossover entirely. Small parts are exactly the case a soft-robotics tool draws.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "Derived from FitCamera and drei's distanceFactor on loaded_finger: span 23.74mm, spacing 32.05, distance 108.7, 8.89 px/mm at H=800, anchor gap 285px, drei scale 1.555 so a 100 CSS-px caption renders 156px. Threshold span < W_css*36.92/(0.356*H). `.compare-label` has `white-space: nowrap`."
     }
   ]
 }
