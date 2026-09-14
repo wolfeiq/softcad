@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 214,
+  "next_id": 218,
   "tasks": [
     {
       "id": 1,
@@ -2887,6 +2887,52 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "upright_mass = M * shortfall / (limit - shortfall). mass = 1e-9 g at limit 14.74mm and M = 24.03 g gives shortfall 6.1e-10 mm, under the 1e-9 mm separation floor. shortfall = 1e-9 mm gives M = 14.74 g break-even. Measured residues 8.776e-16 g and 9.537e-18 g."
+    },
+    {
+      "id": 214,
+      "seq": 214,
+      "front": false,
+      "kind": "fix",
+      "title": "The FEASIBLE-vs-INFEASIBLE note brackets the target with the bare depth limits; the quantity that brackets it is separation + limit",
+      "why": "Feasibility in `trim` is `target - separation < ballast_depth_limit_mm`, so the quantity a target straddles across two grids is `separation + limit` -- which `Trim` already carries as `reachable_separation_mm`, and which the both-INFEASIBLE arm two cases down already prints as the cap.\n\nThe note prints the BARE depth limits and asserts the target \"falls between\" them. That sentence is true only when the separation is a structural zero -- which is the one part the five-case table and the new branch table were run on.\n\nMEASURED on box(20,20,40) minus sphere(8) at z=+10, DENSE, resolutions [32,48]: separations 1.472/1.494mm, limits 18.173/18.391mm, reachable 19.645/19.884mm. Every target in the straddle window [19.645, 19.884) lies ABOVE both limits. At target 19.7647 the shipped string reads:\n\n    \"The 19.7647mm target falls between the two grids' depth limits --\n     18.173mm at the coarse grid and 18.391mm at the fine one\"\n\n19.76 is between nothing.\n\nAND THE ADVICE IS ACTIONABLE AND WRONG. With the cavity at z=-10 (separations -1.472/-1.494, limits 21.283/21.489, reachable 19.810/19.995) a user following \"pick a target clear of the limit\" picks 20.5 -- clear below both printed limits by 0.8mm -- and gets INFEASIBLE on both grids, because 20.5 - (-1.4939) = 21.994 >= 21.489.\n\nTHE BRANCH TABLE CANNOT CATCH IT. The test asserts \"14.583\" and \"14.740\" appear in the note, but on that part the separation is ~1e-16, so `reachable_separation_mm` formats to the IDENTICAL strings. Swapping the limits for the reachable separations passes the test unchanged. A test written on a structural-zero part cannot distinguish two quantities that differ by the separation.\n\nTHIS IS #209 SURVIVING THE RESTRUCTURE IN THE NEIGHBOURING ARM: the wrong quantity named for the case. The third arm avoids it only by listing both pairs without asserting a relation between them.\n\nTHE REMEDY IS THE HANDLER REWRITE, NOT THIS F-STRING. The stopping rule recorded in #209 and in 4b04721's message says: if an audit files a high inside `_run_ballast_trim`, stop fixing instances and rewrite the handler as its own feature task. This is that high. Filed as a feature task alongside this finding; do not point-fix the note.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "box(20,20,40) - sphere(8, z=+10), DENSE, [32,48]: separation 1.472/1.494mm, limit 18.173/18.391mm, reachable 19.645/19.884mm; target 19.7647 selects the FEASIBLE-vs-INFEASIBLE arm and prints the limits as the bracket. Cavity at z=-10: separations -1.472/-1.494, limits 21.283/21.489, reachable 19.810/19.995; target 20.5 is below both printed limits and is INFEASIBLE on both grids. On the branch table's part, separation ~1e-16 makes `reachable_separation_mm` format to the same \"14.583\"/\"14.740\" as the limits, so the assertion cannot separate them."
+    },
+    {
+      "id": 215,
+      "seq": 215,
+      "front": false,
+      "kind": "fix",
+      "title": "attitude_verdict's FEASIBLE arm still uses `,.3f`, so the straddle note reads 'yes, 0.000 g' on the only parts that arm can fire for",
+      "why": "4b04721 changed the INFEASIBLE cap from `.4f` to `.4g`, arguing that the degenerate parts that state arises on render `.4f` as \"+0.0000mm\". The identical argument applies to the FEASIBLE mass two lines above, and applies harder.\n\nThe ALREADY-vs-FEASIBLE straddle arm is reachable ONLY when the two separations bracket the target -- that is, on a structural-zero part -- so EVERY feasible verdict that arm prints is a float residue. Measured: coarse `upright_mass_g` = 7.1265e-16 renders as \"yes, 0.000 g\".\n\nThat arm exists to make \"needs none\" and \"needs a ballast\" read differently. It currently makes them read as \"needs none\" against \"yes, 0.000 g\". The surrounding prose says \"Both agree the answer is near zero\", so nothing is actually misleading today -- but it is the same defect the same commit fixed one return statement away, and the test asserts only that \"yes,\" appears, so the zero is pinned neither way.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "`attitude_verdict`'s FEASIBLE arm formats `,.3f` while the INFEASIBLE arm three lines below formats `:+.4g` with a comment explaining why. On the branch table's part at target -1e-16, coarse upright_mass_g = 7.126507117818578e-16 and the verdict string is \"yes, 0.000 g\"."
+    },
+    {
+      "id": 216,
+      "seq": 216,
+      "front": false,
+      "kind": "fix",
+      "title": "The floor test's branch assertion is justified by a claim 4b04721 itself made false: the straddle arm also sets a band",
+      "why": "The repaired floor test asserts `uncertainty is not None` on the reasoning, written in its comment and in the commit message, that \"only FEASIBLE sets one\".\n\nAs of the same commit that is no longer true: the ALREADY-vs-FEASIBLE straddle arm sets `upright_gap` to the feasible grid's mass. So `uncertainty is not None` no longer implies the FEASIBLE branch.\n\nTHE TEST IS STILL SOUND, for a different reason than the one written down: the pre-existing `trustworthy is True` assertion excludes every disagreeing branch, and the both-ALREADY flip the comment describes is caught by both new assertions. But a reader taking \"the band's presence is the branch\" at face value will be wrong, and that sentence is now in two places.\n\nFIX: say what actually distinguishes it -- a trustworthy band, or the absence of the already-upright note -- rather than the band alone.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "The straddle arm sets `upright_gap = abs(float(feasible_report.upright_mass_g))` when `branches_agree` is False and the pair is ALREADY/FEASIBLE. 4b04721's own five-case table shows the -1e-16 row shipping band 7.1e-16 with mark False, where `fine_state` is ALREADY -- not the FEASIBLE branch."
+    },
+    {
+      "id": 217,
+      "seq": 217,
+      "front": false,
+      "kind": "feature",
+      "title": "Rewrite _run_ballast_trim: the stopping rule fired, and four cycles of point fixes have each named the wrong quantity for a case",
+      "why": "THE STOPPING RULE FIRED. Recorded in #209 and in 4b04721's commit message: \"if the audit of THIS commit files another high inside `_run_ballast_trim`, stop fixing instances and file the handler rewrite as its own feature task.\" The audit of 4b04721 filed exactly that, and the auditor was briefed to apply the rule literally rather than soften the severity to avoid it.\n\nTHE HISTORY THIS CLOSES. Four consecutive cycles, each fixing the previous cycle's defect in the same block and introducing the next:\n\n    #196  the depth was measured on one axis and used against another\n    #205  the upright mass was gated on a term measuring a different quantity\n    #209  the disagreement note described one of three disagreements\n    NOW   the note brackets the target with the wrong quantity entirely\n\nEvery one is the same shape: A QUANTITY NAMED FOR A CASE IT DOES NOT MEASURE. #209's restructure -- one attitude state, read by the value, mark, band and prose -- was the right move and did close that class. It did not close this one, because the state machine says WHICH case applies and nothing says which NUMBERS belong to it.\n\nWHAT THE REWRITE MUST ESTABLISH. Each case owns its quantities, checked rather than chosen by hand:\n  * feasibility is `target - separation < limit`, so the bracket is `reachable_separation_mm`, which `Trim` already carries and the both-INFEASIBLE arm already prints. The FEASIBLE-vs-INFEASIBLE arm must print the same thing it does.\n  * the ALREADY/FEASIBLE boundary is the separation, so that arm brackets with separations.\n  * anything told to the user as actionable (\"pick a target clear of X\") must be a value that, if followed, produces the outcome promised -- the current advice measurably does not.\n\nAND THE TESTS MUST NOT BE WRITTEN ON A STRUCTURAL-ZERO PART. That is how this survived: on the branch table's uniform box the separation is ~1e-16, so `reachable_separation_mm` and `ballast_depth_limit_mm` format to the same strings and no assertion can tell them apart. The rewrite needs a fixture with a REAL righting arm -- box(20,20,40) minus sphere(8) at z=+10 gives separations of 1.47mm against limits of 18.2mm, where every quantity is distinguishable. The swimmer this feature exists for is that part, not the uniform box.\n\nSCOPE. This is a feature task, not a fix, because it is a rewrite of a 250-line handler and its test file section rather than a repair. Take it on its own cycle with its own triage. Do NOT point-fix the high finding filed alongside it; that is what the stopping rule exists to prevent, and four cycles of evidence say the point fix will introduce the fifth instance.\n\nWHAT NOT TO CHANGE. `AttitudeState`, `attitude_state` and `attitude_verdict` in `buoyancy.py` are sound -- the state machine is total, the exclusion invariant is real and asserted, and the audit confirmed the arm selection cannot collide. The defect is in what each arm SAYS, not in how the arm is chosen. Keep the branch table's shape and re-point it at a part with a real separation.\n\nEVIDENCE: Four highs in four cycles inside one handler: #196 (axis), #205 (gate), #209 (note case), and the finding filed with this task (note quantity). The stopping rule is quoted verbatim in #209's `why` and in 4b04721's commit message. The fixture argument is measured: on box(20,20,40) - sphere(8, z=+10) at [32,48] the separations are 1.472/1.494mm against limits 18.173/18.391mm and reachable 19.645/19.884mm, all distinguishable; on the current branch-table part the separation is ~1e-16 so reachable and limit format identically to \"14.583\"/\"14.740\".",
+      "status": "todo",
+      "source": "stopping-rule"
     }
   ]
 }
