@@ -869,6 +869,19 @@ class TestBallastTrimReachesTheBrowser:
         msg, q, note = run(19.7647)
         assert "19.65" in note or "19.64" in note, note
         assert "19.88" in note, note
+        # The PHYSICS, not just the numbers. A point ballast has no volume and
+        # cannot move the centre of buoyancy; it lowers the centre of mass, and
+        # this figure is the separation that results. The note said "lift the
+        # centre of buoyancy to at most +19.65mm", which on this part scans as
+        # a position just under the lid -- CB sits near 0 and the box top is
+        # +20. Both sibling arms already said "above the centre of mass" and
+        # "caps the separation"; this one had drifted.
+        assert "raise the SEPARATION" in note, note
+        assert "centre of buoyancy to at most" not in note, (
+            "a ballast cannot move the centre of buoyancy at all -- this "
+            "number is a separation, and naming it a position invites the "
+            "reader to place something at that height")
+
         assert "18.17" not in note and "18.39" not in note, (
             "feasibility is `target < separation + limit`, so the bracket is "
             "the reachable separation; the depth limits do not bracket this "
@@ -878,13 +891,21 @@ class TestBallastTrimReachesTheBrowser:
 
     def test_the_advice_in_the_reachable_straddle_note_is_actually_reachable(
             self, tmp_path, monkeypatch):
-        """The note tells the user a margin both grids agree on. It must be one.
+        """Take the number the note prints. No adjustment. Check both promises.
 
-        #214's advice was "pick a target clear of the limit". On a part whose
-        cavity sits low, a user following it picks 20.5 -- 0.78mm clear below
-        both printed limits -- and gets INFEASIBLE on both grids, the opposite
-        of what was promised. Advice that names a number has to be checked
-        against the thing it promises.
+        #219: the note used to offer "a margin under X, which both grids agree
+        is reachable", with X printed `:+.4g` -- which rounds to NEAREST, so the
+        printed bound sat ABOVE the real one. On this fixture the true bound was
+        19.645052 and the print was +19.65, so a target of 19.6499 was legal
+        under the advice, INFEASIBLE on the coarse grid, and regenerated the
+        identical note. And the bound was the POLE of
+        `M*shortfall/(limit-shortfall)`, so a target just inside it wanted
+        99,919 g on a part weighing 27.79 g.
+
+        The old version of this test hid both: it subtracted a hard-coded 0.01
+        that appears nowhere in the note, then asserted only that two words were
+        absent. This one parses the printed number and takes it as given, which
+        is what a user does.
         """
         part = (sc.box((20.0, 20.0, 40.0))
                 - sc.sphere(8.0, center=(0.0, 0.0, 10.0))).with_material(
@@ -892,21 +913,32 @@ class TestBallastTrimReachesTheBrowser:
         msg = self._inject(tmp_path, monkeypatch, "advice", part,
                            {"resolutions": [32, 48],
                             "target_separation_mm": 19.7647})
-        note = [n for n in msg["notes"] if n.startswith("Attitude:")][0]
-        assert "both grids agree is reachable" in note, note
-
         import re
-        quoted = re.search(r"under ([+-][\d.]+)mm", note)
+
+        note = [n for n in msg["notes"] if n.startswith("Attitude:")][0]
+        assert "ballast no heavier than the part itself" in note, note
+
+        quoted = re.search(r"ask for \+?(-?[\d.]+)mm or less", note)
         assert quoted, note
-        suggested = float(quoted.group(1)) - 0.01
+        suggested = float(quoted.group(1))
 
         follow = self._inject(tmp_path, monkeypatch, "advice2", part,
                               {"resolutions": [32, 48],
                                "target_separation_mm": suggested})
         followed = [n for n in follow["notes"] if n.startswith("Attitude:")][0]
-        assert "UNDETERMINED" not in followed and "INFEASIBLE" not in followed, (
-            f"the note suggested a margin under {quoted.group(1)}mm; taking it "
-            f"gave: {followed[:160]}")
+        assert "UNDETERMINED" not in followed, (
+            f"the note offered {suggested}mm as reachable by both grids; "
+            f"taking it verbatim gave: {followed[:200]}")
+        assert "INFEASIBLE" not in followed, followed
+
+        # And the second half of the promise: a ballast no heavier than the
+        # part. The pole version satisfied "feasible" while asking for 3600x
+        # the part's mass, which is not an answer a user can act on.
+        mass = self._quantity(follow, "hang upright")["value"]
+        assert mass > 0.0, follow["quantities"]
+        assert mass < 200.0, (
+            f"the suggestion promised a ballast no heavier than the part, and "
+            f"the part is about 28 g; this asks for {mass:,.1f} g")
 
     def test_the_attitude_state_is_exclusive_by_construction(self):
         """`already` and `feasible` cannot both hold, and it is asserted.

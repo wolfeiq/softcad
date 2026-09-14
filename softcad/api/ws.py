@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import warnings
 from dataclasses import dataclass
 from dataclasses import replace
@@ -3757,6 +3758,35 @@ def _buoyancy_convergence(coarse, fine) -> _BuoyancyConvergence:
     )
 
 
+def _comfortable_margin(coarse, fine) -> float:
+    """A separation both grids reach with a ballast no heavier than the part.
+
+    THE OBVIOUS SUGGESTION IS THE POLE, AND IT IS USELESS. `upright_mass` is
+    `M * shortfall / (limit - shortfall)`, which diverges as the target
+    approaches `separation + limit`. Offering "ask for a margin under the
+    reachable separation" therefore offers a number that is reachable only with
+    unbounded ballast -- measured, a target 0.005mm inside the bound wanted
+    99,919 g on a part weighing 27.79 g.
+
+    Setting the ballast equal to the part's own mass gives
+    `shortfall = limit/2`, so `separation + limit/2` is reachable with a
+    doubling of mass. That is a real suggestion rather than an asymptote.
+
+    ROUNDED DOWN, not to nearest. The previous version printed the bound with
+    `:+.4g`, which rounds either way: on the same fixture the true bound was
+    19.645052 and the printed one +19.65, so a target of 19.6499 was legal
+    under the printed advice, INFEASIBLE on the coarse grid, and regenerated
+    the identical note. A bound offered as a safe choice must round toward
+    safety.
+    """
+    reachable = min(float(coarse.separation_mm) + float(coarse.ballast_depth_limit_mm) / 2.0,
+                    float(fine.separation_mm) + float(fine.ballast_depth_limit_mm) / 2.0)
+    # Floor to the precision the note prints at, so the printed number is
+    # itself under the bound rather than a rounding of it.
+    step = 10.0 ** (math.floor(math.log10(abs(reachable))) - 3) if reachable else 1e-4
+    return math.floor(reachable / step) * step
+
+
 def _neutral_scale(report, fine) -> float:
     """How much a newton of net force is worth in the reported neutral mass.
 
@@ -3804,8 +3834,9 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
     `buoyancy` to measure the real thing.
     """
     from ..buoyancy import (DEFAULT_UPRIGHT_MARGIN_MM, FRESH_WATER_KG_M3,
-                            GRAVITY_M_S2, AttitudeState, attitude_disagreement,
-                            attitude_state, attitude_verdict, buoyancy, trim)
+                            GRAVITY_M_S2, AttitudeQuantity, AttitudeState,
+                            attitude_disagreement, attitude_state,
+                            attitude_verdict, buoyancy, trim)
     from ..report import TIER_ENVELOPES, Quantity
 
     resolutions = params.get("resolutions") or MASS_RESOLUTIONS
@@ -4021,7 +4052,7 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
         # righting arm those differ by the separation, and the advice built on
         # the wrong pair sent users to targets that were infeasible on both
         # grids.
-        if disagreement.quantity == "separation":
+        if disagreement.quantity is AttitudeQuantity.SEPARATION:
             low, high = disagreement.readings
             notes.append(
                 f"Attitude: UNDETERMINED, and the disagreement is about the "
@@ -4033,20 +4064,28 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
                 f"{attitude_verdict(coarse_report)}. The finer: "
                 f"{attitude_verdict(report)}. Both agree the answer is near "
                 f"zero; the part sits within a grid step of the target.")
-        elif disagreement.quantity == "reachable separation":
+        elif disagreement.quantity is AttitudeQuantity.REACHABLE:
             low, high = disagreement.readings
+            # A ballast RAISES THE SEPARATION. It cannot move the centre of
+            # buoyancy -- a point mass has no volume -- it lowers the centre of
+            # mass, and `reachable_separation_mm` is the separation that
+            # results, not a position. The first version of this sentence said
+            # "lift the centre of buoyancy to at most +19.65mm", which on this
+            # fixture scans as a point just under the lid, since the centre of
+            # buoyancy sits near 0 and the box top is +20.
             notes.append(
-                f"Attitude: UNDETERMINED. A ballast can lift the centre of "
-                f"buoyancy to at most {low:+.4g}mm on the coarse grid and "
-                f"{high:+.4g}mm on the fine one -- the separation plus the "
-                f"depth to the deepest solid point -- and the "
+                f"Attitude: UNDETERMINED. A ballast can raise the SEPARATION "
+                f"to at most {low:+.4g}mm on the coarse grid and {high:+.4g}mm "
+                f"on the fine one -- each grid's own separation plus its depth "
+                f"to the deepest solid point -- and the "
                 f"{disagreement.target_mm:g}mm asked for falls between those, "
                 f"so whether ANY ballast reaches it is a meshing artefact "
                 f"rather than a property of the part. The coarser grid: "
                 f"{attitude_verdict(coarse_report)}. The finer: "
                 f"{attitude_verdict(report)}. Raise the resolutions, or ask "
-                f"for a margin under {min(low, high):+.4g}mm, which both grids "
-                f"agree is reachable.")
+                f"for {_comfortable_margin(coarse, fine):+.4g}mm or less, "
+                f"which both grids reach with a ballast no heavier than the "
+                f"part itself.")
         else:
             (c_sep, c_reach), (f_sep, f_reach) = disagreement.readings
             notes.append(

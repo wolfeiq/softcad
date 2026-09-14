@@ -427,6 +427,33 @@ def attitude_verdict(report: "Trim") -> str:
             f"{report.reachable_separation_mm:+.4g}mm")
 
 
+class AttitudeQuantity(str, Enum):
+    """What two grids straddle when they disagree about attitude.
+
+    AN ENUM RATHER THAN A STRING, because the string version documented three
+    values -- "target separation", "reachable separation", "both" -- while the
+    constructor emitted "separation". The renderer happened to test the same
+    literal, so the shipped path was consistent and the DOCUMENTED contract was
+    not; a reader following the docstring and testing `== "target separation"`
+    fell through to the both-boundaries arm and raised TypeError unpacking a
+    2-tuple of floats as a pair of pairs.
+
+    That the first thing built to end "prose says one thing, code does another"
+    shipped with prose saying one thing and code doing another is the reason
+    this is an Enum now: the mismatch is unrepresentable rather than merely
+    absent.
+    """
+
+    #: The boundary between "needs none" and "needs some" -- `already` is
+    #: `target - separation <= 0`.
+    SEPARATION = "separation"
+    #: The boundary between "some mass works" and "none does" -- `feasible` is
+    #: `target - separation < limit`, i.e. `target < separation + limit`.
+    REACHABLE = "reachable separation"
+    #: Both boundaries at once.
+    BOTH = "both"
+
+
 @dataclass(frozen=True)
 class AttitudeDisagreement:
     """Which quantity two grids straddle, and what each read for it.
@@ -446,9 +473,9 @@ class AttitudeDisagreement:
 
     #: The two states, unordered, that disagree.
     states: frozenset
-    #: What the two grids straddle: "target separation", "reachable
-    #: separation", or "both" when the pair disagrees about each.
-    quantity: str
+    #: What the two grids straddle. An `AttitudeQuantity`, so a renderer
+    #: cannot test against a value the constructor never emits.
+    quantity: AttitudeQuantity
     #: The coarse and fine readings OF THAT QUANTITY, in that order.
     readings: tuple
     #: The value being straddled -- the target the caller asked for.
@@ -464,11 +491,11 @@ def attitude_disagreement(coarse: "Trim", fine: "Trim",
 
     WHICH QUANTITY EACH PAIR STRADDLES, and this is the whole point:
 
-      ALREADY vs FEASIBLE     the SEPARATION. `already` is
+      ALREADY vs FEASIBLE     `AttitudeQuantity.SEPARATION`. `already` is
                               `target - separation <= 0`, so the boundary
                               between "needs none" and "needs some" is the
                               separation itself.
-      FEASIBLE vs INFEASIBLE  the REACHABLE separation, `separation + limit`.
+      FEASIBLE vs INFEASIBLE  `AttitudeQuantity.REACHABLE`, `separation + limit`.
                               `feasible` is `target - separation < limit`,
                               i.e. `target < separation + limit`. NOT the
                               depth limit, which is what #214 printed -- on a
@@ -486,18 +513,18 @@ def attitude_disagreement(coarse: "Trim", fine: "Trim",
     target = float(fine.target_separation_mm)
     if pair == frozenset((AttitudeState.ALREADY, AttitudeState.FEASIBLE)):
         return AttitudeDisagreement(
-            states=pair, quantity="separation",
+            states=pair, quantity=AttitudeQuantity.SEPARATION,
             readings=(float(coarse_result.separation_mm),
                       float(fine_result.separation_mm)),
             target_mm=target)
     if pair == frozenset((AttitudeState.FEASIBLE, AttitudeState.INFEASIBLE)):
         return AttitudeDisagreement(
-            states=pair, quantity="reachable separation",
+            states=pair, quantity=AttitudeQuantity.REACHABLE,
             readings=(float(coarse.reachable_separation_mm),
                       float(fine.reachable_separation_mm)),
             target_mm=target)
     return AttitudeDisagreement(
-        states=pair, quantity="both",
+        states=pair, quantity=AttitudeQuantity.BOTH,
         readings=((float(coarse_result.separation_mm),
                    float(coarse.reachable_separation_mm)),
                   (float(fine_result.separation_mm),
