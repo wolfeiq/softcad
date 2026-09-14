@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 230,
+  "next_id": 234,
   "tasks": [
     {
       "id": 1,
@@ -3103,6 +3103,54 @@
           "reason": "Self-correction, filed minutes after the task was. The original `why` ended 'the parameter exists and is already covered', which I took from the triage report for #228 without checking. Grepped: `ambient` appears in no test in `tests/` outside the new `test_depth.py`, so no test has ever passed `fill_report` a non-default value. The parameter is therefore UNEXERCISED, not covered -- which makes the fix larger than the original wording implied, because the depth-aware path has no existing coverage to lean on and needs its own closed-form check as well as the wire test."
         }
       ]
+    },
+    {
+      "id": 230,
+      "seq": 230,
+      "front": false,
+      "kind": "fix",
+      "title": "`abs()` on the design pressure inverts a vacuum chamber: the water is reported as cancelling a suction it actually deepens, with a cancellation depth that does not exist",
+      "why": "MY OWN COMMENT IS THE DEFECT. `softcad/api/ws.py:1837` takes `abs(float(bc.kilopascals))`, and the comment above it says \"`abs` because a vacuum chamber's sign says which way it pulls, not how much pressure the water has to cancel\". That is wrong physics, written confidently, one line above the line it justifies.\n\nA negative `kilopascals` is a chamber held BELOW ambient. The differential across its wall is `chamber_absolute - ambient = (atm + design) - (atm + rho*g*h) = design - rho*g*h`, which is correct for EITHER sign -- and for a negative design gauge the column does not cancel the load, it deepens it. `abs()` turns a suction chamber into an identical pressure chamber, so the report prints a positive effective gauge and a finite cancellation depth for a load that has neither, and stamps it `certifiable: True` because `sound` keys only on depth.\n\nMEASURED, on a chamber at -20 kPa at 1 m in fresh water:\n\n    column                 9.792342 kPa\n    true differential    -29.792342 kPa, and it never reaches zero going deeper\n    what the handler says +10.207658 kPa, cancelled at 2.0424 m\n\nOut by 40 kPa, in the wrong direction, with a cancellation depth invented for a quantity that has none.\n\nREACHABLE, not hypothetical. `sim/xpbd.py:1226` and `sim/tier2.py:1152` apply `forces -= A*P` and xpbd's own comment says \"The same sign is right for external pressure\"; `AppliedPressureNode` (`tree/nodes.py:401`) has no sign guard; and `Slider.tsx:40-45` passes a typed number through unclamped, `min` being an HTML hint only, with no server-side check at `ws.py:191`. Typing -20 into the kPa box authors it.\n\nFIX: drop `abs()` and keep the signed gauge. `effective_gauge` is already correct for both signs. `cancellation_depth` and the `_check_design` guard refuse a non-positive design gauge, so the HANDLER has to decide what a suction chamber gets -- an effective gauge, no cancellation depth, and a note saying the column adds to it -- rather than laundering the sign before the arithmetic sees it. `DepthEnvelope` needs an honest `cancellation_depth_m` of None or the guard moved.\n\nAND THE TEST SUITE NEVER ASKED. All 27 tests use positive pressures. A signed case belongs in `test_depth.py` in both directions, with the mutation proof.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "`.venv/Scripts/python.exe -c \"from softcad.depth import effective_gauge, hydrostatic_pressure; print(hydrostatic_pressure(1.0)/1e3, -20.0 - hydrostatic_pressure(1.0)/1e3, effective_gauge(20e3, 1.0)/1e3)\"` -> `9.792342 -29.792342 10.207658`. Handler path: `abs(-20.0)` at ws.py:1837 -> 20.0 -> `depth_envelope(20e3, 1.0)` -> effective_gauge +10.2077 kPa, cancellation_depth 2.0424 m, trustworthy True."
+    },
+    {
+      "id": 231,
+      "seq": 231,
+      "front": false,
+      "kind": "fix",
+      "title": "The note tells the user to write the effective gauge into the very field this analysis reads as the design gauge, so a second run subtracts the column twice",
+      "why": "`softcad/api/ws.py:1907-1912` ships \"at depth the number that belongs in the boundary condition is the effective gauge above, not the design gauge\". The advice is CORRECT for the solver -- both tiers apply an `AppliedPressure` as a traction on the selected cavity wall with zero traction elsewhere, so it is already the differential across the wall, and the auditor confirmed that against `xpbd.py` and `tier2.py` rather than taking the docstring's word.\n\nBut `_run_depth_envelope` sources its design gauge from exactly that field (`ws.py:1836-1837`), and `DepthEnvelope.design_gauge_pa` (`depth.py:161-163`) documents it as \"What the document specifies this chamber is driven at\". The moment the user follows the advice, that docstring is false and every later run of this analysis subtracts the column a SECOND time -- silently, with `certifiable: True`, and with no note anywhere that it has happened. Nothing can detect it, because the design gauge and the corrected gauge are the same field.\n\nMEASURED, 20 kPa chamber, fresh water, 1 m:\n\n    run 1   effective gauge 10.2077 kPa   cancellation 2.0424 m   (correct)\n    edit the BC to 10.2077 as the note says\n    run 2   effective gauge  0.4153 kPa   cancellation 1.0424 m   (both wrong)\n\nThe part's true figures are still 10.2077 and 2.0424.\n\nTWO EXITS, and the second is better. Either the note says the substitution is for the SOLVE only and that this analysis must be re-run against the original design pressure -- which is advice that depends on the user remembering -- or the handler takes the design pressure as an explicit parameter and stops re-reading a field it has just told the user to edit. The second removes the trap rather than documenting it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "ws.py:1907-1912 (the note) against ws.py:1836-1837 (the source of `design_kpa`). Two runs on one document: 20 kPa -> effective 10.2077 kPa / cancellation 2.0424 m; BC edited to 10.2077 -> effective 0.4153 kPa / cancellation 1.0424 m, both stamped certifiable."
+    },
+    {
+      "id": 232,
+      "seq": 232,
+      "front": false,
+      "kind": "fix",
+      "title": "`trustworthy` bounds the depth that was ASKED about but not the cancellation depth it REPORTS, which is also a depth and can sit past the same limit",
+      "why": "`DepthEnvelope.trustworthy` (`depth.py:192-198`) is `depth_m <= incompressible_depth_limit(density)`, and I asserted in the handler (`ws.py:1858-1862`) that this is \"a function of depth and density only\" -- which does not merely allow the gap, it locks it in and calls it a property.\n\nOne of the REPORTED quantities, \"cancellation depth at N kPa\", is a depth that is a function of the design pressure rather than of `depth_m`. It can sit past the limit while every quantity in the payload is stamped trustworthy and `certifiable` is True: the module's own stated criterion is violated by a number the module certifies. The converse also holds -- ask at 400 m about a 20 kPa chamber and the 2.04 m cancellation depth, which is comfortably inside the valid band, is marked untrustworthy.\n\nMEASURED: `depth_envelope(3000e3, 1.0)` gives `cancellation_depth_m = 306.36` against a limit of 224.67, `trustworthy = True`. The density drift at 306 m is 1.36e-3, past `MAX_DENSITY_DRIFT = 1e-3`, on a quantity the payload marks verified.\n\nLOW BECAUSE IT IS HARD TO REACH -- it needs a design gauge above 2200 kPa, an order of magnitude above the 200 kPa the panel's slider ranges over -- and filed anyway because the commit message calls this check \"the whole of the test\" and it is not. Either mark each quantity against the depth IT depends on, or state the limitation where the assertion currently states the opposite.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "`depth_envelope(3000e3, 1.0)` -> `cancellation_depth_m` 306.36, `incompressible_depth_limit()` 224.67, `trustworthy` True. rho*g*h/K at 306.36 m = 1.36e-3 > MAX_DENSITY_DRIFT = 1e-3."
+    },
+    {
+      "id": 233,
+      "seq": 233,
+      "front": false,
+      "kind": "fix",
+      "title": "`WATER_BULK_MODULUS_PA`'s comment attributes the depth limit to the pressure error, which is exactly half the density drift the limit is actually computed from",
+      "why": "`depth.py:66-71` says the constant is what turns the formula's under-prediction of the COLUMN into a depth: \"the real column is slightly heavier than the formula says and the formula under-predicts. `WATER_BULK_MODULUS_PA` is what turns 'slightly' into a depth.\"\n\nThe depth it computes is where the DENSITY has drifted by 0.1% -- which `incompressible_depth_limit`'s own docstring gets right, eight lines away. The two fractions are not the same. Integrating `rho(P) = rho0(1 + P/K)` gives `P(h) = P0(1 + P0/2K)`, so the pressure error is exactly HALF the density drift. At 224.67 m the reported pressure is low by 0.050%, not 0.1%, and a 0.1% pressure error is not reached until about 449 m.\n\nNo reported number is wrong and the bound errs conservative, which is why this is low. The sentence that explains the bound is wrong, and it is the sentence a reader uses to decide whether the bound is the right one -- the same class as the four the claim-check caught in this commit's prose before it landed. Say which quantity the tenth of a percent is on.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "h = 224.665 m, P0 = rho*g*h = 2.200000e6 Pa, drift P0/K = 1.000e-3. Exact column with rho(P) = rho0*exp(P/K): P = -K*ln(1 - rho0*g*h/K) = 2.201101e6 Pa, so (P - P0)/P = 5.0008e-4 -- ratio to the density drift 0.5000. `depth.py:66-71` against `depth.py:76-85`."
     }
   ]
 }
