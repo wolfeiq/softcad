@@ -939,6 +939,20 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
     the same as "the solve finished". A sweep whose trend does not clear its
     own discretisation noise ran perfectly and means nothing; rendering that
     as an answer is the failure this whole reporting layer exists to prevent.
+
+    **NEVER SILENTLY MIRROR THE DOCUMENT'S SIGN.** An `AppliedPressure` may be
+    negative -- `sim/xpbd.py`, `sim/tier2.py` and `sim/p2.py` all apply it as a
+    signed linear traction, so a chamber held below ambient is a load this
+    project already solves, and nothing upstream rejects one. Three handlers
+    took `abs()` of it or overwrote it, and each reported the inflated mirror of
+    the user's part as though it were the part: #230 (`_run_depth_envelope`),
+    #234 (`_run_chamber_fill`), #236 (`_run_curl_curve`, still open).
+
+    The convention, set by those three and recorded here rather than in a
+    design question nobody would reach: a handler either answers the signed
+    question honestly, as `depth_envelope` does with `load_doubling_depth`, or
+    REFUSES BY NAME and says what the other problem is. It never takes the
+    magnitude and answers a question the user did not ask.
     """
     kind = msg.get("kind")
     request_id = msg.get("request_id")
@@ -1511,6 +1525,13 @@ async def _run_chamber_fill(websocket, record, params: dict, request_id) -> None
     So the part is solved at low pressures and the cavity volume differenced,
     which is what `cavity_compliance` exists for.
 
+    **It refuses a chamber authored below ambient rather than mirroring it.**
+    A fill and an evacuation are different problems -- one driven by a source
+    above the chamber, the other by a vacuum pump below it with at most one
+    atmosphere available -- and `fill_report` refuses a non-positive target for
+    that reason. Taking `abs()` to get past that refusal is what this route did
+    until #234, and what `_run_depth_envelope` did until #230.
+
     **This reports a comparison, not a datasheet.** `cavity_compliance` ends
     with "use it to compare chambers, not to quote an absolute fill time", and
     that is not modesty: PROBLEMS.md C2 records Tier 1 at 0.09-0.13 of closed
@@ -1538,12 +1559,60 @@ async def _run_chamber_fill(websocket, record, params: dict, request_id) -> None
 
     # Default the target to what the part is already driven at, so the analysis
     # describes the design on screen rather than a hypothetical one.
-    target_kpa = float(params.get("target_pressure", max(
-        abs(bc.kilopascals) for bc in pressures)))
+    #
+    # THE SIGN IS KEPT, and the comment above is why. This read
+    # `max(abs(bc.kilopascals) for bc in pressures)` until #234: a part whose
+    # only chamber is authored at -20 kPa defaulted to +20 and got a fill time
+    # for the OPPOSITE operation, and a mixed part at (-50, +20) defaulted to
+    # 50, a pressure no chamber on it is driven at. The `<= 0` guard below was
+    # written to catch exactly that and could not fire for any part with a
+    # nonzero chamber, because `abs()` ran one line above it. (It did still
+    # fire for a part authored entirely at 0.0 kPa, which `max(abs(...))`
+    # leaves at zero -- the one case the magnitude could not disguise.)
+    #
+    # Largest MAGNITUDE, signed. On a tie the negative one wins, because that
+    # routes to the refusal that explains rather than to an answer that looks
+    # fine -- `min` on `(-abs, value)` picks the smaller value when the
+    # magnitudes match.
+    default_bc = min(pressures, key=lambda bc: (-abs(float(bc.kilopascals)),
+                                                float(bc.kilopascals)))
+    target_kpa = float(params.get("target_pressure", default_bc.kilopascals))
     if target_kpa <= 0:
         await websocket.send_json({
             "type": "error", "request_id": request_id,
-            "message": "target_pressure must be a positive gauge pressure in kPa",
+            "message": f"this route measures a FILL and the target is "
+                       f"{target_kpa:g} kPa gauge. A chamber at or below its "
+                       "surroundings is being EVACUATED, not filled, and that "
+                       "is a different problem with a different answer: a fill "
+                       "is driven by a source above the chamber, an evacuation "
+                       "by a vacuum pump below it, with at most one atmosphere "
+                       "of driving difference available. `vent_report` is not "
+                       "that answer either -- it models self-driven blowdown to "
+                       "ambient with no pump term at all. Sizing a vacuum "
+                       "source is not built; ask for a positive target, or use "
+                       "`depth_envelope`, which reports a suction chamber in "
+                       "its own terms.",
+        })
+        return
+
+    # AND THE COMPLIANCE HALF, which survives a positive target. `volume_at`
+    # below sets EVERY `AppliedPressure` to the sample value, so on a part with
+    # a chamber authored negative it measures dV/dP by INFLATING a chamber the
+    # document evacuates -- the same mirror as the default, reached by an
+    # explicit `target_pressure` instead. Refused by name rather than measured
+    # on a part that is not the one on screen.
+    evacuated = [bc for bc in pressures if float(bc.kilopascals) < 0.0]
+    if evacuated:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"this part has {len(evacuated)} chamber(s) authored "
+                       f"below ambient, the first at "
+                       f"{float(evacuated[0].kilopascals):g} kPa gauge. "
+                       "Measuring compliance means holding every chamber at the "
+                       "sample pressure, which would drive that one positive -- "
+                       "so the dV/dP would belong to a part inflated where "
+                       "yours is evacuated. The number would be real and about "
+                       "the wrong part.",
         })
         return
 

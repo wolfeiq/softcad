@@ -471,7 +471,7 @@ def test_a_stiff_material_warns_the_browser_it_is_past_the_tier_ceiling(
 # not the physics -- `test_pneumatic.py` owns the physics.
 
 
-def _pressurised_shell(fresh) -> str:
+def _pressurised_shell(fresh, kilopascals=(8.0,)) -> str:
     """A project holding a hollow sphere driven by a cavity pressure.
 
     Built server-side rather than through `add_node` over the socket: this
@@ -505,19 +505,35 @@ def _pressurised_shell(fresh) -> str:
         MaterialAssignNode(name="Ecoflex", params={"preset": "ecoflex_00_30"},
                            inputs=[doc.get_node(shell)]),
         set_root=False)
-    doc.add(
+    for index, kpa in enumerate(kilopascals):
+        soft = _add_chamber(doc, soft, f"Chamber {index}", kpa)
+    return fresh.create("shell", doc).id
+
+
+def _add_chamber(doc, parent, name, kilopascals):
+    """One `AppliedPressure` on the cavity wall, at whatever sign is asked for.
+
+    SIGNED, because nothing in the repo rejects a negative one: `sim/xpbd.py`,
+    `sim/tier2.py` and `sim/p2.py` all apply an `AppliedPressure` as a signed
+    linear traction, `sim/boundary.py`'s dataclass has no validator, and
+    `tree/nodes.py` has no sign guard. #230 and #234 are both handlers that
+    took the magnitude of it and answered a question the user did not ask.
+    """
+    from softcad.tree.nodes import AppliedPressureNode
+
+    return doc.add(
         AppliedPressureNode(
-            name="Chamber",
+            name=name,
             params={
-                "kilopascals": 8.0,
+                "kilopascals": kilopascals,
                 # The cavity wall, geometrically: every node inside a radius
                 # just outside the void is the inner shell surface.
                 "selector_kind": "sphere",
                 "selector_params": {"center": [0.0, 0.0, 0.0], "radius": 7.0},
             },
-            inputs=[doc.get_node(soft)],
-        ))
-    return fresh.create("shell", doc).id
+            inputs=[doc.get_node(parent)],
+        ),
+        set_root=True)
 
 
 def _chamber_fill(client, pid: str, **params) -> dict:
@@ -615,6 +631,137 @@ def test_a_part_with_no_pressure_says_so_rather_than_solving(tmp_path, monkeypat
     msg = _chamber_fill(client, project["id"], target_pressure=8.0, resolution=8)
     assert msg["type"] == "error", msg
     assert "pressure boundary condition" in msg["message"]
+
+
+class TestTheFillRouteDoesNotMirrorTheDocumentsSign:
+    """#234. `_run_chamber_fill` defaulted its target to
+    `max(abs(bc.kilopascals) ...)`, so a chamber authored at -20 kPa got a fill
+    time for pressurising it to +20 -- the opposite operation -- and the
+    `target_kpa <= 0` guard written to catch exactly that could never fire,
+    because `abs()` ran one line above it.
+
+    NOT MARKED `solve`. Both refusals land before the mesh is built, which is
+    the point: the route says no without spending nine seconds first.
+
+    THE THIRD INSTANCE OF ONE ASSUMPTION. #230 was the same `abs()` in
+    `_run_depth_envelope` and #236 is `_run_curl_curve` overwriting the sign
+    outright. Triage declined to convert this into a design question -- the
+    answer differs per handler, so it produces prose rather than a commit --
+    and the convention is recorded in `_run_analysis`'s docstring instead.
+    """
+
+    def test_a_suction_chamber_is_refused_rather_than_inflated(
+            self, tmp_path, monkeypatch):
+        """The defect, end to end. -20 kPa used to default to +20."""
+        fresh = _fresh_store(tmp_path, monkeypatch)
+        client = TestClient(app)
+        pid = _pressurised_shell(fresh, kilopascals=(-20.0,))
+
+        msg = _chamber_fill(client, pid)
+        assert msg["type"] == "error", msg
+        assert "EVACUATED, not filled" in msg["message"], msg["message"]
+        assert "-20 kPa gauge" in msg["message"], msg["message"]
+
+    def test_the_refusal_says_what_the_other_problem_is(
+            self, tmp_path, monkeypatch):
+        """A refusal that does not name the other problem is a dead end. This
+        one says why a fill and an evacuation differ, that `vent_report` is not
+        the answer either -- it is self-driven blowdown with no pump term --
+        and which route does report a suction chamber honestly."""
+        fresh = _fresh_store(tmp_path, monkeypatch)
+        client = TestClient(app)
+        pid = _pressurised_shell(fresh, kilopascals=(-20.0,))
+
+        message = _chamber_fill(client, pid)["message"]
+        assert "vacuum pump" in message
+        assert "one atmosphere" in message
+        assert "vent_report" in message and "blowdown" in message
+        assert "depth_envelope" in message
+
+    def test_a_mixed_part_defaults_to_a_pressure_it_is_actually_driven_at(
+            self, tmp_path, monkeypatch):
+        """(-50, +20) used to default to 50 kPa -- a pressure NO chamber on the
+        part is driven at, produced by taking the magnitude of one and the sign
+        of neither. The signed largest magnitude is -50, which is a real
+        chamber, and it routes to the refusal that explains."""
+        fresh = _fresh_store(tmp_path, monkeypatch)
+        client = TestClient(app)
+        pid = _pressurised_shell(fresh, kilopascals=(-50.0, 20.0))
+
+        msg = _chamber_fill(client, pid)
+        assert msg["type"] == "error", msg
+        assert "the target is -50 kPa gauge" in msg["message"], msg["message"]
+
+    def test_an_explicit_positive_target_still_refuses_the_compliance_mirror(
+            self, tmp_path, monkeypatch):
+        """THE HALF THAT SURVIVES A FIXED DEFAULT. `volume_at` holds EVERY
+        chamber at the sample pressure, so an explicit `target_pressure=20` on
+        a part with a chamber authored at -50 measures dV/dP by inflating a
+        chamber the document evacuates. The number would be real and about the
+        wrong part."""
+        fresh = _fresh_store(tmp_path, monkeypatch)
+        client = TestClient(app)
+        pid = _pressurised_shell(fresh, kilopascals=(-50.0, 20.0))
+
+        msg = _chamber_fill(client, pid, target_pressure=20.0, resolution=8)
+        assert msg["type"] == "error", msg
+        assert "below ambient" in msg["message"], msg["message"]
+        assert "would be real and about the wrong part" in msg["message"]
+
+    def test_an_all_positive_part_reaches_the_solve_untouched(
+            self, tmp_path, monkeypatch):
+        """The guards must not cost the ordinary case anything, and this drives
+        the DEFAULTING path -- no `target_pressure` -- which is where the
+        magnitude used to be taken.
+
+        The evidence arrives early -- both refusals and the first
+        `analysis_progress` are sent before `measure()` reaches a thread -- but
+        closing the socket does NOT skip the rest: `websocket_connect`'s context
+        manager blocks on exit until the handler returns, so the compliance
+        solve runs either way. At the default `max_steps` that cost 41 seconds,
+        unmarked, in the fast suite. `max_steps=1` keeps the route intact and
+        the solve trivial: 4.5 seconds. The solve's real behaviour is covered by
+        the `solve`-marked tests above.
+        """
+        fresh = _fresh_store(tmp_path, monkeypatch)
+        client = TestClient(app)
+        pid = _pressurised_shell(fresh, kilopascals=(8.0, 12.0))
+
+        with client.websocket_connect(f"/ws/{pid}") as ws_conn:
+            ws_conn.receive_json()      # document
+            ws_conn.receive_json()      # mesh
+            ws_conn.send_json({"type": "run_analysis", "kind": "chamber_fill",
+                               "request_id": "fill",
+                               "params": {"resolution": 6, "max_steps": 1}})
+            first = ws_conn.receive_json()
+
+        assert first["type"] == "analysis_progress", first
+
+
+def test_the_sign_convention_is_written_where_a_handler_author_reads_it():
+    """#234 was the THIRD handler to take the magnitude of a signed pressure.
+    Triage refused to file a design question for it, on the evidence that #184
+    -- a rule-10 design question filed when churn read 10 -- is still `todo` at
+    churn 16, sitting 49th in the severity-first order it would have to climb.
+    The convention is therefore recorded
+    in the dispatcher every handler is added beside, where re-deriving it is
+    harder than reading it.
+
+    Asserted rather than trusted, because a convention nobody can find is the
+    same as no convention.
+    """
+    import inspect
+
+    from softcad.api import ws
+
+    doc = inspect.getdoc(ws._run_analysis)
+    assert "NEVER SILENTLY MIRROR THE DOCUMENT'S SIGN" in doc
+    # The three instances, so a reader can check whether it is still true.
+    for task in ("#230", "#234", "#236"):
+        assert task in doc, task
+    # And both honest exits, so it is a rule rather than a complaint.
+    assert "REFUSES BY NAME" in doc
+    assert "load_doubling_depth" in doc
 
 
 def test_the_si_conversions_are_what_pneumatic_expects():
