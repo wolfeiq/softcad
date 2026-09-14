@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 196,
+  "next_id": 203,
   "tasks": [
     {
       "id": 1,
@@ -2646,6 +2646,90 @@
           "reason": "Triage found two physics errors and a stale scope boundary in a task I wrote this cycle and nobody had reviewed. (1) The neutral-trim figure net/g is only the SEALED answer; removing material that leaves a flooded void takes its displacement with it, so the right figure is net/(g(1-rho_w/rho_s)) -- eleven times larger for silicone in water. My 'report it as a fraction of the part's own mass' framing was exactly the misreading that produces. (2) The upright-trim algebra was right but solved for the wrong variable: h = (s_target-s)(M+m)/m diverges as m falls, so any realistic ballast returns a depth outside the part. Inverted to solve for m_min given the deepest solid point, with an explicit INFEASIBLE branch -- and that depth is not a field `Buoyancy` carries, so the task now says to add it. (3) #73 is already done at 7f5fd76 and shipped RigidInclusionNode with a ballast kind, so the scope sentence deferring to it was stale; the useful framing is that this readout is the pre-geometry estimate and the buoyancy kind re-measures a real placement. Triage also confirmed the premise: Phase 1 is genuinely complete."
         }
       ]
+    },
+    {
+      "id": 196,
+      "seq": 196,
+      "front": false,
+      "kind": "fix",
+      "title": "buoyancy() never passes `up` to displaced_volume, so ballast_depth_limit_mm subtracts a Z depth from a projection on the caller's axis and reads DEEP",
+      "why": "`buoyancy()` calls `displaced_volume(field, resolution=resolution, bounds=bounds)` with no `up`, so `lowest_solid_mm` is ALWAYS measured along +Z. It then computes the depth limit as `dot(centre_of_mass, axis) - displaced.lowest_solid_mm`, where `axis` is the caller's `up`. For any `up` other than +Z that is a projection along one axis minus a projection along another: not a depth, and not even translation-invariant.\n\nTHE ERROR RUNS DEEP, which is the direction the entire mask argument in 7058e95 exists to avoid. A too-deep limit makes `trim()` promise a ballast placement the part cannot hold.\n\nMEASURED. box(10,20,60), uniform 2000 kg/m^3, resolution 48, up=(1,0,0):\n    reported ballast_depth_limit_mm = 29.653mm\n    true limit along +X               = 5.0mm  (half of the 10mm width)\n    trim(target_separation_mm=20.0) then returns upright_feasible True,\n    upright_mass_g 49.80, upright_depth_mm 29.65 -- a separation no ballast reaches.\n\nTRANSLATION PROVES IT. The same part moved +100mm in X, same up=+X, reports 128.968mm. A depth below the centre of mass cannot change under a rigid translation; this one changes by +99.315mm. That is the signature of two frames being mixed.\n\nAlso measured: box(60,20,10) up=(1,0,0) reports 4.417 against a true 30.0, and up=(0,1,0) reports 4.409 against a true 10.0.\n\nTHE IRONY IS THE FIX. 7058e95 ADDED a `up` field to `DisplacedVolume` whose docstring reads \"carried so a caller cannot compare a depth against a separation taken on a different axis\". `buoyancy()` is exactly that caller and never reads it.\n\nFIX: pass `up=up` through from `buoyancy()`, and assert `displaced.up` matches the axis before subtracting -- the field exists for that and nothing checks it. A `displaced` passed in by the caller (the `displaced=` parameter) must be checked too, since it may have been measured on another axis.\n\nWHY NO TEST CAUGHT IT: no test passes `up=` to `displaced_volume`, and `test_the_limit_is_measured_from_the_centre_of_mass` hardcodes `centre_of_mass_mm[2]`, so the axis is never exercised. tests/test_buoyancy.py already calls `buoyancy(part, up=(1.0, 0.0, 0.0))` elsewhere, so the shape was reachable from the existing suite. Add a non-Z case AND a translation-invariance case; the second is what makes the defect obvious.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "box((10,20,60)) uniform rho=2000, r=48, up=(1,0,0): ballast_depth_limit_mm = 29.653mm against a true 5.0mm. Same part centred at (100,0,0), same up: 128.968mm, a change of +99.315mm under rigid translation. box((60,20,10)) up=(1,0,0): 4.417 against true 30.0; up=(0,1,0): 4.409 against true 10.0. buoyancy() calls displaced_volume without `up`; the DisplacedVolume.up field added in the same commit is read nowhere."
+    },
+    {
+      "id": 197,
+      "seq": 197,
+      "front": false,
+      "kind": "fix",
+      "title": "The no-centre-inside fallback silently reverses lowest_solid_mm's conservatism and announces nothing, though its own comment says it does",
+      "why": "`displaced_volume` falls back to `occupied = fraction > 0.0` when no cell centre satisfies `distance <= 0`. That is exactly the optimistic mask 7058e95 rejects at length, so in this branch `lowest_solid_mm` is DEEP rather than shallow and the shallow-never-deep property the feasibility claim rests on silently fails.\n\nThe comment directly above the fallback says \"Fall back to the clipped cells, which is optimistic, and say so rather than reporting it as if it were measured.\" NOTHING IS SAID. There is no field, no flag, no note and no exception, so `Buoyancy` and `trim()` cannot tell an optimistic reading from a conservative one. I wrote that comment and did not implement its second half.\n\nREACHABLE ON THE TARGET MORPHOLOGY, not a corner case. Measured, box(60,60,0.2) with bounds ((-35,-35,-10),(35,35,10)) at resolution 48, cell 1.4583mm: lowest_solid_mm = -0.5208 against a true floor of -0.1000 -- 5.2x too deep -- and `wall_unresolved` is False, so nothing else flags it either. Same at t=0.3 and t=0.4 give -0.5208 against -0.15 and -0.20. A thin hull or plate is the shape this project is for.\n\nFIX: carry the fallback as a field on `DisplacedVolume` (`lowest_solid_is_optimistic` or similar), hop it onto `Buoyancy` beside `ballast_depth_limit_mm`, and make `trim()` refuse to call a target feasible on an optimistic depth -- or at minimum say so in the note. Do not simply raise: a thin part is a legitimate thing to measure.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "box((60,60,0.2)), bounds ((-35,-35,-10),(35,35,10)), r=48 (cell 1.4583): lowest_solid_mm -0.5208 against a true -0.1000, wall_unresolved False. t=0.3 and t=0.4 both -0.5208 against -0.15 and -0.20. The honest branch for comparison: box(20,20,30) r=48 gives -14.7401 against -15.0, shallow."
+    },
+    {
+      "id": 198,
+      "seq": 198,
+      "front": false,
+      "kind": "fix",
+      "title": "'shallow by up to half a cell' is false -- the commit's own test shapes exceed it, and for a feature thin in two axes it is unbounded",
+      "why": "The bound is stated three times -- the `lowest_solid_mm` field docstring, the inline comment at the computation, and the 7058e95 commit message -- and it is wrong. The deepest interior cell centre sits within one FULL cell spacing of a flat floor, not half of one, because the lattice phase is arbitrary relative to the surface. For a curved or tapering bottom it is worse.\n\nMEASURED ON THE THREE SHAPES THE NEW TEST ITSELF USES:\n    sphere(10)     r96: shallow by 0.1751mm against a half-cell of 0.1080 -- 1.62 half-cells\n    cylinder(8,24) r96: shallow by 0.2317mm against a half-cell of 0.1265 -- 1.83 half-cells\n    sphere(10)     r48: 0.2831 against 0.2159\n\nAND THE REPO ALREADY KNOWS THE UNBOUNDED CASE. `_shell_is_empty`'s docstring records that a 0.25mm strut thin in two axes \"sits between four centres and registers nothing at all\". For such a feature `lowest_solid_mm` is shallow by the whole strut, not by half a cell.\n\nThis matters because the advice built on it -- \"a target it calls infeasible might just need a finer grid\" -- is calibrated off the stated bound. Understating the error understates how much finer.\n\nFIX: state it as up to one cell for a flat floor, more for a curved one, and unbounded for a feature thin in two axes, with the measured numbers above. The conservative DIRECTION is what the feasibility claim needs and that still holds; only the magnitude is wrong.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "sphere(10) r48 shortfall 0.2831 (half-cell 0.2159), r96 0.1751 (0.1080); cylinder(8,24) r96 0.2317 (0.1265); box(20,20,30) r48 0.2599, r96 0.1031. `_shell_is_empty`'s docstring in softcad/measure.py records the 0.25mm two-axis-thin strut that registers nothing."
+    },
+    {
+      "id": 199,
+      "seq": 199,
+      "front": false,
+      "kind": "fix",
+      "title": "trim()'s denser-than-water guard fires on solid_density_kg_m3, where it asks the wrong question, and takes the whole call down with it",
+      "why": "`mass_for` raises whenever its argument is no denser than the water, with a message about ballast that cannot be placed. That reasoning is right for `density_kg_m3` -- a ballast being ADDED -- and wrong for `solid_density_kg_m3`, which is the density of material being REMOVED and left flooded.\n\nFor a sub-water solid the flooded formula is well defined and gives the right answer with the right sign. The guard refuses it, and because `mass_for(solid_density_kg_m3)` is called unconditionally the ValueError also takes out the neutral and upright figures, which have nothing to do with that argument.\n\nA FOAMED HULL BELOW 998.2 kg/m^3 IS THE TARGET MORPHOLOGY'S NORMAL CASE. Measured: box(20,20,30) of 950 kg/m^3 foam in fresh water, r=48, net_downward_force_n = -0.005680 N. `trim(result, solid_density_kg_m3=950.0)` raises \"ballast of 950 kg/m^3 is not denser than the 998.2 kg/m^3 water around it, so adding it cannot make the part sink\". The correct flooded answer is -net/(g*(1-998.2/950)) = -11.412 g: remove 11.412 g and let the void flood. Checked, that zeroes the net exactly. Removing sub-water material and flooding the void DOES make a part sink, so the message asserts the opposite of the physics.\n\nFIX: guard only the ballast-density path. Give `solid_density_kg_m3` its own validation -- positive, and not equal to the water density, where the formula genuinely diverges.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "box((20,20,30)) rho=950 in FRESH_WATER_KG_M3=998.2, r=48: net = -0.005680 N. trim(solid_density_kg_m3=950.0) raises. Correct figure -net/(g*(1-998.2/950)) = -11.412 g, and net - m*g*(1-rho_w/rho_s) = 0.0 exactly."
+    },
+    {
+      "id": 200,
+      "seq": 200,
+      "front": false,
+      "kind": "fix",
+      "title": "lowest_solid_mm's docstring describes the `fraction > 0` mask the same commit spends four paragraphs rejecting",
+      "why": "The field docstring says the figure is \"Taken from the OCCUPANCY GRID -- the lowest cell with any solid in it\". \"Any solid in it\" is `fraction > 0`, which is precisely the optimistic mask the code does NOT use and the commit message rejects: \"it admits cells the surface merely clips, whose centres lie OUTSIDE the solid\".\n\nThe code uses `distance <= 0.0`. The next sentence of the same docstring then describes sign-mask behaviour, so the field's own documentation contradicts itself about the single choice the commit calls \"the whole accuracy of this number\". Someone auditing later reads the rejected mask as the shipped one.\n\nThe two masks differ measurably: sphere(10) at r=48 reads -9.7169 from the sign mask and -10.1488 from `fraction > 0`.\n\nFIX: say \"the lowest cell whose CENTRE is inside the solid\", which is what the code does and what makes the figure conservative.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Docstring: \"the lowest cell with any solid in it\". Code: `occupied = distance <= 0.0`, then `lowest_solid = float((centres[occupied] @ axis).min())`. sphere(10) r=48: sign mask -9.7169, fraction>0 mask -10.1488, true -10.0."
+    },
+    {
+      "id": 201,
+      "seq": 201,
+      "front": false,
+      "kind": "fix",
+      "title": "Two Trim field docstrings quote the neutral-mass formula with the sign opposite to the code",
+      "why": "`neutral_mass_g_sealed` says \"The zero-volume answer, `net / g`\" and `neutral_mass_g_flooded` says \"`net / (g * (1 - rho_water/rho_solid))`\". The code computes `-net / gravity * 1000.0` and `-net / (gravity * (1.0 - water / density)) * 1000.0`. `neutral_mass_g` compounds it: \"The sign follows `net_downward_force_n`\" reads as same-sign, when the sign is the NEGATION -- net is POSITIVE SINKS and the mass is then negative, meaning remove.\n\nThe code is right and the docstrings are upside down. In a module whose own header points out that the stability sign is the opposite of the boat intuition, a quoted formula with a flipped sign sitting beside a sign-convention sentence is exactly what someone re-derives from later and gets wrong.\n\nFIX: quote `-net / g`, and say the sign is the negation of `net_downward_force_n` -- a part that sinks needs mass out, which is the adjoining sentence and is already correct.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "Docstring \"The zero-volume answer, `net / g`.\" against `return -net / gravity * 1000.0`. The neighbouring sentence \"a part that sinks needs mass out\" is correct and is what the minus sign implements."
+    },
+    {
+      "id": 202,
+      "seq": 202,
+      "front": false,
+      "kind": "fix",
+      "title": "test_it_is_shallow_rather_than_deep's upper bound is a constant, so it cannot catch a shortfall that ignores resolution",
+      "why": "The test asserts `lowest_solid_mm < floor + 1.0` for three shapes at r=48 and r=96. Not vacuous -- it would catch a reading of 0 or a collapse to the centroid -- but 1.0mm is 3.5x the worst real shortfall at r=48 and 5.7x at r=96, and being constant it never checks the property that would show the measurement tracks the grid: that the shortfall SHRINKS with cell size.\n\nA regression making the figure shallow by a fixed 0.9mm at every resolution would pass. That is the failure mode worth catching, because it is what a wrong mask or a stale cached value looks like.\n\nFIX: bound it against the measured cell, e.g. `floor + 2 * measured.cell_mm` -- 1.25mm at r=48 and 0.63mm at r=96 on these shapes -- which pins the resolution dependence the test's docstring implies. Note that finding #NNN above puts the true bound above half a cell, so do not tighten to one half-cell.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "Measured shortfalls: box30 0.2599 (r48) / 0.1031 (r96); sphere10 0.2831 / 0.1751; cylinder 0.1052 / 0.2317. Worst 0.2831 against the asserted bound of 1.0."
     }
   ]
 }
