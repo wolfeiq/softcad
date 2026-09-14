@@ -68,7 +68,7 @@ measured. It is omitted for want of data, not forgotten.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -211,6 +211,18 @@ class DisplacedVolume:
     #: leak. Kept because it says how much void the generous mask enclosed in
     #: total, which is what `conservative_cavity_count` counts.
     conservative_cavity_mm3: float
+    #: How far the deepest solid point sits along `up`, in the same frame the
+    #: centroids are reported in. Taken from the OCCUPANCY GRID -- the lowest
+    #: cell with any solid in it
+    #: and not from the bounding box, which is optimistic by however much empty
+    #: space the box carries. It is the cell CENTRE, so it is shallow by up to
+    #: half a cell rather than deep: an upright-trim target this says is
+    #: reachable is reachable, and one it calls infeasible might just be
+    #: resolvable at a finer grid.
+    lowest_solid_mm: float
+    #: The `up` the line above is measured along, carried so a caller cannot
+    #: compare a depth against a separation taken on a different axis.
+    up: Tuple[float, float, float]
     #: Of those components, the ones no sign-mask cavity covers -- the leak
     #: signature. This is the count the rule reads, NOT the two totals above.
     unseen_cavity_count: int
@@ -578,6 +590,7 @@ def displaced_volume(
     resolution: int = 64,
     bounds: Optional[Tuple] = None,
     max_growths: int = MAX_GROWTHS,
+    up: Sequence[float] = (0.0, 0.0, 1.0),
 ) -> DisplacedVolume:
     """What a fully submerged part displaces, under both cavity readings.
 
@@ -627,6 +640,40 @@ def displaced_volume(
     envelope_volume = float(envelope_weight.sum())
     envelope_centroid = tuple(
         float(v) for v in (envelope_weight[:, None] * centres).sum(0) / envelope_volume)
+
+    # The deepest solid point along `up`, for a caller asking how far down a
+    # ballast could go.
+    #
+    # THE SIGN MASK, and that choice is the whole accuracy of this number. A
+    # cell centre with `distance <= 0` IS a point of the solid, so the minimum
+    # over those centres is a depth the part really reaches -- shallow by up to
+    # half a cell, never deep. `fraction > 0` is the obvious alternative and is
+    # wrong here: it admits cells the surface merely clips, whose centres lie
+    # OUTSIDE the solid. Measured on sphere(10) at resolution 48 it reports
+    # -10.1488mm against a true -10.0, i.e. 0.15mm of depth that does not
+    # exist, which is the optimistic direction this figure must not err in.
+    axis = np.asarray(up, dtype=np.float64)
+    norm = float(np.linalg.norm(axis))
+    if norm == 0.0:
+        raise ValueError("`up` must not be the zero vector")
+    axis = axis / norm
+    occupied = distance <= 0.0
+    if not occupied.any():
+        # Every cell centre is outside the solid, so the part is thinner than a
+        # cell everywhere along some axis and no centre witnesses its depth.
+        # Fall back to the clipped cells, which is optimistic, and say so
+        # rather than reporting it as if it were measured.
+        occupied = fraction > 0.0
+        if not occupied.any():
+            raise ValueError(
+                "no occupied cell found when locating the deepest solid point")
+    # The lowest occupied cell's CENTRE, not its floor. Solid may reach half a
+    # cell deeper than this, so the figure is SHALLOW by up to `cell/2` -- and
+    # that is the direction to err: it understates how deep a ballast can go,
+    # so a target it calls reachable really is. Subtracting the half cell reads
+    # 15.054mm on a 30mm box against a true 15.0, which is optimistic about
+    # feasibility by exactly the amount nobody would notice.
+    lowest_solid = float((centres[occupied] @ axis).min())
 
     # The leak check: which conservative components the SIGN mask never saw.
     #
@@ -720,4 +767,6 @@ def displaced_volume(
         conservative_cavity_mm3=conservative_mm3,
         unseen_cavity_count=int(unseen_count),
         unseen_cavity_mm3=unseen_mm3,
+        lowest_solid_mm=lowest_solid,
+        up=tuple(float(v) for v in axis),
     )

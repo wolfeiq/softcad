@@ -25,6 +25,7 @@ import pytest
 
 import softcad as sc
 from softcad.buoyancy import (FRESH_WATER_KG_M3, GRAVITY_M_S2, SEA_WATER_KG_M3,
+                              trim,
                               buoyancy)
 from softcad.materials import field as mfield
 from softcad.materials.model import Material
@@ -385,6 +386,126 @@ class TestItReachesTheApp:
         source = open(ws.__file__, encoding="utf-8").read()
         assert 'if kind == "buoyancy":' in source
         assert "_run_buoyancy(websocket, record, params, request_id)" in source
+
+
+class TestTheDeepestSolidPoint:
+    """`ballast_depth_limit_mm` caps how far a ballast can move the centre of mass."""
+
+    def test_it_is_shallow_rather_than_deep(self):
+        """The direction matters more than the magnitude.
+
+        This number decides whether an upright-trim target is reachable. Read
+        too deep and the tool promises a placement the part cannot hold; read
+        too shallow and it calls something infeasible that a finer grid would
+        resolve. Only the second is safe, so the measurement uses the SIGN mask:
+        a cell centre with `distance <= 0` is a point of the solid, so the
+        minimum over those centres is a depth the part really reaches.
+
+        `fraction > 0` is the obvious alternative and errs the wrong way -- it
+        admits cells the surface merely clips, whose centres are outside the
+        solid. Measured on sphere(10) at resolution 48 it gives -10.1488mm
+        against a true -10.0.
+        """
+        cases = [
+            (sc.box((20.0, 20.0, 30.0)), -15.0),
+            (sc.sphere(10.0), -10.0),
+            (sc.cylinder(8.0, 24.0), -12.0),
+        ]
+        for field, floor in cases:
+            for resolution in (48, 96):
+                measured = displaced_volume(field, resolution=resolution)
+                assert measured.lowest_solid_mm >= floor - 1e-9, (
+                    f"{field} at {resolution} reports {measured.lowest_solid_mm} "
+                    f"below a true floor of {floor}: that is depth the part "
+                    "does not have, and it is the direction that promises a "
+                    "ballast placement the part cannot hold")
+                assert measured.lowest_solid_mm < floor + 1.0, (
+                    "shallow is safe but this is useless")
+
+    def test_the_limit_is_measured_from_the_centre_of_mass(self):
+        """It is a depth below the CM, not a coordinate, because that is what
+        the ballast lever arm is measured against."""
+        part = sc.box((20.0, 20.0, 30.0)).with_material(mfield.uniform(DENSE))
+        result = buoyancy(part, resolution=64)
+        measured = displaced_volume(part, resolution=64)
+        expected = result.centre_of_mass_mm[2] - measured.lowest_solid_mm
+        assert abs(result.ballast_depth_limit_mm - expected) < 1e-9
+        assert result.ballast_depth_limit_mm > 0.0
+
+
+class TestTheTrimAlgebra:
+    """Closed form over an already-measured `Buoyancy`. No solver, no sampling."""
+
+    def _cube(self):
+        return sc.box((20.0, 20.0, 30.0)).with_material(mfield.uniform(DENSE))
+
+    def test_the_zero_volume_mass_zeroes_the_net_force(self):
+        """Removing `net/g` of weightless-volume mass leaves it neutral."""
+        result = buoyancy(self._cube(), resolution=64)
+        report = trim(result)
+        removed_kg = -report.neutral_mass_g_sealed / 1000.0
+        assert removed_kg > 0.0, "a part that sinks needs mass OUT"
+        assert abs(result.net_downward_force_n - removed_kg * GRAVITY_M_S2) < 1e-12
+
+    def test_a_flooded_removal_needs_far_more_and_the_factor_is_exact(self):
+        """The displacement leaves with the material, so the naive figure is low.
+
+        This is the error the first version of this feature would have shipped:
+        `net/g` is the SEALED answer. For a 2000 kg/m3 solid in 998.2 kg/m3
+        water the flooded figure is 1.9964x larger, and for a silicone at 1100
+        it is about 11x. A user sizing ballast off the naive number removes a
+        fraction of what they need.
+        """
+        result = buoyancy(self._cube(), resolution=64)
+        report = trim(result, solid_density_kg_m3=2000.0)
+        ratio = report.neutral_mass_g_flooded / report.neutral_mass_g_sealed
+        assert abs(ratio - 1.0 / (1.0 - result.water_density_kg_m3 / 2000.0)) < 1e-9
+
+        # And it really does zero the net: removing that mass takes its volume's
+        # displacement with it, so the net moves by V*g*(rho_s - rho_w).
+        removed_kg = -report.neutral_mass_g_flooded / 1000.0
+        volume_m3 = removed_kg / 2000.0
+        change = volume_m3 * GRAVITY_M_S2 * (2000.0 - result.water_density_kg_m3)
+        assert abs(result.net_downward_force_n - change) < 1e-12
+
+    def test_the_upright_ballast_moves_the_centre_of_mass_exactly_to_target(self):
+        """`m*h/(M+m)` at the deepest point, solved for m rather than h."""
+        result = buoyancy(self._cube(), resolution=64)
+        report = trim(result, target_separation_mm=1.0)
+        assert report.upright_feasible, report
+        part_kg = result.weight_n / GRAVITY_M_S2
+        ballast_kg = report.upright_mass_g / 1000.0
+        shift = ballast_kg * report.upright_depth_mm / (part_kg + ballast_kg)
+        assert abs(shift - (1.0 - result.separation_mm)) < 1e-9
+
+    def test_an_unreachable_target_is_refused_rather_than_returned_negative(self):
+        """Both degenerate branches fall out of the same expression as a
+        negative mass, so the signs are tested before the divide.
+
+        A target past `separation + depth_limit` cannot be reached by any mass:
+        the centre of mass cannot go below the deepest solid point. Measured, the
+        expression returns -176g there, which is not a ballast.
+        """
+        result = buoyancy(self._cube(), resolution=64)
+        beyond = result.separation_mm + result.ballast_depth_limit_mm + 1.0
+        report = trim(result, target_separation_mm=beyond)
+        assert report.upright_feasible is False
+        assert report.upright_mass_g is None
+        assert report.already_upright is False
+        assert abs(report.reachable_separation_mm
+                   - (result.separation_mm + result.ballast_depth_limit_mm)) < 1e-9
+
+    def test_a_part_already_at_the_margin_is_not_given_ballast(self):
+        result = buoyancy(self._cube(), resolution=64)
+        report = trim(result, target_separation_mm=result.separation_mm - 1.0)
+        assert report.already_upright is True
+        assert report.upright_mass_g is None
+
+    def test_ballast_no_denser_than_the_water_is_refused_with_its_reason(self):
+        """It would float, so it cannot be placed to make the part sink."""
+        result = buoyancy(self._cube(), resolution=64)
+        with pytest.raises(ValueError, match="not denser than"):
+            trim(result, density_kg_m3=result.water_density_kg_m3 * 0.5)
 
 
 class TestWhatItCannotSee:

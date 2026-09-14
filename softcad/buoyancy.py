@@ -100,6 +100,13 @@ class Buoyancy:
     #: described as one until #186, including in the sentence shipped to the
     #: user.
     unseen_cavity_mm3: float
+    #: How far below the CENTRE OF MASS the deepest solid point sits, along
+    #: `up`. This is the ceiling on how much a ballast can move the centre of
+    #: mass down: a point mass at this depth is the best any placement inside
+    #: the part can do, which is what makes an upright-trim target reachable
+    #: or not. Positive; zero would mean the centre of mass is already at the
+    #: deepest material, which only a degenerate part manages.
+    ballast_depth_limit_mm: float
 
     @property
     def sinks(self) -> bool:
@@ -188,4 +195,147 @@ def buoyancy(
         cavity_volume_mm3=float(sum(c.volume_mm3 for c in displaced.cavities)),
         wall_unresolved=bool(displaced.wall_unresolved),
         unseen_cavity_mm3=float(displaced.unseen_cavity_mm3),
+        ballast_depth_limit_mm=float(
+            np.dot(np.asarray(mass.centre_of_mass_mm, dtype=np.float64), axis)
+            - displaced.lowest_solid_mm),
+    )
+
+
+#: Default margin for "upright" in `trim`. A separation of zero is neutral
+#: equilibrium, not stability -- the part has no preferred orientation and any
+#: disturbance leaves it wherever it stops. This asks for a millimetre of real
+#: righting arm instead. It is a DEFAULT, not a standard: nothing in this
+#: project measures what margin a given swimmer needs, and the caller should
+#: set it from the disturbance they expect.
+DEFAULT_UPRIGHT_MARGIN_MM = 1.0
+
+
+@dataclass(frozen=True)
+class Trim:
+    """What to add or remove to make a submerged part float level and upright.
+
+    Two answers over the same `Buoyancy`, and they are COUPLED: ballast added
+    for uprightness changes the neutral figure by its own mass. They are
+    reported together for that reason and must not be applied independently.
+
+    Every mass here is a POINT mass. A real insert has volume and a centroid
+    that cannot sit at the deepest point, so `upright_mass_g` is a lower bound
+    -- see its own note. Place the insert with `RigidInclusion` and re-run the
+    `buoyancy` analysis to check it; that path measures a real placement
+    through the density field rather than estimating it.
+    """
+
+    #: Mass of material of `density_kg_m3` to ADD for neutral buoyancy.
+    #: Negative means remove that much. The sign follows
+    #: `net_downward_force_n`: a part that sinks needs mass out.
+    neutral_mass_g: float
+    #: The density `neutral_mass_g` assumes. `None` means the zero-volume
+    #: limit -- the sealed answer.
+    density_kg_m3: Optional[float]
+    #: The zero-volume answer, `net / g`. Correct for adding a very dense
+    #: ballast and for removing material that leaves a SEALED gas pocket.
+    neutral_mass_g_sealed: float
+    #: The answer when the material removed leaves a FLOODED void, so its
+    #: displacement goes with it: `net / (g * (1 - rho_water/rho_solid))`.
+    #: Much larger than the sealed figure, and the gap is not a rounding --
+    #: silicone at 1100 against water at 998.2 makes it about 11x. `None`
+    #: when no solid density was supplied.
+    neutral_mass_g_flooded: Optional[float]
+
+    #: True when the part already meets `target_separation_mm`.
+    already_upright: bool
+    #: False when no ballast of ANY mass placed inside the part can reach the
+    #: target: the centre of mass cannot be moved further down than the
+    #: deepest solid point, so the reachable separation is capped.
+    upright_feasible: bool
+    #: Smallest point ballast that reaches the target, placed at
+    #: `upright_depth_mm`. `None` when already upright or infeasible.
+    upright_mass_g: Optional[float]
+    #: How far below the centre of mass to put it -- always the deepest solid
+    #: point, because that is where any given mass does the most work.
+    upright_depth_mm: Optional[float]
+    #: The margin asked for.
+    target_separation_mm: float
+    #: The cap: separation approaches `separation_mm + this` as ballast mass
+    #: grows without bound.
+    reachable_separation_mm: float
+
+
+def trim(
+    result: Buoyancy,
+    target_separation_mm: float = DEFAULT_UPRIGHT_MARGIN_MM,
+    density_kg_m3: Optional[float] = None,
+    solid_density_kg_m3: Optional[float] = None,
+) -> Trim:
+    """Ballast and trim for an already-measured `Buoyancy`.
+
+    Closed form throughout: no solver, no sampling, nothing that could disagree
+    with the measurement it is handed. Everything comes from `result`.
+
+    **Neutral trim is not one number.** `net / g` is exact only for a mass of
+    zero volume. Removing material that leaves a FLOODED void takes that
+    volume's displacement with it, so the net force changes by
+    `V * g * (rho_solid - rho_water)` rather than `V * rho_solid * g`, and the
+    mass that must go is larger by `1 / (1 - rho_water/rho_solid)`. For a
+    silicone at 1100 kg/m^3 in fresh water that factor is about 11. Pass
+    `solid_density_kg_m3` to get that reading; it is reported beside the
+    zero-volume one rather than instead of it, because which applies depends on
+    whether the cavity left behind floods, and this cannot know.
+
+    **Upright trim solves for MASS, not depth.** Adding `m` at depth `h` below
+    the centre of mass moves it down by `m*h/(M+m)`. Solving that for `h` given
+    `m` diverges as `m` falls, so a small ballast returns a depth far outside
+    the part. Solving for `m` at the deepest available `h` is bounded and is
+    the question worth asking: what is the least ballast that does the job.
+    """
+    gravity = GRAVITY_M_S2
+    net = float(result.net_downward_force_n)
+    water = float(result.water_density_kg_m3)
+
+    def mass_for(density: Optional[float]) -> float:
+        """Grams to ADD of a material at `density`; negative means remove."""
+        if density is None:
+            return -net / gravity * 1000.0
+        if density <= water:
+            raise ValueError(
+                f"ballast of {density:g} kg/m^3 is not denser than the "
+                f"{water:g} kg/m^3 water around it, so adding it cannot make "
+                "the part sink; it would have to be held down rather than "
+                "placed")
+        return -net / (gravity * (1.0 - water / density)) * 1000.0
+
+    sealed = mass_for(None)
+    flooded = (mass_for(solid_density_kg_m3)
+               if solid_density_kg_m3 is not None else None)
+    chosen = mass_for(density_kg_m3) if density_kg_m3 is not None else sealed
+
+    separation = float(result.separation_mm)
+    limit = float(result.ballast_depth_limit_mm)
+    shortfall = float(target_separation_mm) - separation
+    reachable = separation + limit
+
+    already = shortfall <= 0.0
+    # The two degenerate branches BOTH fall out of the mass expression as a
+    # negative number -- measured, an unreachable target gives -176g and an
+    # already-stable part -0.69g -- so the signs are tested before the divide
+    # rather than after. A negative ballast is not a ballast.
+    feasible = (not already) and shortfall < limit
+    mass_g: Optional[float] = None
+    depth_mm: Optional[float] = None
+    if feasible:
+        part_mass_kg = float(result.weight_n) / gravity
+        mass_g = part_mass_kg * shortfall / (limit - shortfall) * 1000.0
+        depth_mm = limit
+
+    return Trim(
+        neutral_mass_g=chosen,
+        density_kg_m3=density_kg_m3,
+        neutral_mass_g_sealed=sealed,
+        neutral_mass_g_flooded=flooded,
+        already_upright=already,
+        upright_feasible=feasible,
+        upright_mass_g=mass_g,
+        upright_depth_mm=depth_mm,
+        target_separation_mm=float(target_separation_mm),
+        reachable_separation_mm=reachable,
     )
