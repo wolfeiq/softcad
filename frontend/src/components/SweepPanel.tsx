@@ -58,6 +58,7 @@ const ANALYSIS_LABELS: Record<string, string> = {
   buoyancy: 'Buoyancy',
   ballast_trim: 'Ballast and trim',
   depth_envelope: 'Depth envelope',
+  waterline: 'Waterline',
   mass_properties: 'Mass properties',
 }
 

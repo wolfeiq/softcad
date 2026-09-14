@@ -914,7 +914,7 @@ ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin",
                   "chamber_fill", "convergence", "curl_curve", "inverse_design",
                   "interface_strain", "material_fit", "rod", "load_sensitivity",
                   "mass_properties", "fraction_sensitivity", "buoyancy",
-                  "ballast_trim", "depth_envelope")
+                  "ballast_trim", "depth_envelope", "waterline")
 
 #: The pair of grids a mass readout is integrated on. The coarse one is not
 #: decoration: the gap between them IS the reported uncertainty, and it is what
@@ -1008,6 +1008,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         return
     if kind == "depth_envelope":
         await _run_depth_envelope(websocket, record, params, request_id)
+        return
+    if kind == "waterline":
+        await _run_waterline(websocket, record, params, request_id)
         return
 
     node_id = params["node_id"]
@@ -2090,6 +2093,291 @@ async def _run_depth_envelope(websocket, record, params: dict, request_id) -> No
         # single documented domain check on rho*g*h; below the depth limit the
         # arithmetic is exact and there is nothing else to certify.
         "certifiable": sound,
+        "notes": notes,
+        "retained": list(record.reports),
+    })
+
+
+async def _run_waterline(websocket, record, params: dict, request_id) -> None:
+    """Where a floating part sits, and whether it floats in the attitude drawn.
+
+    THE HALF `_run_buoyancy` DECLINED, and its note said so in the payload
+    until this landed. `buoyancy()` holds the part fully submerged; a surface
+    swimmer is not, and its centre of buoyancy is the centroid of the SUBMERGED
+    PORTION ONLY -- a different point, on a body that changes with the answer.
+
+    **The metacentric criterion is deliberately absent.** `GM = KB + BM - KG`
+    needs the waterplane's second moment, and the waterplane of the sealed
+    reading is the ENVELOPE cross-section while a slice of the field can only
+    see the SOLID one -- measured at the solved waterline on `pneunet_finger`,
+    430 enclosed-void cells against 448 part-solid ones. Filling the slice in
+    2D to repair that fails in the unsafe direction, because a 3D-sealed void
+    is always 2D-enclosed and the converse is false: an open-topped cup sliced
+    below its rim reads 0 enclosed cells in 3D and 256 from a 2D fill, which is
+    invented waterplane area, a larger BM, and a capsizing part called stable.
+    So this route answers the vertical question completely and refuses the
+    rotational one rather than guessing at it.
+
+    **The convergence gate sits on DRAFT and FREEBOARD, not on the waterline
+    height.** `waterline_mm` is a coordinate in whatever frame the user drew
+    in, so a relative gate on it converges by translating the part. Measured on
+    `closing_gripper` at the default 64/96 grids: the waterline moves 0.786mm,
+    which is 1.71% of its own 45.93mm and passes; the freeboard moves 0.953mm,
+    which is 6.82% of its own 13.97mm and fails. Same part, same run, opposite
+    verdicts. The quantity a reader acts on is how much stands proud.
+    """
+    from ..report import TIER_ENVELOPES, Quantity
+    from ..waterline import FRESH_WATER_KG_M3, SEA_WATER_KG_M3, waterline
+
+    resolutions = params.get("resolutions") or MASS_RESOLUTIONS
+    try:
+        coarse_res, fine_res = (int(r) for r in resolutions)
+    except (TypeError, ValueError):
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "`resolutions` must be two integers, coarse then fine — "
+                       "the gap between them is what makes the number "
+                       "certifiable or not.",
+        })
+        return
+    if coarse_res < 8 or fine_res <= coarse_res:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"resolutions must rise and start at 8 or more; got "
+                       f"{coarse_res} then {fine_res}.",
+        })
+        return
+
+    named = {"fresh": FRESH_WATER_KG_M3, "sea": SEA_WATER_KG_M3}
+    water = params.get("water")
+    requested = params.get("water_density_kg_m3")
+    if water is not None and water not in named:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"`water` must be one of {sorted(named)}; got {water!r}.",
+        })
+        return
+    if water is not None and requested is not None and float(requested) != named[water]:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"`water` is {water!r} ({named[water]} kg/m^3) and "
+                       f"`water_density_kg_m3` is {float(requested)}; they "
+                       "disagree. Send one of them.",
+        })
+        return
+    if requested is not None:
+        density = float(requested)
+    elif water is not None:
+        density = named[water]
+    else:
+        density = FRESH_WATER_KG_M3
+    if density <= 0.0:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "`water_density_kg_m3` must be positive.",
+        })
+        return
+
+    flooded = bool(params.get("cavities_flooded", False))
+    up = tuple(params.get("up") or (0.0, 0.0, 1.0))
+    bounds = params.get("bounds")
+    if bounds is not None:
+        bounds = (tuple(bounds[0]), tuple(bounds[1]))
+
+    total = 2
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": total})
+
+    def run():
+        field = record.document.compile()
+        common = dict(bounds=bounds, water_density_kg_m3=density, up=up,
+                      cavities_flooded=flooded)
+        return (waterline(field, resolution=coarse_res, **common),
+                waterline(field, resolution=fine_res, **common))
+
+    try:
+        (coarse, fine), solver_notes = await asyncio.to_thread(
+            _capturing_solver_notes, run)
+    except ValueError as exc:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id, "message": str(exc)})
+        return
+
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": total, "total": total})
+
+    reading = "flooded" if flooded else "sealed"
+
+    if not fine.floats:
+        # NOT a number with a caveat. There is no height at which this part
+        # displaces its own weight, so every quantity below would be a
+        # property of the bottom of the sampling box rather than of the part.
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"this part sinks: at {fine.mass_g:.4g} g it needs "
+                       f"{fine.mass_g / density * 1.0e6:,.0f} mm^3 of "
+                       f"displacement and the whole body is only "
+                       f"{fine.displacing_mm3:,.0f} mm^3 with cavities taken as "
+                       f"{reading}. There is no waterline. Use the `buoyancy` "
+                       "analysis, which holds it fully submerged and reports "
+                       "which way up it hangs — and if the part is meant to "
+                       "float, check the cavity reading first: every material "
+                       "in this project is denser than water, so a part floats "
+                       "here only on sealed air.",
+        })
+        return
+
+    def gap(attribute) -> float:
+        return abs(float(getattr(fine, attribute)) - float(getattr(coarse, attribute)))
+
+    freeboard_gap = gap("freeboard_mm")
+    draft_gap = gap("draft_mm")
+    offset_gap = gap("horizontal_offset_mm")
+    volume_gap = gap("submerged_mm3")
+
+    # RELATIVE ON THE QUANTITIES THAT HAVE A SCALE OF THEIR OWN, and freeboard
+    # and draft do: they are lengths measured from the part, not coordinates in
+    # the user's frame.
+    freeboard_converged = freeboard_gap <= MASS_CONVERGED_CHANGE * abs(fine.freeboard_mm)
+    draft_converged = draft_gap <= MASS_CONVERGED_CHANGE * abs(fine.draft_mm)
+    volume_converged = volume_gap <= MASS_CONVERGED_CHANGE * abs(fine.submerged_mm3)
+    # The offset is compared against ITSELF, which is the only honest test for
+    # a quantity whose interesting value is zero: an offset smaller than the
+    # gap between grids is indistinguishable from none.
+    offset_resolved = abs(fine.horizontal_offset_mm) > offset_gap
+
+    basis = (f"cell-centred grid with a partial-cell fraction, {fine_res} cells "
+             f"along the longest axis against {coarse_res}; cavities taken as "
+             f"{reading}; water at {density:g} kg/m^3, a datasheet value — "
+             f"nothing in this project is measured")
+
+    built = [
+        Quantity(name="waterline height", value=fine.waterline_mm, unit="mm",
+                 basis=f"root of rho_water * V_submerged(z) = M; {basis}",
+                 trustworthy=volume_converged,
+                 uncertainty=gap("waterline_mm")),
+        Quantity(name="draft", value=fine.draft_mm, unit="mm",
+                 basis=f"waterline less the lowest occupied cell CENTRE, so it "
+                       f"is SHALLOW by up to one cell ({fine.cell_mm:.4g}mm) — the "
+                       f"extent's error, not the waterline's, and measured at "
+                       f"0.93 cells on a box; {basis}",
+                 trustworthy=draft_converged, uncertainty=draft_gap),
+        Quantity(name="freeboard", value=fine.freeboard_mm, unit="mm",
+                 basis=f"highest occupied cell centre less the waterline, "
+                       f"UNDERSTATED by its own extent error of up to one cell "
+                       f"— independent of the draft's, not inherited from it; "
+                       f"{basis}",
+                 trustworthy=freeboard_converged, uncertainty=freeboard_gap),
+        Quantity(name="displacement at the waterline", value=fine.submerged_mm3,
+                 unit="mm^3",
+                 basis=f"sum of each cell's displacing volume below the "
+                       f"waterline; equals mass/rho_water by construction; {basis}",
+                 trustworthy=volume_converged, uncertainty=volume_gap),
+        Quantity(name="submerged fraction", value=100.0 * fine.submerged_fraction,
+                 unit="%",
+                 basis=f"displacement at the waterline over the whole body's; "
+                       f"{basis}",
+                 trustworthy=volume_converged),
+        Quantity(name="horizontal offset, centre of buoyancy to centre of mass",
+                 value=fine.horizontal_offset_mm, unit="mm",
+                 basis=f"the bisection balances VERTICAL force only; this is "
+                       f"what is left in plan, and a part with a real offset "
+                       f"trims until it is gone; {basis}",
+                 trustworthy=offset_resolved, uncertainty=offset_gap),
+        Quantity(name="trimming moment", value=fine.trimming_moment_n_mm,
+                 unit="N.mm",
+                 basis=f"weight times the horizontal offset; {basis}",
+                 trustworthy=offset_resolved),
+    ]
+    quantities = [q.to_dict() for q in built]
+
+    notes = list(solver_notes)
+    notes.append(
+        f"It floats: {100.0 * fine.submerged_fraction:.1f}% of the body is under "
+        f"water, drawing {fine.draft_mm:.2f}mm with {fine.freeboard_mm:.2f}mm "
+        f"proud. The centre of buoyancy is the centroid of the SUBMERGED "
+        f"PORTION ONLY — a different point from the whole-body centroid the "
+        f"`buoyancy` analysis uses, and it moves as the part settles.")
+    if offset_resolved:
+        notes.append(
+            f"IT DOES NOT FLOAT LEVEL AS DRAWN. The centre of buoyancy sits "
+            f"{fine.horizontal_offset_mm:.4g}mm from the centre of mass in plan, "
+            f"giving a trimming moment of {fine.trimming_moment_n_mm:.4g} N.mm. "
+            "A free body rotates until that offset is gone, so the attitude "
+            "measured here is not the one it settles into. Every figure above "
+            "describes the part as drawn, not as it will sit.")
+    else:
+        notes.append(
+            f"The horizontal offset between the two centres is "
+            f"{fine.horizontal_offset_mm:.4g}mm against a grid-to-grid gap of "
+            f"{offset_gap:.4g}mm, so it is indistinguishable from zero at these "
+            "resolutions. That is not the same as floating level — it is the "
+            "tool declining to claim either way.")
+    notes.append(
+        "WHETHER IT STAYS UPRIGHT IS NOT ANSWERED. That needs the metacentric "
+        "height, GM = KB + BM - KG, whose BM is the waterplane's second moment "
+        "over the displaced volume — and the waterplane of a sealed-cavity part "
+        "is the envelope cross-section, which a slice of the distance field "
+        "cannot see. A part this reports as floating may still capsize.")
+    if fine.root_is_interval:
+        notes.append(
+            f"The waterline is a RANGE, not a point: the displacement is flat "
+            f"across {fine.interval_mm:.4g}mm, so every height in that band "
+            "balances the weight equally. The figure above is its middle. That "
+            "happens when the part has an empty layer at the water's level — "
+            "two bodies with a gap, or a deep notch.")
+    if fine.awash:
+        notes.append(
+            f"It floats AWASH — the waterline is within one cell "
+            f"({fine.cell_mm:.4g}mm) of the top of the body — so the freeboard "
+            "is at the grid's noise floor and the part is close to neutrally "
+            "buoyant. Read this as 'barely floats', and note that a part this "
+            "close to submerged is governed by the `buoyancy` analysis's rule "
+            "rather than a floating one.")
+    if not flooded:
+        notes.append(
+            "Cavities taken as SEALED, and that is what makes it float: every "
+            "material in this project is denser than water, so a solid part of "
+            "any of them sinks. A cavity whose wall is thinner than a cell is "
+            "invisible to this grid, and here that does not shift a number — it "
+            "changes the verdict. Run the flooded reading as the other bound.")
+    else:
+        notes.append(
+            "Cavities taken as FLOODED on a PARTIALLY submerged part, which is "
+            "a free-surface case: water inside a compartment moves as the part "
+            "heels and reduces stability further. Nothing here models that. "
+            "Treat this reading as the pessimistic bound on displacement only.")
+    notes.append(
+        "Hydrostatics, not fluid physics. No waves, no added mass, no drag, and "
+        "the part is taken as rigid at its rest shape — a soft part floating "
+        "changes shape under its own weight and this does not.")
+
+    certifiable = bool(freeboard_converged and draft_converged and volume_converged)
+
+    _retain_report(record, "Waterline", "geometry", built, notes, kind="waterline")
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "waterline",
+        "quantities": quantities,
+        "series": [],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["geometry"].to_dict(),
+        # The two-grid gate every geometric readout uses, on the quantities a
+        # reader acts on. NOT on `waterline_mm`, which is a coordinate: a
+        # relative gate on it passes by translating the part away from the
+        # origin, which is the defect shape this repo keeps filing.
+        #
+        # RELATIVE TO THE FINE VALUE, which is ONE of the two shapes
+        # `_buoyancy_convergence` uses -- not the `max(|coarse|, |fine|)` form
+        # with a floor that its separation gate adopted after a leaking cavity
+        # passed at coarse 1.4e-15 against fine 0.3057. The structural-zero
+        # case that motivated the floor cannot arise for these three: a
+        # freeboard, a draft and a displacement are zero only for a part that
+        # is not floating, which is refused before this line. An offset CAN be
+        # structurally zero, which is why it is judged against its own gap
+        # instead of appearing here.
+        "certifiable": certifiable,
         "notes": notes,
         "retained": list(record.reports),
     })
@@ -3574,9 +3862,10 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
     notes = list(solver_notes)
     notes.append(
         "Fully submerged. A FLOATING part is a different calculation — its "
-        "centre of buoyancy is the centroid of the submerged portion only, "
-        "which needs a waterline solve and a metacentric criterion — and "
-        "nothing here does that.")
+        "centre of buoyancy is the centroid of the submerged portion only — "
+        "and the `waterline` analysis now does that half. The metacentric "
+        "criterion that decides whether a floating part stays upright is still "
+        "not built; `waterline` says so itself.")
     notes.append(
         "Hydrostatics, not fluid physics. This changes no solve: a submerged "
         "part is still solved exactly as a part in air, with no added mass and "
