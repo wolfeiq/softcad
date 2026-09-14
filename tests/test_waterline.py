@@ -144,6 +144,94 @@ class TestArchimedesOnAPrismaticBody:
             FRESH_WATER_KG_M3 / SEA_WATER_KG_M3, rel=1e-3)
 
 
+class TestTheBracketCoversTheWholeIntegrand:
+    """#245. The bracket was the extent of the SOLID; the bisection sums the
+    DISPLACING body, whose support reaches a cell higher.
+
+    `occupied = distance <= 0.0` selects cell CENTRES, while `displacing`
+    includes the sliver layer -- cells the surface merely clips, with
+    `fraction > 0` but `distance > 0`. So `V(highest_solid + cell)` fell short
+    of the total, the sink test let through a root outside the bracket, and the
+    search converged onto its own endpoint: a coordinate of the GRID shipped as
+    a waterline, with `floats=True`.
+
+    THE POINT OF THE FIX IS THAT THE SINK TEST BECOMES CORRECT BY
+    CONSTRUCTION. `required_mm3 >= displacing_mm3` is exactly the condition for
+    no root to exist in [low, high] only if `V(high) == displacing_mm3` and
+    `V(low) == 0`. Those are now identities rather than an assertion in a
+    comment, and this class is what makes them so.
+    """
+
+    def _support_identities(self, part, resolution):
+        """Re-derive the bracket the shipped code uses and check both ends.
+
+        Reaches into the module's own helpers rather than re-implementing the
+        grid: a test that rebuilt the sampling box would be checking its own
+        arithmetic, not the function's.
+        """
+        import numpy as np
+
+        from softcad.measure import (MAX_GROWTHS, _cell_size, _enclosed_mask,
+                                     _grow_until_contained)
+        from softcad.sim.tetmesh import tight_bounds
+
+        lo, hi = (np.asarray(b, dtype=np.float64) for b in tight_bounds(part))
+        cell = _cell_size(lo, hi, resolution)
+        centres, fraction, distance, volume_per_cell, counts, _ = (
+            _grow_until_contained(part, lo, hi, cell, 2, MAX_GROWTHS))
+        enclosed = _enclosed_mask(distance, counts).reshape(-1)
+        displacing = np.maximum(fraction, enclosed.astype(np.float64)) * volume_per_cell
+        heights = centres @ np.array([0.0, 0.0, 1.0])
+
+        support = displacing > 0.0
+        low = float(heights[support].min()) - cell
+        high = float(heights[support].max()) + cell
+
+        def at(z):
+            return float((displacing * np.clip(0.5 + (z - heights) / cell, 0.0, 1.0)).sum())
+
+        return at(low), at(high), float(displacing.sum())
+
+    @pytest.mark.parametrize("resolution", [32, 48, 64, 96])
+    def test_the_bracket_ends_are_empty_and_full_exactly(self, resolution):
+        """EXACTLY, not approximately. An approximate identity here would mean
+        the sink test needed a tolerance, and a tolerance on a sink test is a
+        band of parts told the wrong thing about whether they float."""
+        at_low, at_high, total = self._support_identities(_box(), resolution)
+        assert at_low == 0.0
+        assert at_high == total
+
+    def test_a_near_neutral_part_no_longer_lands_on_its_own_bracket(self):
+        """THE REGRESSION CASE, and it fails against the old bracket.
+
+        A box at rho=995 in fresh water floats with almost nothing proud, so
+        the required displacement lands in the sliver band the old bracket
+        excluded. At resolution 64 the search ran onto the bracket's own upper
+        end -- `z_w` one ulp from it, freeboard thirty ulps from minus one cell
+        -- and the displacement identity was off by a relative 3.21e-04 where
+        every other resolution gave 0 or 2e-16.
+
+        NEAR-EQUAL RATHER THAN EQUAL, which is why the assertion below uses a
+        tolerance of 1e-12 on the freeboard rather than testing for equality.
+        The identities in `TestTheBracketCoversTheWholeIntegrand` are the
+        bit-for-bit ones; this is a signature, not a proof.
+        """
+        part = _box(material=Material(name="near", E=2.0e5, nu=0.45, rho=995.0))
+        for resolution in (32, 48, 64, 96):
+            w = waterline(part, resolution=resolution)
+            required = w.mass_g / FRESH_WATER_KG_M3 * 1.0e6
+            assert w.submerged_mm3 == pytest.approx(required, rel=1e-9), (
+                f"resolution {resolution}: the root-find did not reach the "
+                f"balance, which means it stopped on a bracket end")
+            # The freeboard is still negative here -- that is #246, a separate
+            # high, and deliberately not fixed by this task. What must NOT
+            # happen is the freeboard landing on exactly minus one cell, which
+            # is the signature of `z_w` pinned to the bracket's top.
+            assert w.freeboard_mm != pytest.approx(-w.cell_mm, abs=1e-12), (
+                f"resolution {resolution}: freeboard is exactly -cell, so z_w "
+                f"is the bracket endpoint rather than a root")
+
+
 class TestItRefusesRatherThanReturningTheBottomOfTheBox:
 
     def test_a_part_denser_than_water_has_no_waterline(self):
@@ -241,6 +329,20 @@ class TestTheDegenerateCasesAreNamedRatherThanAveraged:
             "the displacement is flat across the gap, so every height in it "
             "balances the weight equally and the root is a range")
         assert w.interval_mm > 10.0 * w.cell_mm, w.interval_mm
+
+        # #245: THE ENDS ARE REPORTED, and the waterline is one of them rather
+        # than the middle. `V(z)` is exactly constant across the band, so the
+        # bisection cannot stop inside it -- it walks through to an edge. The
+        # note used to say "the figure above is its middle", which put a
+        # reader's reconstruction of the band half a width away from where it
+        # is. Measured here: `band_high_mm` comes back bit-identical to
+        # `waterline_mm`, i.e. the upward walk takes no steps at all.
+        assert w.band_high_mm == w.waterline_mm or w.band_low_mm == w.waterline_mm, (
+            f"waterline {w.waterline_mm} should be an END of "
+            f"[{w.band_low_mm}, {w.band_high_mm}]")
+        assert w.interval_mm == pytest.approx(w.band_high_mm - w.band_low_mm, abs=1e-12)
+        # And the band really does straddle the gap between the two bodies.
+        assert w.band_low_mm < 0.0 < w.band_high_mm
         # The identity must hold whether or not the root is a point.
         assert w.submerged_mm3 == pytest.approx(
             w.mass_g / FRESH_WATER_KG_M3 * 1.0e6, rel=1e-6)
@@ -313,9 +415,17 @@ class TestTheWaterlineReachesTheBrowser:
             self, tmp_path, monkeypatch):
         """`waterline_mm` is a COORDINATE in the user's frame, so a relative
         gate on it converges by translating the part away from the origin.
-        Measured on `closing_gripper`, the same 0.79mm grid-to-grid move is
-        1.7% of the waterline height and 5.5% of the freeboard: one threshold
-        passes and the other fails on one part in one run."""
+
+        RE-MEASURED for #245 rather than copied across. `closing_gripper` at
+        64/96: the waterline moves 0.786mm, 1.71% of its own 45.93mm, and
+        passes; the freeboard moves 0.953mm, 6.82% of its own 13.97mm, and
+        fails. Same part, same run, opposite verdicts.
+
+        This docstring carried "the same 0.79mm move is 1.7% ... and 5.5%"
+        until #245 -- figures 2028f0f's own commit message retracted while
+        leaving them in the tree. They are not even the same move: the
+        waterline and the freeboard move by different amounts.
+        """
         import inspect
 
         from softcad.api import ws

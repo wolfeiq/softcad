@@ -2320,12 +2320,20 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
         "is the envelope cross-section, which a slice of the distance field "
         "cannot see. A part this reports as floating may still capsize.")
     if fine.root_is_interval:
+        # THE ENDS, NOT A WIDTH AND A CLAIM ABOUT THE MIDDLE. This said "the
+        # figure above is its middle" until #245, and it is not: `V(z)` is
+        # exactly constant across the band, so the bisection walks through it
+        # and converges on an EDGE. A reader who took the note at its word
+        # reconstructed the band half its own width away from where it is.
         notes.append(
             f"The waterline is a RANGE, not a point: the displacement is flat "
-            f"across {fine.interval_mm:.4g}mm, so every height in that band "
-            "balances the weight equally. The figure above is its middle. That "
-            "happens when the part has an empty layer at the water's level — "
-            "two bodies with a gap, or a deep notch.")
+            f"from {fine.band_low_mm:.4g}mm to {fine.band_high_mm:.4g}mm — "
+            f"{fine.interval_mm:.4g}mm — so every height in that band balances "
+            f"the weight equally. The figure above is one END of it, not its "
+            f"middle: the search converges on an edge because the displacement "
+            f"never changes across the band. That happens when the part has an "
+            f"empty layer at the water's level — two bodies with a gap, or a "
+            f"deep notch.")
     if fine.awash:
         notes.append(
             f"It floats AWASH — the waterline is within one cell "

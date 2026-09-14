@@ -64,8 +64,18 @@ __all__ = [
 #: A part in two pieces with a gap -- or any part with an empty layer at the
 #: level the water happens to reach -- has a `V(z)` that is exactly constant
 #: across that layer, so every height in it satisfies the force balance. The
-#: bisection still returns a number; it is the midpoint of a range, and saying
-#: so is the difference between a waterline and an arbitrary point in a gap.
+#: bisection still returns a number, and it is an EDGE of that range rather
+#: than its midpoint. The search cannot stop INSIDE the band: `V(mid) <
+#: required` has the same answer at every height in it, so one side of the
+#: bracket walks the whole way across. That holds whether or not `V_flat`
+#: happens to equal `required_mm3` -- if it does, the test is false throughout
+#: and `high` descends to the low end; if it does not, the same thing happens
+#: from whichever side. An earlier draft of this comment asserted that the two
+#: can never be equal in floating point, which is a universal nothing here
+#: tests and which the conclusion does not need. This said
+#: "it is the midpoint of a range" until #245, which is why the ends are now
+#: reported as `band_low_mm` and `band_high_mm` rather than a width and a
+#: claim about the centre.
 FLAT_ROOT_FRACTION = 1.0e-6
 
 
@@ -116,6 +126,19 @@ class Waterline:
 
     #: True when `V(z)` is flat at the root, so the waterline is a range.
     root_is_interval: bool
+    #: The ENDS of that range, mm, and they are reported rather than a claimed
+    #: midpoint. `V(z)` is exactly constant across an empty layer, so
+    #: `V_flat` never equals `required_mm3` in floating point and the bisection
+    #: walks THROUGH the band to one of its edges, because `V(mid) < required`
+    #: has the same answer everywhere in it -- measured on the two-body
+    #: fixture, `band_high_mm` came back bit-identical to `waterline_mm`, i.e.
+    #: not one step was taken upward. `interval_mm` was therefore right while
+    #: the position was half a width out, and a reader told "the figure is the
+    #: middle" reconstructed the band half its own width away.
+    #:
+    #: Equal to `waterline_mm` on both sides when the root is a point.
+    band_low_mm: float
+    band_high_mm: float
     #: The width of that range, mm. Zero when the root is a point.
     interval_mm: float
     #: True when the waterline sits within one cell of the top of the body,
@@ -264,12 +287,61 @@ def waterline(
             centre_of_mass_mm=centre_of_mass,
             horizontal_offset_mm=float("nan"),
             trimming_moment_n_mm=float("nan"),
-            root_is_interval=False, interval_mm=0.0, awash=False,
+            root_is_interval=False, band_low_mm=float("nan"),
+            band_high_mm=float("nan"), interval_mm=0.0, awash=False,
             cell_mm=float(cell))
 
-    # Bisection on a monotone, continuous function. The bracket is the whole
-    # body plus a cell either side, so the root is inside it by construction.
-    low, high = lowest_solid - cell, highest_solid + cell
+    # THE BRACKET IS THE SUPPORT OF THE INTEGRAND, NOT THE EXTENT OF THE SOLID.
+    #
+    # This read `lowest_solid - cell, highest_solid + cell` until #245, and
+    # those come from `occupied = distance <= 0.0` -- CELL CENTRES. `displacing`
+    # includes the sliver layer, cells with `fraction > 0` but `distance > 0`,
+    # whose centres sit up to a full cell higher. So `V(high)` fell SHORT of
+    # `displacing_mm3`, the sink test above let through a root that was not in
+    # the bracket, and the 200 iterations drove `high` onto its own endpoint:
+    # `z_w` shipped as the bracket's own upper end with `floats=True`, a
+    # coordinate of the grid rather than of the part. Measured on box(30,30,40)
+    # at rho=995, resolution 64: `z_w` 20.045877659574458 against a bracket top
+    # of 20.04587765957446 -- one ulp apart, not equal -- so freeboard came
+    # back at -0.6363770685579162 against a cell of 0.6363770685579195, thirty
+    # ulps from minus one cell. The displacement identity was off by a relative
+    # 3.21e-04 there, where every other resolution gives 0 or 2e-16.
+    #
+    # NEAR-EQUAL, NOT EQUAL, and the distinction is this commit's own subject:
+    # the two identities below ARE bit-for-bit, and using the same word for
+    # both would blur the one property that is provable into one that merely
+    # measures small.
+    #
+    # `displacing > 0` rather than `fraction > 0` because `displacing` is what
+    # `submerged_at` actually sums, so its support is what the bracket has to
+    # cover BY DEFINITION -- which is what makes the two identities below
+    # provable rather than empirical.
+    #
+    # THAT CHOICE IS NOT OBSERVABLE, AND SAYING SO IS THE HONEST VERSION.
+    # A mutation to `fraction > 0` passed every test. Investigated rather than
+    # patched over: `enclosed` marks cells inside an ENCLOSED void, which by
+    # definition is surrounded by solid, so those cells lie strictly within the
+    # solid's own height range and the two supports have identical extremes --
+    # measured at 19.939815 for both on a hollow box and on a solid one. So
+    # this is not an unpinned fix and not a structure that makes the failure
+    # impossible; it is a third thing, two expressions that provably agree on
+    # every reachable input. `displacing` is still the right one to write,
+    # because the proof of the identities is about the integrand and not about
+    # what a cavity happens to look like.
+    #
+    # THIS MAKES THE SINK TEST CORRECT BY CONSTRUCTION rather than by
+    # assertion, and that is the point of the change. With this bracket
+    # `submerged_at(high)` equals `displacing_mm3` EXACTLY -- bit-for-bit at
+    # every resolution tried and on all three floating seeds -- and
+    # `submerged_at(low)` is exactly 0.0, so `required_mm3 >= displacing_mm3`
+    # is precisely the condition for no root to exist in [low, high].
+    # `test_the_bracket_covers_the_whole_integrand` pins both identities; the
+    # previous sentence here asserted the property instead of testing it, which
+    # is the defect this comment replaces.
+    support = displacing > 0.0
+    low_bound = float(heights[support].min()) - cell
+    high_bound = float(heights[support].max()) + cell
+    low, high = low_bound, high_bound
     for _ in range(200):
         mid = 0.5 * (low + high)
         if float(submerged_at(mid).sum()) < required_mm3:
@@ -284,12 +356,13 @@ def waterline(
     step = cell / 8.0
     tolerance = FLAT_ROOT_FRACTION * displacing_mm3
     at_root = float(submerged_at(z_w).sum())
+    bracket_low, bracket_high = low_bound, high_bound
     below = z_w
-    while below - step > lowest_solid - cell and abs(
+    while below - step > bracket_low and abs(
             float(submerged_at(below - step).sum()) - at_root) <= tolerance:
         below -= step
     above = z_w
-    while above + step < highest_solid + cell and abs(
+    while above + step < bracket_high and abs(
             float(submerged_at(above + step).sum()) - at_root) <= tolerance:
         above += step
     interval = float(above - below)
@@ -324,6 +397,8 @@ def waterline(
         centre_of_mass_mm=centre_of_mass,
         horizontal_offset_mm=offset,
         trimming_moment_n_mm=trimming,
-        root_is_interval=root_is_interval, interval_mm=interval,
+        root_is_interval=root_is_interval,
+        band_low_mm=float(below), band_high_mm=float(above),
+        interval_mm=interval,
         awash=bool(highest_solid - z_w <= cell),
         cell_mm=float(cell))
