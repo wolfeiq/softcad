@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 225,
+  "next_id": 228,
   "tasks": [
     {
       "id": 1,
@@ -3038,6 +3038,42 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "Gaps as above. The comment's 2.75% matches target 10 at [32,48]; its 2.76% matches target 5 at [64,96], not target 10."
+    },
+    {
+      "id": 225,
+      "seq": 225,
+      "front": false,
+      "kind": "fix",
+      "title": "The advice is bounded above but not below: 'X or less' includes a band that regenerates the same UNDETERMINED note, one arm over",
+      "why": "The reachable-straddle note now closes with \"ask for {margin}mm or less, which both grids reach with a ballast no heavier than the part itself\". The printed number is correct and safe -- verified -- but THE RANGE IT OPENS IS NOT.\n\nAny target between the two grids' own SEPARATIONS lands in the ALREADY-vs-FEASIBLE straddle and produces an UNDETERMINED note again. That is the exact failure class #219 was filed for, one arm over: advice naming a range that includes targets it cannot deliver.\n\nMEASURED on the fixture the fix was built against, box(20,20,40) minus sphere(8) at z=+10, DENSE, [32,48]:\n\n    separations   1.4722781 (coarse)   1.4939051 (fine)\n    margin printed   +10.55\n    target 10.55  -> FEASIBLE / FEASIBLE, 27.734 g and 26.935 g against a\n                     part of 27.797 g. The promise holds at the number itself.\n    target 1.48   -> FEASIBLE / ALREADY  -> UNDETERMINED note again\n    target 1.49   -> FEASIBLE / ALREADY  -> UNDETERMINED note again\n\nBoth of those are \"less than 10.55\".\n\nAND THE SAME FILE ALREADY KNOWS. `test_every_attitude_branch_renders_its_own_state` runs `run(1.48)` and asserts it produces the \"about the TARGET\" note -- so the suite pins that 1.48 is undetermined, in the same file whose handler now tells the user to pick a target below 10.55.\n\nFIX: bound the suggestion from below as well. The floor is the larger of the two separations -- below that both grids say ALREADY and the answer is \"none needed\"; between them they disagree. So the safe band is `max(coarse_sep, fine_sep)` to `min(sep + limit/2)`, and the note should name both ends rather than one. If that band is empty on some part, say so instead of offering it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "box(20,20,40)-sphere(8,z=+10) DENSE [32,48]: separations 1.4722781/1.4939051; printed margin +10.55. target 10.55 gives FEASIBLE/FEASIBLE with masses 27.734/26.935 g on a 27.797 g part. targets 1.48 and 1.49 give FEASIBLE/ALREADY, so `attitude_disagreement` returns AttitudeQuantity.SEPARATION and the UNDETERMINED note renders again. The suite's own `run(1.48)` row asserts that outcome."
+    },
+    {
+      "id": 226,
+      "seq": 226,
+      "front": false,
+      "kind": "fix",
+      "title": "The advice test's mass ceiling is 200 g against a 28 g part, so it passes a suggestion that breaks the promise it quotes by 4x",
+      "why": "The rewritten advice test asserts `mass < 200.0` under a comment stating the promise as \"a ballast no heavier than the part, and the part is about 28 g\". The measured value is 26.94 g, so the assertion carries 7.4x of slack over the property it names.\n\nIt does catch the regression it was written for -- the pole version asked 99,919 g -- but it would pass a suggestion violating the stated promise by 4x. `mass = M*s/(l-s)`, and the fix sets `s = l/2` giving exactly `M`. A regression to `s = 0.8*l` gives `4M` = 111 g: over the promise fourfold, under the 200 g ceiling.\n\nI wrote a ceiling that catches the old bug rather than one that checks the new promise. Those are different tests, and the comment claims the second.\n\nFIX: derive the ceiling from the part's own mass rather than a literal -- the neutral-buoyancy quantity in the same payload carries that scale -- so the assertion fails exactly when the promise does.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "`trim(fine, 10.55).upright_mass_g` = 26.935 g against a part mass of 27.773 g. mass = M*s/(l-s); s = l/2 gives M, s = 0.8*l gives 4M = 111 g, which passes `mass < 200.0`."
+    },
+    {
+      "id": 227,
+      "seq": 227,
+      "front": false,
+      "kind": "fix",
+      "title": "'Unrepresentable by construction' overstates what the Enum does: a duplicate value aliases two members, and the dataclass still accepts a bare string",
+      "why": "#223's fix made `quantity` an `AttitudeQuantity` Enum compared by identity, and I claimed in the field docstring and the commit that this makes the prose/code mismatch \"unrepresentable rather than merely absent\", and that a value mutation is \"harmless BY CONSTRUCTION\" -- which is why I did not pin the Enum with a test.\n\nBOTH ARE OVERSTATED, in the same direction this whole thread has been about.\n\n(1) NO `@unique`. A value mutation that COLLIDES with another member does not create a desynchronised value -- it creates an ALIAS. `class Q(str, Enum)` with `SEPARATION = \"separation\"` and `REACHABLE = \"separation\"` gives `list(Q) == [Q.SEPARATION, Q.BOTH]` and `Q.REACHABLE is Q.SEPARATION` -> True. The identity dispatch then routes reachable-straddles into the SEPARATION arm, printing reachable separations under the sentence \"the two grids put the centre of buoyancy X and Y above the centre of mass\". That is the #214 defect, silently, through the mechanism I said prevented it.\n\n(2) THE DATACLASS DOES NOT VALIDATE. `AttitudeDisagreement` is a plain frozen dataclass, so `quantity=\"target separation\"` is still constructible. Because the Enum mixes in `str`, such a value compares `==` equal to a member but not `is` -- so it falls to the BOTH arm and raises the same TypeError the commit says is now impossible.\n\nFIX: add `@unique`, which turns case (1) into an ImportError at definition time -- that is what \"by construction\" would actually mean. For (2), either validate in `__post_init__` or accept that the dataclass is internal and say so rather than claiming the stronger property. And correct the docstring and the commit-message claim either way.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "`class Q(str, Enum)` with two members sharing a value: `list(Q)` drops the alias and `Q.REACHABLE is Q.SEPARATION` is True with name 'SEPARATION'. `AttitudeDisagreement(states=frozenset(), quantity=\"target separation\", readings=(1.0, 2.0), target_mm=3.0)` constructs, with `type(d.quantity) == str`. `@unique` makes the duplicate-value case fail at import."
     }
   ]
 }
