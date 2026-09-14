@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 239,
+  "next_id": 244,
   "tasks": [
     {
       "id": 1,
@@ -3215,6 +3215,66 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "SweepPanel.tsx:428 and :434 against :448-450 (\"so instead of a cancellation depth there is a load-doubling depth\") and ws.py:1920-1926, where the suction branch emits `load-doubling depth at N kPa` and no cancellation quantity. Density check: 1025.0/998.2 - 1 = 2.685%; 1 - 1.9890107157952313/2.04241232587669 = 2.615%."
+    },
+    {
+      "id": 239,
+      "seq": 239,
+      "front": false,
+      "kind": "fix",
+      "title": "The fill refusal's advice is unreachable: \"ask for a positive target\" is refused by the guard 25 lines below it",
+      "why": "`softcad/api/ws.py:1592` ends the evacuation refusal with \"ask for a positive target, or use `depth_envelope`\". For every part that guard fires on by default, taking that advice hits the SECOND guard added by the same commit -- `evacuated`, at ws.py:1604-1617 -- which offers no exit at all.\n\nSo the route is a closed dead end for any part carrying a negative chamber, while its first message claims there is a way out. The commit's own test asserts both halves of the dead end without noticing it is one: `test_an_explicit_positive_target_still_refuses_the_compliance_mirror` drives exactly the advice the other refusal gives and asserts it fails.\n\nEXHAUSTIVELY: a negative chamber always reaches a refusal -- the first if it is the largest magnitude, the second otherwise -- and the only part for which \"ask for a positive target\" actually works is an all-zero one, which is the subject of its own finding.\n\nTHE BREADTH IS RIGHT; THE ADVICE IS WRONG. Refusing the whole part is correct, and I checked the tempting alternative: `volume_at` (ws.py:1660) sets EVERY `AppliedPressure` to the sample value, so it cannot hold the negative chamber at its authored value while measuring the positive one. Reporting only the positive chambers is a new capability, not a message change, and the pre-#234 number for a (+20, -5) part was the mirrored one anyway.\n\nFIX: the first refusal should say what is actually available for a part with a negative chamber, which is `depth_envelope` and nothing else in this route. Deleting \"ask for a positive target\" is most of it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Driven end to end against 52caea4, part authored (-50, +20): default target -50 -> \"...ask for a positive target, or use `depth_envelope`...\"; the same part with `target_pressure=20.0` -> \"this part has 1 chamber(s) authored below ambient, the first at -50 kPa gauge...\". tests/test_api.py:690-703 asserts the second."
+    },
+    {
+      "id": 240,
+      "seq": 240,
+      "front": false,
+      "kind": "fix",
+      "title": "A 0 kPa part is told it is being EVACUATED and sent to a route that refuses it -- and the message it replaced was correct for that case",
+      "why": "`ws.py:1580` is `target_kpa <= 0`, so the new message is emitted for `target_kpa == 0` as well as for negatives. A chamber at 0 kPa gauge sits AT ambient. It is not \"at or below its surroundings ... being EVACUATED\", there is no vacuum pump involved and no one-atmosphere ceiling -- every clause of that message is wrong for it.\n\nIt then sends the user to `depth_envelope`, which refuses the same part outright at ws.py:1929-1934: \"every pressure boundary condition on this part is at zero kPa ... there is no design pressure\". So the advice is not merely inapt, it is a pointer at a second refusal.\n\nA REGRESSION, AND #234'S OWN COMMIT MESSAGE IDENTIFIES THE CASE. It records that the all-zero part is the one case the old `abs()` could not disguise, so this is the single path where the old guard actually fired -- and the old text, \"target_pressure must be a positive gauge pressure in kPa\", was correct and actionable for it. I replaced a right message with a wrong one on the only path that reached it.\n\nAND IT IS THE BLANK-FIELD PATH FROM THE UI. `SweepPanel.tsx:691` always sends `target_pressure: Number(targetPressure)`, and `Number('')` is 0, so clearing the target box takes a user straight into a message about vacuum pumps.\n\nFIX: split the guard. `target_kpa == 0` keeps the old wording; `target_kpa < 0` gets the evacuation explanation.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Part authored (0.0,) against 52caea4: \"this route measures a FILL and the target is 0 kPa gauge. A chamber at or below its surroundings is being EVACUATED, not filled ... ask for a positive target, or use `depth_envelope`, which reports a suction chamber in its own terms.\" Then ws.py:1925-1934 on the same document -> \"every pressure boundary condition on this part is at zero kPa ... Set one and run this again.\" SweepPanel.tsx:691; `Number('') == 0`."
+    },
+    {
+      "id": 241,
+      "seq": 241,
+      "front": false,
+      "kind": "fix",
+      "title": "Two figures #234's commit message retracts are still in the tree: 'could never fire' and 'nine seconds' survive in the test class docstring",
+      "why": "52caea4's rule-11 section states it corrected two claims: that \"the 'nine seconds' a refusal saves was invented, the real mesh cost being 0.26s\", and that the `<= 0` guard could fire at HEAD for an all-zero part, \"so 'never' was too strong\".\n\nBOTH CORRECTIONS WERE APPLIED ONLY TO THE COMMIT PROSE. The class docstring that landed in the SAME commit still carries both, and that docstring is what a reader of the test file sees -- the commit message is not:\n\n    tests/test_api.py:640   \"guard written to catch exactly that could never fire\"\n    tests/test_api.py:644   \"the route says no without spending nine seconds first\"\n\nA figure whose own author has recorded that it has \"no source anywhere in the repo\" should not survive in the tree, and this project's rule is that a wrong comment is worse here than elsewhere because the next reader inherits it with no way to know it was retracted.\n\nMY MISS, SPECIFICALLY: the claim-check pass named four items and I corrected three of them in code and all four in the message. The fourth was corrected in the message only.\n\nFIX: apply both corrections at tests/test_api.py:640 and :644. The real figures are that the three refusal tests cost 0.08-0.52s each and the mesh they skip is well under a second.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`grep -n \"could never fire\\|nine seconds\" tests/test_api.py` -> lines 640 and 644, both present at 52caea4. The commit message's rule-11 paragraph retracts both. An all-zero part reaches and fires the `<= 0` guard today, so \"never\" is false in the tree as well as in the message."
+    },
+    {
+      "id": 242,
+      "seq": 242,
+      "front": false,
+      "kind": "fix",
+      "title": "The tie-break comment claims it avoids \"an answer that looks fine\", but the guard below it means no tie can produce an answer at all",
+      "why": "`ws.py:1573-1576` justifies the `(-abs, value)` sort key with: \"On a tie the negative one wins, because that routes to the refusal that explains rather than to an answer that looks fine.\"\n\nThe second half is not true of the code as committed. The `evacuated` guard 28 lines below refuses any part carrying a negative chamber regardless of which one the default picked, so a tie cannot yield an answer. The tie-break only chooses WHICH OF TWO REFUSALS is printed -- which is still a reason to prefer the negative, just not the reason given.\n\nWORTH FILING DESPITE BEING HARMLESS TODAY, because it is the same shape as the defect #230 and #234 both repaired: a comment asserting a consequence the line below it does not have. It will read as load-bearing to whoever relaxes or removes the second guard -- which is exactly what the first finding on this commit proposes doing.\n\nFIX: say what the tie-break actually buys, which is the refusal that explains the physics rather than the one about compliance.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "Both branches enumerated for pressures (+20, -20): committed key -> target -20 -> the \"EVACUATED, not filled\" refusal; key with the sign flipped -> target +20 -> passes the `<= 0` guard, `evacuated` non-empty -> the \"below ambient\" refusal. Neither branch reaches `fill_report`."
+    },
+    {
+      "id": 243,
+      "seq": 243,
+      "front": false,
+      "kind": "fix",
+      "title": "#184's rank is 50th of 116, and the same commit states it both ways -- 'sitting 49th' in the tree against '49 ahead of it' in the message",
+      "why": "`tests/test_api.py:745` says #184 is \"sitting 49th in the severity-first order it would have to climb\". Computed from the queue as committed with `scripts/workqueue.py:_sorted_todo`'s exact key, #184 is at INDEX 49 of 116 todo tasks, which is POSITION 50, with 49 tasks ahead of it.\n\nThe commit message's other sentence -- \"behind forty-nine other things\" -- is right. The two numbers in one commit disagree by one, and the wrong one is the one that landed in the tree.\n\nSMALL, AND WORTH BEING RIGHT ABOUT, because this is the supporting number for the argument that declined to file a rule-10 design question. An argument that rests on how deep a task is buried should state the depth correctly.\n\nFIX: \"sitting 50th of 116\" or \"with 49 tasks ahead of it\" -- either, consistently.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "`_sorted_todo` over `.claude/queue.json` at 52caea4: 116 todo, `ids.index(184)` -> 49, i.e. position 50 with 49 ahead. Neighbours at 48/50 are #181 and #185, all fix/medium/not-front."
     }
   ]
 }
