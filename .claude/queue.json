@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 302,
+  "next_id": 303,
   "tasks": [
     {
       "id": 1,
@@ -4112,6 +4112,18 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "The basis string against `measure.py`'s corrected comment and `tests/test_cavity_load.py::test_the_jackets_centroid_is_not_in_the_jacket`, which asserts the SDF at the jacket centroid is positive. Re-measured: +4.0 at (0,0,0)."
+    },
+    {
+      "id": 302,
+      "seq": 302,
+      "front": false,
+      "kind": "fix",
+      "title": "092fa12's explanation of its own matrix tells the reader to discount the eight cells that are its best evidence -- two of the three 'physical' rows refuse for PARSING reasons in 4 of 5 columns",
+      "why": "092fa12 explains its matrix with: \"THE TOP THREE ROWS REFUSE FOR PHYSICAL REASONS ON THIS FIXTURE, NOT PARSING ONES, and that is why their water behaviour does not show here.\"\n\nRE-MEASURED ON THE FIXTURE IT NAMES, that is true of the `depth_envelope` row and of NEITHER of the other two. For `waterline` and `level_trim`, FOUR OF FIVE CELLS ARE PARSING REFUSALS -- the pre-fix parser doing exactly the right thing. Only the `water=sea` column is the physical \"this part sinks\".\n\nSO THE SENTENCE TELLS A READER TO DISCOUNT ALL FIFTEEN CELLS OF THE TOP THREE ROWS, when EIGHT of them are the positive evidence that those two routes were already correct -- which is the load-bearing claim of the whole commit, since it is why only three of five parsers needed fixing.\n\nWHAT MAKES THIS WORTH FILING RATHER THAN SHRUGGING AT: it is a defect introduced BY A CORRECTION. Rule 11 caught that the original matrix had been composed from three fixtures and printed as one run; the fix was to re-measure on a single fixture and print what came back, which is right and is what shipped. The EXPLANATORY sentence written alongside that fix then mischaracterised the very table it was explaining. The table is exact -- the auditor reproduced it row for row against the parent commit -- and the prose about it is not.\n\nTHAT IS THE THIRD DISTINCT SHAPE OF THIS FAMILY IN ONE COMMIT: a table composed from several runs (caught by rule 11), a summary that contradicted the table (caught by rule 11), and now an explanation that miscategorises the table's own cells. Each was written while correcting the previous one. The lesson is narrow and worth stating: after re-measuring, re-read the sentences AROUND the measurement, because they were written against the old one.\n\nNO CODE CONSEQUENCE. The parser, the fix, the tests and the matrix are all correct; this is the permanent record being less precise than the measurement that produced it.\n\nFIX: one sentence in a commit message that is already committed, so there is nothing to amend. Worth one line in whichever commit next touches this area, naming which row is physical and which are parsing.\n\nSECOND, SMALLER ITEM IN THE SAME COMMIT, folded in rather than filed separately because it would be fixed in the same pass: `FRESH_WATER_KG_M3` and `SEA_WATER_KG_M3` are now imported but unused in `_flotation_params`, `_run_cavity_load`, `_run_buoyancy` and `_run_ballast_trim` -- the unification moved the only uses into `_water_params`. No Python linter runs in CI (the workflow lints only the frontend), so this has no consequence today and is cosmetic. It is the kind of thing that makes a future reader think a route still resolves densities itself.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "Driven against `092fa12^` on the fixture the message names (`pneunet_finger` at resolutions [8,12]), the table reproduces row for row -- `cavity_load` 998.2/998.2/1025/REFUSE/1025 and `buoyancy`/`ballast_trim` REFUSE/REFUSE/998.2/998.2/998.2. The refusal REASONS behind the `waterline` row: density 0.0 and -5 give \"`water_density_kg_m3` must be positive.\" (parsing); `water=sea` gives \"this part sinks: at 11.37 g it needs 11,092 mm^3 of displacement\" (physical); `water=brine` gives \"`water` must be one of ['fresh', 'sea']\" (parsing); the clash gives \"they disagree\" (parsing). `level_trim` is identical but for its own sinks wording. `depth_envelope` is \"no pressure boundary condition\" in all five, as claimed."
     }
   ]
 }
