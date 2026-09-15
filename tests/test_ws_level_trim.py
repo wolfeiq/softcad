@@ -148,6 +148,67 @@ class TestTheAnswerOnAPartThatNeedsIt:
         assert "metacentric" in joined
 
 
+class TestThePlacePositionIsInsideThePart:
+    """#275, over the wire: the note names a point, and it must be in the part.
+
+    The route prints "PLACE x g AT (a, b, c) mm". Before #275 that point was
+    `com + station * offset_direction`, which had no containment property at
+    all -- +10.90mm outside on this very seed, inside on `pneunet_finger`,
+    depending on the shape and the grid. Nothing in either test file noticed,
+    because the only test with "inside" in its name asserted a range on a
+    scalar.
+
+    This drives the real route and evaluates the real field at the real
+    coordinates the user is shown.
+    """
+
+    @staticmethod
+    def _place_position(notes):
+        import re
+
+        for note in notes:
+            found = re.search(
+                r"PLACE .*? AT \(([-0-9.e+]+), ([-0-9.e+]+), ([-0-9.e+]+)\) mm",
+                note)
+            if found:
+                return tuple(float(g) for g in found.groups())
+        raise AssertionError(f"no PLACE note in: {notes}")
+
+    def test_the_coordinates_the_user_is_given_are_in_the_solid(
+            self, tmp_path, monkeypatch):
+        import numpy as np
+
+        from softcad.api.seeds import SEEDS
+
+        msg = _run(tmp_path, monkeypatch, "lt-inside", {"resolutions": [24, 32]},
+                   seed=FLOATING_SEED)
+        assert msg["type"] == "analysis", msg
+        position = self._place_position(msg["notes"])
+        part = SEEDS[FLOATING_SEED]().compile()
+        sdf = float(np.asarray(part(np.array([position], dtype=float)))[0])
+        assert sdf <= 0.0, (
+            f"the route told the user to put ballast at {position}, which is "
+            f"{sdf:.4g}mm OUTSIDE the solid")
+
+    def test_it_says_the_position_moves_with_resolution(
+            self, tmp_path, monkeypatch):
+        """The cost of the fix, stated rather than hidden.
+
+        The position is a cell of the grid, so it changes when the grid does --
+        by 45.8mm between the two grids on this seed, landing on opposite sides
+        of the palm rim. (An earlier version of this docstring said "a
+        different finger"; rule 11 measured both picks as inside the palm
+        cylinder and 8.2mm to 35.9mm clear of every finger.) That is an honest
+        grid-dependent answer where before there was one with no containment
+        property at all, and the note has to say so.
+        """
+        msg = _run(tmp_path, monkeypatch, "lt-moves", {"resolutions": [24, 32]},
+                   seed=FLOATING_SEED)
+        joined = " ".join(msg["notes"])
+        assert "MOVES WITH RESOLUTION" in joined
+        assert "not as a drilling coordinate" in joined
+
+
 class TestTheUnresolvedOffsetBranch:
     """The route declining to invent a correction, driven over the wire.
 

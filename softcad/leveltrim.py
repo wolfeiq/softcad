@@ -136,13 +136,28 @@ def level_trim(
 ) -> LevelTrim:
     """Ballast the drawn attitude into an equilibrium, and measure the result.
 
-    `station_mm` defaults to `station_limit_mm` -- the furthest the solid
-    reaches along the offset direction. That is the MOST EFFECTIVE station and
+    `station_mm` defaults to the lever arm of `station_point_mm` -- the solid
+    cell that reaches furthest along the offset direction -- and the ballast is
+    placed AT THAT CELL, not on the ray. That is the MOST EFFECTIVE station and
     therefore the smallest ballast, which is also where the first-order answer
     is most accurate, because the smallest perturbation disturbs the centre of
     buoyancy least. It is a CAP and not a recommendation: a real insert has to
     sit somewhere a mould can reach, and a caller that knows where should say
     so rather than take the extreme.
+
+    **KG IS NO LONGER NEUTRAL, AND THAT CLAIM IS WITHDRAWN RATHER THAN
+    QUIETLY DROPPED.** This module said the ballast sat "at the centre of
+    mass's own height ... the choice that changes KG by nothing, so the
+    ballasted GM the panel reports differs from the drawn one only through the
+    displacement the added mass calls for -- one cause rather than two." The
+    default placement is now a solid cell, and the solid is where it is: the
+    tie-break takes the cell nearest the centre of mass's height, which gets
+    within 0.27mm on the sponson but is 17.70mm LOW on `closing_gripper`,
+    because that column of solid does not extend to the centre of mass's
+    height at all. So the ballasted GM now differs from the drawn one through
+    TWO causes, added displacement and a lowered KG, and the lowering is set by
+    the part's geometry rather than chosen. A supplied station still sits at
+    the centre of mass's height and still has the neutral property.
 
     `offset_floor_mm` is the caller's own uncertainty in the offset: an offset
     below it is indistinguishable from zero, so there is nothing to correct.
@@ -205,15 +220,40 @@ def level_trim(
         return answer(station_mm=station)
 
     mass_g = float(drawn.mass_g) * offset / (station - offset)
-    position = (np.asarray(drawn.centre_of_mass_mm, dtype=np.float64)
-                + station * np.asarray(drawn.offset_direction, dtype=np.float64))
-    # AT THE CENTRE OF MASS'S OWN HEIGHT, because `offset_direction` is
-    # horizontal by construction. That is the choice that changes KG by
-    # nothing, so the ballasted GM the panel reports differs from the drawn one
-    # only through the displacement the added mass calls for -- one cause
-    # rather than two. A real insert sits lower and would lower KG too, which
-    # helps stability; taking the neutral height keeps this route's answer from
-    # claiming a benefit it did not model.
+
+    # WHERE THE BALLAST GOES, AND THE DEFAULT IS NOT ON THE RAY.
+    #
+    # This placed EVERY ballast at `com + station * direction` until #275, and
+    # that point has NO GUARANTEE of being inside the part -- +0.53mm outside
+    # on the sponson fixture at resolution 64, +10.90mm on `closing_gripper`.
+    # Not always outside: `pneunet_finger`'s lands inside at every resolution
+    # tried, and the sponson's own does at 96. That it sometimes lands inside
+    # is luck rather than construction, which is exactly the problem. The reason
+    # is that `station_limit_mm` is a SUPPORTING-PLANE distance: the furthest
+    # any solid cell PROJECTS onto the direction, attained at a corner off the
+    # ray. The ray runs past the solid and out the side.
+    #
+    # So the default takes `station_point_mm` -- the cell that attained the
+    # figure, which is a solid cell and therefore inside. The moment is
+    # unchanged, because the lever arm that matters is the component ALONG the
+    # direction and that component IS the projection. What changes is a
+    # TRANSVERSE offset, and it costs real trim: the sponson's residual goes
+    # from 12.06% of the drawn offset to 36.09%, and `closing_gripper`'s from
+    # 0.58% to 12.34%. That cost is MEASURED by the re-solve below rather than
+    # argued away, and both still come back `improved`.
+    #
+    # A SUPPLIED STATION KEEPS THE RAY, because the caller asked for a distance
+    # along the direction and that is what a distance along the direction
+    # means. It may well be outside the solid -- on the sponson the ray does
+    # not enter until 18.17mm, so the 10mm and 12mm stations the tests drive
+    # are both outside. The handler reports containment rather than refusing:
+    # a caller may be asking what an external weight would do.
+    if station_mm is None and drawn.station_point_mm is not None:
+        position = np.asarray(drawn.station_point_mm, dtype=np.float64)
+    else:
+        position = (np.asarray(drawn.centre_of_mass_mm, dtype=np.float64)
+                    + station * np.asarray(drawn.offset_direction,
+                                           dtype=np.float64))
     ballast = PointBallast(mass_g=mass_g,
                            position_mm=tuple(float(v) for v in position))
     ballasted = waterline(field, resolution=resolution, ballast=ballast, **common)

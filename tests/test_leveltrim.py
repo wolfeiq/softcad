@@ -196,10 +196,17 @@ class TestTheOffsetDirection:
 class TestTheStationLimit:
     """How far the solid reaches the way the ballast has to go."""
 
-    def test_it_is_inside_the_part(self):
+    def test_it_is_a_positive_distance_no_larger_than_the_part(self):
+        """A bound on the SCALAR, and that is all it ever was.
+
+        This was called `test_it_is_inside_the_part`, which is what a reader
+        would have trusted and is not what it checks: `0 < limit < 80` is a
+        range check on a number, not a containment check on a point. #275 was
+        filed because the position built from this figure was outside the
+        solid on every floating part in the repo, and this test passed
+        throughout. `TestTheBallastIsInsideTheSolid` below is the real one.
+        """
         fine = waterline(sponson(), resolution=64)
-        # The hull runs to x=+35 with the pod, and the limit is measured from
-        # the centre of mass, so it cannot exceed the part's own extent.
         assert 0.0 < fine.station_limit_mm < 80.0
 
     def test_it_follows_the_offset_direction_rather_than_an_axis(self):
@@ -224,6 +231,109 @@ class TestTheStationLimit:
         assert upright.station_limit_mm != pytest.approx(
             tilted.station_limit_mm, rel=1e-3)
         assert abs(np.asarray(upright.offset_direction)[0]) > 0.9  # pod is on x
+
+
+class TestTheBallastIsInsideTheSolid:
+    """#275: the property that was claimed, never checked, and false.
+
+    The default placement used to be `com + station * direction`, a point on
+    the ray through the centre of mass. `station_limit_mm` is the furthest any
+    solid cell PROJECTS onto that direction -- a supporting-plane distance,
+    attained at a corner off the ray -- so the ray ran past the solid and out
+    the side. Measured before the fix: +0.53mm outside on the sponson at
+    resolution 64, +10.90mm on `closing_gripper`.
+
+    THE OLD PLACEMENT WAS NOT ALWAYS OUTSIDE, and saying so is the honest form
+    of this. `pneunet_finger`'s ray point lands INSIDE at every resolution
+    tried, and the sponson's own does at resolution 96. That is precisely the
+    complaint: whether the point was in the part depended on the shape and the
+    grid rather than on anything the code guaranteed. The new placement is a
+    solid cell, so it is inside by construction.
+    """
+
+    @staticmethod
+    def _sdf(part, point):
+        return float(np.asarray(part(np.array([point], dtype=float)))[0])
+
+    def test_the_default_position_is_inside_the_sponson(self):
+        part = sponson()
+        trim = level_trim(part, resolution=64)
+        assert trim.ballast_position_mm is not None
+        assert self._sdf(part, trim.ballast_position_mm) <= 0.0
+
+    def test_the_default_position_is_inside_a_shipped_seed(self):
+        """The sponson alone is not enough: it is a fixture written for this
+        work, and the defect showed up far worse on a real part."""
+        from softcad.api.seeds import SEEDS
+
+        part = SEEDS["closing_gripper"]().compile()
+        trim = level_trim(part, resolution=32)
+        assert trim.ballast_position_mm is not None
+        assert self._sdf(part, trim.ballast_position_mm) <= 0.0
+
+    def test_the_ray_point_it_replaced_is_outside(self):
+        """The other half of the claim, and the one that makes this a fix.
+
+        Without this, a placement that happened to be inside would look like a
+        pass; this pins that the OLD construction is genuinely outside, so the
+        test above is measuring the change rather than a coincidence.
+
+        PINNED AT RESOLUTION 64 ON PURPOSE, and it would FAIL at 96, where the
+        same ray point reads -0.43mm and is inside. That is not a weakness in
+        the fix -- it is the reason the fix exists. The old construction had no
+        containment property at all, so a test of it can only name a case, and
+        this is the case the finding was filed on.
+        """
+        part = sponson()
+        drawn = waterline(part, resolution=64)
+        on_the_ray = (np.asarray(drawn.centre_of_mass_mm)
+                      + drawn.station_limit_mm
+                      * np.asarray(drawn.offset_direction))
+        assert self._sdf(part, tuple(on_the_ray)) > 0.0
+
+    def test_the_station_point_is_an_occupied_cell_of_the_grid(self):
+        """Which is WHY it is inside, and it is worth pinning separately from
+        the sdf: the sdf could pass by luck, this cannot."""
+        drawn = waterline(sponson(), resolution=64)
+        point = np.asarray(drawn.station_point_mm)
+        # It attains the reported lever arm, to the bit.
+        arm = float((point - np.asarray(drawn.centre_of_mass_mm))
+                    @ np.asarray(drawn.offset_direction))
+        assert arm == pytest.approx(drawn.station_limit_mm, rel=1e-12)
+
+
+class TestTheTieBreak:
+    """The projection ignores height, so a whole column ties exactly."""
+
+    def test_the_tie_is_structural_not_incidental(self):
+        """`offset_direction` is horizontal, so with an axis-aligned `up` its
+        vertical component is BITWISE zero and the projection cannot depend on
+        height. That is why `np.argmax` alone would pick by array order."""
+        drawn = waterline(sponson(), resolution=64)
+        assert drawn.offset_direction[2] == 0.0  # exact, not approx
+
+    def test_the_chosen_cell_is_the_tied_one_nearest_the_centre_of_mass(self):
+        """Written against the TIE SET rather than a coordinate.
+
+        Asserting a z value would pass under plain `argmax` on any grid where
+        array order happens to agree, which is the bug this defends against
+        wearing a disguise.
+        """
+        part = sponson()
+        drawn = waterline(part, resolution=64)
+        # Rebuild the tie set from the shipped answer: every occupied cell
+        # whose projection equals the reported limit.
+        com = np.asarray(drawn.centre_of_mass_mm)
+        direction = np.asarray(drawn.offset_direction)
+        centres = drawn.grid.centres
+        projection = (centres - com) @ direction
+        tied = centres[projection == drawn.station_limit_mm]
+        assert len(tied) > 1, "no tie to break — the fixture has stopped exercising this"
+        chosen = np.asarray(drawn.station_point_mm)
+        heights = np.abs(tied[:, 2] - com[2])
+        assert abs(chosen[2] - com[2]) == pytest.approx(heights.min(), abs=1e-12)
+        # And the tie really did span a range worth breaking.
+        assert tied[:, 2].max() - tied[:, 2].min() > 20.0
 
 
 class TestLevelTrim:
@@ -312,7 +422,18 @@ class TestLevelTrim:
 
     def test_the_ballast_sits_where_the_answer_says_it_does(self):
         """The reported position must be the one the re-solve actually used,
-        or the panel is describing a different part from the one it measured."""
+        or the panel is describing a different part from the one it measured.
+
+        A SUPPLIED STATION KEEPS THE ON-RAY PLACEMENT, AND THAT POINT IS
+        OUTSIDE THE SOLID HERE. Deliberate, and not the #275 defect: the ray
+        does not enter the sponson until 18.17mm, so this test's 12mm station
+        -- like the 10mm, 2mm and 1.5mm stations elsewhere in this file -- puts
+        the ballast in the sealed cavity. A caller who names a distance along
+        the direction gets exactly that, because they may be asking what an
+        external weight would do; the route reports containment rather than
+        refusing. Only the DEFAULT placement is guaranteed inside, and
+        `TestTheBallastIsInsideTheSolid` is where that is pinned.
+        """
         trim = level_trim(sponson(), resolution=64, station_mm=12.0)
         assert trim.ballasted is not None
         assert trim.ballasted.ballast_position_mm == trim.ballast_position_mm

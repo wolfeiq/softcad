@@ -2295,24 +2295,60 @@ async def _run_level_trim(websocket, record, params: dict, request_id) -> None:
                        f"station comes in and the ballast needed grows; {basis}",
                  trustworthy=fine.improved),
         Quantity(name="ballast station", value=fine.station_mm, unit="mm",
-                 basis=f"from the centre of mass along the offset direction. "
-                       f"The solid reaches {fine.station_limit_mm:.4g}mm that "
-                       f"way, measured over cell CENTRES so it is SHORT by up "
-                       f"to one cell — which overstates the ballast needed, the "
-                       f"safe direction. A CAP, not a recommendation: a real "
-                       f"insert has to sit where a mould can reach; {basis}",
-                 trustworthy=True),
+                 basis=f"the lever arm along the offset direction — the "
+                       f"component of the ballast's position that does the "
+                       f"work. The solid extends {fine.station_limit_mm:.4g}mm "
+                       f"that way. THAT IS A SUPPORTING-PLANE DISTANCE, NOT A "
+                       f"DISTANCE ALONG THE RAY from the centre of mass: the "
+                       f"two differ without bound, and this basis claimed the "
+                       f"opposite until #275. A CAP, not a recommendation: a "
+                       f"real insert has to sit where a mould can reach; "
+                       f"{basis}",
+                 # NOT trustworthy, and the grid says so rather than an
+                 # argument: the two grids this route already ran disagree.
+                 # #278 is open on gating this properly; until then it is
+                 # marked unverified rather than carrying a bare True.
+                 trustworthy=False,
+                 uncertainty=abs(fine.station_mm - coarse.station_mm)),
     ]
 
     notes = list(solver_notes)
     notes.append(
-        f"PLACE {fine.ballast_g:.4g} g AT {fine.station_mm:.4g}mm FROM THE "
-        f"CENTRE OF MASS, along the direction from the centre of mass toward "
-        f"the centre of buoyancy — ballast pulls G toward itself, and levelling "
-        f"means moving G under B, so it goes on B's side. In the part's own "
-        f"frame that is "
+        f"PLACE {fine.ballast_g:.4g} g AT "
         f"({fine.ballast_position_mm[0]:.4g}, {fine.ballast_position_mm[1]:.4g}, "
-        f"{fine.ballast_position_mm[2]:.4g}) mm.")
+        f"{fine.ballast_position_mm[2]:.4g}) mm in the part's own frame — "
+        f"{fine.station_mm:.4g}mm from the centre of mass measured ALONG the "
+        f"offset direction, which is the component that does the work. Ballast "
+        f"pulls G toward itself and levelling means moving G under B, so it "
+        f"goes on B's side.")
+    if station is None:
+        notes.append(
+            "THE POSITION IS A SOLID CELL OF THE GRID, chosen as the one "
+            "reaching furthest along that direction, so it is INSIDE the part. "
+            "It is NOT the point at that distance along the ray from the "
+            "centre of mass — that point is not guaranteed to be in the part "
+            "at all — on both shipped seeds that float with a resolved offset it "
+            "sits about 5.4 cells outside — which is what #275 was filed for. "
+            "Because "
+            "it is a cell of the grid, the position MOVES WITH RESOLUTION, and "
+            "here the two grids disagree: the coarse one picks "
+            f"({coarse.ballast_position_mm[0]:.4g}, "
+            f"{coarse.ballast_position_mm[1]:.4g}, "
+            f"{coarse.ballast_position_mm[2]:.4g}) mm. Read the position as "
+            "'in this region of the part', not as a drilling coordinate. "
+            "(#278 is open on gating that spread numerically.)")
+    else:
+        notes.append(
+            f"THE STATION WAS SUPPLIED, so the ballast sits at that distance "
+            f"ALONG THE RAY from the centre of mass, at the centre of mass's "
+            f"own height. NOTHING HERE CHECKS THAT POINT IS INSIDE THE PART, "
+            f"and on a part whose centre of mass sits in its own sealed cavity "
+            f"it very often is not. The solid extends "
+            f"{fine.station_limit_mm:.4g}mm along this direction, but that is a "
+            f"supporting-plane distance and NOT a bound on where the ray is "
+            f"solid — a station inside it can still be in the void. Omit "
+            "`station_mm` to get a position that is a solid cell by "
+            "construction.")
     if fine.improved:
         notes.append(
             f"THE OFFSET DOES NOT GO TO ZERO, AND THIS IS THE MEASURED FIGURE "

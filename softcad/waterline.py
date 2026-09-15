@@ -102,9 +102,13 @@ class PointBallast:
     #: material also removes displacement.
     mass_g: float
     #: Where it sits, mm, in the part's own frame. Nothing checks that this is
-    #: INSIDE the part -- `station_limit_mm` is what a caller compares against,
-    #: and it is reported rather than enforced because a caller may be asking
-    #: what an external weight would do.
+    #: INSIDE the part, and a caller may legitimately be asking what an
+    #: external weight would do.
+    #:
+    #: `station_limit_mm` IS NOT THE THING TO COMPARE AGAINST, which is what
+    #: this comment said until #275 and is how that defect got written: it is a
+    #: supporting-plane distance, so a position within it can still be outside
+    #: the solid. To know a point is inside, evaluate the field at it.
     position_mm: Tuple[float, float, float]
 
 
@@ -190,17 +194,49 @@ class Waterline:
     #: two-grid uncertainty before trusting this direction: the norm being
     #: small is precisely when the direction is noise.
     offset_direction: Tuple[float, float, float]
-    #: How far the solid reaches along `offset_direction`, measured in plan
-    #: from the centre of mass, mm. The horizontal analogue of
-    #: `Buoyancy.ballast_depth_limit_mm`, and a CAP rather than a
-    #: recommendation: ballast placed at the limit does the most work per gram,
-    #: and a real insert has to sit somewhere a mould can reach.
+    #: How far the SOLID EXTENDS along `offset_direction`, measured in plan
+    #: from the centre of mass, mm -- a supporting-plane distance, NOT the
+    #: distance the ray from the centre of mass travels inside the part. The
+    #: two differ without bound, and #275 is filed against the version of this
+    #: comment that confused them: it said the figure was "SHORT by up to one
+    #: cell -- the conservative direction", and it is LONG, by up to tens of
+    #: cells, which UNDERSTATES the ballast needed.
     #:
-    #: Measured over the same `occupied` mask as `draft_mm` and `freeboard_mm`,
-    #: so it is a property of cell CENTRES and is SHORT by up to one cell --
-    #: the conservative direction, since a short station overstates the ballast
-    #: needed. `nan` on the sinking path.
+    #: DO NOT BUILD A POSITION OUT OF THIS. `com + station_limit_mm *
+    #: offset_direction` has NO GUARANTEE of being inside the part, and that is
+    #: the point rather than any particular measurement: it is +0.53mm outside
+    #: on the sponson fixture at resolution 64 and 5.4 cells outside on both
+    #: shipped seeds that float with a resolved offset at 64/96. It is not
+    #: universally outside -- `pneunet_finger`'s lands inside at every
+    #: resolution tried, and the sponson's own does at 96. Landing inside is
+    #: luck, not construction. `station_point_mm` is the position; this is only
+    #: its lever arm.
+    #:
+    #: A CAP rather than a recommendation: ballast at the limit does the most
+    #: work per gram, and a real insert has to sit where a mould can reach.
+    #: `nan` on the sinking path.
     station_limit_mm: float
+    #: The cell centre that ATTAINS `station_limit_mm`, mm -- an occupied cell,
+    #: so it is inside the part, which is the whole point of reporting it.
+    #:
+    #: ONE CAVEAT ON "INSIDE", and it is a real branch rather than a
+    #: formality: `occupied` is `distance <= 0.0`, but falls back to
+    #: `fraction > 0.0` when no cell centre is interior at all -- a part
+    #: thinner than a cell. On that branch the cell is only PART solid and its
+    #: centre can lie outside the surface, measured at +2.30mm (0.40 cells) on
+    #: a 0.8mm plate at resolution 10. So: inside by construction on the
+    #: `distance <= 0` branch, and within about half a cell on the other.
+    #:
+    #: (That figure is the SHIPPED one. The plain-argmax cell of the same tied
+    #: column reads +2.70mm; quoting it here would have described this field
+    #: with a number this code does not produce, which rule 11 caught.)
+    #:
+    #: TIES ARE BROKEN TOWARD THE CENTRE OF MASS'S OWN HEIGHT. With an
+    #: axis-aligned `up` the whole in-plane column ties exactly, and taking the
+    #: first would make this a property of array order -- see the computation.
+    #:
+    #: `None` on the sinking path and when the offset is exactly zero.
+    station_point_mm: Optional[Tuple[float, float, float]]
 
     #: True when `V(z)` is flat at the root, so the waterline is a range.
     root_is_interval: bool
@@ -415,7 +451,7 @@ def waterline(
             trimming_moment_n_mm=float("nan"),
             ballast_g=ballast_g, ballast_position_mm=ballast_position,
             offset_direction=(0.0, 0.0, 0.0),
-            station_limit_mm=float("nan"),
+            station_limit_mm=float("nan"), station_point_mm=None,
             root_is_interval=False, band_low_mm=float("nan"),
             band_high_mm=float("nan"), interval_mm=0.0, awash=False,
             cell_mm=float(cell))
@@ -526,15 +562,66 @@ def waterline(
     # length it came from is.
     direction = (separation / offset) if offset > 0.0 else np.zeros(3)
 
-    # HOW FAR THE SOLID REACHES THAT WAY, from the centre of mass, in plan.
-    # Same `occupied` mask as draft and freeboard, so it inherits their
-    # cell-centre extent error -- SHORT by up to one cell, which overstates the
-    # ballast needed and is therefore the safe direction to be wrong in.
+    # HOW FAR THE SOLID REACHES THAT WAY, AND WHERE. Both, because the figure
+    # alone is not a place: this returned only the scalar until #275, and the
+    # caller built a position out of it as `com + limit * direction` -- a point
+    # ON THE RAY through the centre of mass, which is not where the cell that
+    # attained the figure is.
+    #
+    # THE FIGURE IS A SUPPORTING-PLANE DISTANCE, NOT A DISTANCE ALONG THE RAY.
+    # `reach.max()` is the furthest any solid cell projects onto `direction`,
+    # attained at whichever corner sticks out most, and that corner is off the
+    # ray. So the ray runs past the solid and out the side. This comment said
+    # the figure was "SHORT by up to one cell -- the conservative direction"
+    # and it was wrong twice over: LONG, not short, and long without bound in
+    # cells. For a box of half-extents (a, b) at angle t the projection is
+    # `a cos t + b sin t` against a ray exit of `min(a/cos t, b/sin t)`; on an
+    # 80x20 box at 26.57 degrees the gap is 16.2 / 17.1 / 17.5 / 17.7mm at
+    # resolutions 32 / 64 / 128 / 256 -- converging in MM, so diverging in
+    # CELLS, 6.5 rising to 56.6. And a long station UNDERSTATES the ballast,
+    # since `m = M * offset / (station - offset)` shrinks as the station grows.
+    #
+    # THE CELL THAT ATTAINS IT IS THE ANSWER, because it is a solid cell and so
+    # is inside the part -- which the ray's endpoint never was. The moment is
+    # unchanged: the lever arm that matters is the component ALONG `direction`,
+    # and that component IS the projection. What the cell adds is a TRANSVERSE
+    # offset, which costs real trim -- and the caller re-solves, so that cost
+    # is measured rather than assumed.
+    #
+    # MARCHING THE RAY WAS THE OBVIOUS FIX AND IT HAS NO ANSWER HERE. A part
+    # floats in this tool BECAUSE it has a sealed cavity, so its centre of mass
+    # sits in the VOID: sdf(com) is +5.99mm on the sponson fixture and +9.83mm
+    # on `closing_gripper`, and on `closing_gripper` the ray never enters the
+    # solid at any positive distance at all.
+    #
+    # THE TIE IS STRUCTURAL AND MUST BE BROKEN DELIBERATELY. `direction` is
+    # horizontal by construction, so with an axis-aligned `up` its component
+    # along the axis is BITWISE zero and the projection does not depend on
+    # height: every solid cell in one in-plane column ties to the last bit --
+    # 17 / 26 / 34 / 51 / 68 of them at resolutions 32 / 48 / 64 / 96 / 128 on
+    # the sponson. `np.argmax` would resolve that by the grid's flatten order
+    # and land on the BOTTOM of the column, making the reported drill height a
+    # property of array layout. Breaking toward the centre of mass's own height
+    # costs nothing measurable -- the residual is BIT-IDENTICAL either way,
+    # because the height is projected out of the in-plane norm below -- and it
+    # recovers 13.19mm of height on the sponson.
+    #
+    # EXACT EQUALITY RATHER THAN A TOLERANCE, and that is right in both cases:
+    # with a tilted `up` the component along the axis is NOT zero, the
+    # projection does depend on height, the maximum is generically unique, and
+    # this degenerates to the plain argmax with no special case.
     if offset > 0.0:
-        reach = (centres[occupied] - np.asarray(centre_of_mass)) @ direction
+        solid = np.flatnonzero(occupied)
+        reach = (centres[solid] - np.asarray(centre_of_mass)) @ direction
         station_limit = float(reach.max())
+        tied = solid[reach == reach.max()]
+        # Nearest to the centre of mass's own height, among the tied.
+        nearest = np.argmin(np.abs(centres[tied] @ axis
+                                   - np.asarray(centre_of_mass) @ axis))
+        station_point = tuple(float(v) for v in centres[tied[nearest]])
     else:
         station_limit = float("nan")
+        station_point = None
 
     return Waterline(
         water_density_kg_m3=float(water_density_kg_m3),
@@ -551,7 +638,7 @@ def waterline(
         trimming_moment_n_mm=trimming,
         ballast_g=ballast_g, ballast_position_mm=ballast_position,
         offset_direction=tuple(float(v) for v in direction),
-        station_limit_mm=station_limit,
+        station_limit_mm=station_limit, station_point_mm=station_point,
         root_is_interval=root_is_interval,
         band_low_mm=float(below), band_high_mm=float(above),
         interval_mm=interval,
