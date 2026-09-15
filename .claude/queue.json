@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 303,
+  "next_id": 307,
   "tasks": [
     {
       "id": 1,
@@ -4148,6 +4148,54 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "Driven against `092fa12^` on the fixture the message names (`pneunet_finger` at resolutions [8,12]), the table reproduces row for row -- `cavity_load` 998.2/998.2/1025/REFUSE/1025 and `buoyancy`/`ballast_trim` REFUSE/REFUSE/998.2/998.2/998.2. The refusal REASONS behind the `waterline` row: density 0.0 and -5 give \"`water_density_kg_m3` must be positive.\" (parsing); `water=sea` gives \"this part sinks: at 11.37 g it needs 11,092 mm^3 of displacement\" (physical); `water=brine` gives \"`water` must be one of ['fresh', 'sea']\" (parsing); the clash gives \"they disagree\" (parsing). `level_trim` is identical but for its own sinks wording. `depth_envelope` is \"no pressure boundary condition\" in all five, as claimed."
+    },
+    {
+      "id": 303,
+      "seq": 303,
+      "front": false,
+      "kind": "fix",
+      "title": "Node-compile warnings no longer reach the enclosing solve's notes: removing `document.py`'s re-emit dropped them from every analysis, totally on the sweep path",
+      "why": "`softcad/tree/document.py` deleted the `warn_explicit` re-emit loop, justified by \"the dispatcher forwards every warning it routes, so replaying would double each one.\"\n\nTHAT IS WRONG FOR THE NESTED CASE, WHICH IS THE CASE THE COMMIT ITSELF NAMES. `_dispatch` forwards only to `_PREVIOUS` -- the process LOG handler. It does NOT hand the warning to the ENCLOSING COLLECTOR. The old re-emit did, because it ran AFTER the inner window closed and was therefore recorded by the outer `catch_warnings(record=True)`.\n\nSo any warning a node raises while compiling INSIDE a solve -- `sim/harness.py` calls `doc.compile()` twice from inside the worker thread, under `_capturing_solver_notes` -- used to reach the browser in `solver_notes` and now does not.\n\nMEASURED A/B ON THE REAL OBJECTS, one node whose compile warns, driven through the shape `sweep_document` uses:\n    at f676677~1 (before): solver notes the browser receives\n        [\"this gripper's fingers will not close, by a factor of 7.4\"]\n    at f676677    (after): solver notes the browser receives\n        []\n\nON THE SWEEP PATH THE LOSS IS TOTAL, not merely a change of destination. `harness` CLONES the document per sample via `Document.from_json(source)`, so `self._notes[node_id]` is written to an object that is thrown away and `node_notes()` is never called on it. The warning has nowhere else to go.\n\n`actuators.gripper()`'s \"fingers will not close, by a factor of 7.4\" is exactly this class, and `ws.py` quotes the project rule this now breaks: \"A warning that reaches no user is not a warning.\"\n\nTHE DOUBLING THE COMMENT FEARED IS REAL BUT IS IN THE LOG, NOT THE NOTES. The two destinations are different collectors: forwarding reaches `_PREVIOUS`, re-emitting reaches the enclosing capture. Removing the re-emit to avoid a duplicate log line cost a user-visible note.\n\nAND MY OWN TEST CODIFIED THE WRONG SEMANTICS. `test_captures_nest_and_the_inner_one_claims` asserts the inner collector claims and the outer does not see it, and I wrote that as the DESIRED containment -- \"the same containment `catch_warnings` nesting would have given\". It is not what the code did before: the re-emit deliberately propagated outward. I changed the semantics and then tested the new ones, so nothing objected.\n\nFIX, AND THE CHOICE IS REAL: either restore an outward hand-off in the dispatcher (append to the next collector down the stack as well as forwarding to `_PREVIOUS`), or restore `document.py`'s re-emit. The first is better -- it keeps the rule in one place and works for any nesting -- but it makes \"the innermost claims\" false, so `test_captures_nest_and_the_inner_one_claims` must be rewritten to the behaviour that is actually wanted rather than left asserting containment. Decide which propagation is correct BEFORE writing either, and say so: this task is a semantics question wearing a one-line fix.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "A/B on the real `Document` and the real `_capturing_solver_notes`, one Box node whose `compile` warns, driven through the clone-compile shape `sweep_document` uses: before = `[\"this gripper's fingers will not close, by a factor of 7.4\"]`, after = `[]`. Minimal form: NEW gives `outer=[] inner=['compile warning from a swept node']`; OLD gives `outer=['compile warning...'] inner=['compile warning...']`. `sim/harness.py` calls `doc.compile()` at two sites inside the worker; `_capturing_solver_notes` wraps `sweep_document` in `ws.py`. `Document.from_json(source)` is the per-sample clone."
+    },
+    {
+      "id": 304,
+      "seq": 304,
+      "front": false,
+      "kind": "fix",
+      "title": "`node_notes`' docstring still states the cross-thread defect f676677 fixed as present, and warns callers off the case that is now supported",
+      "why": "`softcad/tree/document.py`'s `node_notes` docstring -- untouched by the diff, and the public docstring of the method the commit message names as the whole route -- reads:\n\n    Caveat: `warnings.catch_warnings` is process-global, so a compile running\n    concurrently with another in a different thread could have its notes\n    attributed to the wrong node. The API compiles one document at a time per\n    request, which is why this is acceptable here and would not be inside a\n    parallel sweep.\n\n`_compile` NO LONGER USES `catch_warnings(record=True)`. Routing is by `threading.get_ident()`, and cross-thread misattribution is precisely what f676677 eliminated.\n\nSo a caller reading this is told two things that are now false: that the notes are untrustworthy under concurrency (they are now trustworthy), and that the mechanism should not be used inside a parallel sweep (which is now the supported case).\n\nIT IS THE LAST LIVE `catch_warnings` CLAIM IN `softcad/` OUTSIDE THE NEW COMMENTS. Grepping the package returns four hits: three are f676677's own historical notes, and this one, which is present-tense and unedited. `import warnings` in that file is now referenced only from comments and this docstring -- the re-emit was its last real use, which is itself a signal the file was not re-read after the change.\n\nFIX: rewrite the caveat to what is true -- notes are attributed by the thread that raised them, and a parallel sweep is fine -- or delete it. Worth doing with the high finding above, since both are about what happens to a node's warnings.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`grep -rn \"catch_warnings\" softcad/ --include=*.py` outside `warncapture.py` returns four hits; three are the new commit's historical comments, the fourth is the `node_notes` docstring, present-tense and unedited. `import warnings` in `document.py` is now used only by comments and that docstring."
+    },
+    {
+      "id": 305,
+      "seq": 305,
+      "front": false,
+      "kind": "fix",
+      "title": "`warncapture`'s docstring says `Document._compile` re-emits what it caught -- the same commit deleted that loop",
+      "why": "`softcad/warncapture.py` says: \"`Document._compile` already states the rule this module inherits -- *'capturing must not be the same as swallowing'* -- and re-emits what it caught so the server log still has it.\"\n\nPresent tense, and f676677 REMOVED that loop in the same diff. `document.py` now reads \"NO RE-EMIT HERE ANY MORE\". The two files shipped in one commit contradict each other about what `document.py` does.\n\nOnly the rule-quote half is still true, and it is the half worth keeping: the rule is inherited, the implementation is not.\n\nSMALL, BUT IT IS THE SECOND TIME IN TWO COMMITS that a correction was applied to one file and not to the sentence in another file describing it. Worth fixing in the same pass as the high finding above, which will touch both files anyway.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "`warncapture.py`: \"... and re-emits what it caught so the server log still has it.\" against `document.py`: \"NO RE-EMIT HERE ANY MORE: the dispatcher forwards every warning it routes ...\", both introduced by f676677."
+    },
+    {
+      "id": 306,
+      "seq": 306,
+      "front": false,
+      "kind": "fix",
+      "title": "`test_it_survives_a_foreign_recording_window` ends on `assert len(foreign) >= 0`, which no list can fail",
+      "why": "The test's last assertion is `assert len(foreign) >= 0  # shape only`. That is true of every list that has ever existed.\n\nThe comment two lines above makes a REAL, CHECKABLE claim -- \"the foreign window is not robbed of it either: the dispatcher forwards onward, so the warning still reaches whatever was listening\" -- and nothing verifies it. That is the file's stated guarantee that forwarding reaches an ENCLOSING RECORDER, which is the property `pytest.warns` and `recwarn` depend on while a capture is open.\n\nSo the one assertion in the file that cannot fail is attached to the one claim most worth pinning.\n\nIT IS CHEAP TO FIX BECAUSE THE CLAIM IS TRUE: probed, a `catch_warnings(record=True)` window around `capturing()` does receive the warning -- `_PREVIOUS` binds to `warnings._showwarning_orig`, whose body resolves the module-global `_showwarnmsg_impl` at call time, which is the foreign window's `log.append`. So the strict form is green today and would fail if forwarding regressed.\n\nFIX: `assert [str(w.message) for w in foreign] == [\"raised inside a foreign recording window\"]`.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "`tests/test_warncapture.py`, last line of `test_it_survives_a_foreign_recording_window`: `assert len(foreign) >= 0  # shape only; the claim above is the one that bites`. Probed: the strict form passes today."
     }
   ]
 }
