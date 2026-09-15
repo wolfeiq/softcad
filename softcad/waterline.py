@@ -116,9 +116,9 @@ class PointBallast:
 class CoarseGrid:
     """The volume grid a `Waterline` was solved on, for a second integrator.
 
-    Deliberately not the whole of `_grow_until_contained`'s output: a
-    waterplane needs the centres, the enclosed mask and the box, and carrying
-    more would invite a caller to redo the volume integral on it.
+    Deliberately not the whole of `_grow_until_contained`'s output: carrying
+    the fractions or the distances would invite a caller to redo the volume
+    integral on it, and the volume integral has one home.
     """
 
     #: Cell centres, (N, 3), mm.
@@ -127,6 +127,24 @@ class CoarseGrid:
     enclosed: np.ndarray
     #: The sampling box, ((lo), (hi)), mm.
     bounds: Tuple[Tuple[float, float, float], Tuple[float, float, float]]
+    #: Whether each cell is SOLID, (N,) -- the same mask `draft_mm` and
+    #: `freeboard_mm` are measured over, and the same one `station_point_mm`
+    #: is chosen from.
+    #:
+    #: CARRIED FOR #279, so a caller choosing where to put ballast can search
+    #: the solid directly instead of being handed a single pre-chosen cell.
+    #: The two placements this module has shipped were both one point picked
+    #: by one rule -- furthest along the ray, then furthest by projection --
+    #: and each was wrong in a regime the other was not. A caller that can see
+    #: the whole mask can optimise for what it actually reports.
+    #:
+    #: `distance <= 0.0`, with the `fraction > 0.0` fallback for a part
+    #: thinner than one cell, so on that fallback a cell here can be only
+    #: PART solid and its centre can lie just outside the surface. Same
+    #: caveat as `station_point_mm`, and for the same reason.
+    #:
+    #: `None` on the sinking path, where nothing downstream needs it.
+    occupied: Optional[np.ndarray] = None
 
 
 @dataclass(frozen=True)
@@ -649,4 +667,5 @@ def waterline(
             enclosed=(enclosed if not cavities_flooded
                       else np.zeros(len(centres), dtype=bool)),
             bounds=(tuple(float(v) for v in centres.min(axis=0)),
-                    tuple(float(v) for v in centres.max(axis=0)))))
+                    tuple(float(v) for v in centres.max(axis=0))),
+            occupied=occupied))

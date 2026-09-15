@@ -302,6 +302,159 @@ class TestTheBallastIsInsideTheSolid:
         assert arm == pytest.approx(drawn.station_limit_mm, rel=1e-12)
 
 
+class TestThePlacementIsChosenNotRuled:
+    """#279. Two placements shipped before this, each picked by ONE RULE.
+
+    The first took the point at `station_limit_mm` along the ray from the
+    centre of mass. That has no containment property: outside the solid on two
+    shipped seeds, inside on a third, depending on shape and grid.
+
+    The second (#275) took the solid cell attaining the maximum projection.
+    Inside by construction -- but the residual is IDENTICALLY that cell's
+    transverse-to-along ratio, and a maximum projection bounds nothing about
+    the transverse arm. On `pneunet_finger` it tripled the offset.
+
+    This one optimises instead: every solid cell ranked by the offset its
+    ballast is predicted to leave. The tests below pin the three properties
+    that were each false at some point in that history.
+    """
+
+    def test_pneunet_finger_is_improved_rather_than_tripled(self):
+        """THE REGRESSION #279 WAS FILED FOR, at the grid pair the wire tests
+        drive. Before this it read 316.8% with improved=False."""
+        from softcad.api.seeds import SEEDS
+
+        part = SEEDS["pneunet_finger"]().compile()
+        for resolution in (24, 32):
+            trim = level_trim(part, resolution=resolution)
+            assert trim.improved, f"res {resolution} made the trim worse"
+            assert trim.residual_fraction < 0.5, (
+                f"res {resolution} left {100 * trim.residual_fraction:.1f}% of "
+                f"the offset; the placement is not levelling the part")
+
+    def test_the_sponson_still_floats_under_the_chosen_ballast(self):
+        """THE SINK THE RESERVE BOUND EXISTS TO PREVENT, and the test that
+        catches the units slip.
+
+        The predicted residual is SCALE-FREE in the lever arm, so unbounded
+        the search prefers a short well-aligned arm and demands a huge mass --
+        7.58g at resolution 24 against 5.00g of reserve buoyancy, which sinks
+        a part that floated. The bound is `displacing * rho * 1e-6 - mass_g`,
+        in GRAMS. Written without the `1e-6` it is a million times too large,
+        never binds, and silently restores this sink: that is what this test
+        is really defending, because the wrong form looks entirely plausible.
+        """
+        trim = level_trim(sponson(), resolution=24)
+        assert not trim.sank
+        assert trim.ballasted is not None and trim.ballasted.floats
+        reserve = (trim.drawn.displacing_mm3 * trim.drawn.water_density_kg_m3
+                   * 1.0e-6 - trim.drawn.mass_g)
+        assert trim.ballast_g < reserve, (
+            f"{trim.ballast_g:.4g}g against {reserve:.4g}g of reserve buoyancy")
+
+    def test_the_chosen_cell_is_a_solid_cell_of_the_grid(self):
+        """The containment property #275 bought must not be given back.
+
+        Asserted against the SHIPPED mask rather than by evaluating the field,
+        which is the point of carrying `occupied` on `CoarseGrid`: the test
+        checks the same notion of 'inside' the selection used, instead of a
+        second one that could agree by luck.
+        """
+        for resolution in (24, 64):
+            trim = level_trim(sponson(), resolution=resolution)
+            grid = trim.drawn.grid
+            assert grid.occupied is not None
+            solid = grid.centres[grid.occupied]
+            chosen = np.asarray(trim.ballast_position_mm)
+            assert (solid == chosen).all(axis=1).any(), (
+                "the ballast is not at any solid cell of the grid it was "
+                "chosen from")
+
+    def test_the_mass_is_not_the_station_closed_form(self):
+        """The default path stopped using `m = M*offset/(station-offset)`.
+
+        The two differ by a factor cos^2(theta) between the lever arm and the
+        offset direction, which is an order of magnitude on a real part. This
+        pins that the route is genuinely optimising rather than dressing the
+        old formula in new prose -- and it is why the `levelling ballast`
+        basis had to become path-dependent.
+        """
+        trim = level_trim(sponson(), resolution=32)
+        station_form = (trim.drawn.mass_g * trim.offset_before_mm
+                        / (trim.station_mm - trim.offset_before_mm))
+        assert trim.ballast_g != pytest.approx(station_form, rel=0.05)
+
+    def test_the_prediction_can_understate_the_residual_by_orders(self):
+        """WHY THE RE-SOLVE IS KEPT, measured rather than argued.
+
+        `transverse/along` is the first-order prediction of what the ballast
+        leaves, and it holds the centre of buoyancy STILL. Where that is a
+        good assumption the prediction is excellent -- 1.0x at every
+        `pneunet_finger` resolution. Where it is not, it fails badly: the
+        sponson reads 0.61% against a measured 18.6% at resolution 24, and
+        0.09% against 12.3% at 64 -- 30x and 133x understated.
+
+        IT IS NOT A PROPERTY OF THE PART. An earlier version of this docstring
+        said the prediction lands within 1.0-1.5x on the fingers, and rule 11
+        measured that false: `closing_gripper` reads 1.0x at resolution 24,
+        5.1x at 32 and 290.8x at 96 -- worse than any sponson reading. What
+        governs it is whether the ballast moves the centre of buoyancy, which
+        varies with part, resolution, and the mass the chosen cell needs.
+
+        SO THE PREDICTION IS A RANKING AND NEVER AN ESTIMATE. It is good
+        enough to choose between cells, which is all the selection asks of it,
+        and it must never be shown to a user as the answer. This test exists
+        to make that concrete: an earlier draft asserted the two agree in
+        order of magnitude, and the sponson falsified it immediately.
+        """
+        trim = level_trim(sponson(), resolution=64)
+        predicted = trim.transverse_mm / trim.along_mm
+        assert predicted > 0.0
+        assert trim.residual_fraction > 0.0
+        # The gap is real and large, and pinning it stops anyone quietly
+        # substituting the cheap figure for the measured one.
+        assert trim.residual_fraction > 10.0 * predicted, (
+            "the first-order prediction no longer understates on the sponson; "
+            "if that is a real improvement, the module docstring's account of "
+            "why the re-solve is kept needs rewriting with it")
+
+    def test_the_prediction_is_not_reliable_on_any_one_part(self):
+        """The generalisation rule 11 caught, pinned so it cannot come back.
+
+        "Good on the fingers, bad on the hull" is the tempting summary and it
+        is wrong: one seed spans 1.0x to 290.8x across resolutions. Written as
+        a test rather than a comment because a comment would not have stopped
+        the summary being written twice, which is what happened.
+        """
+        from softcad.api.seeds import SEEDS
+
+        part = SEEDS["closing_gripper"]().compile()
+        ratios = []
+        for resolution in (24, 96):
+            trim = level_trim(part, resolution=resolution)
+            predicted = trim.transverse_mm / trim.along_mm
+            ratios.append(trim.residual_fraction / predicted)
+        close, far = ratios
+        assert close < 2.0, "resolution 24 used to predict well on this seed"
+        assert far > 50.0, (
+            "resolution 96 used to understate by two orders of magnitude on "
+            "this seed; if that has changed, the module's account of when the "
+            "prediction can be trusted needs re-measuring")
+
+    def test_a_supplied_station_keeps_the_closed_form(self):
+        """The caller-supplied path is UNCHANGED, and that is deliberate.
+
+        A caller naming a distance along the direction gets exactly that, with
+        the station closed form and a zero transverse arm by construction.
+        """
+        trim = level_trim(sponson(), resolution=32, station_mm=12.0)
+        expected = (trim.drawn.mass_g * trim.offset_before_mm
+                    / (12.0 - trim.offset_before_mm))
+        assert trim.ballast_g == pytest.approx(expected, rel=1e-12)
+        assert trim.transverse_mm == 0.0
+        assert trim.along_mm == pytest.approx(12.0)
+
+
 class TestTheTieBreak:
     """The projection ignores height, so a whole column ties exactly."""
 

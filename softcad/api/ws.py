@@ -2262,13 +2262,22 @@ async def _run_level_trim(websocket, record, params: dict, request_id) -> None:
 
     built = [
         Quantity(name="levelling ballast", value=fine.ballast_g, unit="g",
-                 basis=f"m = M * offset / (station - offset), the mass whose "
-                       f"moment about the centre of mass cancels the drawn "
-                       f"offset, placed {fine.station_mm:.4g}mm from it along "
-                       f"the offset direction. A POINT mass: a real insert "
+                 basis=(
+                     (f"chosen with its position: over every solid cell, the "
+                      f"mass and place predicted to leave the least offset. "
+                      f"The lever arm is {fine.along_mm:.4g}mm along the "
+                      f"offset direction with {fine.transverse_mm:.4g}mm "
+                      f"across it, and that ratio is where the remaining "
+                      f"offset comes from. "
+                      if station is None else
+                      f"m = M * offset / (station - offset), the mass whose "
+                      f"moment about the centre of mass cancels the drawn "
+                      f"offset, placed {fine.station_mm:.4g}mm from it along "
+                      f"the offset direction. ")
+                     + f"A POINT mass: a real insert "
                        f"displaces water and cannot have its centroid at a "
                        f"point, so this is a LOWER BOUND, the same limitation "
-                       f"`ballast_trim` reports; {basis}",
+                       f"`ballast_trim` reports; {basis}"),
                  trustworthy=fine.improved,
                  uncertainty=abs(fine.ballast_g - coarse.ballast_g)
                  if coarse.ballast_g is not None else None),
@@ -2294,22 +2303,30 @@ async def _run_level_trim(websocket, record, params: dict, request_id) -> None:
                        f"first-order answer overshot, which happens as the "
                        f"station comes in and the ballast needed grows; {basis}",
                  trustworthy=fine.improved),
-        Quantity(name="ballast station", value=fine.station_mm, unit="mm",
-                 basis=f"the lever arm along the offset direction — the "
-                       f"component of the ballast's position that does the "
-                       f"work. The solid extends {fine.station_limit_mm:.4g}mm "
-                       f"that way. THAT IS A SUPPORTING-PLANE DISTANCE, NOT A "
-                       f"DISTANCE ALONG THE RAY from the centre of mass: the "
-                       f"two differ without bound, and this basis claimed the "
-                       f"opposite until #275. A CAP, not a recommendation: a "
-                       f"real insert has to sit where a mould can reach; "
+        Quantity(name="ballast lever arm, along the offset",
+                 value=fine.along_mm, unit="mm",
+                 basis=f"the component of the ballast's position that does the "
+                       f"levelling, measured from the centre of mass. The solid "
+                       f"extends {fine.station_limit_mm:.4g}mm that way, which "
+                       f"is a SUPPORTING-PLANE distance and not a distance "
+                       f"along the ray — the two differ without bound; "
                        f"{basis}",
                  # NOT trustworthy, and the grid says so rather than an
                  # argument: the two grids this route already ran disagree.
-                 # #278 is open on gating this properly; until then it is
-                 # marked unverified rather than carrying a bare True.
+                 # #278 is open on gating this properly.
                  trustworthy=False,
-                 uncertainty=abs(fine.station_mm - coarse.station_mm)),
+                 uncertainty=abs(fine.along_mm - coarse.along_mm)),
+        Quantity(name="ballast lever arm, across the offset",
+                 value=fine.transverse_mm, unit="mm",
+                 basis=f"what the placement leaves UNCANCELLED. The ballast is "
+                       f"a point in the solid, not a point on the ray, so its "
+                       f"arm has a component the levelling cannot use — and "
+                       f"the ratio of this to the along arm is the first-order "
+                       f"prediction of the offset remaining above. Reported so "
+                       f"that figure has a visible cause rather than arriving "
+                       f"as a bare percentage; {basis}",
+                 trustworthy=False,
+                 uncertainty=abs(fine.transverse_mm - coarse.transverse_mm)),
     ]
 
     notes = list(solver_notes)
@@ -2317,14 +2334,18 @@ async def _run_level_trim(websocket, record, params: dict, request_id) -> None:
         f"PLACE {fine.ballast_g:.4g} g AT "
         f"({fine.ballast_position_mm[0]:.4g}, {fine.ballast_position_mm[1]:.4g}, "
         f"{fine.ballast_position_mm[2]:.4g}) mm in the part's own frame — "
-        f"{fine.station_mm:.4g}mm from the centre of mass measured ALONG the "
+        f"{fine.along_mm:.4g}mm from the centre of mass measured ALONG the "
         f"offset direction, which is the component that does the work. Ballast "
         f"pulls G toward itself and levelling means moving G under B, so it "
         f"goes on B's side.")
     if station is None:
         notes.append(
             "THE POSITION IS A SOLID CELL OF THE GRID, chosen as the one "
-            "reaching furthest along that direction, so it is INSIDE the part. "
+            "whose ballast is predicted to leave the least offset, so it is "
+            "INSIDE the part. It is NOT the cell reaching furthest along the "
+            "direction -- that was the rule until #279, and maximising the "
+            "reach bounds nothing about how far OFF-AXIS the cell sits, which "
+            "on one shipped part tripled the offset it was meant to remove. "
             "It is NOT the point at that distance along the ray from the "
             "centre of mass — that point is not guaranteed to be in the part "
             "at all — on both shipped seeds that float with a resolved offset it "

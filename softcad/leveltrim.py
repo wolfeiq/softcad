@@ -96,8 +96,38 @@ class LevelTrim:
 
     #: Where the ballast was put, mm from the centre of mass along
     #: `drawn.offset_direction`, and how far the solid reaches that way.
+    #:
+    #: ON THE DEFAULT PATH THE STATION NO LONGER DETERMINES THE MASS, and
+    #: reporting it alone would be misleading. `_best_ballast_cell` optimises
+    #: over the whole solid, so the ballast sits at its own `along_mm` rather
+    #: than at `station_mm`, and the mass follows that arm: measured 0.49565g
+    #: against the station form's 0.29109g on the sponson at resolution 32,
+    #: 1.70x, because the chosen cell is nearer than the furthest one.
+    #:
+    #: (An earlier version of this comment attributed the difference to a
+    #: `cos^2(theta)` factor of 0.091, "an eleven-fold difference in mass".
+    #: That is the ratio at the cell #279 STOPPED choosing. The selection
+    #: minimises `sin(theta)`, so `cos^2(theta)` is ~1.0 at the chosen cell on
+    #: every part measured and the two forms agree there to about 1%. The real
+    #: difference is the arm, not the angle.)
+    #:
+    #: The station is kept because a reader still wants to know how far out the
+    #: ballast sits, but `along_mm` and `transverse_mm` below are what the
+    #: answer is actually made of.
+    #:
+    #: On a SUPPLIED station the closed form still holds exactly, and
+    #: `transverse_mm` is 0.0 by construction.
     station_mm: float
     station_limit_mm: float
+    #: The ballast's lever arm resolved against the offset direction, mm:
+    #: `along_mm` does the levelling, `transverse_mm` is what it leaves behind.
+    #:
+    #: THESE TWO ARE THE HONEST READOUT of a placement that is a POINT rather
+    #: than a distance. Their ratio is the first-order prediction of
+    #: `residual_fraction`, so a reader can see where the remaining offset
+    #: comes from instead of being told a percentage with no cause attached.
+    along_mm: float
+    transverse_mm: float
     #: The point mass, g. `None` when already level or infeasible.
     ballast_g: Optional[float]
     #: Where it was placed, mm, in the part's own frame.
@@ -123,6 +153,161 @@ class LevelTrim:
         return self.offset_after_mm / self.offset_before_mm
 
 
+def _best_ballast_cell(drawn):
+    """The solid cell whose ballast is predicted to leave the least offset.
+
+    RETURNS `(position, mass_g, along_mm, transverse_mm)`, or `None` when no
+    cell qualifies.
+
+    THE CLOSED FORM. A mass `m` at `p` moves the centre of mass to
+    `G + alpha*(p - G)` with `alpha = m/(M + m)`, which sweeps [0, 1) as `m`
+    sweeps [0, inf) and inverts as `m = M*alpha/(1 - alpha)`. That shift of G
+    is EXACT. The reported offset is a horizontal norm of a linear map, so IN
+    THE FIRST-ORDER MODEL -- the one that holds the centre of buoyancy STILL --
+    the offset vector after ballast is `s - alpha*u`, with `s` the horizontal
+    vector from G to B and `u = horizontal(p - G)`.
+
+    THE EXACTNESS IS IN THE G SHIFT, NOT IN THE OFFSET, and an earlier version
+    of this sentence claimed otherwise. B moves when the draft does, and the
+    table below measures that gap at up to two orders of magnitude.
+
+    Minimising `|s - alpha*u|` over `alpha` gives
+
+        alpha* = (s . u) / |u|^2        predicted residual = |s| sin(theta)
+
+    with theta the angle between `u` and `s`. So the predicted RESIDUAL
+    FRACTION is `sin(theta)` -- purely an alignment, which is why this picks
+    by direction rather than by reach.
+
+    WHY NOT THE FURTHEST CELL, WHICH IS WHAT THIS REPLACES (#279). Choosing
+    the maximum projection makes the along-component cancel the offset exactly
+    and leaves the TRANSVERSE component untouched, so the residual is
+    identically the chosen cell's transverse-to-along ratio -- and nothing
+    bounds that ratio. On `pneunet_finger` the furthest cell sits 29.3mm off
+    the ray against a 9.3mm arm, so the "levelling" ballast left the part
+    THREE TIMES further from level than it started, `improved` came back False,
+    and the panel printed advice to move the station further out when the
+    station was already the maximum. This returns 10.2% there.
+
+    IT IS A RANKING, NOT AN ESTIMATE, AND THAT DISTINCTION IS LOAD-BEARING.
+    `alpha*` minimises the FIRST-ORDER model, which holds the centre of
+    buoyancy STILL -- and whether that is a good assumption depends entirely
+    on the part. Measured as predicted-against-re-solved residual:
+
+        pneunet_finger   res 24   14.20%  vs  14.04%       1.0x
+        pneunet_finger   res 96    3.25%  vs   3.25%       1.0x
+        closing_gripper  res 24    2.35%  vs   2.43%       1.0x
+        closing_gripper  res 32    0.19%  vs   0.95%       5.1x
+        closing_gripper  res 96   0.0004% vs   0.11%     290.8x
+        sponson          res 24    0.61%  vs  18.61%      30.3x
+        sponson          res 64    0.09%  vs  12.34%     132.6x
+
+    IT IS NOT A PROPERTY OF THE PART, WHICH IS WHAT AN EARLIER VERSION OF THIS
+    COMMENT CLAIMED. "Good on the fingers, bad on the hull" is false: the same
+    `closing_gripper` reads 1.0x at resolution 24 and 290.8x at 96, worse than
+    any sponson reading. What governs it is whether the ballast MOVES THE
+    CENTRE OF BUOYANCY -- the quantity the model holds fixed -- and that
+    depends on the part, the resolution, and how much mass the chosen cell
+    needs. There is no part on which the prediction can be trusted as a value.
+    The ordering is not monotone either: at
+    resolution 32 this cell predicts 0.137% and measures 19.794%, while a
+    longer-armed cell predicts 0.682%, five times worse, and measures 14.584%,
+    a quarter better.
+
+    SO THE PREDICTION CHOOSES AND THE RE-SOLVE REPORTS, and the cheap figure
+    must never be shown to a user as the answer. It is good enough to rank
+    cells, which is all the selection asks of it. Ranking by re-solve instead
+    would cost one full solve per candidate -- seconds each, against 71ms for
+    the whole search.
+
+    TWO FILTERS, AND NEITHER IS A TUNED CONSTANT.
+
+    `0 < alpha* < 1` is the range in which a POSITIVE FINITE mass exists.
+    `alpha* <= 0` means the cell is on the wrong side of G -- over half of
+    them, 1058 of 1896 on `pneunet_finger` at resolution 32 -- and because the
+    predicted residual `|s| sin(theta)` is blind to sign, such a cell TIES
+    with its mirror on the correct side. An unfiltered argmin can therefore
+    return a NEGATIVE mass. `waterline()` refuses that outright -- the guard is
+    there, not on `PointBallast`, which is a plain dataclass and will hold any
+    number you give it -- so the failure is a raise rather than a bad answer.
+
+    The reserve-buoyancy bound is the mass at which the part stops floating,
+    `displacing_mm3 * rho_water * 1e-6 - mass_g`, in grams, strict because
+    `required_mm3 >= displacing_mm3` is the sink refusal. It is DERIVED, not
+    picked. It matters because the predicted residual is scale-free in the
+    lever arm -- it ranks a cell 1.3mm from G identically to one 23mm away --
+    so unbounded it chooses a short well-aligned arm and demands a huge mass:
+    on the sponson at resolution 24 that is 7.58g against 5.00g of reserve,
+    and the part sinks.
+
+    THE UNITS OF THAT BOUND ARE A TRAP AND WERE GOT WRONG ONCE. `mass_g` is
+    grams and `displacing_mm3` is cubic millimetres against a density in
+    kg/m^3, so the conversion is `1e-6`; without it the bound is a million
+    times too large, never binds, and silently restores the sink it exists to
+    prevent.
+
+    TIES ARE BROKEN TOWARD THE CENTRE OF MASS'S OWN HEIGHT, exactly as
+    `station_point_mm` does and for exactly the same reason: `u` is
+    horizontal, so with an axis-aligned `up` every solid cell in one vertical
+    column has the same `alpha*` and the same predicted residual, to the bit.
+    Taking the first would make the reported drill height a property of array
+    order.
+    """
+    grid = drawn.grid
+    if grid is None or grid.occupied is None:
+        return None
+
+    axis = np.asarray(drawn.up, dtype=np.float64)
+    com = np.asarray(drawn.centre_of_mass_mm, dtype=np.float64)
+
+    def horizontal(v):
+        return v - np.outer(v @ axis, axis) if v.ndim == 2 else v - (v @ axis) * axis
+
+    # `s` FROM THE TWO CENTRES RATHER THAN FROM `offset_direction`, because
+    # the direction is normalised and its length is the quantity being
+    # cancelled. Same vector, full precision.
+    s = horizontal(np.asarray(drawn.centre_of_buoyancy_mm, dtype=np.float64) - com)
+    s_norm = float(np.linalg.norm(s))
+    if not s_norm > 0.0:
+        return None
+
+    solid = np.flatnonzero(grid.occupied)
+    if not len(solid):
+        return None
+    centres = grid.centres[solid]
+    u = horizontal(centres - com)
+    u_sq = np.einsum("ij,ij->i", u, u)
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        alpha = np.where(u_sq > 0.0, (u @ s) / u_sq, -1.0)
+        mass = np.where((alpha > 0.0) & (alpha < 1.0),
+                        float(drawn.mass_g) * alpha / (1.0 - alpha), np.inf)
+
+    reserve = (float(drawn.displacing_mm3) * float(drawn.water_density_kg_m3)
+               * 1.0e-6 - float(drawn.mass_g))
+    viable = (alpha > 0.0) & (alpha < 1.0) & (mass < reserve)
+    if not viable.any():
+        return None
+
+    # The predicted residual, `|s| sin(theta)`, as the norm of what the
+    # first-order model leaves: `|s - alpha*u|`. Written this way rather than
+    # through a trig identity so it is the same expression the model is.
+    left = s[None, :] - alpha[:, None] * u
+    predicted = np.linalg.norm(left, axis=1)
+    predicted = np.where(viable, predicted, np.inf)
+
+    best = float(predicted.min())
+    tied = np.flatnonzero(predicted == best)
+    heights = np.abs(centres[tied] @ axis - com @ axis)
+    chosen = tied[int(np.argmin(heights))]
+
+    point = centres[chosen]
+    arm = point - com
+    along = float(horizontal(arm) @ (s / s_norm))
+    transverse = float(np.linalg.norm(horizontal(arm) - along * (s / s_norm)))
+    return (tuple(float(v) for v in point), float(mass[chosen]), along, transverse)
+
+
 def level_trim(
     field: Field,
     resolution: int = 64,
@@ -136,14 +321,23 @@ def level_trim(
 ) -> LevelTrim:
     """Ballast the drawn attitude into an equilibrium, and measure the result.
 
-    `station_mm` defaults to the lever arm of `station_point_mm` -- the solid
-    cell that reaches furthest along the offset direction -- and the ballast is
-    placed AT THAT CELL, not on the ray. That is the MOST EFFECTIVE station and
-    therefore the smallest ballast, which is also where the first-order answer
-    is most accurate, because the smallest perturbation disturbs the centre of
-    buoyancy least. It is a CAP and not a recommendation: a real insert has to
-    sit somewhere a mould can reach, and a caller that knows where should say
-    so rather than take the extreme.
+    WITH NO `station_mm`, THE PLACEMENT IS CHOSEN BY SEARCH rather than by a
+    rule: `_best_ballast_cell` ranks every solid cell by the offset its ballast
+    is predicted to leave. The ballast goes at that cell, which is inside the
+    part by construction.
+
+    IT IS NOT THE SMALLEST BALLAST, and an earlier version of this docstring
+    said it was. Taking the cell that reaches FURTHEST along the direction does
+    minimise the mass -- that is what `station_limit_mm` is for -- but it says
+    nothing about the transverse arm, and the transverse arm is the whole of
+    the residual. The chosen cell is typically nearer, so the mass is LARGER:
+    measured 0.49565g against 0.29109g on the sponson at resolution 32, 1.70x,
+    and 0.33104g against 0.22788g on `closing_gripper`. That is the trade --
+    more ballast, much better alignment.
+
+    `station_mm` is still reported, because a reader wants to know how far out
+    the ballast sits, but on the default path it no longer DETERMINES anything:
+    `along_mm` and `transverse_mm` are what the answer is made of.
 
     **KG IS NO LONGER NEUTRAL, AND THAT CLAIM IS WITHDRAWN RATHER THAN
     QUIETLY DROPPED.** This module said the ballast sat "at the centre of
@@ -189,6 +383,7 @@ def level_trim(
                     feasible=False, sank=False, improved=False,
                     station_mm=float("nan"),
                     station_limit_mm=drawn.station_limit_mm,
+                    along_mm=float("nan"), transverse_mm=float("nan"),
                     ballast_g=None, ballast_position_mm=None,
                     offset_before_mm=drawn.horizontal_offset_mm,
                     offset_after_mm=float("nan"))
@@ -219,41 +414,57 @@ def level_trim(
     if not np.isfinite(station) or station <= offset:
         return answer(station_mm=station)
 
-    mass_g = float(drawn.mass_g) * offset / (station - offset)
-
-    # WHERE THE BALLAST GOES, AND THE DEFAULT IS NOT ON THE RAY.
+    # WHERE THE BALLAST GOES, AND THE TWO PATHS NOW DIFFER IN THE MASS TOO.
     #
-    # This placed EVERY ballast at `com + station * direction` until #275, and
-    # that point has NO GUARANTEE of being inside the part -- +0.53mm outside
-    # on the sponson fixture at resolution 64, +10.90mm on `closing_gripper`.
-    # Not always outside: `pneunet_finger`'s lands inside at every resolution
-    # tried, and the sponson's own does at 96. That it sometimes lands inside
-    # is luck rather than construction, which is exactly the problem. The reason
-    # is that `station_limit_mm` is a SUPPORTING-PLANE distance: the furthest
-    # any solid cell PROJECTS onto the direction, attained at a corner off the
-    # ray. The ray runs past the solid and out the side.
+    # THE HISTORY MATTERS BECAUSE THIS IS THE THIRD ANSWER TO ONE QUESTION.
+    # The first placed every ballast at `com + station * direction`, a point on
+    # the ray, which has no guarantee of being inside the part -- outside on
+    # two shipped seeds, inside on a third, depending on the shape and the
+    # grid. #275 moved the default to `station_point_mm`, the solid cell that
+    # attains the maximum projection: inside by construction, but nothing
+    # bounds how far OFF-AXIS it sits, and the residual is identically that
+    # cell's transverse-to-along ratio. On `pneunet_finger` that tripled the
+    # offset it was meant to remove.
     #
-    # So the default takes `station_point_mm` -- the cell that attained the
-    # figure, which is a solid cell and therefore inside. The moment is
-    # unchanged, because the lever arm that matters is the component ALONG the
-    # direction and that component IS the projection. What changes is a
-    # TRANSVERSE offset, and it costs real trim: the sponson's residual goes
-    # from 12.06% of the drawn offset to 36.09%, and `closing_gripper`'s from
-    # 0.58% to 12.34%. That cost is MEASURED by the re-solve below rather than
-    # argued away, and both still come back `improved`.
+    # Each of those was one point picked by one rule, and each was wrong in a
+    # regime the other was not. #279 stops picking by a rule and OPTIMISES:
+    # `_best_ballast_cell` ranks every solid cell by the offset its ballast is
+    # predicted to leave, which is what the panel reports.
     #
-    # A SUPPLIED STATION KEEPS THE RAY, because the caller asked for a distance
-    # along the direction and that is what a distance along the direction
-    # means. It may well be outside the solid -- on the sponson the ray does
-    # not enter until 18.17mm, so the 10mm and 12mm stations the tests drive
-    # are both outside. The handler reports containment rather than refusing:
-    # a caller may be asking what an external weight would do.
-    if station_mm is None and drawn.station_point_mm is not None:
-        position = np.asarray(drawn.station_point_mm, dtype=np.float64)
+    # WHAT IT BUYS, MEASURED, as `residual_fraction` against #275's argmax:
+    # `pneunet_finger` 316.8% -> 10.2% at resolution 32 (and `improved` goes
+    # from False back to True), `closing_gripper` 12.3% -> 1.0%,
+    # `pneumatic_gripper` 12.9% -> 0.8%, sponson 36.1% -> 12.3% at 64. Better
+    # on 15 of the 16 part/resolution pairs measured; the exception is the
+    # sponson at 32, 17.6% -> 19.8%, which is shipped as measured rather than
+    # tuned away.
+    #
+    # WHAT IT DOES NOT BUY: it never beats the ORIGINAL on-ray placement, which
+    # ran 0.009% to 12.6% and is what #275 gave up to get a point inside the
+    # solid. This recovers most of that loss while keeping containment. It is
+    # not a return to the best numbers the route has ever printed.
+    #
+    # A SUPPLIED STATION KEEPS THE RAY AND THE STATION CLOSED FORM, because the
+    # caller asked for a distance along the direction and that is what such a
+    # distance means. It may well be outside the solid -- on the sponson the
+    # ray does not enter until 18.17mm, so the 10mm and 12mm stations the tests
+    # drive are both in the cavity. The handler reports containment rather than
+    # refusing: a caller may be asking what an external weight would do.
+    chosen = _best_ballast_cell(drawn) if station_mm is None else None
+    if chosen is not None:
+        position_t, mass_g, along_mm, transverse_mm = chosen
+        position = np.asarray(position_t, dtype=np.float64)
     else:
+        # THE SUPPLIED PATH, and the fallback when no cell qualifies -- no
+        # solid mask carried, or every cell on the wrong side of the centre of
+        # mass, or every viable mass past reserve buoyancy. Falling back to the
+        # station keeps a usable answer rather than refusing, and the re-solve
+        # below still measures whatever it produces.
+        mass_g = float(drawn.mass_g) * offset / (station - offset)
         position = (np.asarray(drawn.centre_of_mass_mm, dtype=np.float64)
                     + station * np.asarray(drawn.offset_direction,
                                            dtype=np.float64))
+        along_mm, transverse_mm = station, 0.0
     ballast = PointBallast(mass_g=mass_g,
                            position_mm=tuple(float(v) for v in position))
     ballasted = waterline(field, resolution=resolution, ballast=ballast, **common)
@@ -261,11 +472,13 @@ def level_trim(
     if not ballasted.floats:
         return answer(ballasted=ballasted, feasible=True, sank=True,
                       station_mm=station, ballast_g=mass_g,
+                      along_mm=along_mm, transverse_mm=transverse_mm,
                       ballast_position_mm=ballast.position_mm)
 
     after = float(ballasted.horizontal_offset_mm)
     return answer(ballasted=ballasted, feasible=True,
                   improved=bool(after < offset),
                   station_mm=station, ballast_g=mass_g,
+                  along_mm=along_mm, transverse_mm=transverse_mm,
                   ballast_position_mm=ballast.position_mm,
                   offset_after_mm=after)
