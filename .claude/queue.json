@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 283,
+  "next_id": 287,
   "tasks": [
     {
       "id": 1,
@@ -3851,6 +3851,54 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "`ws.py`: `uncertainty=abs(fine.ballast_g - coarse.ballast_g) if coarse.ballast_g is not None else None` (guarded) against `f\"({coarse.ballast_position_mm[0]:.4g}, \"` (not guarded), two lines apart. `softcad/leveltrim.py`'s shared refusal shape sets `ballast_g=None, ballast_position_mm=None` together."
+    },
+    {
+      "id": 283,
+      "seq": 283,
+      "front": false,
+      "kind": "fix",
+      "title": "The stamp is never checked against the CLOCK: a constant-but-valid timestamp passes all 8 tests, so #59's central property is unpinned",
+      "why": "Every assertion on the stamp in `tests/test_failure_log.py` is `datetime.datetime.fromisoformat(stamp)`, which parses ANY well-formed ISO literal. Nothing compares the stamp to the current time, or to another line's stamp. So a stamp that never changes -- a constant, or a value captured once at import and reused for the life of the process -- satisfies the entire file.\n\nTHAT IS THE CENTRAL PROPERTY OF #59, AND IT IS THE ONE LEFT UNTESTED. If the stamp stopped tracking the clock, every line of every run would carry the same timestamp, the log would go straight back to being unreadable after a kill, and the suite would stay green. The change would have undone itself with no test objecting.\n\nMY OWN MUTATION PROOF MISSED IT, AND THE REASON IS WORTH RECORDING. The commit's table claims \"constant stamp instead of the clock -> fromisoformat test fails\". The mutation I actually ran substituted `\"not-a-timestamp\"`, which is not valid ISO, so `fromisoformat` raised and the test failed. I concluded the property was pinned. It is not: I had tested that the stamp PARSES, not that it TRACKS. Substituting `\"2026-01-01T00:00:00\"` -- valid ISO, constant -- passes all 8 tests.\n\nSo the commit message's \"six breakages, six caught\" is an overstatement. Five were caught; the sixth was caught only in the weakened form I happened to write. A mutation chosen to be obviously broken proves less than one chosen to be plausibly wrong, and this is a clean example of the difference.\n\nFIX: assert the stamp is close to `datetime.datetime.now()` -- a generous window, seconds not milliseconds, so it cannot flake -- or capture two lines across a real interval and assert the stamps differ. The window form is better: it catches a stamp frozen at import, which the two-line form would not if both lines land in the same second. Re-run BOTH mutations against the new test: the valid-constant one must now fail, and `\"not-a-timestamp\"` must still fail.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Replacing `stamp = datetime.datetime.now().isoformat(timespec=\"seconds\")` with `stamp = \"2026-01-01T00:00:00\"` in `tests/conftest.py` and running `pytest tests/test_failure_log.py -q` gives `8 passed`. The three stamp assertions are all bare `datetime.datetime.fromisoformat(stamp)`. For contrast the session-start truncate mutation DOES fail exactly one test for the right reason: \"an earlier chunk's line did not survive a later chunk's session\"."
+    },
+    {
+      "id": 284,
+      "seq": 284,
+      "front": false,
+      "kind": "fix",
+      "title": "`conftest.py`'s docstring says the suite no longer runs as one pytest session, and LOOP.md's step 4 still runs it as one",
+      "why": "The new docstring block in `tests/conftest.py` states as fact: \"The suite no longer runs as one pytest session; the gate runs it in N separate invocations that SHARE one log file.\"\n\nTHAT SENTENCE IS THE ENTIRE JUSTIFICATION FOR REJECTING THE SESSION-START TRUNCATE, so it is the first thing a future reader will check -- and the repo's own documented gate contradicts it. `.claude/LOOP.md` step 4 is `python -u -m pytest -q -rf`, a SINGLE invocation, inside the same block that exports `SOLVE_FAILURE_LOG` two lines above.\n\nThe chunked gate the docstring describes is real but UNCOMMITTED -- it lives only as a scratchpad script. `grep -rl SOLVE_FAILURE_LOG` over the repo returns `tests/conftest.py`, `tests/test_failure_log.py`, `tests/test_queue.py`, `scripts/solve_tier.py` and `.github/workflows/tests.yml`; no chunked fast-tier runner is in the tree.\n\nSo a reader who follows LOOP.md concludes the stated reason is wrong, and may reach for the truncate anyway -- which is precisely the outcome that docstring was written to prevent. A justification that its own repo appears to refute is worse than a shorter one.\n\nFIX, and there is a real choice here: either commit the chunked runner so the claim is checkable, or reword the docstring to say what is true in the tree -- that the log is SHARED BY WHATEVER RUNS IT, that a session-start truncate is only safe when one session owns the whole file, and that the hook cannot know which case it is in. The second is weaker but true today; the first is better and is what #70 is about. Do not leave the sentence as it stands.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "`tests/conftest.py`: \"The suite no longer runs as one pytest session; the gate runs it in N separate invocations that SHARE one log file.\" Against `.claude/LOOP.md` step 4: `export SOLVE_FAILURE_LOG=/tmp/failures.tsv` followed by `python -u -m pytest -q -rf   # ~9 min, must be green`."
+    },
+    {
+      "id": 285,
+      "seq": 285,
+      "front": false,
+      "kind": "fix",
+      "title": "1322f5d's message names `test_the_log_is_append_only_and_that_is_deliberate`, which does not exist in the tree it committed",
+      "why": "The paragraph headed \"ONE TEST EXISTS TO PIN A DECISION RATHER THAN A BEHAVIOUR\" attributes the append-only pin to `test_the_log_is_append_only_and_that_is_deliberate`. That was the FIRST DRAFT's name. The shipped test is `test_the_hook_itself_does_not_truncate`, renamed during the pre-commit corrections when rule 11 showed the original both over-claimed and under-tested.\n\nLater paragraphs of the same message describe that rename correctly. This one reference was not updated with them, so the permanent record points at a name that greps to nothing.\n\nSMALL, BUT THE SAME CLASS THE MESSAGE ITSELF SPENDS THREE PARAGRAPHS ON: it corrects the queue entry's stale pointers, and ships one of its own. This project reads its commit messages as the design record, and a stale name in one costs the next reader the same minutes a stale queue pointer does.\n\nFIX: nothing to change in code. Worth one line in whichever commit next touches this file, naming the real test.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "`grep -rn append_only tests/` returns nothing. The eight tests in `tests/test_failure_log.py` are `test_a_failure_line_carries_a_timestamp_and_a_pid`, `test_the_nodeid_stays_last_so_solve_tier_still_reads_it`, `test_two_runs_are_distinguishable_in_one_file`, `test_a_passing_report_writes_nothing`, `test_no_env_var_is_not_an_error`, `test_the_hook_itself_does_not_truncate`, `test_a_session_start_truncate_would_be_caught`, `test_a_real_pytest_run_writes_a_stamped_line`."
+    },
+    {
+      "id": 286,
+      "seq": 286,
+      "front": false,
+      "kind": "fix",
+      "title": "`test_two_runs_are_distinguishable_in_one_file` cannot distinguish two runs -- it asserts the SHAPE of the prefix, not that the prefix separates anything",
+      "why": "The test calls the hook twice from the same process within the same second, so both lines carry a BYTE-IDENTICAL `iso<TAB>pid` prefix. It then asserts only that each line's stamp parses and that each pid equals its own.\n\nIts docstring says: \"Two appends to one log, as a killed gate and the run before it would leave. A reader has to be able to separate them.\" That is the one thing it does not and structurally cannot check. It would keep passing against a log in which every line of every run is identical up to the nodeid -- which is the pre-#59 defect's consequence, restated.\n\nThe test's own inline comment half-concedes this (\"Same process here, so the pid matches\"), which makes the NAME and the DOCSTRING the wrong part rather than the code. A test that says it proves separation and proves shape is the same species as the one rule 11 already caught in this file before the commit, and it survived the same review.\n\nFIX, and it is a choice rather than an oversight to correct: either rename to `test_every_line_carries_the_prefix`, which is what it checks, or make it actually separate two runs -- the subprocess test already produces a line from a DIFFERENT pid, so an assertion that the two pids differ belongs there rather than here. Renaming is honest and cheap; the pid-differs assertion in the subprocess test is the stronger version and already has the machinery.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "Two hook calls in one process in one second produce `2026-09-15T05:35:38<TAB>9016<TAB>call<TAB>...` and `2026-09-15T05:35:38<TAB>9016<TAB>setup<TAB>...` -- same stamp, same pid. The test's assertions are `datetime.datetime.fromisoformat(stamp)` and `assert int(pid) == os.getpid()` per line, with no comparison between the two prefixes."
     }
   ]
 }
