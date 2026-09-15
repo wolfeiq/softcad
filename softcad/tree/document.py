@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import warnings
+
+from .. import warncapture
 from typing import Dict, List, Optional, Set
 
 from ..fields.core import Field
@@ -87,18 +89,28 @@ class Document:
         # user who placed the node never sees it. Capturing it here, at the
         # only place a node's own compile runs, attaches it to the node id so
         # the UI can put it where the user is looking.
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
+        # PER-THREAD, NOT PER-WINDOW (#62). This used
+        # `catch_warnings(record=True)`, which swaps `showwarning` for the
+        # whole process: while a solve ran in a worker thread, this window --
+        # opened on the event loop for a `set_param` -- collected THAT SOLVE'S
+        # mesh warnings and attached them to this node, or left the solve with
+        # none. Measured, one person editing a parameter during their own
+        # comparison was enough. A sweep makes it worse: `sim/harness.py` calls
+        # `doc.compile()` from INSIDE the worker, so this capture nests within
+        # a solve capture on the same thread, which is why the registry holds a
+        # STACK per thread and the innermost claim wins.
+        with warncapture.capturing() as caught:
             field = node.compile(input_fields)
         notes = [str(w.message) for w in caught]
         if notes:
             self._notes[node_id] = notes
         else:
             self._notes.pop(node_id, None)
-        # Re-emit so the server log and any caller filtering on these still
-        # behave as before; capturing must not be the same as swallowing.
-        for w in caught:
-            warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
+        # NO RE-EMIT HERE ANY MORE: the dispatcher forwards every warning it
+        # routes to the handler that was installed before it, so the server log
+        # already has these. Replaying them would double each one. The rule
+        # this file wrote down is unchanged and is now enforced one level down
+        # -- capturing must not be the same as swallowing.
         self._cache[node_id] = field
         self._dirty.discard(node_id)
         return field

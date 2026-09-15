@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import math
+from .. import warncapture
 import warnings
 from dataclasses import dataclass
 from dataclasses import replace
@@ -674,10 +675,28 @@ def _capturing_solver_notes(fn, *args, **kwargs):
     will take minutes, that `quality_ratio` has left the envelope — was
     invisible to anyone using the tool through a browser.
 
-    Called inside the worker thread rather than around the `await`, because
-    `warnings.catch_warnings` swaps global state: on the event loop it would
-    also capture warnings from whatever short message happened to be handled
-    while the solve ran, and attribute them to the solve.
+    **Captured per THREAD, not per window, and the difference was a defect.**
+    This used `warnings.catch_warnings(record=True)` and said it ran inside the
+    worker thread to avoid picking up unrelated warnings. That reasoning was
+    wrong: `catch_warnings` swaps `warnings.showwarning` for the WHOLE PROCESS
+    whichever thread enters it, so the placement prevented nothing. Measured on
+    this interpreter with two windows open at once, one collector received both
+    threads' warnings and the other received none.
+
+    It was reachable by ONE PERSON. `Document._compile` opens its own window
+    on the event loop for every `set_param` -- reached via `_node_notes` ->
+    `node_notes()` -> `compile()` -- and this one stayed open
+    for the length of a solve, and the material-comparison test that covers
+    it is marked at 250 seconds wall clock -- so
+    adjusting a parameter mid-solve routed that solve's mesh warning, with its
+    measured grading numbers, into a node's notes, or lost it. Nothing forced
+    the two to be one person either: the one-job guard is a per-connection
+    local and nothing serialises one session's solve against another's.
+
+    `warncapture.capturing` routes by the ident of the thread that RAISED the
+    warning, so no session can see another's, and forwards everything to the
+    previous handler so the server log still has the full text -- which is what
+    the truncation note below promises a reader.
 
     De-duplicated: `conforming_tetmesh` can raise the same warning for the
     mesh and for a re-mesh, and a list that repeats itself reads as noise.
@@ -690,8 +709,7 @@ def _capturing_solver_notes(fn, *args, **kwargs):
     rest are replaced by a line saying how many there were, because a list that
     quietly stops is worse than a long one: it reads as "that was all".
     """
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
+    with warncapture.capturing() as caught:
         value = fn(*args, **kwargs)
 
     notes = _group_solver_warnings(caught)
