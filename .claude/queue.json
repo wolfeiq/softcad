@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 288,
+  "next_id": 294,
   "tasks": [
     {
       "id": 1,
@@ -3923,6 +3923,78 @@
       "why": "THE GATE IS NOW KILLED MORE OFTEN THAN IT COMPLETES. Measured across this session: four OS kills for low memory in ONE cycle (#279), at 16 chunks, 24 chunks, and twice at 48; plus one in the cycle before (#59), and one in the cycle before that. The last three died with TWO-FILE chunks, so the pressure is EXTERNAL to the gate rather than its own footprint -- other work on the machine -- and raising the chunk count no longer helps.\n\nWHAT SAVED THOSE CYCLES IS NOT IN THE REPO. The chunks are dealt round-robin, `files[i::CHUNKS]`, so they are a PARTITION and each is independent of the others. That makes a killed run resumable: run only the indices that never started, and the union is exactly the full suite. Two cycles have now been completed that way -- #279's gate ran as chunks 0..17 then 18..47, 705 + 900 = 1605 tests over 36 + 60 = 96 files, matching the collected count exactly.\n\nBut the runner that does it (`gate_resume.py`) exists only in the session scratchpad, alongside `gate.py` itself. Both die with the session. The next loop restart has neither, and LOOP.md step 4 still prescribes a single `python -u -m pytest -q -rf` that has been killed reliably for three sessions.\n\nWHY THIS IS NOT #70. That task documents that the chunked gate EXISTS. This is about the gate being RECOVERABLE after the kills that now happen most cycles, and about the partition property that makes resumption sound being written down nowhere. A reader who finds a half-finished gate log has no way to know that resuming is valid rather than a way to miss tests.\n\nAND THE PARTITION PROPERTY IS THE LOAD-BEARING CLAIM. Resumption is only sound because `files[i::CHUNKS]` covers every file exactly once. A contiguous split would too, but the round-robin is what makes the per-chunk TEST COUNTS land where they do -- 705/900 on a 0..17 / 18..47 split against 919/685 for a contiguous one -- and nothing asserts it. If someone \"improves\" the chunking to contiguous blocks, every resumed gate silently changes what it covers.\n\nFIX, and the pieces are separable:\n  * Commit both runners to `scripts/`, where `solve_tier.py` already lives and is the precedent for a chunked resumable runner in this repo.\n  * A test that the chunking is a partition: every file in exactly one chunk, the union equal to the collected set. That is the property resumption rests on and it currently rests on nobody having changed it.\n  * Update LOOP.md step 4 to prescribe the chunked runner, keeping the literal `SOLVE_FAILURE_LOG` inside the step-4 block that `tests/test_queue.py` asserts on.\n\nWORTH NOTING WHILE HERE: the gate is now the dominant cost of a cycle. #279 spent four kills and roughly five wall-clock hours on gate attempts against a change of 482 insertions. That is not an argument for a weaker gate -- it caught nothing this cycle, but the cycle before it caught a stale README count -- it is an argument for not having to restart it from zero.",
       "status": "todo",
       "source": "plan"
+    },
+    {
+      "id": 288,
+      "seq": 288,
+      "front": false,
+      "kind": "fix",
+      "title": "`_run_level_trim`'s docstring quotes 12.6% for the default path, which has been false since #275 and measures 14.9% now -- the fifth string, missed by a sweep that reported four",
+      "why": "`softcad/api/ws.py`'s `_run_level_trim` docstring says \"On the sponson fixture at resolution 96 the ballast leaves 12.6% of the offset at the default station\".\n\n12.6% WAS THE #273 ON-RAY FIGURE. #275 made it 43.2%. #279 makes it 14.9%. So the sentence has been false for two commits, and BOTH of those commits ran a sweep for exactly this kind of stale figure.\n\n\"AT THE DEFAULT STATION\" IS ALSO STALE LANGUAGE, and that is the sharper half: the default is no longer a station at all. That is the headline of the commit whose sweep missed this sentence.\n\nTHIS IS THE THIRD INCOMPLETE SWEEP IN THIS AREA AND THE PATTERN IS NOW LEGIBLE. #266's sweep grepped for the PROSE FORM of a claim and missed a paraphrase. #279's sweep grepped for `station`, the word whose meaning had changed, and found four sites -- but this sentence's error is a stale NUMBER, and it survived because the number is not the thing that was searched for. A sweep keyed to what changed misses everything that merely DEPENDS on what changed.\n\nFIX: correct the figure and drop \"station\" from the sentence. Then, for the sweep itself: when a quantity's meaning changes, grep for the quantity's VALUES as well as its name -- `git log -S` on the figure finds the commit that introduced it and nothing has touched it since, which is exactly how this was found.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`git log -S \"the ballast leaves 12.6% of the offset\" -- softcad/api/ws.py` returns only c9e7963 (#273), so neither #275 nor #279 touched the sentence. Measured now: `level_trim(sponson(), resolution=96)` gives residual_fraction 14.9477%, ballast 0.36641g, along 19.16mm, station_limit 22.71mm. #279's own queue entry records the #275 value at this point as 43.19%."
+    },
+    {
+      "id": 289,
+      "seq": 289,
+      "front": false,
+      "kind": "fix",
+      "title": "The cos^2(theta) explanation survives in the TEST that motivated it, after the same commit retracted it in the module and in its own message",
+      "why": "`tests/test_leveltrim.py`'s `test_the_mass_is_not_the_station_closed_form` says: \"The two differ by a factor cos^2(theta) between the lever arm and the offset direction, which is an order of magnitude on a real part.\"\n\n1f08245 RETRACTS EXACTLY THAT, twice -- in `leveltrim.py`'s `station_mm` field comment and in the commit message, both reading \"An earlier draft blamed a `cos^2(theta)` factor of 0.091 ... That is the ratio at the cell #279 STOPPED choosing. The selection minimises `sin(theta)`, so `cos^2(theta)` is ~1.0 at the chosen cell.\"\n\nThe retraction was applied to the two places that ASSERTED the claim and not to the test that was the REASON the claim existed. So the withdrawn explanation still ships, attached to the assertion it is supposed to justify, and it is the version a reader meets first -- a test docstring is read when the test fails, which is precisely when someone is deciding whether the assertion is still right.\n\nMeasured on the sponson at resolution 32: theta is 1.365e-3 rad, so `cos^2(theta)` is 0.9999981, not 0.091, and the mass ratio is 1.703x, not an order of magnitude. The real cause is the ARM -- 14.49mm against a station of 24.43mm -- which `leveltrim.py` now states correctly two files away.\n\nFIX: replace the docstring's explanation with the arm, matching the module. One sentence. Worth noting as a discipline rather than a one-off: a retraction has to sweep the places that DEPEND on a claim, not only the places that state it.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`tests/test_leveltrim.py`, `test_the_mass_is_not_the_station_closed_form`: \"The two differ by a factor cos^2(theta) ... which is an order of magnitude on a real part.\" Against `softcad/leveltrim.py`'s `station_mm` comment, added in the same commit: \"`cos^2(theta)` is ~1.0 at the chosen cell on every part measured and the two forms agree there to about 1%. The real difference is the arm, not the angle.\" Measured: along 14.4868, transverse 0.019772, cos^2 0.9999981, ballast 0.495653 against the station form's 0.291090, ratio 1.7028."
+    },
+    {
+      "id": 290,
+      "seq": 290,
+      "front": false,
+      "kind": "fix",
+      "title": "The new `ballast lever arm, across the offset` basis is false on the supplied-station path, where the ballast IS a point on the ray and usually not in the solid",
+      "why": "`softcad/api/ws.py` ships this basis unconditionally: \"The ballast is a point in the solid, not a point on the ray, so its arm has a component the levelling cannot use\".\n\nON A SUPPLIED `station_mm` THAT IS THE OPPOSITE OF WHAT HAPPENED. The ballast is precisely a point on the ray, usually NOT in the solid, and `transverse_mm` is 0.0 by construction -- so the quantity ships as value 0.0 with uncertainty 0.0 and a basis explaining a component that does not exist on that path.\n\nTHE SIBLING QUANTITY WAS MADE PATH-DEPENDENT IN THE SAME COMMIT and this one was not. `levelling ballast`'s basis branches on `station is None`; this new one does not, because it was written at the same moment and the branch was not carried across.\n\nAND THE PAYLOAD THEN CONTRADICTS ITSELF: the supplied-path note two screens down says \"NOTHING HERE CHECKS THAT POINT IS INSIDE THE PART, and on a part whose centre of mass sits in its own sealed cavity it very often is not.\" Measured on the sponson at resolution 32, `station_mm=10.0` puts the ballast at sdf +3.13mm and `station_mm=12.0` at +2.55mm -- both in the cavity.\n\nFIX: branch the basis the way its sibling already does. On the supplied path say what is true -- the arm is the station, the transverse component is zero by construction, and the position is not checked for containment.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`ws.py`, `ballast lever arm, across the offset`: \"The ballast is a point in the solid, not a point on the ray\". `level_trim(sponson(), resolution=32, station_mm=10.0)` gives position (-6.4512, -2.8743, -0.7122) with sdf +3.1257mm; `station_mm=12.0` gives sdf +2.5468mm; `transverse_mm` is 0.0 in both. The `levelling ballast` basis in the same list branches on `station is None`."
+    },
+    {
+      "id": 291,
+      "seq": 291,
+      "front": false,
+      "kind": "fix",
+      "title": "The default path's new fallback places the ballast ON THE RAY while the note tells the user it is a solid cell chosen by prediction",
+      "why": "`softcad/leveltrim.py` routes `chosen is None` into the station closed form EVEN WHEN `station_mm is None`. `softcad/api/ws.py` branches its note on `station is None` -- on what the CALLER asked for, not on which placement was actually used.\n\nSo on that fallback the panel asserts \"THE POSITION IS A SOLID CELL OF THE GRID, chosen as the one whose ballast is predicted to leave the least offset, so it is INSIDE the part ... It is NOT the point at that distance along the ray from the centre of mass\" -- and the position IS exactly that ray point, with no containment property whatsoever. The `levelling ballast` basis likewise claims the mass was \"chosen with its position: over every solid cell\" when it came from `m = M*offset/(station-offset)`.\n\nTHIS IS A DEFECT THE PREVIOUS PLACEMENT DID NOT HAVE. Before 1f08245 the default path had no fallback -- `station_point_mm` is never None once `offset > 0` -- so the note was unconditionally true. The fallback was added for the cases where the new search finds nothing, and the note was not taught about it.\n\nIT IS THE DRILL COORDINATE THE USER ACTS ON, which is why this is medium rather than low despite a narrow window.\n\nREACHABLE WHEN THE RESERVE BOUND CUTS EVERY CANDIDATE. On the sponson with the material density raised to 1340 kg/m^3 the reserve is 0.0649g, `_best_ballast_cell` returns None, and the position is the on-ray point. In that particular family the fallback mass also sinks the part, and `sank=True` short-circuits the handler before the notes -- so the visible window is narrow. Nothing in the code closes it, and the note is unconditional.\n\nFIX: have `level_trim` report WHICH placement it used -- a field, not an inference -- and branch the note and the basis on that rather than on `station_mm`. The two questions are different and the code currently answers the wrong one.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`leveltrim.py`: `chosen = _best_ballast_cell(drawn) if station_mm is None else None`, then `if chosen is not None: ... else:` falls into the station closed form. `ws.py`: `if station is None:` selects the solid-cell note. Sponson at rho=1340: reserve 0.0649g, `_best_ballast_cell` returns None, and `(solid == chosen).all(axis=1).any()` is False for the resulting position."
+    },
+    {
+      "id": 292,
+      "seq": 292,
+      "front": false,
+      "kind": "fix",
+      "title": "#278 is filed against a Quantity 1f08245 deleted -- rewrite it to the half that survives, or it sends the next reader after a defect that is gone",
+      "why": "#278 reads \"`ballast station` ships `trustworthy=True` with no uncertainty, while the two grids the route already ran disagree on it by more than a cell\".\n\n1f08245 DELETED THAT QUANTITY. It is replaced by two arm quantities, both `trustworthy=False` with `uncertainty=abs(fine - coarse)`. The `why` and the `evidence` are now false -- the evidence quotes a basis string (\"SHORT by up to one cell\") that no longer exists anywhere in the tree.\n\nWHAT SURVIVES IS THE SMALLER HALF: `trustworthy=False` is a hardcoded literal rather than the relative two-grid comparison #278 asks for. So the uncertainty half of its fix is applied and the gating half is not.\n\nLeft as written, the next reader investigates a defect that is not there, finds the quantity missing, and has to reconstruct what the task meant -- which is the queue-rot failure LOOP.md's rewrite rule exists to prevent, arriving from the other direction: not a stale id, a stale SUBJECT.\n\nFOR CONTRAST, #277 IS UNTOUCHED AND STILL REPRODUCES EXACTLY: `feasible=False` is still set from `station <= offset` with a caller-supplied station, and the refusal still blames the part's shape.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "#278's evidence quotes \"SHORT by up to one cell\"; `grep -rn \"SHORT by up to one cell\" softcad/` returns nothing. The replacement basis reads \"a SUPPORTING-PLANE distance and not a distance along the ray\". `trustworthy=False` in both new quantities is a constant."
+    },
+    {
+      "id": 293,
+      "seq": 293,
+      "front": false,
+      "kind": "fix",
+      "title": "1f08245's message reverses `along_mm` and `station_mm` in the sponson figure it cites -- and the ordering is the point of the sentence",
+      "why": "The message says the PLACE note \"was quoting `station_mm` as 'the component that does the work' when the ballast's real arm is `along_mm` (24.43mm against 14.49mm on the sponson at 32)\".\n\nRead naturally that gives `along_mm` = 24.43 and `station_mm` = 14.49. It is the other way round, and it HAS to be: `along_mm` is the chosen cell's projection onto the same direction that `station_limit_mm` is the MAXIMUM of, so `along_mm <= station_mm` always on the default path.\n\nTHE ORDERING IS THE WHOLE POINT OF THE SENTENCE. The message's own mass argument depends on it -- \"the chosen cell is NEARER than the furthest one\", 0.49565g against 0.29109g -- so the parenthetical contradicts the paragraph it sits in.\n\nNo shipped string repeats the reversed pair, so this is record-only and there is nothing to fix in code. Filed because the commit message is this project's design record and a reversed pair in it is the kind of thing that is read as fact three cycles later.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "`level_trim(sponson(), resolution=32)`: station_mm 24.43193, station_limit_mm 24.43193, along_mm 14.48683, transverse_mm 0.019772, ballast_g 0.495653 against a station-form mass of 0.291090, ratio 1.7028."
     }
   ]
 }
