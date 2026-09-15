@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 287,
+  "next_id": 288,
   "tasks": [
     {
       "id": 1,
@@ -3913,6 +3913,16 @@
       "source": "auditor",
       "severity": "low",
       "evidence": "Two hook calls in one process in one second produce `2026-09-15T05:35:38<TAB>9016<TAB>call<TAB>...` and `2026-09-15T05:35:38<TAB>9016<TAB>setup<TAB>...` -- same stamp, same pid. The test's assertions are `datetime.datetime.fromisoformat(stamp)` and `assert int(pid) == os.getpid()` per line, with no comparison between the two prefixes."
+    },
+    {
+      "id": 287,
+      "seq": 287,
+      "front": false,
+      "kind": "fix",
+      "title": "The chunked gate is killed most cycles and the only thing that makes it recoverable lives in a scratchpad that dies with the session",
+      "why": "THE GATE IS NOW KILLED MORE OFTEN THAN IT COMPLETES. Measured across this session: four OS kills for low memory in ONE cycle (#279), at 16 chunks, 24 chunks, and twice at 48; plus one in the cycle before (#59), and one in the cycle before that. The last three died with TWO-FILE chunks, so the pressure is EXTERNAL to the gate rather than its own footprint -- other work on the machine -- and raising the chunk count no longer helps.\n\nWHAT SAVED THOSE CYCLES IS NOT IN THE REPO. The chunks are dealt round-robin, `files[i::CHUNKS]`, so they are a PARTITION and each is independent of the others. That makes a killed run resumable: run only the indices that never started, and the union is exactly the full suite. Two cycles have now been completed that way -- #279's gate ran as chunks 0..17 then 18..47, 705 + 900 = 1605 tests over 36 + 60 = 96 files, matching the collected count exactly.\n\nBut the runner that does it (`gate_resume.py`) exists only in the session scratchpad, alongside `gate.py` itself. Both die with the session. The next loop restart has neither, and LOOP.md step 4 still prescribes a single `python -u -m pytest -q -rf` that has been killed reliably for three sessions.\n\nWHY THIS IS NOT #70. That task documents that the chunked gate EXISTS. This is about the gate being RECOVERABLE after the kills that now happen most cycles, and about the partition property that makes resumption sound being written down nowhere. A reader who finds a half-finished gate log has no way to know that resuming is valid rather than a way to miss tests.\n\nAND THE PARTITION PROPERTY IS THE LOAD-BEARING CLAIM. Resumption is only sound because `files[i::CHUNKS]` covers every file exactly once. A contiguous split would too, but the round-robin is what makes the per-chunk TEST COUNTS land where they do -- 705/900 on a 0..17 / 18..47 split against 919/685 for a contiguous one -- and nothing asserts it. If someone \"improves\" the chunking to contiguous blocks, every resumed gate silently changes what it covers.\n\nFIX, and the pieces are separable:\n  * Commit both runners to `scripts/`, where `solve_tier.py` already lives and is the precedent for a chunked resumable runner in this repo.\n  * A test that the chunking is a partition: every file in exactly one chunk, the union equal to the collected set. That is the property resumption rests on and it currently rests on nobody having changed it.\n  * Update LOOP.md step 4 to prescribe the chunked runner, keeping the literal `SOLVE_FAILURE_LOG` inside the step-4 block that `tests/test_queue.py` asserts on.\n\nWORTH NOTING WHILE HERE: the gate is now the dominant cost of a cycle. #279 spent four kills and roughly five wall-clock hours on gate attempts against a change of 482 insertions. That is not an argument for a weaker gate -- it caught nothing this cycle, but the cycle before it caught a stale README count -- it is an argument for not having to restart it from zero.",
+      "status": "todo",
+      "source": "plan"
     }
   ]
 }
