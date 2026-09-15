@@ -1879,42 +1879,14 @@ async def _run_depth_envelope(websocket, record, params: dict, request_id) -> No
     # constant that lives in `buoyancy.py`, on the far side of a language
     # boundary no test crosses -- so the panel sends "sea" and the server
     # resolves it. `water_density_kg_m3` stays for anything that is neither.
-    named = {"fresh": FRESH_WATER_KG_M3, "sea": SEA_WATER_KG_M3}
-    water = params.get("water")
-    requested = params.get("water_density_kg_m3")
-    if water is not None and water not in named:
+    # THIS ROUTE'S TEXT IS THE ONE `_water_params` NOW CARRIES. It was the
+    # superset of the five -- the only one that told a caller what to send
+    # instead -- so unifying up cost no route a sentence (#295).
+    try:
+        density = _water_params(params)
+    except ValueError as exc:
         await websocket.send_json({
-            "type": "error", "request_id": request_id,
-            "message": f"`water` must be one of {sorted(named)}; got {water!r}. "
-                       "For anything else pass `water_density_kg_m3` instead.",
-        })
-        return
-    if water is not None and requested is not None and float(requested) != named[water]:
-        # Refused rather than silently preferring one. They are the same field
-        # said twice, and picking a winner would mean the report's basis line
-        # names a density the caller did not ask for.
-        await websocket.send_json({
-            "type": "error", "request_id": request_id,
-            "message": f"`water` is {water!r} ({named[water]} kg/m^3) and "
-                       f"`water_density_kg_m3` is {float(requested)}; they "
-                       "disagree. Send one of them.",
-        })
-        return
-    # `is None`, not `or`: 0.0 is falsy, and the buoyancy handler shipped that
-    # bug -- `or` swallowed a requested zero and silently returned fresh water,
-    # past a guard written to reject exactly that.
-    if requested is not None:
-        density = float(requested)
-    elif water is not None:
-        density = named[water]
-    else:
-        density = FRESH_WATER_KG_M3
-    if density <= 0.0:
-        await websocket.send_json({
-            "type": "error", "request_id": request_id,
-            "message": f"`water_density_kg_m3` must be positive; fresh water is "
-                       f"{FRESH_WATER_KG_M3} and sea water {SEA_WATER_KG_M3}.",
-        })
+            "type": "error", "request_id": request_id, "message": str(exc)})
         return
 
     # DISTINCT pressures, not one per boundary condition. Two chambers driven at
@@ -2424,6 +2396,82 @@ async def _run_level_trim(websocket, record, params: dict, request_id) -> None:
     })
 
 
+def _water_params(params: dict) -> float:
+    """The water density a request asks for, or raise saying why not.
+
+    ONE PARSER FOR FIVE ROUTES, AND THE COUNT IS THE DEFECT IT FIXES. Before
+    #295 this logic existed five times: in `_run_depth_envelope`, in
+    `_flotation_params` (serving `waterline` and `level_trim`), in
+    `_run_cavity_load`, in `_run_buoyancy` and in `_run_ballast_trim`. THREE OF
+    THE FIVE WERE WRONG, each silently substituting fresh water for what the
+    caller asked:
+
+      * `cavity_load` never read `water_density_kg_m3`, so a request for sea
+        water by density shipped a fresh-water head 2.61% low, marked
+        `trustworthy=True`, with a basis line naming a density nobody asked
+        for. It ignored a requested 0.0 and a requested negative too.
+      * `buoyancy` and `ballast_trim` never read `water`, so a request for sea
+        water BY NAME shipped fresh water -- and `water="brine"` was accepted
+        without comment.
+
+    THE THREE DEFECTS POINTED IN DIFFERENT DIRECTIONS, which is why no single
+    reading of any one route revealed them: one route ignored the density and
+    honoured the name, two ignored the name and honoured the density. Only
+    driving all five against the same inputs made the pattern visible.
+
+    AND THIS IS THE THIRD REPAIR TO THIS FAMILY. `tests/test_buoyancy.py`
+    records an earlier one in its own docstring -- "`buoyancy` errored and
+    `ballast_trim` returned an analysis quoting water at 998.2 kg/m^3" -- and
+    the `is None` comment below is the written post-mortem of another. Rule 10
+    asks, at the third repair to one site, whether the DESIGN is wrong rather
+    than the code. It is: five copies of one parser is the defect, and the
+    repair is to leave one.
+
+    IT RAISES RATHER THAN WRITING TO THE SOCKET, so it stays a pure function
+    and each caller keeps its own error shape -- the same reason
+    `_flotation_params` gives for raising, and what lets `_flotation_params`
+    compose this rather than duplicate it.
+
+    THE TEXT IS `_run_depth_envelope`'S, which was the superset: it is the only
+    one of the five that told the caller what to send INSTEAD. Unifying up
+    rather than down means no route loses a sentence.
+    """
+    from ..waterline import FRESH_WATER_KG_M3, SEA_WATER_KG_M3
+
+    named = {"fresh": FRESH_WATER_KG_M3, "sea": SEA_WATER_KG_M3}
+    water = params.get("water")
+    requested = params.get("water_density_kg_m3")
+
+    if water is not None and water not in named:
+        raise ValueError(
+            f"`water` must be one of {sorted(named)}; got {water!r}. "
+            "For anything else pass `water_density_kg_m3` instead.")
+    if water is not None and requested is not None and float(requested) != named[water]:
+        # Refused rather than silently preferring one. They are the same field
+        # said twice, and picking a winner would mean the report's basis line
+        # names a density the caller did not ask for.
+        raise ValueError(
+            f"`water` is {water!r} ({named[water]} kg/m^3) and "
+            f"`water_density_kg_m3` is {float(requested)}; they disagree. "
+            "Send one of them.")
+
+    # `is None`, not `or`: 0.0 is falsy, and the buoyancy handler shipped that
+    # bug -- `or` swallowed a requested zero and silently returned fresh water,
+    # past a guard written to reject exactly that.
+    if requested is not None:
+        density = float(requested)
+    elif water is not None:
+        density = named[water]
+    else:
+        density = FRESH_WATER_KG_M3
+
+    if density <= 0.0:
+        raise ValueError(
+            f"`water_density_kg_m3` must be positive; fresh water is "
+            f"{FRESH_WATER_KG_M3} and sea water {SEA_WATER_KG_M3}.")
+    return density
+
+
 def _flotation_params(params: dict):
     """Validate the arguments every flotation route takes, or raise.
 
@@ -2447,25 +2495,12 @@ def _flotation_params(params: dict):
             f"resolutions must rise and start at 8 or more; got {coarse_res} "
             f"then {fine_res}.")
 
-    named = {"fresh": FRESH_WATER_KG_M3, "sea": SEA_WATER_KG_M3}
-    water = params.get("water")
-    requested = params.get("water_density_kg_m3")
-    if water is not None and water not in named:
-        raise ValueError(
-            f"`water` must be one of {sorted(named)}; got {water!r}.")
-    if water is not None and requested is not None and float(requested) != named[water]:
-        raise ValueError(
-            f"`water` is {water!r} ({named[water]} kg/m^3) and "
-            f"`water_density_kg_m3` is {float(requested)}; they disagree. "
-            "Send one of them.")
-    if requested is not None:
-        density = float(requested)
-    elif water is not None:
-        density = named[water]
-    else:
-        density = FRESH_WATER_KG_M3
-    if density <= 0.0:
-        raise ValueError("`water_density_kg_m3` must be positive.")
+    # COMPOSED, NOT DUPLICATED (#295). This function keeps the parameters only
+    # a flotation solve needs -- resolutions, the cavity reading, the up axis,
+    # the sampling box -- and defers the water to the one parser every route
+    # shares. Folding those four INTO `_water_params` would force
+    # `cavity_load` and `depth_envelope` to grow fields they have no use for.
+    density = _water_params(params)
 
     flooded = bool(params.get("cavities_flooded", False))
     up = tuple(params.get("up") or (0.0, 0.0, 1.0))
@@ -4140,14 +4175,18 @@ async def _run_cavity_load(websocket, record, params: dict, request_id) -> None:
                        f"{depth_m}. Zero is a real input and means no load."})
         return
 
-    named = {"fresh": FRESH_WATER_KG_M3, "sea": SEA_WATER_KG_M3}
-    water = params.get("water")
-    if water is not None and water not in named:
+    # #295 WAS HERE: this read `water` and NEVER `water_density_kg_m3`, so
+    # `named.get(water, FRESH)` quietly handed back fresh water for any
+    # density a caller asked for -- and for a requested zero or a negative,
+    # neither of which it refused. The head then shipped `trustworthy=True`
+    # with a basis line naming 998.2, so the payload stated the substitution
+    # and gave the reader no reason to doubt the figure beside it.
+    try:
+        density = _water_params(params)
+    except ValueError as exc:
         await websocket.send_json({
-            "type": "error", "request_id": request_id,
-            "message": f"`water` must be one of {sorted(named)}; got {water!r}."})
+            "type": "error", "request_id": request_id, "message": str(exc)})
         return
-    density = named.get(water, FRESH_WATER_KG_M3)
 
     resolutions = params.get("resolutions") or MASS_RESOLUTIONS
     try:
@@ -4387,15 +4426,16 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
         })
         return
 
-    # `is None`, not `or`: 0.0 is falsy, so `or` swallowed a requested zero and
-    # silently returned fresh water, past a guard written to reject exactly that.
-    requested = params.get("water_density_kg_m3")
-    density = FRESH_WATER_KG_M3 if requested is None else float(requested)
-    if density <= 0.0:
+    # THE MIRROR OF #295: this read `water_density_kg_m3` and never `water`,
+    # so a caller asking for sea water BY NAME got fresh water with no error,
+    # and `water="brine"` was accepted without comment. The `is None` lesson
+    # this route learned the hard way now lives in `_water_params`, along with
+    # the two checks it never had.
+    try:
+        density = _water_params(params)
+    except ValueError as exc:
         await websocket.send_json({
-            "type": "error", "request_id": request_id,
-            "message": "`water_density_kg_m3` must be positive.",
-        })
+            "type": "error", "request_id": request_id, "message": str(exc)})
         return
     flooded = bool(params.get("cavities_flooded", False))
     up = tuple(params.get("up") or (0.0, 0.0, 1.0))
@@ -5213,17 +5253,21 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
             "message": "`resolutions` must be at least 8 and increasing."})
         return
 
-    # `is None`, not `or`: 0.0 is falsy, so `or` swallows a requested zero and
-    # silently returns fresh water, past the guard on the next line -- which is
-    # then unreachable for the one value it exists to catch. `_run_buoyancy`
-    # carries this same comment because it made this mistake first; this
-    # handler copied the surrounding shape and reproduced it four lines away.
-    requested = params.get("water_density_kg_m3")
-    density = FRESH_WATER_KG_M3 if requested is None else float(requested)
-    if density <= 0.0:
+    # THE SECOND MIRROR OF #295, and the comment this replaces was the family's
+    # own post-mortem: it said `_run_buoyancy` "made this mistake first; this
+    # handler copied the surrounding shape and reproduced it four lines away."
+    # It was right, and the copying did not stop there -- `cavity_load` made a
+    # third version of it 30 hours and 54 commits later -- measured, not
+    # "a year of commits" as this comment first said. That is why the parser
+    # is now in one place rather than carefully repeated in five.
+    #
+    # Like `_run_buoyancy`, this route never read `water`, so a request for sea
+    # water by name returned fresh water and `water="brine"` was accepted.
+    try:
+        density = _water_params(params)
+    except ValueError as exc:
         await websocket.send_json({
-            "type": "error", "request_id": request_id,
-            "message": "`water_density_kg_m3` must be positive."})
+            "type": "error", "request_id": request_id, "message": str(exc)})
         return
     target = float(params.get("target_separation_mm", DEFAULT_UPRIGHT_MARGIN_MM))
     ballast_density = params.get("ballast_density_kg_m3")

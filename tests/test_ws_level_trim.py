@@ -284,7 +284,120 @@ class TestTheRefusals:
 
 
 class TestTheSharedParser:
-    """`_flotation_params` is shared, so prove both routes really use it."""
+    """`_water_params` is shared by FIVE routes, so prove they all use it.
+
+    THIS HARNESS PREDATES THE UNIFICATION AND IS WHY IT WAS CHEAP. It already
+    asserted two routes produce BYTE-IDENTICAL error text, which is exactly the
+    invariant one parser establishes -- so #295 extended the list rather than
+    inventing a way to check.
+
+    WHAT IT DEFENDS, measured before the fix: three of the five routes silently
+    substituted fresh water for what the caller asked. `cavity_load` ignored
+    `water_density_kg_m3` and shipped a head 2.61% low marked trustworthy;
+    `buoyancy` and `ballast_trim` ignored `water`, so a request for sea water
+    BY NAME returned fresh, and `water="brine"` was accepted without comment.
+    The three pointed in different directions, which is why reading any one
+    route did not reveal the pattern -- only driving them against the same
+    inputs did.
+
+    `depth_envelope` IS THE SIXTH AND IS DELIBERATELY NOT HERE. It validates a
+    pressure boundary condition and a depth BEFORE any water parsing, so it
+    cannot be driven from this file's fixture; `tests/test_depth.py` covers it
+    on a pressurised part. Its text is the one the shared parser adopted.
+
+    ONE ORDERING CONSTRAINT, and it is load-bearing: the routes do not all
+    check water first. `_flotation_params`, `buoyancy` and `ballast_trim` parse
+    resolutions before water; `cavity_load` parses water first. So these tests
+    send bad WATER with VALID resolutions. Sending both bad would reach
+    different messages and the byte-identity assertion would fail for a reason
+    that has nothing to do with the parser.
+    """
+
+    #: Every route that takes water and can be driven from this fixture.
+    WATER_ROUTES = ("waterline", "level_trim", "cavity_load", "buoyancy",
+                    "ballast_trim")
+
+    def _drive_all(self, tmp_path, monkeypatch, params):
+        from fastapi.testclient import TestClient
+
+        from softcad.api.app import app
+
+        _fresh_store(tmp_path, monkeypatch)
+        client = TestClient(app)
+        project = client.post("/projects",
+                              json={"name": "shared", "seed": "loaded_finger"}).json()
+        messages = {}
+        with client.websocket_connect(f"/ws/{project['id']}") as ws:
+            ws.receive_json()
+            ws.receive_json()
+            for kind in self.WATER_ROUTES:
+                sent = dict(params)
+                if kind == "cavity_load":
+                    sent.setdefault("depth_m", 10.0)
+                ws.send_json({"type": "run_analysis", "kind": kind,
+                              "request_id": kind, "params": sent})
+                messages[kind] = _await_type(ws, "analysis", "error")
+        return messages
+
+    def test_every_water_route_refuses_a_non_positive_density(
+            self, tmp_path, monkeypatch):
+        """Zero is the one that hides: `or` treats it as absent.
+
+        `ws.py` carries two written post-mortems for that exact slip, and
+        `cavity_load` shipped a third version of it.
+        """
+        for bad in (0.0, -5.0):
+            messages = self._drive_all(tmp_path, monkeypatch,
+                                       {"water_density_kg_m3": bad})
+            for kind, message in messages.items():
+                assert message["type"] == "error", f"{kind} accepted {bad}"
+                assert "must be positive" in message["message"], kind
+
+    def test_every_water_route_refuses_an_unknown_fluid(
+            self, tmp_path, monkeypatch):
+        """`buoyancy` and `ballast_trim` accepted `brine` silently."""
+        messages = self._drive_all(tmp_path, monkeypatch, {"water": "brine"})
+        for kind, message in messages.items():
+            assert message["type"] == "error", f"{kind} accepted brine"
+            assert "must be one of" in message["message"], kind
+
+    def test_every_water_route_refuses_a_contradiction(
+            self, tmp_path, monkeypatch):
+        """A name and a density that disagree are the same field said twice."""
+        messages = self._drive_all(
+            tmp_path, monkeypatch,
+            {"water": "sea", "water_density_kg_m3": 998.2})
+        for kind, message in messages.items():
+            assert message["type"] == "error", f"{kind} accepted the pair"
+            assert "disagree" in message["message"], kind
+
+    def test_the_refusal_is_byte_identical_across_all_five(
+            self, tmp_path, monkeypatch):
+        """ONE PARSER MEANS ONE MESSAGE, and that is checkable.
+
+        This began as a two-route assertion. Extending it to five is what
+        makes the unification provable rather than asserted: five routes
+        cannot produce identical text by coincidence.
+        """
+        messages = self._drive_all(tmp_path, monkeypatch,
+                                   {"water_density_kg_m3": -1.0})
+        texts = {kind: m["message"] for kind, m in messages.items()}
+        distinct = set(texts.values())
+        assert len(distinct) == 1, (
+            "two routes parsing the same argument differently is a defect "
+            f"waiting on someone to notice the answers disagree: {texts}")
+
+    def test_the_text_tells_the_caller_what_to_send_instead(
+            self, tmp_path, monkeypatch):
+        """The reason the parser unified UP rather than down.
+
+        `depth_envelope`'s was the only one of the five that named the two
+        shipped densities, so adopting any other text would have cost every
+        route that sentence.
+        """
+        messages = self._drive_all(tmp_path, monkeypatch, {"water": "brine"})
+        for kind, message in messages.items():
+            assert "water_density_kg_m3" in message["message"], kind
 
     def test_both_routes_refuse_the_same_bad_input(self, tmp_path, monkeypatch):
         from fastapi.testclient import TestClient

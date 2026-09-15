@@ -237,6 +237,26 @@ class TestItReachesTheBrowser:
         expected = hydrostatic_pressure(50.0, FRESH_WATER_KG_M3) / 1000.0
         assert head[0]["value"] == pytest.approx(expected, rel=1e-12)
 
+    def test_a_requested_density_is_honoured(self, tmp_path, monkeypatch):
+        """#295: this route read `water` and never `water_density_kg_m3`.
+
+        A caller asking for sea water BY DENSITY got a fresh-water head 2.61%
+        low, marked trustworthy, with a basis line naming 998.2 -- so the
+        payload stated the substitution and gave no reason to doubt the figure
+        beside it. The test that existed drove `water`, which is the path that
+        worked.
+        """
+        msg = _run(tmp_path, monkeypatch, "cl-density",
+                   {"depth_m": 50.0, "water_density_kg_m3": SEA_WATER_KG_M3,
+                    "resolutions": [24, 32]})
+        assert msg["type"] == "analysis", msg
+        head = [q for q in msg["quantities"]
+                if q["name"] == "external head at depth"][0]
+        expected = hydrostatic_pressure(50.0, SEA_WATER_KG_M3) / 1000.0
+        assert head["value"] == pytest.approx(expected, rel=1e-12)
+        # And the basis names the density the caller asked for, not the default.
+        assert "1025" in head["basis"]
+
     def test_sea_water_gives_a_different_head(self, tmp_path, monkeypatch):
         """If `water` were ignored the two would match, and the route would be
         quoting fresh-water loads for a sea-going part."""
