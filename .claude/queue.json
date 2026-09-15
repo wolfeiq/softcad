@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 295,
+  "next_id": 302,
   "tasks": [
     {
       "id": 1,
@@ -4019,6 +4019,90 @@
       ],
       "commit": "642c27f",
       "done_seq": 77
+    },
+    {
+      "id": 295,
+      "seq": 295,
+      "front": false,
+      "kind": "fix",
+      "title": "`cavity_load` silently ignores `water_density_kg_m3` and ships a fresh-water head marked trustworthy",
+      "why": "`_run_cavity_load` reads only `params['water']` and sets `density = named.get(water, FRESH_WATER_KG_M3)`. `water_density_kg_m3` -- the parameter EVERY OTHER water-taking route in this file accepts, `_run_depth_envelope`, `_run_buoyancy` and `_run_waterline` -- is never read and never refused.\n\nSO A CALLER WHO ASKS FOR SEA WATER BY DENSITY GETS FRESH WATER, WITH NO ERROR AND `trustworthy=True`. The basis even prints \"water at 998.2 kg/m^3\" beside the number, so the payload states the substitution and the caller has no reason to read that line rather than the figure they asked for.\n\nTHIS IS THE SILENT-FALLBACK CLASS `ws.py` ALREADY CARRIES A WRITTEN POST-MORTEM FOR. `_run_waterline`'s own comment records the same shape: \"`or` swallowed a requested zero and silently returned fresh water, past a guard written to reject exactly that.\" The guard was written, the lesson was written down, and the new route was built without either.\n\nAND THE ROUTE'S OWN TEST EXISTS TO STOP THIS AND DOES NOT. `test_sea_water_gives_a_different_head` drives `{\"water\": \"sea\"}` and asserts the ratio, which is the path that works. Nothing drives `water_density_kg_m3`, which is the path that does not.\n\nFIX: accept `water_density_kg_m3`, reject it when it disagrees with a named `water`, and reject a non-positive value -- the same three checks `_flotation_params` already performs, which is the obvious thing to reuse rather than reimplement. Note that `_flotation_params` also parses `resolutions`, so factoring it in may simplify the route rather than complicate it. The test must drive the density path and not only the named one.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "Over the wire, `cavity_load` with `{\"depth_m\": 50.0, \"water_density_kg_m3\": 1025.0}` returns `type: analysis`, head 489.617 kPa, basis \"water at 998.2 kg/m^3\". `depth_envelope` with the identical parameter returns `type: error`. `hydrostatic_pressure(50, 1025)/1000` is 502.7625 kPa, so the shipped figure is 2.61% low for the density the caller asked for, with `trustworthy=True`."
+    },
+    {
+      "id": 296,
+      "seq": 296,
+      "front": false,
+      "kind": "fix",
+      "title": "`certifiable` reads only `fine.wall_unresolved` while the note beside it reads both grids, so the payload ships certifiable=True next to 'a void may be missing'",
+      "why": "The note branches on `fine.wall_unresolved or coarse.wall_unresolved`; `certifiable` is `counts_agree and not fine.wall_unresolved and incompressible`. When ONLY THE COARSE GRID LEAKS and the counts agree, the payload carries `certifiable: True` together with the sentence \"A WALL IS UNRESOLVED AT ONE OF THESE RESOLUTIONS, so a void may be leaking into the outside and missing from this list.\"\n\nOne of those is wrong and they are in the same message.\n\nAND THE `coarse or fine` FORM IS ITSELF THE ONE `_run_buoyancy` RECORDS AS WRONG. Its comment says: \"`coarse or fine` fires when the coarse grid leaks and the FINE one resolves the cavity. The note then describes neither.\" Every value this route reports is `fine.*`, so that invariant applies here unchanged -- the note should follow the grid the numbers come from.\n\nTHERE IS A THIRD CONSEQUENCE, EASY TO MISS: the branch is an `elif`, so when it fires it SUPPRESSES the #185 completeness note. The commit message lists that note as one of the four sentences \"the route SENDS\", and on this path it does not send it.\n\nFIX: decide which grid the flag describes and make both follow it. The likely answer is `fine`, matching every reported value, with the coarse grid's leak mentioned rather than substituted. Then the completeness note should be additive rather than an `elif` branch, since \"both gates agreed\" and \"a wall is unresolved\" are different statements and a reader may need both.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "Reproduced: `box(60,30,30)` minus `sphere(6)` at x=-15 minus `sphere(6)` at x=+15 minus `box(4,4,40)` at x=+15, resolutions [24, 32]. Coarse: 1 cavity, `wall_unresolved` True, 1 unseen. Fine: 1 cavity, `wall_unresolved` False. `counts_agree` True, so the wall note fires and `certifiable` evaluates True in the same payload."
+    },
+    {
+      "id": 297,
+      "seq": 297,
+      "front": false,
+      "kind": "fix",
+      "title": "The cavity-volume basis hardcodes the accuracy of resolutions 64 and 96 whatever grid the caller actually ran",
+      "why": "The basis interpolates `{fine_res}` and `{coarse_res}` everywhere else, and then states the systematic error as a FIXED LITERAL: \"measured against an analytic cavity at -3.03% at resolution 64 and -2.06% at 96\".\n\nThose are the two FINEST entries of the ladder in `Cavity.volume_mm3`. The route accepts any pair with coarse >= 8, and every one of its eleven wire tests runs [24, 32]. So a user at resolution 24 reads a basis claiming roughly 2-3% while the shipped table's own entry for 24 is -9.72%.\n\nQUOTING THE BEST TWO ROWS OF A TABLE AS IF THEY WERE THE WHOLE TABLE is the same shape as several findings this session: a figure true of the case it was measured on, stated without the condition that made it true.\n\nAND THE TABLE ITSELF MAY NOT REPRODUCE, which is worth separating from the reporting defect. Re-measured on `box(20,20,20)` minus `sphere(4)` against an analytic 268.083mm^3: -6.18% at 24, -6.23% at 32, -3.78% at 48, -3.60% at 64, -2.01% at 96. The two finest agree with the shipped ladder to within a few hundredths; the coarse end does not, and 32 comes out WORSE than 24 rather than better. Either the ladder's fixture differs from this one or one of the two is wrong -- and the basis understates the bias at resolution 32 by a factor of 2.5 to 3 on either reading.\n\nFIX: interpolate the figure for the resolution actually used, or state the bias qualitatively with its direction and first-order dependence and cite the ladder rather than copying two of its rows. Do NOT copy the ladder without checking it -- see the re-measurement above, which deserves its own look.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`measure.py`'s `Cavity.volume_mm3`: \"Against the analytic 268.08mm3: -9.72% at resolution 24, -5.08% at 32, -3.81% at 48, -3.03% at 64, -2.06% at 96.\" The route's basis quotes only the last two. Re-measured on `box(20,20,20)` minus `sphere(4)`, analytic 268.083mm^3: -6.18 / -6.23 / -3.78 / -3.60 / -2.01% at 24 / 32 / 48 / 64 / 96."
+    },
+    {
+      "id": 298,
+      "seq": 298,
+      "front": false,
+      "kind": "fix",
+      "title": "'THE BOX IS CONTAINED BY THE CAVITY' is still false after being corrected once -- it is contained by the cavity's BOUNDING BOX, and on a sphere void its corner is 5.4mm inside the solid",
+      "why": "`measure.py`'s `bounds_mm` comment says \"CELL CENTRES, so THE BOX IS CONTAINED BY THE CAVITY rather than containing it -- short by up to half a cell on each face\".\n\nTHE HALF-CELL SHORTFALL IS PER-AXIS AND ONLY BOUNDS THE BOX AGAINST THE CAVITY'S AXIS-ALIGNED BOUNDING BOX. For any cavity that is not itself an axis-aligned box, the box of cell centres CONTAINS POINTS OF THE SOLID. A sphere is the obvious case: the box is the sphere's inscribed-corner cube, and its corners are well outside the sphere.\n\nTHIS IS THE SECOND TIME THE DIRECTION HAS BEEN WRONG. The original comment said the box \"always CONTAINS the cavity\", which rule 11 caught and I corrected to \"contained by the cavity\" -- and that is still not the relation. The true statement is about the bounding box, and the distinction only disappears for an axis-aligned cavity, which is exactly the shape every fixture in the new test file happens to be.\n\nAND THE TEST NAMED FOR IT DOES NOT TEST IT. `test_the_box_is_contained_by_the_cavity_not_the_other_way` asserts `hi[0] < 15.0` and `lo[0] > -15.0`, which is the BOUNDING-BOX statement and passes under either reading. So the wrong claim has a test whose name promises to defend it.\n\nFIX: say what is true -- the box is contained by the cavity's axis-aligned bounding box, short by up to half a cell a face, and for a non-convex or curved cavity it contains solid. Then test on a sphere void, where the two readings differ. The route's own basis inherits this and needs the same correction.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`box(30,30,30)` minus `sphere(10)` at resolution 64: `bounds_mm` is (-9.6438, -9.6438, -9.6438) to (9.6438, 9.6438, 9.6438), and the SDF at the corner (9.6438, 9.6438, 9.6438) is -5.356 -- 5.4mm inside the solid. On the commit's own jacket fixture at resolution 48 the jacket's box runs -14.8488 to 14.8488 and the SDF at (6, 0, 0), well inside that box, is -2.0."
+    },
+    {
+      "id": 299,
+      "seq": 299,
+      "front": false,
+      "kind": "fix",
+      "title": "Per-cavity volumes ship `trustworthy` taken from the cavity COUNT, with no convergence check and no uncertainty",
+      "why": "Each `cavity N volume` Quantity is built with `trustworthy=counts_agree` and no `uncertainty`. Nothing in the route looks at a cavity volume twice: `coarse` is computed and its volumes discarded.\n\n`report.Quantity` documents `trustworthy=True` as \"verified\", and every other two-grid quantity in `ws.py` gates on `MASS_CONVERGED_CHANGE`. So a per-cavity volume ships MARKED VERIFIED on the strength of a count agreeing -- while its own basis says the figure is systematically several percent low.\n\nTHE COMMIT'S OWN ARGUMENT POINTS THE OTHER WAY. It argues at length that cavities cannot be paired across grids, which is correct and means NO PER-CAVITY GAP EXISTS to measure. That is an argument for `trustworthy=None` -- nobody checked -- not for True. `None` is the shipped value for exactly this case and the route does not use it.\n\nONE QUANTITY IS PAIRABLE AND IS NOT TAKEN: the SUM of cavity volumes equals `envelope_mm3 - solid_mm3` by construction, so it has a well-defined value on both grids and a two-grid gap could be reported for it. That would give the route one honestly-gated volume figure without needing any correspondence between individual cavities.\n\nFIX: `trustworthy=None` on the per-cavity rows, and consider adding the total as a gated quantity.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "The per-cavity loop reads only `fine.cavities`; `coarse` appears nowhere inside it. `report.Quantity`'s comment: \"True verified, False verified-and-failed, None nobody checked.\" Wire run on `pneunet_finger` at [24,32]: `cavity 1 volume` 5403.808 mm^3, `trustworthy` False only because the counts differ (5 against 1)."
+    },
+    {
+      "id": 300,
+      "seq": 300,
+      "front": false,
+      "kind": "fix",
+      "title": "No test leaves the counts-disagree branch, so three of the route's four notes and `certifiable=True` are never exercised",
+      "why": "`pneunet_finger` reads 5 cavities at resolution 24 and 1 at 32, and ALL ELEVEN WIRE TESTS use `resolutions: [24, 32]`. So every one takes `not counts_agree`.\n\nConsequences, each a hole rather than a style point:\n  * The #185 completeness note and the wall-unresolved note NEVER EXECUTE in any test. Both are sentences the commit message lists as shipped refusals.\n  * `certifiable` is False in every test, so `assert msg[\"certifiable\"] is False` in `test_past_the_limit_the_bound_is_withdrawn` passes even with the depth guard deleted. (The test as a whole still fails on its basis and note assertions -- verified by mutation -- so the guard IS caught. But that one assertion is vacuous and would not have caught it alone.)\n  * `test_agreeing_grids_are_not_sold_as_a_complete_list` passes on its \"THE TWO GRIDS DISAGREE\" disjunct. Its four-way `or` spans the ENTIRE branch space of the notes block, so it cannot fail whatever the route does.\n\nThat last one is the worst of the three: a test whose assertion is a tautology over the reachable outputs, wearing a name that promises to defend the #185 caveat.\n\nFIX: pick a fixture whose cavity count is stable across the two grids -- the jacket-and-chamber part in this file's own module-level tests is one, and a plain box-minus-box is another -- and drive the wire tests on it, so the agreeing branch is reached. Then split the four-way `or` into branch-specific assertions.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "`displaced_volume(pneunet_finger, 24)` gives 5 cavities; at 32 it gives 1. Wire run at [24,32], depth 50m: `certifiable` False, `sealed cavities found` 1.0 with `trustworthy` False, and the notes end \"THE TWO GRIDS DISAGREE ON HOW MANY VOIDS THERE ARE: 5 at resolution 24 against 1 at 32\". The completeness assertion is a four-way `or` covering every branch of the notes block."
+    },
+    {
+      "id": 301,
+      "seq": 301,
+      "front": false,
+      "kind": "fix",
+      "title": "The route's basis still says the centroid 'may be a point of the SOLID' -- the exact sentence this commit measured and withdrew everywhere else",
+      "why": "The cavity-volume basis ships \"the centroid is the void's centre of mass and may be a point of the SOLID on a non-convex cavity\".\n\nTHE SAME COMMIT RECORDS THAT WORDING AS MEASURED AND WRONG. `measure.py` now reads \"(Measured: the field reads +4.0mm there, so the point is in the inner cavity, not in the solid as an earlier version of this comment claimed.)\", and `test_the_jackets_centroid_is_not_in_the_jacket` asserts exactly that.\n\nSo the retracted sentence survives in THE ONE STRING THE USER READS, while the correction sits in a docstring and a test they do not. The hedge \"may be\" keeps it from being strictly false in general -- a non-convex void's centroid CAN land in solid -- but it is the withdrawn framing, and it is the version that ships.\n\nA RETRACTION HAS TO SWEEP THE USER-FACING COPY FIRST, not last. This is the third time this session a correction has been applied to the module and the message while missing a shipped string.\n\nFIX: say what was measured -- the centroid may lie outside its own void, and on a jacket wrapping a chamber it lands in the chamber.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "low",
+      "evidence": "The basis string against `measure.py`'s corrected comment and `tests/test_cavity_load.py::test_the_jackets_centroid_is_not_in_the_jacket`, which asserts the SDF at the jacket centroid is positive. Re-measured: +4.0 at (0,0,0)."
     }
   ]
 }
