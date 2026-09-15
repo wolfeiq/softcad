@@ -60,6 +60,7 @@ const ANALYSIS_LABELS: Record<string, string> = {
   depth_envelope: 'Depth envelope',
   waterline: 'Waterline',
   level_trim: 'Level trim',
+  cavity_load: 'Cavity load at depth',
   mass_properties: 'Mass properties',
 }
 

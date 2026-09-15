@@ -915,7 +915,7 @@ ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin",
                   "interface_strain", "material_fit", "rod", "load_sensitivity",
                   "mass_properties", "fraction_sensitivity", "buoyancy",
                   "ballast_trim", "depth_envelope", "waterline",
-                  "level_trim")
+                  "level_trim", "cavity_load")
 
 #: The pair of grids a mass readout is integrated on. The coarse one is not
 #: decoration: the gap between them IS the reported uncertainty, and it is what
@@ -1015,6 +1015,9 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
         return
     if kind == "level_trim":
         await _run_level_trim(websocket, record, params, request_id)
+        return
+    if kind == "cavity_load":
+        await _run_cavity_load(websocket, record, params, request_id)
         return
 
     node_id = params["node_id"]
@@ -4071,6 +4074,259 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
 #: discretisation and not some other one. Mirrored here rather than imported
 #: so a change to either is visible as a change; a test pins them equal.
 ROD_SEGMENTS = 24
+
+
+async def _run_cavity_load(websocket, record, params: dict, request_id) -> None:
+    """Every sealed void, its extent, and the external head it takes at depth.
+
+    THE HALF OF A BLOCKED QUESTION THAT IS NOT BLOCKED. `PRODUCT.md` Stage 3
+    lists "Sealed unpressurized cavity flagging, since those collapse at
+    depth", and `depth.py` records why it stopped: whether a wall crushes is a
+    shell-buckling question needing a measured modulus, and this project has
+    none (Mary, 2026-09-13). But "will it survive" and "what load does it see"
+    are different questions, and only the first needs material data. This
+    answers the second and REFUSES the first in those words.
+
+    **The load is not the risk, and that is this route's main obligation.** A
+    thick-walled small cavity and a thin-walled large one at the same depth see
+    the SAME differential and behave completely differently. Ordering these
+    rows by pressure is not a risk ranking, and nothing here says which void
+    fails first.
+
+    **The differential is `rho*g*D` exactly, and it is an UPPER BOUND.** A void
+    sealed at one atmosphere and held rigid sees `atm + rho*g*D` outside
+    against `atm` inside -- the atmospheres cancel identically, leaving the
+    hydrostatic head. That is `depth.hydrostatic_pressure`, already tested. It
+    is the MOST the void can see: a wall that deflects compresses the gas and
+    lowers the difference, and how much it deflects is the refused question.
+
+    **`DepthEnvelope` is deliberately not reused.** `depth.py`'s `_check_design`
+    raises on a zero design gauge -- "A boundary condition at 0 kPa is not a
+    driven chamber" -- and relaxing that would be worse than useless here:
+    `suction` is `design < 0`, so an unpressurised void would read as a
+    pressure chamber; `cancelled` would be True at every depth INCLUDING THE
+    SURFACE; and `load_factor` divides by `abs(design)`.
+
+    **It cannot tell a pressurised chamber from a plain void**, and says so
+    rather than implying otherwise. Matching a cavity to a pressure boundary
+    condition is a three-valued question -- the workhorse `half_space` selector
+    contains every cavity on its side -- and no seed document carries an
+    `AppliedPressure` to test such a match against. A driven chamber's own
+    figure is the `depth_envelope` route's `effective_gauge`, which is correct.
+
+    **Two grids, and when they disagree BOTH lists ship.** Each grid labels its
+    cavities independently, so labels are grid-local and `Cavity` carries
+    nothing that survives a change of grid. Volume rank and centroid proximity
+    both invent a correspondence in exactly the case the gate is for, and
+    nearest-centroid pairs a jacket to the chamber it wraps. Three cavities at
+    one resolution and two at the other IS the answer.
+    """
+    from ..report import TIER_ENVELOPES, Quantity
+    from ..depth import hydrostatic_pressure, incompressible_depth_limit
+    from ..measure import displaced_volume
+    from ..waterline import FRESH_WATER_KG_M3, SEA_WATER_KG_M3
+
+    try:
+        depth_m = float(params.get("depth_m", 0.0))
+    except (TypeError, ValueError):
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"`depth_m` must be a number; got {params.get('depth_m')!r}."})
+        return
+    if depth_m < 0.0:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"`depth_m` must be at or below the surface; got "
+                       f"{depth_m}. Zero is a real input and means no load."})
+        return
+
+    named = {"fresh": FRESH_WATER_KG_M3, "sea": SEA_WATER_KG_M3}
+    water = params.get("water")
+    if water is not None and water not in named:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"`water` must be one of {sorted(named)}; got {water!r}."})
+        return
+    density = named.get(water, FRESH_WATER_KG_M3)
+
+    resolutions = params.get("resolutions") or MASS_RESOLUTIONS
+    try:
+        coarse_res, fine_res = (int(r) for r in resolutions)
+    except (TypeError, ValueError):
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "`resolutions` must be two integers, coarse then fine."})
+        return
+    if coarse_res < 8 or fine_res <= coarse_res:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": f"resolutions must rise and start at 8 or more; got "
+                       f"{coarse_res} then {fine_res}."})
+        return
+
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 0, "total": 2})
+
+    def run():
+        field = record.document.compile()
+        return (displaced_volume(field, resolution=coarse_res),
+                displaced_volume(field, resolution=fine_res))
+
+    try:
+        (coarse, fine), solver_notes = await asyncio.to_thread(
+            _capturing_solver_notes, run)
+    except ValueError as exc:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id, "message": str(exc)})
+        return
+
+    await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
+                               "done": 2, "total": 2})
+
+    head_pa = hydrostatic_pressure(depth_m, density)
+    # PAST THIS DEPTH `rho*g*D` IS NO LONGER AN UPPER BOUND, AND THE BASIS
+    # BELOW WOULD BE WRONG IN THE UNSAFE DIRECTION. `depth.py` states it:
+    # water is compressible, so the real column is heavier than the formula
+    # says and the formula UNDER-predicts. `_run_depth_envelope` already gates
+    # on exactly this; this route shipped without the guard until rule 11
+    # measured that "the MOST the void can see" reverses past the limit.
+    limit_m = incompressible_depth_limit(density)
+    incompressible = depth_m <= limit_m
+    counts_agree = len(coarse.cavities) == len(fine.cavities)
+    basis = (f"enclosed voids by SDF sign on a cell-centred grid, {fine_res} "
+             f"cells along the longest axis against {coarse_res}; water at "
+             f"{density:g} kg/m^3, a datasheet value — nothing in this project "
+             f"is measured")
+
+    built = [
+        Quantity(name="external head at depth", value=head_pa / 1000.0, unit="kPa",
+                 basis=f"rho*g*D at {depth_m:g}m — the differential across a "
+                       f"void sealed at one atmosphere, since the atmospheres "
+                       f"cancel exactly. "
+                       + (f"An UPPER BOUND: a wall that deflects compresses "
+                          f"the gas and lowers the difference. "
+                          if incompressible else
+                          f"NOT an upper bound at this depth: past "
+                          f"{limit_m:.4g}m water's own compression makes the "
+                          f"real column heavier than rho*g*D, so this "
+                          f"UNDER-predicts. ")
+                       + f"This figure is a property of the water and the "
+                       f"depth ALONE and does not depend on the grid; {basis}",
+                 trustworthy=incompressible),
+        Quantity(name="sealed cavities found", value=float(len(fine.cavities)),
+                 unit="",
+                 basis=f"connected components of the enclosed-void mask at "
+                       f"{fine_res}; the coarse grid found "
+                       f"{len(coarse.cavities)}; {basis}",
+                 trustworthy=counts_agree,
+                 uncertainty=float(abs(len(fine.cavities) - len(coarse.cavities)))),
+    ]
+
+    for rank, cavity in enumerate(fine.cavities, start=1):
+        lo, hi = cavity.bounds_mm
+        span = tuple(h - l for l, h in zip(lo, hi))
+        built.append(Quantity(
+            name=f"cavity {rank} volume", value=cavity.volume_mm3, unit="mm^3",
+            basis=f"void fraction summed over the component, so the cavities "
+                  f"sum to the envelope's addition exactly. SYSTEMATICALLY LOW "
+                  f"and first-order in cell size — measured against an analytic "
+                  f"cavity at -3.03% at resolution 64 and -2.06% at 96. Extent "
+                  f"{span[0]:.3g} x {span[1]:.3g} x {span[2]:.3g}mm about "
+                  f"({cavity.centroid_mm[0]:.4g}, {cavity.centroid_mm[1]:.4g}, "
+                  f"{cavity.centroid_mm[2]:.4g}); the extent is cell CENTRES so "
+                  f"it is short by up to half a cell a face, and the centroid "
+                  f"is the void's centre of mass and may be a point of the "
+                  f"SOLID on a non-convex cavity; {basis}",
+            trustworthy=counts_agree,
+            location=cavity.centroid_mm))
+
+    quantities = [q.to_dict() for q in built]
+
+    notes = list(solver_notes)
+    if not fine.cavities:
+        notes.append(
+            "NO SEALED CAVITY WAS FOUND, which is not the same as there being "
+            "none. A void whose wall is thinner than a cell leaks into the "
+            "outside and vanishes from this list entirely — it changes the "
+            "VERDICT here, not a number. Raise the resolution before reading "
+            "this as a part with no voids.")
+    else:
+        notes.append(
+            f"{len(fine.cavities)} sealed void(s) each take "
+            f"{head_pa / 1000.0:.4g} kPa of external differential at "
+            f"{depth_m:g}m. THAT IS THE LOAD, NOT THE RISK. A thick-walled "
+            "small cavity and a thin-walled large one see the same number and "
+            "behave completely differently; nothing here says which fails "
+            "first, or that any of them fails at all.")
+
+    if not incompressible:
+        notes.append(
+            f"BELOW {limit_m:.4g}m THE HEAD ABOVE UNDER-REPORTS. `rho*g*D` "
+            f"assumes water does not compress; it does, so the real column at "
+            f"{depth_m:g}m is heavier than this figure says. Every other "
+            "sentence here calls the differential an upper bound, and past "
+            "this depth that direction reverses. Nothing in this project is "
+            "meant for that depth, and the figure is marked unverified.")
+
+    notes.append(
+        "WHETHER A WALL SURVIVES IS NOT ANSWERED AND CANNOT BE HERE. That is a "
+        "shell-buckling question needing a measured modulus, and this project "
+        "has no measured material. This route reports the load a void takes "
+        "and stops there, exactly as the `depth_envelope` route does: a "
+        "pressure that exceeds a chamber's design gauge does not mean the part "
+        "fails, and nothing in either route says it does.")
+
+    notes.append(
+        "THIS TOOL CANNOT TELL A PRESSURISED CHAMBER FROM A PLAIN VOID. Every "
+        "enclosed void is listed, and a chamber held at a design pressure is "
+        "not under this differential — it is under what the `depth_envelope` "
+        "analysis reports as the effective gauge. If this part has a driven "
+        "chamber, the rows above are the load on the voids that chamber does "
+        "NOT pressurise, and you are the one who knows which those are.")
+
+    if not counts_agree:
+        notes.append(
+            f"THE TWO GRIDS DISAGREE ON HOW MANY VOIDS THERE ARE: "
+            f"{len(coarse.cavities)} at resolution {coarse_res} against "
+            f"{len(fine.cavities)} at {fine_res}. Both lists are the answer and "
+            "neither is a correction of the other. They are not matched up "
+            "because there is nothing to match them by — each grid labels its "
+            "own components, and pairing by volume or by nearest centroid would "
+            "invent a correspondence precisely where one is missing. The rows "
+            f"above are the {fine_res} grid's.")
+    elif fine.wall_unresolved or coarse.wall_unresolved:
+        notes.append(
+            "A WALL IS UNRESOLVED AT ONE OF THESE RESOLUTIONS, so a void may be "
+            "leaking into the outside and missing from this list. The counts "
+            "agreeing does not settle it — two grids can miss the same thin "
+            "wall and agree on the wrong answer.")
+    else:
+        notes.append(
+            "Both grids found the same number of voids and neither reported an "
+            "unresolved wall. THAT IS NOT A GUARANTEE THE LIST IS COMPLETE: a "
+            "void only one or two cells across, behind a wall thinner than a "
+            "cell, goes missing from the sign mask AND from the conservative "
+            "one at the same time, so both gates stay silent together. Read "
+            "this as 'nothing contradicted the list', not as 'this is every "
+            "void'.")
+
+    certifiable = bool(counts_agree and not fine.wall_unresolved
+                       and incompressible)
+
+    _retain_report(record, "Cavity load", "geometry", built, notes,
+                   kind="cavity_load")
+    await websocket.send_json({
+        "type": "analysis",
+        "request_id": request_id,
+        "kind": "cavity_load",
+        "quantities": quantities,
+        "series": [],
+        "overlays": [],
+        "envelope": TIER_ENVELOPES["geometry"].to_dict(),
+        "certifiable": certifiable,
+        "notes": notes,
+        "retained": list(record.reports),
+    })
 
 
 async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:

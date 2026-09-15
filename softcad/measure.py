@@ -149,6 +149,34 @@ class Cavity:
     #: resolution 24, -5.08% at 32, -3.81% at 48, -3.03% at 64, -2.06% at 96.
     volume_mm3: float
     centroid_mm: Tuple[float, float, float]
+    #: The axis-aligned box containing this cavity's cell centres, mm, as
+    #: `((lo_x, lo_y, lo_z), (hi_x, hi_y, hi_z))`.
+    #:
+    #: WITHOUT THIS, TWO CAVITIES ARE INDISTINGUISHABLE ON THE SHAPE THIS
+    #: PROJECT IS FOR. `volume_mm3` and `centroid_mm` are the only other
+    #: handles, and a JACKET cavity wrapping an inner chamber puts both
+    #: centroids at nearly the same point -- with the jacket's own centroid
+    #: lying inside THE CHAMBER IT WRAPS, since a non-convex void's centre of
+    #: mass need not be in that void. (Measured: the field reads +4.0mm there,
+    #: so the point is in the inner cavity, not in the solid as an earlier
+    #: version of this comment claimed.) `wall_unresolved`'s note names that shape exactly: "A
+    #: hollow swimmer is that shape by construction." A reader given two rows
+    #: and two near-identical points cannot say which row is which void.
+    #:
+    #: CELL CENTRES, so THE BOX IS CONTAINED BY THE CAVITY rather than
+    #: containing it -- short by up to half a cell on each face, the same
+    #: extent error `draft_mm` and `freeboard_mm` carry and in the same
+    #: direction. Measured on a 30mm jacket void at resolution 48: 29.6976mm,
+    #: 0.1512mm short a face against a half-cell of 0.4243mm.
+    #:
+    #: (An earlier version of this comment said the box "always CONTAINS the
+    #: cavity" two lines above saying it is short on every face. Rule 11
+    #: measured which way round it is.)
+    #:
+    #: It is a LOCATOR, not a dimension: it tells a reader which void a row is
+    #: about and roughly where to look. Do not compute a wall thickness or a
+    #: clearance from it.
+    bounds_mm: Tuple[Tuple[float, float, float], Tuple[float, float, float]]
 
 
 @dataclass
@@ -750,8 +778,15 @@ def displaced_volume(
             cavity_centroid = tuple(
                 float(v) for v in
                 (void[:, None] * centres[picked]).sum(0) / void.sum())
+            # UNWEIGHTED, unlike the centroid above: a box is about WHERE the
+            # cavity is, and weighting its corners by void fraction would pull
+            # them inward by an amount that says nothing a reader can use.
+            corner = centres[picked]
+            cavity_bounds = (tuple(float(v) for v in corner.min(axis=0)),
+                             tuple(float(v) for v in corner.max(axis=0)))
             cavities.append(Cavity(volume_mm3=cavity_volume,
-                                   centroid_mm=cavity_centroid))
+                                   centroid_mm=cavity_centroid,
+                                   bounds_mm=cavity_bounds))
         cavities.sort(key=lambda c: -c.volume_mm3)
 
     return DisplacedVolume(
