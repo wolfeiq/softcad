@@ -16,6 +16,7 @@ command CI actually runs.
 
 from __future__ import annotations
 
+import datetime
 import os
 
 #: Set both to split collection across runners. Unset (the normal case) and
@@ -106,12 +107,44 @@ def pytest_runtest_logreport(report):
     `report.when` is included because a fixture that fails during setup and a
     test that fails during the run are different problems, and the summary
     that would normally distinguish them is exactly what a killed run loses.
+
+    EVERY LINE CARRIES A TIMESTAMP AND A PID, and that is the whole of #59.
+    The file is opened append-only and NOTHING TRUNCATES IT, so without a
+    stamp a reader cannot tell which run a line came from -- and the case
+    where nobody can remember is precisely the unattended kill this mechanism
+    exists for. It was not hypothetical: the log held two lines from a run the
+    previous evening naming tests that passed the next day, and the next
+    killed gate would have presented them as its own regressions.
+
+    TRUNCATING AT SESSION START WOULD BE WORSE, WHICH IS WHY IT IS NOT DONE.
+    The suite no longer runs as one pytest session; the gate runs it in N
+    separate invocations that SHARE one log file. A session-start truncate
+    fires once per chunk and leaves only the last chunk's failures, silently
+    destroying the evidence from every chunk before it. `scripts/solve_tier.py`
+    takes the other road -- a file per chunk, unlinked first -- and that is
+    fine because it OWNS both ends; this hook does not know who called it.
+
+    THE STAMP IS CALLER-INDEPENDENT ON PURPOSE. A run id passed in through an
+    environment variable works only when the caller remembers to set it, and a
+    caller that forgets is exactly the case this has to survive. Truncating
+    before a run is still a reasonable thing for a caller to do; it just
+    cannot be the thing correctness rests on.
+
+    THE NODEID STAYS LAST. `scripts/solve_tier.py` reads these lines as
+    `line.split("\t")[-1]`, so new fields go at the FRONT and that reader is
+    unaffected. Ordering the line `iso pid when nodeid` rather than appending
+    is not a style choice.
+
+    `os.getpid()` DISTINGUISHES CHUNKS because each is a separate process; it
+    does not distinguish two gates started in the same second, which the
+    timestamp does.
     """
     if not report.failed:
         return
     path = os.environ.get(FAILURE_LOG_VAR)
     if not path:
         return
+    stamp = datetime.datetime.now().isoformat(timespec="seconds")
     with open(path, "a", encoding="utf-8") as fh:
-        fh.write(f"{report.when}\t{report.nodeid}\n")
+        fh.write(f"{stamp}\t{os.getpid()}\t{report.when}\t{report.nodeid}\n")
         fh.flush()
