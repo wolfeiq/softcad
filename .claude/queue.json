@@ -4230,8 +4230,10 @@
       "kind": "feature",
       "title": "Make swimmer hydrostatics usable end to end",
       "why": "User requested continued building after the 2026-09-27 audit. Ship an editable swimmer starter and the existing hydrostatic analyses in the UI, with project/result isolation, durable edits and explicit accurate-solver limitations so displayed results belong to the current design. Fix audited correctness defects supporting this workflow; do not claim swimming propulsion or measured-material validation.",
-      "status": "in_progress",
-      "source": "plan"
+      "status": "done",
+      "source": "plan",
+      "commit": "f1f4e02",
+      "done_seq": 81
     }
   ]
 }
