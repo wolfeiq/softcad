@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
+import './workspace.css'
 import { createProject, listProjects } from './api'
 import { useDocStore } from './store'
 import type { ProjectSummary } from './types'
@@ -12,6 +13,16 @@ import SwimmerPanel from './components/SwimmerPanel'
 import Viewport from './components/Viewport'
 import StiffnessLegend from './components/StiffnessLegend'
 import Transport from './components/Transport'
+import GuidedModelPanel from './components/GuidedModelPanel'
+import { SWIMMER_ANALYSES } from './swimmerAnalysis'
+
+const PROJECT_KEY = 'softcad.lastProject'
+function rememberedProject() {
+  try { return localStorage.getItem(PROJECT_KEY) } catch { return null }
+}
+function rememberProject(id: string) {
+  try { localStorage.setItem(PROJECT_KEY, id) } catch { /* Storage is optional. */ }
+}
 
 // Module-level, not component state: React 18 StrictMode dev-mounts every
 // effect twice, and both invocations' async work can interleave before
@@ -45,9 +56,27 @@ export default function App() {
   const [projectError, setProjectError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [bootAttempt, setBootAttempt] = useState(0)
+  const [workspace, setWorkspace] = useState<'guided' | 'advanced'>('guided')
+  const [step, setStep] = useState<'model' | 'setup' | 'results'>('model')
+  const [help, setHelp] = useState(false)
+  const [advancedTab, setAdvancedTab] = useState<'features' | 'parameters' | 'flotation' | 'sweep' | 'describe'>('features')
+  const [selectedProject, setSelectedProject] = useState<string | null>(rememberedProject)
+  const bodyRef = useRef<HTMLDivElement>(null)
   const projectId = useDocStore((s) => s.projectId)
+  const status = useDocStore((s) => s.status)
+  const featureCount = useDocStore((s) => s.order.length)
+  const mesh = useDocStore((s) => s.mesh)
+  const analysis = useDocStore((s) => s.analysis)
+  const busy = useDocStore((s) => s.solving || s.animating || s.analysisRunning)
+  const errorMessage = useDocStore((s) => s.errorMessage)
+  const undo = useDocStore((s) => s.undo)
+  const redo = useDocStore((s) => s.redo)
+  const fitView = useDocStore((s) => s.fitView)
+  const hasResult = analysis && SWIMMER_ANALYSES.some((item) => item.kind === analysis.kind)
   const connect = useDocStore((s) => s.connect)
   const disconnect = useDocStore((s) => s.disconnect)
+
+  useEffect(() => { bodyRef.current?.scrollTo({ top: 0 }) }, [step, workspace, projectId])
 
   useEffect(() => {
     let cancelled = false
@@ -55,7 +84,11 @@ export default function App() {
       if (cancelled) return
       setProjectError(null)
       setProjects(list)
-      connect(list[0].id)
+      const saved = rememberedProject()
+      const id = list.some((project) => project.id === saved) ? saved! : list[0].id
+      rememberProject(id)
+      setSelectedProject(id)
+      connect(id)
     }).catch((error) => {
       if (!cancelled) setProjectError(String(error.message ?? error))
     })
@@ -79,6 +112,9 @@ export default function App() {
     try {
       const project = await createProject(name, seed)
       setProjects(await listProjects())
+      rememberProject(project.id)
+      setSelectedProject(project.id)
+      setStep('model')
       connect(project.id)
     } catch (error) {
       setProjectError(error instanceof Error ? error.message : String(error))
@@ -96,7 +132,12 @@ export default function App() {
   }
 
   function handleSwitchProject(id: string) {
-    if (id) connect(id)
+    if (id) {
+      rememberProject(id)
+      setSelectedProject(id)
+      setStep('model')
+      connect(id)
+    }
   }
 
   // Stage 1 hands back a project id, so the list has to be refetched before
@@ -104,31 +145,77 @@ export default function App() {
   // from the switcher, which reads as the create having failed.
   async function handleDescribed(id: string) {
     setProjects(await listProjects())
+    rememberProject(id)
+    setSelectedProject(id)
     connect(id)
   }
 
   return (
-    <div className="app">
-      <Toolbar projects={projects} onNewProject={handleNewProject} onSwitchProject={handleSwitchProject} />
+    <div className={`app workspace-app workspace-${workspace}`}>
+      <header className="workspace-header">
+        <a className="workspace-brand" href="#" onClick={(event) => { event.preventDefault(); setWorkspace('guided'); setStep('model') }} aria-label="Softcad home"><span aria-hidden="true">◈</span> softcad</a>
+        <label className="workspace-project"><span className="sr-only">Project</span>
+          <select aria-label="Project" value={projectId ?? selectedProject ?? ''} disabled={creating || !projects.length} onChange={(event) => handleSwitchProject(event.target.value)}>
+            {!projects.length && <option value="">Loading projects…</option>}
+            {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+          </select>
+        </label>
+        <div className="workspace-history">
+          <button onClick={undo} disabled={status !== 'connected' || busy} title="Undo the last model edit">Undo</button>
+          <button onClick={redo} disabled={status !== 'connected' || busy} title="Redo a model edit">Redo</button>
+        </div>
+        <button className="workspace-help-toggle" aria-expanded={help} aria-controls="workspace-help" onClick={() => setHelp(!help)}>How to use</button>
+        <button className="workspace-mode" onClick={() => setWorkspace(workspace === 'guided' ? 'advanced' : 'guided')}>{workspace === 'guided' ? 'All tools / Advanced CAD' : 'Guided workspace'}</button>
+      </header>
       {projectError && <div className="project-error" role="alert">
         Could not load or create the project: {projectError}
         {!projects.length && <button onClick={() => setBootAttempt((attempt) => attempt + 1)}>Retry</button>}
       </div>}
-      <div className="main">
-        <div className="left-column">
-          <DescribePanel onCreated={handleDescribed} />
-          <FeatureTreePanel />
+      {status !== 'connected' && <div className="workspace-connection" role="status">
+        {status === 'connecting' ? 'Connecting to your design…' : 'The design is disconnected. Reconnect to edit or run a check.'}
+        {status !== 'connecting' && selectedProject && <button onClick={() => connect(selectedProject)}>Reconnect</button>}
+      </div>}
+      <div className="workspace-body" ref={bodyRef}>
+        {help && <aside className="workspace-help" id="workspace-help">
+          <div><strong>From a shape to a flotation estimate</strong><button onClick={() => setHelp(false)} aria-label="Close help">×</button></div>
+          <ol><li><strong>Model:</strong> start a swimmer and adjust its hull, cavity and material. Dimensions are in millimetres.</li><li><strong>Check flotation:</strong> choose a question and water conditions, then run the check.</li><li><strong>Results:</strong> read the estimate and its limits. Edit the model and run again to compare your design choices.</li></ol>
+          <p>The guided checks cover static flotation. They do not simulate swimming or predict speed. Use Advanced CAD for custom geometry, loads and structural solves.</p>
+        </aside>}
+        {workspace === 'guided' && <>
+          <section className="workspace-intro"><div><p className="workspace-eyebrow">SWIMMER DESIGN</p><h1>Build a body. See how it floats.</h1><p>Start with a hollow hull and tail, then check it in water.</p></div><button className="workspace-new-swimmer" disabled={creating || busy || status !== 'connected'} title="Create a separate swimmer project; keep this design saved" onClick={handleNewSwimmer}>{creating ? 'Creating…' : '+ New swimmer'}</button></section>
+          <nav className="workspace-steps" aria-label="Design steps">
+            <button aria-current={step === 'model' ? 'step' : undefined} onClick={() => setStep('model')}><span>1</span><div>Model<small>Shape & material</small></div></button>
+            <button aria-current={step === 'setup' ? 'step' : undefined} onClick={() => setStep('setup')} disabled={!mesh}><span>2</span><div>Check flotation<small>Choose a question</small></div></button>
+            <button aria-current={step === 'results' ? 'step' : undefined} onClick={() => setStep('results')} disabled={!hasResult}><span>3</span><div>Results<small>Read the estimate</small></div></button>
+          </nav>
+          <main className={`workspace-layout workspace-step-${step}`}>
+            <section className="workspace-preview" aria-label="3D model preview">
+              <div className="workspace-preview-heading"><div><strong>Your model</strong><span>Undeformed geometry · mm</span></div><button onClick={fitView} disabled={!mesh}>Fit model</button></div>
+              <div className="viewport-wrap"><Viewport key="guided" nominal />{!mesh && <div className="workspace-empty"><div><p>{status === 'connected' ? 'Your model will appear here.' : 'Waiting for your design…'}</p>{status === 'connected' && <button className="workspace-new-swimmer" disabled={creating || busy} onClick={handleNewSwimmer}>Start a new swimmer</button>}</div></div>}</div>
+              <p className="workspace-view-hint">Drag to rotate <span>·</span> Scroll to zoom <span>·</span> Right-drag to pan</p>
+            </section>
+            <section className="workspace-controls" aria-label="Current design step">
+              {step === 'model' ? <GuidedModelPanel key={projectId} creating={creating} onCreateSwimmer={handleNewSwimmer} onContinue={() => setStep('setup')} onAdvanced={() => setWorkspace('advanced')} /> : <SwimmerPanel key={projectId} view={step} creating={creating} onCreateSwimmer={handleNewSwimmer} onResults={() => setStep('results')} onEditModel={() => setStep('model')} />}
+              {step === 'results' && <button className="workspace-secondary" onClick={() => setStep('setup')}>Run another check</button>}
+            </section>
+          </main>
+        </>}
+        <div hidden={workspace !== 'advanced'}>
+          <div className="workspace-advanced-heading"><div><h1>All tools / Advanced CAD</h1><p>Custom shapes, materials, loads, solves, animations and exports.</p></div><button onClick={handleNewProject} disabled={creating}>New blank design</button></div>
+          <Toolbar embedded projects={projects} onNewProject={handleNewProject} onSwitchProject={handleSwitchProject} />
+          <main className="workspace-layout workspace-advanced-layout">
+            <section className="workspace-preview" aria-label="CAD viewport"><div className="workspace-preview-heading"><div><strong>Design & simulation</strong><span>{featureCount} features · {status}</span></div><button onClick={fitView} disabled={!mesh}>Fit model</button></div><div className="viewport-wrap">{workspace === 'advanced' && <Viewport key="advanced" />}<StiffnessLegend /><Transport /></div><p className="workspace-view-hint">Drag to rotate · Scroll to zoom · Right-drag to pan</p></section>
+            <section className="workspace-controls workspace-advanced-controls">
+              <nav className="workspace-panel-tabs" aria-label="CAD panels">{(['features', 'parameters', 'flotation', 'sweep', 'describe'] as const).map((tab) => <button key={tab} aria-pressed={advancedTab === tab} onClick={() => setAdvancedTab(tab)}>{{ features: 'Features', parameters: 'Edit & export', flotation: 'Flotation', sweep: 'Parameter sweep', describe: 'Describe a design' }[tab]}</button>)}</nav>
+              <div hidden={advancedTab !== 'features'}><p className="workspace-panel-hint">Select a feature to edit it. Shape tools above add new features to the design.</p><FeatureTreePanel /><button className="workspace-secondary" onClick={() => setAdvancedTab('parameters')}>Edit selected feature →</button></div>
+              <div hidden={advancedTab !== 'parameters'}><ParamPanel /></div>
+              <div hidden={advancedTab !== 'flotation'}><SwimmerPanel key={projectId} creating={creating} onCreateSwimmer={handleNewSwimmer} /></div>
+              <div hidden={advancedTab !== 'sweep'}><SweepPanel /></div>
+              <div hidden={advancedTab !== 'describe'}><DescribePanel onCreated={handleDescribed} /></div>
+            </section>
+          </main>
         </div>
-        <div className="viewport-wrap">
-          <Viewport />
-          <StiffnessLegend />
-          <Transport />
-        </div>
-        <div className="right-rail">
-          <SwimmerPanel key={projectId} creating={creating} onCreateSwimmer={handleNewSwimmer} />
-          <ParamPanel />
-          <SweepPanel />
-        </div>
+        {workspace === 'advanced' && errorMessage && <p className="workspace-error" role="alert">{errorMessage}</p>}
       </div>
     </div>
   )

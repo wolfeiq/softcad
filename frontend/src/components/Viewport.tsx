@@ -183,7 +183,7 @@ function SolvedView() {
   )
 }
 
-function MeshView() {
+function MeshView({ nominal = false }: { nominal?: boolean }) {
   const mesh = useDocStore((s) => s.mesh)
   const nodes = useDocStore((s) => s.nodes)
   const selectedNodeId = useDocStore((s) => s.selectedNodeId)
@@ -195,9 +195,9 @@ function MeshView() {
   // did not ask for and cannot see they made.
   const selected = selectedNodeId ? nodes[selectedNodeId] : null
   const picking =
-    !!selected && (selected.params.selector_kind as string) === 'provenance'
+    !nominal && !!selected && (selected.params.selector_kind as string) === 'provenance'
   const viewMode = useDocStore((s) => s.viewMode)
-  const showStiffness = viewMode === 'stiffness' && !!mesh?.stiffness
+  const showStiffness = !nominal && viewMode === 'stiffness' && !!mesh?.stiffness
 
   const geometry = useMemo(() => {
     if (!mesh || mesh.vertices.length === 0) return null
@@ -281,7 +281,7 @@ function MeshView() {
  * `!comparison` term and is probably what a user wants there; it is recorded
  * here so the next reader does not take the general rule as absolute.
  */
-function FitCamera() {
+function FitCamera({ nominal = false }: { nominal?: boolean }) {
   const mesh = useDocStore((s) => s.mesh)
   const animation = useDocStore((s) => s.animation)
   const comparison = useDocStore((s) => s.comparison)
@@ -308,13 +308,13 @@ function FitCamera() {
   // point — a camera that decided for itself when a pair is drawn would frame
   // the wrong thing exactly when the two rules disagreed.
   const diffPair =
-    !comparison && !animation && showSolved && shouldDrawDiff(baselineSolve, solve)
+    !nominal && !comparison && !animation && showSolved && shouldDrawDiff(baselineSolve, solve)
 
   useEffect(() => {
     if (!mesh || mesh.vertices.length === 0) return
     const isNewProject = fittedFor.current !== projectId
     const asked = fitToken !== fittedToken.current
-    if (!isNewProject && !asked && !animation && !comparison && !diffPair) return
+    if (!isNewProject && !asked && (nominal || (!animation && !comparison && !diffPair))) return
     fittedFor.current = projectId
     fittedToken.current = fitToken
 
@@ -330,7 +330,7 @@ function FitCamera() {
     // deform by more than its own length, so a view fitted to the undeformed
     // geometry loses the tip exactly when it becomes the interesting part —
     // and refitting per frame would swim the camera while it plays.
-    if (comparison) {
+    if (!nominal && comparison) {
       // the parts are laid out side by side, so the framed span is the whole
       // row — fitting to one copy would push the others off screen
       const n = comparison.materials.length
@@ -353,7 +353,7 @@ function FitCamera() {
           }
         }
       }
-    } else if (animation) {
+    } else if (!nominal && animation) {
       for (const frame of animation.frames) expand(frame)
     } else if (diffPair && baselineSolve && solve) {
       // Same reason as the comparison branch above: the pair is laid out side
@@ -396,7 +396,7 @@ function FitCamera() {
       perspective.lookAt(centre)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mesh, animation, fitToken, projectId])
+  }, [mesh, animation, fitToken, projectId, nominal])
 
   return null
 }
@@ -734,7 +734,7 @@ function Scene() {
   return showSolved && solve ? <SolvedView /> : <MeshView />
 }
 
-export default function Viewport() {
+export default function Viewport({ nominal = false }: { nominal?: boolean }) {
   return (
     <Canvas
       camera={{ position: [70, -70, 55], up: [0, 0, 1], fov: 45, near: 0.1, far: 2000 }}
@@ -763,12 +763,12 @@ export default function Viewport() {
         rotation={[Math.PI / 2, 0, 0]}
         position={[0, 0, -0.01]}
       />
-      <Scene />
+      {nominal ? <MeshView nominal /> : <Scene />}
       {/* Outside `Scene` on purpose: an obstacle is world geometry, not one
           of the mutually exclusive part views, so it stays visible whether
           the rest pose, the solved pose or an animation is showing. */}
-      <ObstacleView />
-      <FitCamera />
+      {!nominal && <ObstacleView />}
+      <FitCamera nominal={nominal} />
       <OrbitControls makeDefault target={[0, 0, 10]} />
       <GizmoHelper alignment="bottom-right" margin={[70, 70]}>
         <GizmoViewport axisColors={['#e05a5a', '#5ac25a', '#5a8ce0']} labelColor="white" />

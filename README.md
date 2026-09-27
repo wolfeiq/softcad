@@ -49,9 +49,17 @@ every command here.
 
 ### Start a swimmer flotation study
 
-In the app, choose **Start a swimmer hull** in the right panel. An empty installation starts with this model automatically. The hull, sealed cavity, tail and silicone assignment are ordinary editable features; selecting **swimmer** in Describe creates the same starter.
+The app opens in a guided workspace:
 
-The **Swimmer · flotation** panel runs mass/volume, submerged buoyancy, surface waterline, submerged ballast, surface trim, and sealed-cavity pressure at depth. Choose fresh or sea water and the sealed/flooded assumption explicitly. Depth is in metres; geometry and ballast placement are in millimetres. Standard and fine sampling each compare two grids.
+1. **Model:** choose **+ New swimmer** to create a separate project, then edit the hull, air pocket and material. Press Enter or leave a dimension field to apply it. An empty installation starts with this model automatically.
+2. **Check flotation:** keep **Will it float?** selected for a first check, choose water and sealed/flooded air pockets, then press **Check flotation**.
+3. **Results:** read the estimated draft/freeboard, uncertainty and qualification warnings. Open the explanation or all measurements for the full detail, or export the report.
+
+**All tools / Advanced CAD** keeps the full editor available. Its groups contain shapes, soft-robot primitives, materials, loads, structural solves, animation, comparisons and view controls. Select a feature under **Features**, then use **Edit selected feature** to reach its parameters and fabrication exports. The other tabs expose flotation, parameter sweeps and Describe. Advanced panel settings survive tab and workspace changes. **How to use** explains the guided workflow and viewport controls appear below the model.
+
+The hull, sealed cavity, tail and silicone assignment remain ordinary editable features; selecting **swimmer** in Describe creates the same starter. Guided dimension editing applies only to the recognised starter layout; custom feature graphs remain editable through Advanced CAD.
+
+The flotation question selector runs mass/volume, submerged buoyancy, surface waterline, submerged ballast, surface trim, and sealed-cavity pressure at depth. Choose fresh or sea water and the sealed/flooded assumption explicitly. Depth is in metres; geometry and ballast placement are in millimetres. **Advanced settings** exposes orientation, sampling and ballast tuning. Standard and fine sampling each compare two grids.
 
 Results, qualification marks, interpretation and HTML/Markdown exports appear in the panel. Editing geometry clears outdated results; project switching clears the previous model's analysis and animation. Undo/redo persist to disk. Long calculations use a document snapshot; cancelled native work may finish in the background, but cannot publish stale results, and a single worker bounds resource use.
 

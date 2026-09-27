@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 308,
+  "next_id": 309,
   "tasks": [
     {
       "id": 1,
@@ -4234,6 +4234,16 @@
       "source": "plan",
       "commit": "f1f4e02",
       "done_seq": 81
+    },
+    {
+      "id": 308,
+      "seq": 308,
+      "front": true,
+      "kind": "feature",
+      "title": "Guide a new user from swimmer model to flotation result",
+      "why": "The user cannot understand how to use the current UI. Replace the overwhelming default screen with a responsive Model / Check flotation / Results flow, direct safe model inputs, actionable states and readable result summaries while preserving Advanced CAD access.",
+      "status": "in_progress",
+      "source": "plan"
     }
   ]
 }

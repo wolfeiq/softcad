@@ -1,0 +1,144 @@
+.swimmer-flow {
+  --swimmer-flow-accent: #83e3c0;
+  --swimmer-flow-text: #eef4f8;
+  --swimmer-flow-muted: #aabac9;
+  --swimmer-flow-border: #314354;
+  color: var(--swimmer-flow-text);
+  font: 14px/1.55 -apple-system, 'Segoe UI', sans-serif;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.swimmer-flow h2 {
+  color: var(--swimmer-flow-text);
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  text-transform: none;
+  margin: 4px 0 12px;
+}
+
+.swimmer-flow p { margin: 0 0 14px; }
+.swimmer-flow .swimmer-flow-eyebrow {
+  color: var(--swimmer-flow-accent);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 8px;
+}
+
+.swimmer-flow-intro { color: #d0dce5; }
+.swimmer-flow-help { color: var(--swimmer-flow-muted); }
+.swimmer-flow-footnote { color: var(--swimmer-flow-muted); font-size: 12px; line-height: 1.55; }
+.swimmer-flow-fields { min-width: 0; margin: 22px 0 16px; padding: 0; border: 0; }
+.swimmer-flow-field { display: grid; gap: 7px; margin: 0 0 18px; }
+.swimmer-flow-field > span { font-weight: 550; color: #dce6ed; }
+.swimmer-flow-field small { color: var(--swimmer-flow-muted); font-size: 12px; line-height: 1.5; }
+.swimmer-flow-field select,
+.swimmer-flow-field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 43px;
+  background: #172b3b;
+  color: var(--swimmer-flow-text);
+  border: 1px solid #41566a;
+  border-radius: 8px;
+  padding: 10px;
+  font: inherit;
+  text-overflow: ellipsis;
+}
+
+.swimmer-flow-field input::placeholder { color: #9caebd; }
+.swimmer-flow button {
+  min-height: 42px;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: normal;
+}
+
+.swimmer-flow .swimmer-flow-primary {
+  display: block;
+  width: 100%;
+  margin-top: 18px;
+  background: var(--swimmer-flow-accent);
+  color: #092c27;
+  border: 1px solid var(--swimmer-flow-accent);
+}
+
+.swimmer-flow .swimmer-flow-primary:hover:not(:disabled) { background: #a4efd4; }
+.swimmer-flow .swimmer-flow-secondary { background: #1b3041; color: var(--swimmer-flow-text); border: 1px solid #456074; }
+.swimmer-flow .swimmer-flow-secondary:hover:not(:disabled) { background: #294355; }
+.swimmer-flow button:disabled,
+.swimmer-flow select:disabled,
+.swimmer-flow input:disabled { opacity: 0.48; cursor: not-allowed; }
+.swimmer-flow :is(button, input, select, summary, a):focus-visible { outline: 2px solid var(--swimmer-flow-accent); outline-offset: 3px; }
+
+.swimmer-flow-details { border-top: 1px solid var(--swimmer-flow-border); padding: 13px 0; }
+.swimmer-flow-details > summary { color: #d4e2eb; font-size: 13px; cursor: pointer; line-height: 1.5; }
+.swimmer-flow-details > summary span { margin-left: 7px; color: #95a9ba; font-size: 11px; }
+.swimmer-flow-details > div,
+.swimmer-flow-details > dl { margin-top: 16px; }
+.swimmer-flow-details > div { color: var(--swimmer-flow-muted); font-size: 13px; }
+.swimmer-flow-details ul { padding-left: 18px; }
+.swimmer-flow-details li { margin-bottom: 10px; }
+.swimmer-flow-advanced { margin-top: 8px; }
+.swimmer-flow-advanced .swimmer-flow-field:last-child { margin-bottom: 0; }
+
+.swimmer-flow-warning,
+.swimmer-flow-empty,
+.swimmer-flow-pending,
+.swimmer-flow-next {
+  padding: 16px;
+  border: 1px solid var(--swimmer-flow-border);
+  border-radius: 10px;
+  margin: 16px 0;
+  background: #142838;
+}
+
+.swimmer-flow-warning { background: #352f25; border-color: #6e5c3e; color: #f5d69a; }
+.swimmer-flow-warning p,
+.swimmer-flow-next p,
+.swimmer-flow-pending p { margin-top: 7px; font-size: 13px; }
+.swimmer-flow-warning p:last-child,
+.swimmer-flow-empty p:last-child { margin-bottom: 0; }
+.swimmer-flow-warning summary { cursor: pointer; }
+.swimmer-flow .swimmer-flow-validation { color: #f5d69a; font-size: 13px; margin-top: 12px; }
+.swimmer-flow-pending strong { color: var(--swimmer-flow-accent); }
+.swimmer-flow-next { border-left: 3px solid var(--swimmer-flow-accent); }
+.swimmer-flow-next p { color: var(--swimmer-flow-muted); }
+
+.swimmer-flow-highlights { display: grid; gap: 10px; margin: 20px 0 16px; }
+.swimmer-flow-highlights > div { border: 1px solid var(--swimmer-flow-border); border-radius: 10px; padding: 15px; background: #142939; }
+.swimmer-flow-highlights dt { font-size: 13px; color: #c4d5e1; }
+.swimmer-flow-highlights dd { margin: 7px 0 0; color: var(--swimmer-flow-accent); font-size: 23px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.35; }
+.swimmer-flow-highlights dd small { font-size: 13px; font-weight: 500; color: #d0dfe8; }
+.swimmer-flow-highlights p { font-size: 12px; color: var(--swimmer-flow-muted); margin: 9px 0 0; }
+.swimmer-flow .swimmer-flow-unverified dd { color: #f5d69a; }
+.swimmer-flow-mark { display: block; color: #f5d69a; font-size: 11px; line-height: 1.5; font-weight: 650; margin-bottom: 4px; }
+.swimmer-flow-measurements { margin: 0; }
+.swimmer-flow-measurements > div { margin: 0 0 20px; }
+.swimmer-flow-measurements dt { color: #e0eaf0; font-size: 13px; }
+.swimmer-flow-measurements dd { margin: 5px 0 0; font-size: 16px; font-variant-numeric: tabular-nums; }
+.swimmer-flow-measurements dd p { color: var(--swimmer-flow-muted); font-size: 12px; margin: 7px 0 0; }
+
+.swimmer-flow-exports { display: flex; flex-wrap: wrap; gap: 9px 18px; margin: 20px 0 0; }
+.swimmer-flow-exports a { color: var(--swimmer-flow-accent); font-size: 13px; text-underline-offset: 3px; }
+.swimmer-flow-exports p { flex-basis: 100%; color: var(--swimmer-flow-muted); font-size: 12px; }
+.swimmer-flow-starter { padding-bottom: 14px; border-bottom: 1px solid var(--swimmer-flow-border); }
+.swimmer-flow-starter p { font-size: 12px; color: var(--swimmer-flow-muted); margin: 8px 0 0; }
+.swimmer-flow-result { margin-top: 0; }
+.swimmer-flow-fields ~ .swimmer-flow-result { margin-top: 24px; }
+
+@media (max-width: 660px) {
+  .swimmer-flow h2 { font-size: 21px; }
+  .swimmer-flow-highlights dd { font-size: 21px; }
+  .swimmer-flow-warning,
+  .swimmer-flow-empty,
+  .swimmer-flow-pending,
+  .swimmer-flow-next { padding: 13px; }
+}

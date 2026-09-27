@@ -10383,3 +10383,47 @@ This is static hydrostatics of the undeformed body. Swimming speed, thrust,
 drag, added mass, gait/control, physical time response, collapse resistance,
 and measured material-batch validation remain unbuilt. Qualification questions
 #61, #246 and #262 remain open. The full slow/solve tier was not run here.
+
+## 2026-09-27 — a guided workspace with the full CAD toolset retained
+
+Queue #308 adds a Model → Check flotation → Results entry point, direct starter
+hull/cavity dimensions, material selection, visible next actions and in-app help.
+Dimension validation rejects open walls and a tail disconnected from the hull.
+Custom graphs keep their Advanced CAD editing path. New swimmers are separate
+projects; the selected project is remembered across refreshes.
+
+All tools / Advanced CAD retains the previous shape, material, load, solver,
+animation, comparison, feature, parameter, sweep, Describe and fabrication paths.
+Panels stay mounted when changing tabs or workspaces, preserving their local
+settings. Undo/redo remain in the header at narrow widths. The guided viewport
+shows nominal geometry without hidden provenance picking or deformation colours;
+the advanced viewport retains the simulation views and legends.
+
+The six static checks use question-based choices, with orientation, resolution
+and ballast tuning under Advanced settings. Results show server-rendered key
+quantities and uncertainty, visible qualification warnings, expandable full
+measurements/bases/limits, and report links. No physics or backend code changed.
+
+Validation:
+
+- Frontend production build, lint and all `npm run check` checks passed, including
+  18 existing store/proxy checks and the new starter-recognition/dimension checks.
+  The existing large-bundle warning remains.
+- 27 focused Python UI/registry/qualification/viewport checks passed in two runs
+  (22 and 5), with numerical thread counts pinned to one. The full numerical
+  suite and gripper export were not rerun for this frontend-only change.
+- Browser testing created a separate sample, rejected a disconnected-tail edit,
+  accepted a valid hull edit, verified undo/redo and refresh persistence, and ran
+  surface waterline through automatic advancement to Results. The result retained
+  its unverified freeboard mark and uncertainty. Feature selection reached the
+  existing parameters and fabrication controls; a mold setting survived tab and
+  workspace switches.
+- Visual checks covered desktop and the 660-pixel app window. A 375-pixel width
+  check also found no horizontal page overflow. Narrow check/result views put the
+  active controls before the 3D preview.
+- Independent review found and resolved lost narrow-window undo, missing
+  reconnect identity, nominal-camera/picking leaks and discarded advanced-panel
+  state. A command inventory found the prior tools still reachable.
+
+The known physical qualification limits and unbuilt swimming dynamics recorded
+above remain. This change makes the existing capabilities easier to discover.
