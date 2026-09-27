@@ -97,8 +97,12 @@ class Document:
         # none. Measured, one person editing a parameter during their own
         # comparison was enough. A sweep makes it worse: `sim/harness.py` calls
         # `doc.compile()` from INSIDE the worker, so this capture nests within
-        # a solve capture on the same thread, which is why the registry holds a
-        # STACK per thread and the innermost claim wins.
+        # a solve capture on the same thread. The registry holds a STACK per
+        # thread and EVERY collector on it receives the warning -- this one and
+        # the enclosing solve's. That matters most on the sweep path, where
+        # `harness` clones the document per sample: the clone's notes are
+        # discarded, so the solve's notes are the only place the warning can
+        # land. Routing to the innermost only is what #303 was filed for.
         with warncapture.capturing() as caught:
             field = node.compile(input_fields)
         notes = [str(w.message) for w in caught]
@@ -122,11 +126,13 @@ class Document:
         result is cached alongside the field and invalidated with it, so a
         parameter edit that fixes a design refreshes its note.
 
-        Caveat: `warnings.catch_warnings` is process-global, so a compile
-        running concurrently with another in a different thread could have its
-        notes attributed to the wrong node. The API compiles one document at a
-        time per request, which is why this is acceptable here and would not
-        be inside a parallel sweep.
+        Attribution is by the THREAD that raised the warning, so a compile
+        running concurrently with another in a different thread keeps its own
+        notes. That was not true when this docstring was written: the capture
+        was a process-global `catch_warnings` window and concurrent compiles
+        could take each other's warnings, which is what `softcad/warncapture.py`
+        replaced. A parallel sweep is a supported case now rather than the one
+        this caveat warned against.
         """
         self.compile(node_id)
         return {nid: list(msgs) for nid, msgs in self._notes.items()}

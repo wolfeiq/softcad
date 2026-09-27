@@ -73,12 +73,21 @@ def test_a_warning_outside_any_capture_is_not_collected():
     assert seen == [], seen
 
 
-def test_captures_nest_and_the_inner_one_claims():
+def test_a_nested_capture_propagates_outward():
     """A sweep compiles a document INSIDE a solve capture, on one thread.
 
-    That is why the registry holds a stack per thread rather than a slot. The
-    innermost collector claims the warning, which is the containment nesting
-    `catch_warnings` would have given on a single thread.
+    EVERY collector on the stack sees the warning, the outermost included.
+    This test asserted the OPPOSITE when the module shipped -- "the innermost
+    collector claims the warning; the outer ones do not see it" -- and that
+    containment was the regression #303 was filed for: a node's compile
+    warning never reached the solve's notes, and on the sweep path `harness`
+    clones the document per sample, so the clone's notes are discarded and the
+    warning reached nobody at all.
+
+    The containment was not even consistent. A foreign
+    `catch_warnings(record=True)` around a capture DOES see the warning,
+    through the forwarding chain, so "the outer one does not see it" held only
+    when the outer window happened to be another `capturing()`.
     """
     with warncapture.capturing() as outer:
         warnings.warn("before the inner window")
@@ -88,7 +97,45 @@ def test_captures_nest_and_the_inner_one_claims():
 
     assert [str(w.message) for w in inner] == ["inside the inner window"]
     assert [str(w.message) for w in outer] == [
-        "before the inner window", "after the inner window"]
+        "before the inner window",
+        "inside the inner window",
+        "after the inner window"]
+
+
+def test_three_levels_each_get_it_exactly_once():
+    """The depth that decides between the two candidate fixes.
+
+    Handing off to "the next collector down" was the other proposal, and at
+    three levels it leaves the OUTERMOST list empty — which is
+    `_capturing_solver_notes`, the collector wired to the browser. So it would
+    have shipped the same defect one level further out.
+
+    Exactly once per list is the other half: a warning appearing twice in one
+    user-visible note list would be a worse defect than the one being fixed.
+    """
+    forwarded = []
+    previous = warnings.showwarning
+
+    def spy(message, category, filename, lineno, file=None, line=None):
+        forwarded.append(str(message))
+
+    warnings.showwarning = spy
+    try:
+        warncapture._PREVIOUS = None
+        with warncapture.capturing() as first:
+            with warncapture.capturing() as second:
+                with warncapture.capturing() as third:
+                    warnings.warn("raised at the bottom")
+    finally:
+        warnings.showwarning = previous
+        warncapture._PREVIOUS = None
+
+    for name, collected in (("outermost", first), ("middle", second),
+                            ("innermost", third)):
+        assert [str(w.message) for w in collected] == ["raised at the bottom"], (
+            f"the {name} collector did not get it exactly once: {collected}")
+    # And the log is not multiplied by the depth.
+    assert forwarded == ["raised at the bottom"], forwarded
 
 
 def test_everything_routed_is_forwarded_onward():
@@ -230,3 +277,47 @@ def test_the_solver_note_capture_is_thread_isolated():
         other = "B" if name == "A" else "A"
         assert f"from {other}" not in joined, (
             f"session {name} was shown session {other}'s warning: {notes}")
+
+
+def test_a_node_compiling_inside_a_solve_reaches_the_solve_notes():
+    """#303: real node compilation reaches both captures on a worker thread.
+
+    `sim/harness.py` calls `doc.compile()` from inside the worker thread while
+    `_capturing_solver_notes` holds a capture open, and it does so on a CLONE
+    of the document — `Document.from_json(source)` — one per sweep sample. So
+    the clone's own node notes are thrown away with the clone, and the solve's
+    notes are the only place a compile warning can land.
+
+    Measured before the fix: the warning reached stderr and nothing else.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from softcad.api.seeds import pneumatic_gripper
+    from softcad.api.ws import _capturing_solver_notes
+    from softcad.tree.document import Document
+
+    source = pneumatic_gripper()
+    gripper_id = next(nid for nid in source.node_ids
+                      if source.get_node(nid).node_type == "Gripper")
+    serialized = source.to_json()
+    caller_thread = threading.get_ident()
+
+    def compile_a_clone():
+        # The shape `response_probe` uses: clone, then compile, inside the
+        # solve's capture. Return the node notes so both destinations can be
+        # checked before the clone is discarded.
+        clone = Document.from_json(serialized)
+        clone.compile()
+        return threading.get_ident(), clone.node_notes()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        (worker_thread, node_notes), notes = pool.submit(
+            _capturing_solver_notes, compile_a_clone).result(timeout=30)
+
+    assert worker_thread != caller_thread
+    gripper_notes = node_notes[gripper_id]
+    assert len(gripper_notes) == 1
+    assert "will not grip" in gripper_notes[0]
+    assert notes.count(gripper_notes[0]) == 1, (
+        "a warning raised while compiling inside a solve did not reach the "
+        f"solve's notes exactly once: {notes}")

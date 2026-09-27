@@ -26,8 +26,12 @@ registry entry is pushed and popped on the same thread inside one call.
 
 **A STACK PER THREAD, NOT A SLOT**, because the captures nest: a sweep runs
 `doc.compile()` inside the worker thread that is already inside a solve capture.
-The innermost collector claims the warning; the outer ones do not see it, which
-is the same containment `catch_warnings` nesting would have given.
+EVERY collector on the stack receives the warning, innermost and outermost
+alike. That is not what this module shipped with — it routed to the innermost
+only, and a node's compile warning then never reached the solve's notes, which
+on the sweep path meant it reached nobody at all. Both lists are real and
+answer different questions: the node's notes say what is wrong with that node,
+the analysis's notes say what happened during this run.
 
 **THE INSTALL IS RE-ASSERTED ON EVERY ENTRY, AND THAT IS NOT BELT-AND-BRACES.**
 Any `catch_warnings` window anywhere in the process — including one this module
@@ -38,12 +42,14 @@ dispatcher that works in production and returns empty notes under the entire
 test suite. Measured both ways; re-asserting at entry is what makes the two
 agree.
 
-**FORWARDING IS NOT OPTIONAL.** `Document._compile` already states the rule this
-module inherits — *"capturing must not be the same as swallowing"* — and
-re-emits what it caught so the server log still has it. Here the dispatcher
-forwards every routed warning to the previously-installed handler, so the log
-keeps everything and the two places that promise a reader "the full set is in
-the server log" are telling the truth.
+**FORWARDING IS NOT OPTIONAL.** `Document._compile` states the rule this module
+inherits — *"capturing must not be the same as swallowing"* — though it no
+longer implements it itself: the dispatcher forwards every routed warning to
+the previously-installed handler, so the log keeps everything and the two
+places that promise a reader "the full set is in the server log" are telling
+the truth. Forwarding is what reaches the LOG; the stack walk above is what
+reaches the enclosing NOTES. They are different destinations, and conflating
+them is what produced the regression this module was amended for.
 """
 
 from __future__ import annotations
@@ -70,11 +76,39 @@ _LOCK = threading.Lock()
 
 
 def _dispatch(message, category, filename, lineno, file=None, line=None):
-    """Route one warning to the innermost collector for its own thread."""
+    """Give one warning to EVERY collector open on the thread that raised it.
+
+    NOT ONLY THE INNERMOST, AND THAT COST A USER-VISIBLE NOTE. This routed to
+    `stack[-1]` when the module shipped, on the reasoning that nesting should
+    contain -- "the same containment `catch_warnings` nesting would have
+    given". A sweep compiles the document inside the solve capture, so a node
+    warning went to the compile's collector and the SOLVE's collector never saw
+    it. On the sweep path that is total: `harness` clones the document per
+    sample, so the compile's notes are thrown away with the clone and the
+    warning reached nobody. Measured, `actuators.gripper()`'s "fingers will not
+    close, by a factor of 7.4" went from the browser to stderr alone.
+
+    THE CONTAINMENT ARGUMENT WAS ALSO FALSE ON ITS OWN TERMS. A foreign
+    `catch_warnings(record=True)` wrapped around a capture DOES see the
+    warning, because forwarding reaches it through `_PREVIOUS`; only another
+    `capturing()` did not. So containment was never a property of the design,
+    it was an artefact of which kind of window happened to be outside --
+    and `tests/test_tree.py` has asserted outward propagation, green, all along.
+
+    EVERY collector, not "the innermost and the next one down": with three
+    levels the next-down variant leaves the OUTERMOST list empty, and the
+    outermost is `_capturing_solver_notes`, the one wired to the browser.
+
+    No list receives a warning twice -- each collector appears once in the
+    stack -- and `_PREVIOUS` is still called exactly once, so the log is not
+    doubled either.
+    """
     stack = _REGISTRY.get(threading.get_ident())
     if stack:
-        stack[-1].append(warnings.WarningMessage(
-            message, category, filename, lineno, file, line))
+        record = warnings.WarningMessage(
+            message, category, filename, lineno, file, line)
+        for collector in stack:
+            collector.append(record)
     # FORWARDED WHETHER OR NOT ANYONE CLAIMED IT. An unclaimed warning is an
     # ordinary one and must behave ordinarily; a claimed one still belongs in
     # the log, because the note the user sees is a summary and the log is
