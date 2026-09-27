@@ -362,16 +362,17 @@ class TestItReachesTheApp:
         assert "must rise" in msg["message"]
 
     def test_the_app_can_launch_it(self):
-        """The frontend has no component test runner, so this is a source check.
-        `mass_properties` is allowlisted with a label and NO trigger (#149);
-        this must not repeat that."""
+        """Check the panel wiring; frontend/store.check.mjs executes the action.
+
+        An allowlisted kind without a launcher is not reachable from the app.
+        """
         from pathlib import Path
 
         frontend = Path(__file__).resolve().parents[1] / "frontend" / "src"
         store = (frontend / "store.ts").read_text(encoding="utf-8")
         panel = (frontend / "components" / "SweepPanel.tsx").read_text(encoding="utf-8")
 
-        assert "kind: 'buoyancy'" in store, "nothing in the app sends the request"
+        assert "runAnalysis('buoyancy'," in store, "nothing in the app sends the request"
         assert "runBuoyancy" in panel, "the panel has no launcher"
         assert "buoyancy: 'Buoyancy'" in panel, (
             "the retained-report list would show the raw kind name")
@@ -599,14 +600,16 @@ class TestBallastTrimReachesTheBrowser:
         project = client.post("/projects", json={"name": name}).json()
         record = fresh.get(project["id"])
         record.document = Document()
-        record.document.compile = lambda: part
-
-        with client.websocket_connect(f"/ws/{project['id']}") as ws:
-            ws.receive_json()
-            ws.receive_json()
-            ws.send_json({"type": "run_analysis", "kind": "ballast_trim",
-                          "request_id": "trim", "params": params})
-            return self._await_type(ws, "analysis", "error")
+        # Jobs compile an immutable document clone. Patch the class for this
+        # request so both copies see the fixture, then restore real compiles.
+        with monkeypatch.context() as compiled:
+            compiled.setattr(Document, "compile", lambda self: part)
+            with client.websocket_connect(f"/ws/{project['id']}") as ws:
+                ws.receive_json()
+                ws.receive_json()
+                ws.send_json({"type": "run_analysis", "kind": "ballast_trim",
+                              "request_id": "trim", "params": params})
+                return self._await_type(ws, "analysis", "error")
 
     def test_the_two_figures_and_their_coupling_reach_the_browser(
             self, tmp_path, monkeypatch):
@@ -775,17 +778,18 @@ class TestBallastTrimReachesTheBrowser:
         project = client.post("/projects", json={"name": "retained"}).json()
         record = fresh.get(project["id"])
         record.document = Document()
-        record.document.compile = lambda: part
 
-        with client.websocket_connect(f"/ws/{project['id']}") as ws:
-            ws.receive_json()
-            ws.receive_json()
-            for kind in ("buoyancy", "ballast_trim"):
-                ws.send_json({"type": "run_analysis", "kind": kind,
-                              "request_id": kind,
-                              "params": {"resolutions": [32, 48]}})
-                msg = self._await_type(ws, "analysis", "error")
-                assert msg["type"] == "analysis", msg
+        with monkeypatch.context() as compiled:
+            compiled.setattr(Document, "compile", lambda self: part)
+            with client.websocket_connect(f"/ws/{project['id']}") as ws:
+                ws.receive_json()
+                ws.receive_json()
+                for kind in ("buoyancy", "ballast_trim"):
+                    ws.send_json({"type": "run_analysis", "kind": kind,
+                                  "request_id": kind,
+                                  "params": {"resolutions": [32, 48]}})
+                    msg = self._await_type(ws, "analysis", "error")
+                    assert msg["type"] == "analysis", msg
 
         assert "retained" in msg, sorted(msg)
         assert "buoyancy" in msg["retained"], (
@@ -1109,17 +1113,17 @@ class TestTheTrustMarksMeanSomething(TestItReachesTheApp):
         project = client.post("/projects", json={"name": name}).json()
         record = fresh.get(project["id"])
         record.document = Document()
-        # The handler compiles the document, so the part is injected by
-        # replacing `compile` rather than by rebuilding it as a node tree --
-        # the geometry under test is not expressible as one.
-        record.document.compile = lambda: part
-
-        with client.websocket_connect(f"/ws/{project['id']}") as ws:
-            ws.receive_json()
-            ws.receive_json()
-            ws.send_json({"type": "run_analysis", "kind": "buoyancy",
-                          "request_id": "buoyancy", "params": params})
-            return self._await_type(ws, "analysis", "error")
+        # The handler compiles an immutable clone of this document. The class
+        # patch reaches that clone too, but must end before a caller compiles
+        # a real seed later in the same test.
+        with monkeypatch.context() as compiled:
+            compiled.setattr(Document, "compile", lambda self: part)
+            with client.websocket_connect(f"/ws/{project['id']}") as ws:
+                ws.receive_json()
+                ws.receive_json()
+                ws.send_json({"type": "run_analysis", "kind": "buoyancy",
+                              "request_id": "buoyancy", "params": params})
+                return self._await_type(ws, "analysis", "error")
 
     def test_a_uniform_part_is_certifiable_and_says_it_is_neutrally_oriented(
             self, tmp_path, monkeypatch):

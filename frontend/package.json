@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "check": "node --experimental-strip-types src/tierDelta.check.ts && node --experimental-strip-types src/tierDiff.check.ts",
+    "check": "node --experimental-strip-types src/tierDelta.check.ts && node --experimental-strip-types src/tierDiff.check.ts && node --experimental-strip-types store.check.mjs && node --experimental-strip-types src/swimmerAnalysis.check.ts",
     "preview": "vite preview"
   },
   "dependencies": {

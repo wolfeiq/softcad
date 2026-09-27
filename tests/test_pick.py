@@ -108,6 +108,7 @@ def test_the_client_only_arms_picking_for_a_provenance_selector():
 
 
 def test_the_client_ignores_a_miss():
+    import re
     from pathlib import Path
 
     store_ts = Path(__file__).resolve().parents[1] / "frontend" / "src" / "store.ts"
@@ -120,4 +121,8 @@ def test_the_client_ignores_a_miss():
             .split("pickFeatureInto: (bcNodeId, point) =>")[1]
             .split("cancelAnalysis:")[0])
     assert "pickFeature(pid, point)" in body, "the wrong slice was taken"
-    assert "if (!hit.inside) return" in body
+    # The miss guard may share its condition with stale-response guards.
+    # The real store's miss AND hit behavior is checked by store.check.mjs.
+    guard = re.search(r"if\s*\([^)]*!hit\.inside[^)]*\)\s*return\b", body)
+    assert guard, "a missed point must return before changing the selector"
+    assert guard.start() < body.index("get().setParam(")

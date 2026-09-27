@@ -84,7 +84,10 @@ def pick_feature(project_id: str, body: PickRequest):
     """
     from ..tree.provenance import geometry_nodes, nearest_source
 
-    record = store.get(project_id)
+    try:
+        record = store.get(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "project not found")
     if record.document.is_empty:
         raise HTTPException(409, "nothing to pick: the document has no features")
     if len(body.point) != 3:
@@ -126,7 +129,10 @@ def get_project(project_id: str):
 
 @router.delete("/{project_id}")
 def delete_project(project_id: str):
-    store.delete(project_id)
+    try:
+        store.delete(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "project not found")
     return {"ok": True}
 
 

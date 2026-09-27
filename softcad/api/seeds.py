@@ -9,6 +9,7 @@ import math
 from ..tree.document import Document
 from ..tree.nodes import (
     AppliedLoadNode,
+    BooleanNode,
     BoxNode,
     FingerActuatorNode,
     FixedSupportNode,
@@ -285,7 +286,36 @@ def closing_gripper(force_per_finger: float = 0.08) -> Document:
     return doc
 
 
+def swimmer() -> Document:
+    """Editable sealed hull with a tail for static flotation studies.
+
+    The cavity is sealed in the geometry; flooded analyses are an explicit
+    alternative assumption. No gait, thrust, or measured silicone batch is
+    implied by this starter shape.
+    """
+    doc = Document()
+    outer = doc.add(BoxNode(name="Hull exterior (mm)",
+                           params={"size": [80.0, 44.0, 32.0], "center": [0.0, 0.0, 0.0]}),
+                    set_root=False)
+    cavity = doc.add(BoxNode(name="Sealed air cavity (mm)",
+                            params={"size": [68.0, 32.0, 20.0], "center": [0.0, 0.0, 0.0]}),
+                     set_root=False)
+    hull = doc.add(BooleanNode(name="Hollow hull", params={"op": "subtract"},
+                               inputs=[doc.get_node(outer), doc.get_node(cavity)]),
+                   set_root=False)
+    tail = doc.add(BoxNode(name="Tail fin (mm)",
+                          params={"size": [26.0, 32.0, 8.0], "center": [-49.0, 0.0, -8.0]}),
+                   set_root=False)
+    body = doc.add(BooleanNode(name="Hull and tail", params={"op": "union"},
+                              inputs=[doc.get_node(hull), doc.get_node(tail)]),
+                   set_root=False)
+    doc.add(MaterialAssignNode(name="Ecoflex 00-30 (datasheet)",
+                               params={"preset": "ecoflex_00_30"}, inputs=[doc.get_node(body)]))
+    return doc
+
+
 SEEDS = {
+    "swimmer": swimmer,
     "closing_gripper": closing_gripper,
     "floppy_tentacle": floppy_tentacle,
     "gripper_finger": gripper_finger,

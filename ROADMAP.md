@@ -1,10 +1,16 @@
 # Roadmap: what an engineer still can't do with this
 
-The tool models soft parts, assigns real materials, and ranks them under load.
-It cannot yet answer the question most soft-robotics work exists to answer:
-**does this gripper pick the thing up?**
+The current approved target is **locomotion and swimmers**. The app now has an
+editable swimmer hull and six static flotation analyses, with qualified results
+and exports. It cannot yet predict swimming thrust, speed or gait: drag, added
+mass, physical time-dependent material response and coupled fluid dynamics remain
+missing. Material presets still describe datasheets, not measured batches.
 
-Everything below is ordered by that gap, not by how interesting it is to build.
+Near-term work is qualification of freeboard/metacentric stability (queue #246 and
+#262), convergence-aware comparisons (#61), remaining rod/fabrication controls,
+and the planned solver/mesher extensions after full physics validation. The older
+gripper-focused milestones below remain capability history, not a replacement
+for that approved priority order. See `AUDIT.md` and `instructions_mary.md`.
 
 ## Capability envelope today
 
@@ -43,30 +49,22 @@ after 1.3 shipped it. Found while orienting, corrected here — a stale
 capability claim in the one document whose whole job is to be precise about
 capability.)*
 
-## Questions that would change this order
+## Product decisions and remaining questions
 
-**These are stop-and-ask, not assume-and-proceed** (rule 8 under "How this
-gets built"). An assumption below is recorded so the reasoning is legible, not
-so the question can be skipped: each one reorders everything after it, and
-answering any of them is worth more than another session of re-measuring a
-ratio. If work is blocked on one, say so and wait rather than picking the
-branch that keeps the loop moving.
+The approved plan records two answers on **2026-09-13**. They replace the
+former pneumatic-gripper assumption and the unanswered material-data question:
 
-1. **What are you building?** Gripper, wearable, locomotion, haptics?
-   *Assuming: a pneumatic gripper.* This is what drives contact to the top.
-2. **Fabrication route?** Cast silicone in printed molds, or direct
-   multi-material print?
-   *Assuming: cast silicone* — molds already exist and grading is secondary.
-3. **Do you have measured material data**, or are datasheet moduli enough?
-   *Assuming: datasheets for now*, so material fitting is Phase 2 not Phase 1.
-4. **What decision must the tool make?** Choose a material, size a chamber,
-   or predict grip force?
-   *Assuming: all three, in that order of maturity.*
-5. **Accuracy bar: ranking (±20%) or certification (±5%)?**
-   *Assuming: ranking now, certification later.* Note this no longer changes
-   the order: P2 elements moved to 1.1 not for accuracy but because thin-wall
-   bending is what pneumatic curl is, and linear tets cannot do it at any
-   tractable mesh density.
+1. **Target: locomotion or swimmer.** Static flotation is available; physical
+   time response and coupled fluid dynamics remain necessary for swimming.
+2. **Material data: nothing measured.** Presets retain their datasheet
+   provenance. The measurement protocol can be prepared, but batch validation
+   and uncertainty cannot be invented.
+
+Fabrication route, the specific design decision to optimise, and its required
+accuracy remain choices for work that depends on them. Ask when such a choice
+would change implementation or priority (rule 8); do not reopen the two answers
+above. The plan favours comparative ranking with the available material data,
+but that does not establish a numerical accuracy band or certify a design.
 
 
 ## Build instructions from Mary — these take priority over the Phase ordering below

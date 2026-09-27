@@ -560,17 +560,18 @@ class TestTheWaterlineReachesTheBrowser:
         project = client.post("/projects", json={"name": "float"}).json()
         record = fresh.get(project["id"])
         record.document = Document()
-        record.document.compile = lambda: part
-
-        with client.websocket_connect(f"/ws/{project['id']}") as ws:
-            ws.receive_json()
-            ws.receive_json()
-            ws.send_json({"type": "run_analysis", "kind": "waterline",
-                          "request_id": "wl", "params": params})
-            msg = ws.receive_json()
-            while msg["type"] == "analysis_progress":
+        # Cover the immutable job clone as well as the original document.
+        with monkeypatch.context() as compiled:
+            compiled.setattr(Document, "compile", lambda self: part)
+            with client.websocket_connect(f"/ws/{project['id']}") as ws:
+                ws.receive_json()
+                ws.receive_json()
+                ws.send_json({"type": "run_analysis", "kind": "waterline",
+                              "request_id": "wl", "params": params})
                 msg = ws.receive_json()
-            return msg
+                while msg["type"] == "analysis_progress":
+                    msg = ws.receive_json()
+                return msg
 
     def _quantity(self, msg, fragment):
         found = [q for q in msg["quantities"] if fragment in q["name"]]
@@ -626,12 +627,12 @@ class TestTheWaterlineReachesTheBrowser:
 
     def test_it_says_plainly_that_it_does_not_answer_capsizing(
             self, tmp_path, monkeypatch):
-        """The metacentric half is absent by design, and a floating readout
-        that did not say so would be read as a stability verdict."""
+        """A sampled small-angle GM must not read as a capsize guarantee."""
         msg = self._run(tmp_path, monkeypatch, _box(),
                         {"resolutions": [24, 32]})
         joined = " ".join(msg["notes"])
-        assert "WHETHER IT STAYS UPRIGHT IS NOT ANSWERED" in joined
+        assert "Small-angle metacentric height GM" in joined
+        assert "finite-angle capsize resistance" in joined
         assert "may still capsize" in joined
 
     def test_the_buoyancy_note_no_longer_claims_nothing_does_this(self):
@@ -644,7 +645,8 @@ class TestTheWaterlineReachesTheBrowser:
 
         source = inspect.getsource(ws._run_buoyancy)
         assert "nothing here does that" not in source
-        assert "`waterline` analysis now does that half" in source
+        assert "`waterline` analysis reports that position" in source
+        assert "small-angle metacentric height" in source
 
     def test_gm_reaches_the_browser_with_its_sign(self, tmp_path, monkeypatch):
         """#260 over the wire. The sign is what a user acts on, so it is what

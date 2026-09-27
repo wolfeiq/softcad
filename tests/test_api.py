@@ -1415,12 +1415,15 @@ def test_creating_from_an_intent_seeds_where_a_seed_fits(tmp_path, monkeypatch):
     doc = client.get(f"/projects/{created['id']}").json()
     assert doc["nodes"], "a seeded morphology came back with an empty tree"
 
-    # and a morphology with no seed gets an empty document rather than the
-    # nearest one -- a swimmer handed a gripper would be edited into shape by
-    # someone who assumed the tool had understood them
+    # Swimmers now have their own editable, material-assigned hollow hull.
     swimmer = client.post("/describe/project",
                           json={"morphology": "swimmer", "name": "jelly"}).json()
-    assert client.get(f"/projects/{swimmer['id']}").json()["nodes"] == []
+    nodes = client.get(f"/projects/{swimmer['id']}").json()["nodes"]
+    assert any(n["name"] == "Sealed air cavity (mm)" for n in nodes)
+    assert any(n["type"] == "MaterialAssign" for n in nodes)
+    crawler = client.post("/describe/project",
+                          json={"morphology": "crawler", "name": "crawler"}).json()
+    assert client.get(f"/projects/{crawler['id']}").json()["nodes"] == []
 
 
 def test_an_unknown_field_is_a_400_not_a_500(tmp_path, monkeypatch):

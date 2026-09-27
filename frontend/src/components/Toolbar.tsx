@@ -124,7 +124,8 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject }: Too
     <div className="toolbar">
       <span className="brand">softcad</span>
 
-      <select value={projectId ?? ''} onChange={(e) => onSwitchProject(e.target.value)}>
+      <select aria-label="Project" title="Choose a project to open or reconnect" value={projectId ?? ''} onChange={(e) => onSwitchProject(e.target.value)}>
+        <option value="" disabled>Select project…</option>
         {projects.map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}

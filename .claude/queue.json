@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 307,
+  "next_id": 308,
   "tasks": [
     {
       "id": 1,
@@ -80,13 +80,20 @@
       "id": 6,
       "seq": 6,
       "front": false,
-      "kind": "question",
-      "title": "Decide the TetGen licence question",
+      "kind": "feature",
+      "title": "Implement approved fTetWild migration after fresh solve-tier validation",
       "why": "DECIDED 2026-09-13: MIGRATE TO fTetWild. The wrapper is MIT and bundles AGPL TetGen, and this removes the obligation rather than paying for it or deferring it. THE ORDER IS NOT OPTIONAL. Migration invalidates every Tier 2 accuracy figure in ROADMAP.md and in report.TIER_ENVELOPES, because all of them were measured on TetGen meshes -- so the solve tier must be green BEFORE the mesher changes, or the re-measurement afterwards has nothing to compare against. The tier completed for the first time on 2026-09-12 (3h51m, four chunks) and its one failure has since been fixed, so that precondition is met as of today but must be re-confirmed at the moment the work starts. Expect this to be several cycles: a mesher swap, then a full re-measurement of every quoted accuracy band, then the envelopes rewritten. Slice it before the loop takes it.\n\nTHE QUESTION AS PARKED, kept because it is half the record: Needs Mary. Parking rather than guessing: every option here reorders the roadmap, and one of them costs money.\n\nConfirmed: MIT wrapper bundling AGPL TetGen. Three exits \u2014 park it, buy the WIAS licence (named in the licence text), or migrate to fTetWild. Migration invalidates every Tier 2 accuracy figure and needs A1 green first. Mary's call, not the loop's.",
       "status": "todo",
       "source": "plan",
       "decision": "MIGRATE TO fTetWild. The wrapper is MIT and bundles AGPL TetGen, and this removes the obligation rather than paying for it or deferring it. THE ORDER IS NOT OPTIONAL. Migration invalidates every Tier 2 accuracy figure in ROADMAP.md and in report.TIER_ENVELOPES, because all of them were measured on TetGen meshes -- so the solve tier must be green BEFORE the mesher changes, or the re-measurement afterwards has nothing to compare against. The tier completed for the first time on 2026-09-12 (3h51m, four chunks) and its one failure has since been fixed, so that precondition is met as of today but must be re-confirmed at the moment the work starts. Expect this to be several cycles: a mesher swap, then a full re-measurement of every quoted accuracy band, then the envelopes rewritten. Slice it before the loop takes it.",
-      "decided_on": "2026-09-13"
+      "decided_on": "2026-09-13",
+      "revisions": [
+        {
+          "title": "Decide the TetGen licence question",
+          "why": "DECIDED 2026-09-13: MIGRATE TO fTetWild. The wrapper is MIT and bundles AGPL TetGen, and this removes the obligation rather than paying for it or deferring it. THE ORDER IS NOT OPTIONAL. Migration invalidates every Tier 2 accuracy figure in ROADMAP.md and in report.TIER_ENVELOPES, because all of them were measured on TetGen meshes -- so the solve tier must be green BEFORE the mesher changes, or the re-measurement afterwards has nothing to compare against. The tier completed for the first time on 2026-09-12 (3h51m, four chunks) and its one failure has since been fixed, so that precondition is met as of today but must be re-confirmed at the moment the work starts. Expect this to be several cycles: a mesher swap, then a full re-measurement of every quoted accuracy band, then the envelopes rewritten. Slice it before the loop takes it.\n\nTHE QUESTION AS PARKED, kept because it is half the record: Needs Mary. Parking rather than guessing: every option here reorders the roadmap, and one of them costs money.\n\nConfirmed: MIT wrapper bundling AGPL TetGen. Three exits \u2014 park it, buy the WIAS licence (named in the licence text), or migrate to fTetWild. Migration invalidates every Tier 2 accuracy figure and needs A1 green first. Mary's call, not the loop's.",
+          "reason": "The 2026-09-13 decision already selects fTetWild; preserve the required fresh solve-tier baseline and subsequent accuracy remeasurement."
+        }
+      ]
     },
     {
       "id": 7,
@@ -4209,10 +4216,22 @@
       "kind": "fix",
       "title": "`test_it_survives_a_foreign_recording_window` ends on `assert len(foreign) >= 0`, which no list can fail",
       "why": "The test's last assertion is `assert len(foreign) >= 0  # shape only`. That is true of every list that has ever existed.\n\nThe comment two lines above makes a REAL, CHECKABLE claim -- \"the foreign window is not robbed of it either: the dispatcher forwards onward, so the warning still reaches whatever was listening\" -- and nothing verifies it. That is the file's stated guarantee that forwarding reaches an ENCLOSING RECORDER, which is the property `pytest.warns` and `recwarn` depend on while a capture is open.\n\nSo the one assertion in the file that cannot fail is attached to the one claim most worth pinning.\n\nIT IS CHEAP TO FIX BECAUSE THE CLAIM IS TRUE: probed, a `catch_warnings(record=True)` window around `capturing()` does receive the warning -- `_PREVIOUS` binds to `warnings._showwarning_orig`, whose body resolves the module-global `_showwarnmsg_impl` at call time, which is the foreign window's `log.append`. So the strict form is green today and would fail if forwarding regressed.\n\nFIX: `assert [str(w.message) for w in foreign] == [\"raised inside a foreign recording window\"]`.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "low",
-      "evidence": "`tests/test_warncapture.py`, last line of `test_it_survives_a_foreign_recording_window`: `assert len(foreign) >= 0  # shape only; the claim above is the one that bites`. Probed: the strict form passes today."
+      "evidence": "`tests/test_warncapture.py`, last line of `test_it_survives_a_foreign_recording_window`: `assert len(foreign) >= 0  # shape only; the claim above is the one that bites`. Probed: the strict form passes today.",
+      "obsolete_why": "The swimmer usability pass replaces the vacuous foreign-warning assertion with the exact expected warning and adds overlapping-lifetime coverage.",
+      "superseded_by": "#307"
+    },
+    {
+      "id": 307,
+      "seq": 307,
+      "front": true,
+      "kind": "feature",
+      "title": "Make swimmer hydrostatics usable end to end",
+      "why": "User requested continued building after the 2026-09-27 audit. Ship an editable swimmer starter and the existing hydrostatic analyses in the UI, with project/result isolation, durable edits and explicit accurate-solver limitations so displayed results belong to the current design. Fix audited correctness defects supporting this workflow; do not claim swimming propulsion or measured-material validation.",
+      "status": "in_progress",
+      "source": "plan"
     }
   ]
 }

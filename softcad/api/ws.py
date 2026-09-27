@@ -8,6 +8,9 @@ undo snapshot and disk save; `commit: true` (drag release) persists.
 from __future__ import annotations
 
 import asyncio
+import contextvars
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import json
 import logging
 import math
@@ -25,9 +28,21 @@ from ..sim.boundary import AppliedLoad, AppliedPressure, FixedSupport, Gravity
 from ..sim.tetmesh import outer_surface_faces, tetrahedralize
 from ..sim.xpbd import DEFAULT_QUALITY, XPBDSolver
 from ..tree.nodes import NODE_TYPES
+from ..tree.document import Document
 from .store import FittedMaterial, ProjectRecord, SolveSnapshot, store
 
 _log = logging.getLogger(__name__)
+_WORKERS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="softcad-analysis")
+
+
+async def _run_in_worker(fn, *args, **kwargs):
+    # Cancelling an await cannot stop native solver code already running.
+    # One worker bounds resource use even if a user cancels and starts again.
+    # Cancellation attempts to discard queued work, but it may already start
+    # before cancellation reaches the executor. Snapshots isolate that work;
+    # _JobSocket suppresses its cancelled results and progress.
+    return await asyncio.get_running_loop().run_in_executor(
+        _WORKERS, contextvars.copy_context().run, partial(fn, *args, **kwargs))
 
 LIVE_RESOLUTION = (48, 48, 48)
 SOLVE_RESOLUTION = 8
@@ -70,16 +85,16 @@ async def handle_ws(websocket: WebSocket, project_id: str) -> None:
         await websocket.close()
         return
 
-    await _send_document(websocket, record)
-    await _send_mesh(websocket, record)
-
     # One long job at a time, dispatched off the receive loop. Everything
     # else is still handled inline: those are milliseconds and ordering
     # matters for them — a `set_param` that overtook the `add_node` before it
     # would edit a node the document does not have yet.
     job: dict = {"task": None, "kind": None}
+    record.connections.add(websocket)
 
     try:
+        await _send_document(_ResponseSocket(websocket, record), record)
+        await _send_mesh(_ResponseSocket(websocket, record), record)
         while True:
             raw = await websocket.receive_text()
             try:
@@ -88,23 +103,28 @@ async def handle_ws(websocket: WebSocket, project_id: str) -> None:
                 await websocket.send_json({"type": "error", "message": "invalid JSON"})
                 continue
 
+            if not isinstance(msg, dict):
+                await websocket.send_json({"type": "error", "message": "a message must be a JSON object"})
+                continue
             mtype = msg.get("type")
             if mtype == "cancel":
-                await _cancel_job(websocket, job)
+                await _cancel_job(_ResponseSocket(websocket, record, msg.get("request_id")), job)
                 continue
 
             if mtype in LONG_RUNNING:
                 await _start_job(websocket, record, msg, job)
                 continue
 
-            await _handle_message(websocket, record, msg)
+            await _handle_message(_ResponseSocket(websocket, record, msg.get("request_id")), record, msg)
     except WebSocketDisconnect:
         pass
     finally:
+        record.connections.discard(websocket)
         # A disconnected client cannot read the result, and the job holds a
         # reference to the record it was solving.
         task = job.get("task")
         if task is not None and not task.done():
+            job.get("execution", {})["cancelled"] = True
             task.cancel()
 
 
@@ -118,38 +138,128 @@ async def handle_ws(websocket: WebSocket, project_id: str) -> None:
 LONG_RUNNING = frozenset({"solve", "animate", "compare_materials", "run_analysis"})
 
 
+class _ResponseSocket:
+    """Tag responses with the document revision and originating command."""
+
+    def __init__(self, websocket, record, request_id=None):
+        self.websocket = websocket
+        self.record = record
+        self.request_id = request_id
+
+    async def send_json(self, payload):
+        payload = {**payload, "revision": self.record.revision}
+        if self.request_id is not None:
+            payload.setdefault("request_id", self.request_id)
+        await self.websocket.send_json(payload)
+
+    async def send_text(self, text):
+        await self.send_json(json.loads(text))
+
+
+class _JobSocket(_ResponseSocket):
+    """Only publish work from an unchanged, uncancelled document snapshot."""
+
+    def __init__(self, websocket, record, working, execution, source):
+        super().__init__(websocket, record, execution["request_id"])
+        self.working = working
+        self.execution = execution
+        self.source = source
+
+    def current(self):
+        return (not self.execution["cancelled"]
+                and self.record.revision == self.working.revision
+                and self.record.document.to_json() == self.source)
+
+    async def send_json(self, payload):
+        if not self.current():
+            return
+        if payload.get("type") in {"solve", "analysis", "animation", "material_comparison"}:
+            # Publish retained data before the client can request an export
+            # or an analysis of this result. Workers only ever touch `working`.
+            self.record.last_solve = self.working.last_solve
+            self.record.last_report = self.working.last_report
+            self.record.reports = dict(self.working.reports)
+            self.record.fitted_materials = dict(self.working.fitted_materials)
+        await super().send_json(payload)
+
+
+async def _broadcast_edit(websocket, record, msg):
+    """Invalidate every viewer of a project, including jobs on other sockets."""
+    execution = record.active_job
+    if execution and not execution["task"].done() and not execution["cancelled"]:
+        execution["cancelled"] = True
+        execution["task"].cancel()
+        try:
+            await _ResponseSocket(execution["socket"], record, execution["request_id"]).send_json({
+                "type": "cancelled", "kind": execution["kind"], "was_running": True,
+            })
+        except (WebSocketDisconnect, RuntimeError):
+            record.connections.discard(execution["socket"])
+    sender = websocket.websocket if isinstance(websocket, _ResponseSocket) else websocket
+    targets = list(record.connections) or [sender]
+    for target in targets:
+        response = _ResponseSocket(target, record, msg.get("request_id"))
+        try:
+            # Preserve the old mesh-only edit reply for untagged API clients.
+            # Current clients request full acknowledgements with request_id;
+            # other viewers always need the updated tree as well as the mesh.
+            if (msg.get("request_id") is not None or target is not sender
+                    or msg.get("type") in {"add_node", "undo", "redo"}):
+                await _send_document(response, record)
+            await _send_mesh(response, record)
+        except (WebSocketDisconnect, RuntimeError):
+            record.connections.discard(target)
+
+
 async def _cancel_job(websocket: WebSocket, job: dict) -> None:
     task = job.get("task")
+    requested = getattr(websocket, "request_id", None)
+    execution = job.get("execution", {})
+    if requested is not None and requested != execution.get("request_id"):
+        await websocket.send_json({"type": "cancelled", "kind": None, "was_running": False})
+        return
     if task is None or task.done():
         await websocket.send_json({"type": "cancelled", "kind": None, "was_running": False})
         return
     kind = job.get("kind")
+    execution["cancelled"] = True
     task.cancel()
-    await websocket.send_json({"type": "cancelled", "kind": kind, "was_running": True})
+    await websocket.send_json({"type": "cancelled", "kind": kind, "was_running": True,
+                               "request_id": execution.get("request_id")})
 
 
 async def _start_job(websocket: WebSocket, record: ProjectRecord, msg: dict, job: dict) -> None:
     """Run one long message off the receive loop.
 
-    Refuses a second concurrent job rather than queueing or replacing it.
-    Two jobs share `record.document`, and the second would recompile it under
-    the first — a race whose symptom is a solve of a shape that never existed,
-    which is exactly the kind of plausible wrong answer this project keeps
-    finding. One at a time, and `cancel` to change your mind.
+    One active request per project, even across connections. Work uses an
+    immutable document copy and is published only while its revision remains
+    current; cancellation also suppresses any late worker progress messages.
     """
-    running = job.get("task")
-    if running is not None and not running.done():
-        await websocket.send_json({
+    active = record.active_job
+    running = active.get("task") if active else None
+    response = _ResponseSocket(websocket, record, msg.get("request_id"))
+    if running is not None and not running.done() and not active["cancelled"]:
+        await response.send_json({
             "type": "error",
-            "message": f"a {job.get('kind')} is already running; send "
-                       "{'type': 'cancel'} first. Two jobs would share one "
-                       "document and could solve a shape that never existed.",
+            "message": f"a {active.get('kind')} is already running for this project; send "
+                       "{'type': 'cancel'} from its connection first, or wait for it to finish.",
         })
         return
 
+    source = record.document.to_json()
+    working = ProjectRecord(record.id, record.name, Document.from_json(source))
+    working.revision = record.revision
+    working.last_solve = record.last_solve
+    working.last_report = record.last_report
+    working.reports = dict(record.reports)
+    working.fitted_materials = dict(record.fitted_materials)
+    execution = {"request_id": msg.get("request_id"), "kind": msg.get("type"),
+                 "cancelled": False, "socket": websocket}
+    response = _JobSocket(websocket, record, working, execution, source)
+
     async def run() -> None:
         try:
-            await _handle_message(websocket, record, msg)
+            await _handle_message(response, working, msg)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # nothing awaits this task, so it reports itself
@@ -161,10 +271,16 @@ async def _start_job(websocket: WebSocket, record: ProjectRecord, msg: dict, job
             # ordinary error message for exactly one test run before this was
             # added, and `str(exc)` alone does not say where.
             _log.exception("job %s failed", msg.get("type"))
-            await websocket.send_json({"type": "error", "message": str(exc)})
+            await response.send_json({"type": "error", "message": str(exc)})
+        finally:
+            if record.active_job is execution:
+                record.active_job = None
 
     job["kind"] = msg.get("type")
     job["task"] = asyncio.create_task(run())
+    execution["task"] = job["task"]
+    job["execution"] = execution
+    record.active_job = execution
 
 
 async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
@@ -178,15 +294,14 @@ async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict
             record.invalidate_solve()
             record.snapshot()
             store.save(record.id)
-            await _send_document(websocket, record)
-            await _send_mesh(websocket, record)
+            await _broadcast_edit(websocket, record, msg)
 
         elif mtype == "set_root":
             record.document.set_root(msg["node_id"])
             record.invalidate_solve()
             record.snapshot()
             store.save(record.id)
-            await _send_mesh(websocket, record)
+            await _broadcast_edit(websocket, record, msg)
 
         elif mtype == "set_param":
             record.document.set_param(msg["node_id"], msg["key"], msg["value"])
@@ -194,17 +309,23 @@ async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict
             if msg.get("commit", True):
                 record.snapshot()
                 store.save(record.id)
-            await _send_mesh(websocket, record)
+            await _broadcast_edit(websocket, record, msg)
 
         elif mtype == "undo":
             if record.undo():
                 record.invalidate_solve()
+                store.save(record.id)
+                await _broadcast_edit(websocket, record, msg)
+            else:
                 await _send_document(websocket, record)
                 await _send_mesh(websocket, record)
 
         elif mtype == "redo":
             if record.redo():
                 record.invalidate_solve()
+                store.save(record.id)
+                await _broadcast_edit(websocket, record, msg)
+            else:
                 await _send_document(websocket, record)
                 await _send_mesh(websocket, record)
 
@@ -346,7 +467,7 @@ async def _send_animation(websocket: WebSocket, record: ProjectRecord, msg: dict
         # first draft said three — in the block that exists to correct a
         # miscount. The check is on `max(E)` over the whole field, so one
         # rigid node trips it for the part: see #68.)
-        animation, solver_notes = await asyncio.to_thread(
+        animation, solver_notes = await _run_in_worker(
             _capturing_solver_notes,
             _run_animation, field, bcs, mode, frames, resolution, report
         )
@@ -451,7 +572,7 @@ async def _send_material_comparison(
         # a stiff fitted material raises — "the solve will under-stiffen it and
         # report too much deflection" — reached the server log and stopped
         # there, on the one path whose entire output is deflection.
-        comparison, solver_notes = await asyncio.to_thread(
+        comparison, solver_notes = await _run_in_worker(
             _capturing_solver_notes,
             _run_comparison, field, bcs, names, frames, resolution, report
         )
@@ -690,8 +811,9 @@ def _capturing_solver_notes(fn, *args, **kwargs):
     it is marked at 250 seconds wall clock -- so
     adjusting a parameter mid-solve routed that solve's mesh warning, with its
     measured grading numbers, into a node's notes, or lost it. Nothing forced
-    the two to be one person either: the one-job guard is a per-connection
-    local and nothing serialises one session's solve against another's.
+    the two to be one person either: the one-job guard was a per-connection
+    local and nothing then serialised one session's solve against another's.
+    Jobs now have a project-wide guard and share one numerical worker.
 
     `warncapture.capturing` routes by the ident of the thread that RAISED the
     warning, so no session can see another's, and forwards everything to the
@@ -750,9 +872,11 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
     from every slider movement would just queue up stale work.
     """
     if record.document.is_empty:
-        await websocket.send_json({"type": "solve", "vertices": [], "tets": [], "displacement": []})
+        await websocket.send_json({"type": "error", "message": "nothing to solve: add geometry and a FixedSupport first"})
         return
 
+    source_json = record.document.to_json()
+    source_revision = record.revision
     field = record.document.compile()
     bcs = record.document.boundary_conditions()
     if not any(isinstance(bc, FixedSupport) for bc in bcs):
@@ -777,7 +901,7 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
 
     try:
         if tier == 2:
-            (mesh, result), solver_notes = await asyncio.to_thread(
+            (mesh, result), solver_notes = await _run_in_worker(
                 _capturing_solver_notes,
                 _run_tier2,
                 field,
@@ -787,7 +911,7 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
                 order,
             )
         else:
-            (mesh, result), solver_notes = await asyncio.to_thread(
+            (mesh, result), solver_notes = await _run_in_worker(
                 _capturing_solver_notes,
                 _run_tier1,
                 field,
@@ -804,6 +928,9 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
         await websocket.send_json({"type": "error", "message": f"solve failed: {exc}"})
         return
 
+    if record.revision != source_revision or record.document.to_json() != source_json:
+        await websocket.send_json({"type": "error", "message": "design changed during the solve; run it again"})
+        return
     if not np.isfinite(result.positions).all():
         await websocket.send_json({"type": "error", "message": "solve diverged; try a coarser load or finer quality"})
         return
@@ -815,7 +942,7 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
     # that invalidation fired.
     record.last_solve = SolveSnapshot(
         mesh=mesh, result=result, quality=quality,
-        document_json=record.document.to_json(),
+        document_json=source_json,
     )
 
     magnitude = np.linalg.norm(result.displacement, axis=1)
@@ -1066,7 +1193,7 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
     # app.
     component = params.get("component")
     response = params.get("response", "peak_displacement")
-    sweep, solver_notes = await asyncio.to_thread(
+    sweep, solver_notes = await _run_in_worker(
         _capturing_solver_notes,
         sweep_document, record.document, node_id, parameter, values,
         response=response,
@@ -1098,7 +1225,7 @@ async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) 
     # swept parameter and so does not cancel from the slope. Meshing without
     # solving, which is cheap beside the 2N solves already done.
     try:
-        elongations = await asyncio.to_thread(
+        elongations = await _run_in_worker(
             sweep_cell_elongations, record.document, node_id, parameter, values,
             resolution=DEFAULT_SWEEP_RESOLUTION,
             component=None if component is None else int(component),
@@ -1319,7 +1446,7 @@ async def _run_material_table(websocket, record, params: dict, request_id) -> No
     await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
                                "done": 0, "total": total})
 
-    comparison, solver_notes = await asyncio.to_thread(
+    comparison, solver_notes = await _run_in_worker(
         _capturing_solver_notes,
         compare_materials, field, bcs, materials,
         int(params.get("resolution", COMPARE_RESOLUTION)),
@@ -1417,7 +1544,7 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
         result = solver.solve_to_rest(max_steps=int(params.get("max_steps", 60)))
         return float(strain_report(mesh.vertices, mesh.tets, result.positions).peak)
 
-    other, solver_notes = await asyncio.to_thread(_capturing_solver_notes, alternate_peak)
+    other, solver_notes = await _run_in_worker(_capturing_solver_notes, alternate_peak)
     await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
                                "done": total, "total": total})
 
@@ -1695,7 +1822,7 @@ async def _run_chamber_fill(websocket, record, params: dict, request_id) -> None
 
         return cavity_compliance(volume_at, sample_kpa)
 
-    compliance, solver_notes = await asyncio.to_thread(_capturing_solver_notes, measure)
+    compliance, solver_notes = await _run_in_worker(_capturing_solver_notes, measure)
 
     rest_mm3 = compliance.reference_volume
     if rest_mm3 <= 0:
@@ -2167,7 +2294,7 @@ async def _run_level_trim(websocket, record, params: dict, request_id) -> None:
                 level_trim(field, resolution=fine_res, **common))
 
     try:
-        (coarse, fine), solver_notes = await asyncio.to_thread(
+        (coarse, fine), solver_notes = await _run_in_worker(
             _capturing_solver_notes, run)
     except ValueError as exc:
         await websocket.send_json({
@@ -2536,17 +2663,11 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
     swimmer is not, and its centre of buoyancy is the centroid of the SUBMERGED
     PORTION ONLY -- a different point, on a body that changes with the answer.
 
-    **The metacentric criterion is deliberately absent.** `GM = KB + BM - KG`
-    needs the waterplane's second moment, and the waterplane of the sealed
-    reading is the ENVELOPE cross-section while a slice of the field can only
-    see the SOLID one -- measured at the solved waterline on `pneunet_finger`,
-    430 enclosed-void cells against 448 part-solid ones. Filling the slice in
-    2D to repair that fails in the unsafe direction, because a 3D-sealed void
-    is always 2D-enclosed and the converse is false: an open-topped cup sliced
-    below its rim reads 0 enclosed cells in 3D and 256 from a 2D fill, which is
-    invented waterplane area, a larger BM, and a capsizing part called stable.
-    So this route answers the vertical question completely and refuses the
-    rotational one rather than guessing at it.
+    Small-angle metacentric height uses the waterplane's second moment and
+    the 3D enclosed-cavity classification. A slice filled in 2D would invent
+    displacement in an open cup. The sampled height band supplies a separate
+    qualification gate; the result does not solve a freely rotating body's
+    equilibrium attitude or predict finite-angle capsize.
 
     **The convergence gate sits on DRAFT and FREEBOARD, not on the waterline
     height.** `waterline_mm` is a coordinate in whatever frame the user drew
@@ -2583,7 +2704,7 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
                 waterline(field, resolution=fine_res, **common))
 
     try:
-        (coarse, fine), solver_notes = await asyncio.to_thread(
+        (coarse, fine), solver_notes = await _run_in_worker(
             _capturing_solver_notes, run)
     except ValueError as exc:
         await websocket.send_json({
@@ -2781,11 +2902,11 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
             "resolutions. That is not the same as floating level — it is the "
             "tool declining to claim either way.")
     notes.append(
-        "WHETHER IT STAYS UPRIGHT IS NOT ANSWERED. That needs the metacentric "
-        "height, GM = KB + BM - KG, whose BM is the waterplane's second moment "
-        "over the displaced volume — and the waterplane of a sealed-cavity part "
-        "is the envelope cross-section, which a slice of the distance field "
-        "cannot see. A part this reports as floating may still capsize.")
+        "Small-angle metacentric height GM is reported when the waterplane "
+        "can be sampled; read its qualification mark and uncertainty. Positive "
+        "GM alone does not establish a freely floating equilibrium attitude, "
+        "finite-angle capsize resistance, wave response or stability after "
+        "deformation. A part this reports as floating may still capsize.")
     if fine.root_is_interval:
         # THE ENDS, NOT A WIDTH AND A CLAIM ABOUT THE MIDDLE. This said "the
         # figure above is its middle" until #245, and it is not: `V(z)` is
@@ -2945,7 +3066,7 @@ async def _run_convergence(websocket, record, params: dict, request_id) -> None:
 
         return convergence_study(solve_at, resolutions)
 
-    report, solver_notes = await asyncio.to_thread(_capturing_solver_notes, study)
+    report, solver_notes = await _run_in_worker(_capturing_solver_notes, study)
 
     from ..report import Quantity
 
@@ -3139,7 +3260,7 @@ async def _run_curl_curve(websocket, record, params: dict, request_id) -> None:
         return actuator_curve(solve_at, pressures, axis=axis, plane=plane,
                               bins=int(params.get("bins", 12)))
 
-    curve, solver_notes = await asyncio.to_thread(_capturing_solver_notes, sweep)
+    curve, solver_notes = await _run_in_worker(_capturing_solver_notes, sweep)
 
     curvatures = [abs(r.curvature) for r in curve.reports]
     spread = plateau_spread(pressures, curve.response)
@@ -3352,7 +3473,7 @@ async def _run_inverse_design(websocket, record, params: dict, request_id) -> No
             max_evaluations=max_evaluations)
 
     try:
-        result, solver_notes = await asyncio.to_thread(_capturing_solver_notes, search)
+        result, solver_notes = await _run_in_worker(_capturing_solver_notes, search)
     except ValueError as exc:
         # An unreachable target is the common one, and `solve_for_target` says
         # what range *is* achievable -- which is the useful half of the answer
@@ -3509,7 +3630,7 @@ async def _run_fraction_sensitivity(websocket, record, params: dict, request_id)
         return fraction_gradient(snapshot.mesh, bcs, snapshot.result,
                                  model=model, coeffs=coeffs)
 
-    (gradients, report), solver_notes = await asyncio.to_thread(
+    (gradients, report), solver_notes = await _run_in_worker(
         _capturing_solver_notes, measure)
 
     vertices = np.asarray(snapshot.mesh.vertices, dtype=float)
@@ -3639,7 +3760,7 @@ async def _run_load_sensitivity(websocket, record, params: dict, request_id) -> 
         return load_gradient(snapshot.mesh, bcs, snapshot.result,
                              model=model, coeffs=coeffs)
 
-    (gradients, contributions, report), solver_notes = await asyncio.to_thread(
+    (gradients, contributions, report), solver_notes = await _run_in_worker(
         _capturing_solver_notes, measure)
 
     built = load_sensitivity_quantities(gradients, contributions, report,
@@ -3734,7 +3855,7 @@ async def _run_interface_strain(websocket, record, params: dict, request_id) -> 
                                  field.material, contrast_threshold=threshold)
         return other.peak
 
-    other_peak, solver_notes = await asyncio.to_thread(_capturing_solver_notes, alternate)
+    other_peak, solver_notes = await _run_in_worker(_capturing_solver_notes, alternate)
     await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
                                "done": total, "total": total})
 
@@ -3925,7 +4046,7 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
                     f"{sorted(DEFORMATION_MODES)}")
             data = {m: (list(v["stretch"]), list(v["stress"]))
                     for m, v in modes_in.items()}
-            fit = await asyncio.to_thread(
+            fit = await _run_in_worker(
                 fit_modes, data, model, name,
                 int(params.get("ogden_terms", 2)),
                 int(params.get("starts", 24)), int(params.get("seed", 0)))
@@ -3942,7 +4063,7 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
             #
             # `fit_modes` with one mode is the same least-squares solve for the
             # linear laws and routes Ogden to the same search `fit_ogden` wraps.
-            fit = await asyncio.to_thread(
+            fit = await _run_in_worker(
                 fit_modes, {"uniaxial": (list(curve[0]), list(curve[1]))},
                 model, name, int(params.get("ogden_terms", 2)),
                 int(params.get("starts", 24)), int(params.get("seed", 0)))
@@ -4056,7 +4177,7 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
     persisted = None
     if params.get("persist"):
         try:
-            material = await asyncio.to_thread(
+            material = await _run_in_worker(
                 material_from_fit, fit, name,
                 float(params.get("nu", 0.499)), float(params.get("rho", 1070.0)),
                 bool(params.get("strict", True)))
@@ -4230,7 +4351,7 @@ async def _run_cavity_load(websocket, record, params: dict, request_id) -> None:
                 displaced_volume(field, resolution=fine_res))
 
     try:
-        (coarse, fine), solver_notes = await asyncio.to_thread(
+        (coarse, fine), solver_notes = await _run_in_worker(
             _capturing_solver_notes, run)
     except ValueError as exc:
         await websocket.send_json({
@@ -4473,7 +4594,7 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
                 buoyancy(field, resolution=fine_res, **common))
 
     try:
-        (coarse, fine), solver_notes = await asyncio.to_thread(
+        (coarse, fine), solver_notes = await _run_in_worker(
             _capturing_solver_notes, run)
     except ValueError as exc:
         # No material, or bounds a coarse lattice never saw. Both messages say
@@ -4596,9 +4717,9 @@ async def _run_buoyancy(websocket, record, params: dict, request_id) -> None:
     notes.append(
         "Fully submerged. A FLOATING part is a different calculation — its "
         "centre of buoyancy is the centroid of the submerged portion only — "
-        "and the `waterline` analysis now does that half. The metacentric "
-        "criterion that decides whether a floating part stays upright is still "
-        "not built; `waterline` says so itself.")
+        "and the `waterline` analysis reports that position and a sampled "
+        "small-angle metacentric height, with its own qualification checks. "
+        "The submerged separation reported here is not a floating stability test.")
     notes.append(
         "Hydrostatics, not fluid physics. This changes no solve: a submerged "
         "part is still solved exactly as a part in air, with no added mass and "
@@ -4817,7 +4938,7 @@ async def _run_mass_properties(websocket, record, params: dict, request_id) -> N
                 mass_properties(field, resolution=fine_res, bounds=bounds))
 
     try:
-        (coarse, fine), solver_notes = await asyncio.to_thread(
+        (coarse, fine), solver_notes = await _run_in_worker(
             _capturing_solver_notes, run)
     except ValueError as exc:
         # `tight_bounds` raises on a part its coarse lattice never sees -- a
@@ -4995,7 +5116,7 @@ async def _run_rod(websocket, record, params: dict, request_id) -> None:
                             max_steps=int(params.get("max_steps", 400)))
 
     try:
-        (centreline, properties, result), solver_notes = await asyncio.to_thread(
+        (centreline, properties, result), solver_notes = await _run_in_worker(
             _capturing_solver_notes, run)
     except ValueError as exc:
         # `reduce_to_rod` refuses a support narrower than two nodes, among
@@ -5315,7 +5436,7 @@ async def _run_ballast_trim(websocket, record, params: dict, request_id) -> None
                 buoyancy(field, resolution=fine_res, **common))
 
     try:
-        (coarse, fine), solver_notes = await asyncio.to_thread(
+        (coarse, fine), solver_notes = await _run_in_worker(
             _capturing_solver_notes, run)
     except ValueError as exc:
         await websocket.send_json({

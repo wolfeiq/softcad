@@ -2,7 +2,15 @@
 
 The repository has substantial CAD and simulation functionality, but it does not yet meet the approved swimmer goal. This audit found eleven reproducible correctness defects, including cases where results are displayed for the wrong design or an accurate solve silently omits contact. Passing the existing checks does not cover these failures.
 
-Scope: working tree initially at `556c15d`, including all pending changes. The reviewed pending work was committed as `af2be32`. The defects below remain open; this was an assessment, with completion of the pending warning fix rather than a rewrite of the application.
+Scope: working tree initially at `556c15d`, including all pending changes. The reviewed pending work was committed as `af2be32`. The findings below record the audited state; implementation progress is noted separately below.
+
+## Implementation update — swimmer usability pass
+
+All eleven findings now have implementation changes and regression coverage: project path containment; explicit accurate-solver contact refusal; immutable/revision-checked jobs; frontend project/result isolation; warning-capture lifetime handling; development API routing; error cleanup; durable undo/redo; P2 material Poisson ratios; and positioned pattern instances. Warning lifecycle isolation covers the application’s own capture windows; arbitrary foreign global warning contexts with crossing lifetimes remain outside that contract.
+
+The app also has an editable swimmer starter and all six static flotation controls. Browser verification covered every analysis, salinity controls, sealed/flooded cavities, cancellation, project switching and edit/undo. The displayed HTML report link was fetched and its contents checked over HTTP; all six immediate HTML exports also have wire-level regression coverage. Existing qualification design questions #61, #246 and #262 remain open; this pass does not claim swimming propulsion, collapse resistance, or measured-material validation. The historical reproductions below describe the pre-fix behavior.
+
+Implementation validation: **1,710 default tests passed, one Windows symlink test skipped**, reconciled across serial batches and targeted reruns after fixture/source-check updates. The focused core run passed 40 tests, including two marked P2 tests; frontend build, lint and checks passed, including 18 executable store/route checks. The documented STL example remains watertight. The full `slow`/`solve` tier was not run, so these results do not satisfy the mesher migration's full physics-validation prerequisite. Independent code review returned no new findings.
 
 ## Pending changes assessed and committed
 
@@ -15,7 +23,7 @@ Scope: working tree initially at `556c15d`, including all pending changes. The r
 
 There is a separate, preexisting concurrency defect in warning capture, documented as finding 6. It is present both before and after the committed propagation fix.
 
-## Confirmed defects
+## Historical confirmed defects
 
 P1 means high priority because it can corrupt files or silently misrepresent a simulation/design. P2 means an important functional or correctness defect. These are audit priorities, not claims that every path is deployed publicly.
 
@@ -111,15 +119,15 @@ Required change: evaluate transformed copies or introduce a correct source frame
 
 The original priority order in `instructions_mary.md` is not the whole current agenda. [PROBLEMS.md:302](C:/Users/mothe/Documents/softcad/PROBLEMS.md:302) records the original authoring/analysis phases as completed. [LOOP.md:60](C:/Users/mothe/Documents/softcad/.claude/LOOP.md:60) points to the approved plan, which records the later **locomotion/swimmer** choice, no measured material data, and the decision to migrate the mesher. [PRODUCT.md:3](C:/Users/mothe/Documents/softcad/PRODUCT.md:3) explicitly labels itself target architecture rather than a work order.
 
-Recommended order:
+Current order after the usability pass:
 
-1. **Fix the correctness boundaries above**, particularly path containment, contact refusal, document revision checks, and frontend result lifecycle. Resolve the existing blocked certification work: #61, #246 freeboard, and #262 metacentric-stability gating. #184 identifies the recurring need for a shared trust policy.
-2. **Expose existing swimmer analyses.** The backend registers 19 analysis kinds; the frontend has request methods for 12. Missing controls include `ballast_trim`, `waterline`, `level_trim`, and `cavity_load`, plus `rod` and `mass_properties`. `material_fit` is also absent but deliberately deferred. Wall-thickness/shrinkage controls and the modulus-gradient route remain other known integration gaps. Existing backend hydrostatics should become usable before being rebuilt.
+1. **Resolve the remaining qualification work:** #61, #246 freeboard, and #262 metacentric-stability gating. These remain blocked design questions. #184 identifies the recurring need for a shared trust policy. The eleven implementation defects above have fixes in this pass.
+2. **Finish the remaining controls.** All six static swimmer analyses now have controls and report exports; 17 of 19 backend analysis kinds are reachable from controls. `rod` remains absent, and `material_fit` is deliberately deferred without measured data. Wall-thickness/shrinkage controls and the modulus-gradient route remain other known integration gaps.
 3. **Build the missing swimmer physics.** Static buoyancy, depth loads, and cavity calculations do not predict swimming. [describe.py:284](C:/Users/mothe/Documents/softcad/softcad/describe.py:284) explicitly cannot assess thrust/speed: drag, added mass, fluid dynamics, physical viscoelastic timing, and gait/control are missing. Surrogate/data generation and measured-material ingestion remain longer-term gaps; with no measurements available, do not invent material distributions or validation claims.
 4. **Execute the already approved mesher migration after validation.** [Approved plan:131](C:/Users/mothe/.claude/plans/ok-yes-gp-step-gentle-panda.md:131) records fTetWild as decided. First obtain fresh green solve-tier evidence; then migrate and remeasure Tier 2 accuracy envelopes. The existing figures were measured with TetGen and cannot simply be retained.
-5. **Repair agenda drift.** At audit start there were 160 todo fixes, one question, and zero queued features; the cadence command reported FEATURE DUE. The queue's old “Decide TetGen” wording no longer reflects the decision. PROBLEMS still describes some now-implemented waterline/cavity work as absent and understates the missing UI controls. Separate missing UI from missing physics and avoid rebuilding completed work.
+5. **Keep the agenda current.** At audit start there were 160 todo fixes, one question, and zero queued features; the cadence command reported FEATURE DUE. This pass adds the swimmer feature milestone, updates the decided mesher task, and corrects the stale waterline/cavity and gripper-priority descriptions. Preserve the distinction between missing controls and missing physics.
 
-## Verification and limits
+## Original audit verification and limits
 
 - Warning/tree/analysis-note tests: **51 passed, 2 deselected**. The strengthened integration test also failed as expected when the historical dispatcher was substituted in memory.
 - API/job/snapshot/queue/CI/documentation checks: **182 passed, 31 deselected** in 350.66 seconds. Together the two focused runs passed **233 tests**. Temporary-directory permission errors on sandboxed attempts were resolved by rerunning these checks with approved sandbox access.

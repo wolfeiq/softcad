@@ -494,15 +494,16 @@ class TestItReachesTheApp:
         assert "solve first" in msg["message"]
 
     def test_the_app_can_launch_it(self):
-        """Registry and launcher, checked against the source: the frontend has
-        no component test runner, so nothing else would catch a kind that the
-        server accepts and the app cannot send."""
+        """Check panel wiring and the generic action's registered kind.
+
+        The real store lifecycle is exercised by frontend/store.check.mjs.
+        """
         from pathlib import Path
 
         frontend = Path(__file__).resolve().parents[1] / "frontend" / "src"
         store = (frontend / "store.ts").read_text(encoding="utf-8")
         panel = (frontend / "components" / "SweepPanel.tsx").read_text(encoding="utf-8")
-        assert "kind: 'fraction_sensitivity'" in store, "nothing sends the request"
+        assert "runAnalysis('fraction_sensitivity'," in store, "nothing sends the request"
         assert "runFractionSensitivity" in panel, "the panel has no launcher"
         assert "fraction_sensitivity: 'Fraction sensitivity'" in panel, (
             "the retained-report list would show the raw kind name")

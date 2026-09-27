@@ -8,6 +8,7 @@ import DescribePanel from './components/DescribePanel'
 import FeatureTreePanel from './components/FeatureTreePanel'
 import ParamPanel from './components/ParamPanel'
 import SweepPanel from './components/SweepPanel'
+import SwimmerPanel from './components/SwimmerPanel'
 import Viewport from './components/Viewport'
 import StiffnessLegend from './components/StiffnessLegend'
 import Transport from './components/Transport'
@@ -27,17 +28,24 @@ async function ensureProjectExists(): Promise<ProjectSummary[]> {
     bootstrapPromise = (async () => {
       let list = await listProjects()
       if (list.length === 0) {
-        await createProject('gripper finger', 'gripper_finger')
+        await createProject('swimmer hull', 'swimmer')
         list = await listProjects()
       }
       return list
-    })()
+    })().catch((error) => {
+      bootstrapPromise = null
+      throw error
+    })
   }
   return bootstrapPromise
 }
 
 export default function App() {
   const [projects, setProjects] = useState<ProjectSummary[]>([])
+  const [projectError, setProjectError] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+  const [bootAttempt, setBootAttempt] = useState(0)
+  const projectId = useDocStore((s) => s.projectId)
   const connect = useDocStore((s) => s.connect)
   const disconnect = useDocStore((s) => s.disconnect)
 
@@ -45,22 +53,46 @@ export default function App() {
     let cancelled = false
     ensureProjectExists().then((list) => {
       if (cancelled) return
+      setProjectError(null)
       setProjects(list)
       connect(list[0].id)
+    }).catch((error) => {
+      if (!cancelled) setProjectError(String(error.message ?? error))
     })
     return () => {
       cancelled = true
       disconnect()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [bootAttempt])
 
   async function handleNewProject() {
-    const name = window.prompt('Project name?', 'untitled') ?? 'untitled'
-    const project = await createProject(name)
-    const list = await listProjects()
-    setProjects(list)
-    connect(project.id)
+    const name = window.prompt('Project name?', 'untitled')
+    if (name === null) return
+    await handleCreateProject(name.trim() || 'untitled')
+  }
+
+  async function handleCreateProject(name: string, seed?: string) {
+    if (creating) return
+    setCreating(true)
+    setProjectError(null)
+    try {
+      const project = await createProject(name, seed)
+      setProjects(await listProjects())
+      connect(project.id)
+    } catch (error) {
+      setProjectError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  function handleNewSwimmer() {
+    let name = 'swimmer hull'
+    for (let suffix = 2; projects.some((project) => project.name === name); suffix++) {
+      name = `swimmer hull ${suffix}`
+    }
+    return handleCreateProject(name, 'swimmer')
   }
 
   function handleSwitchProject(id: string) {
@@ -78,6 +110,10 @@ export default function App() {
   return (
     <div className="app">
       <Toolbar projects={projects} onNewProject={handleNewProject} onSwitchProject={handleSwitchProject} />
+      {projectError && <div className="project-error" role="alert">
+        Could not load or create the project: {projectError}
+        {!projects.length && <button onClick={() => setBootAttempt((attempt) => attempt + 1)}>Retry</button>}
+      </div>}
       <div className="main">
         <div className="left-column">
           <DescribePanel onCreated={handleDescribed} />
@@ -89,6 +125,7 @@ export default function App() {
           <Transport />
         </div>
         <div className="right-rail">
+          <SwimmerPanel key={projectId} creating={creating} onCreateSwimmer={handleNewSwimmer} />
           <ParamPanel />
           <SweepPanel />
         </div>

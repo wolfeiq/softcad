@@ -1,16 +1,14 @@
 import { create } from 'zustand'
-import { pickFeature, wsUrl } from './api'
+import { pickFeature, wsUrl } from './api.ts'
 import type {
   AnalysisMessage, FeatureNodeData, ParamValue, ServerMessage } from './types'
-import { retainBaseline, type SolveData } from './tierDelta'
+import { retainBaseline, type SolveData } from './tierDelta.ts'
 
-// Re-exported so components keep importing their store-adjacent helpers from
-// one place; the logic lives in `tierDelta.ts` so a check can call it without
-// standing up this store. This comment used to explain WHY node can run
-// that file and could not run this one, and was wrong about it twice.
-// `tierDiff.ts`'s header has the rule and the measurements behind it.
-export { solveDelta, tierLabel, type SolveDelta } from './tierDelta'
-export type { SolveData } from './tierDelta'
+// Keep component imports stable while the numerical comparison helpers also
+// remain independently testable. Explicit .ts imports let the real store run
+// under Node's type stripping in store.check.mjs as well as through Vite.
+export { solveDelta, tierLabel, type SolveDelta } from './tierDelta.ts'
+export type { SolveData } from './tierDelta.ts'
 
 interface MeshData {
   vertices: Float32Array
@@ -107,6 +105,7 @@ interface DocState {
   analysis: AnalysisMessage | null
   analysisRunning: boolean
   analysisProgress: { done: number; total: number } | null
+  runAnalysis: (kind: string, params: Record<string, unknown>) => void
   runSweep: (params: {
     node_id: string
     parameter: string
@@ -168,352 +167,422 @@ interface DocState {
 }
 
 let socket: WebSocket | null = null
+let revision: number | null = null
+let documentSignature: string | null = null
+let documentEpoch = 0
+let mutationSequence = 0
+const pendingMutations = new Map<string, number>()
+type JobKind = 'solve' | 'animate' | 'compare_materials' | 'run_analysis'
+let activeJob: { id: string; kind: JobKind } | null = null
 
-function send(msg: Record<string, unknown>) {
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify(msg))
-  }
+// A fresh id for every invocation, including repeated runs of the same kind.
+// Client-wide uniqueness also distinguishes our edit acknowledgements from
+// another connection's edits broadcast by the server.
+// getRandomValues also works on a development server reached over plain HTTP;
+// randomUUID is only available in a secure context.
+const clientId = Array.from(crypto.getRandomValues(new Uint32Array(4)),
+  (value) => value.toString(16).padStart(8, '0')).join('')
+let requestSequence = 0
+const requestId = () => clientId + ':' + ++requestSequence
+
+function send(msg: Record<string, unknown>): boolean {
+  if (!socket || socket.readyState !== WebSocket.OPEN) return false
+  socket.send(JSON.stringify(msg))
+  return true
 }
 
-export const useDocStore = create<DocState>((set, get) => ({
+const idleJobs = () => ({
+  solving: false,
+  animating: false,
+  animationProgress: null,
+  analysisRunning: false,
+  analysisProgress: null,
+})
+
+const derivedState = () => ({
+  ...idleJobs(),
+  solve: null,
+  baselineSolve: null,
+  animation: null,
+  comparison: null,
+  analysis: null,
+  playing: false,
+  frameIndex: 0,
+})
+
+const projectState = () => ({
+  ...derivedState(),
   projectId: null,
   projectName: '',
   nodes: {},
   order: [],
   nodeNotes: {},
-  analysis: null,
-  analysisRunning: false,
-  analysisProgress: null,
   rootId: null,
   selectedNodeId: null,
   mesh: null,
-  status: 'disconnected',
   errorMessage: null,
-  viewMode: 'solid',
-  solve: null,
-  baselineSolve: null,
-  solving: false,
+  viewMode: 'solid' as ViewMode,
   showSolved: true,
-  fitToken: 0,
-  animation: null,
-  animating: false,
-  animationProgress: null,
-  frameIndex: 0,
-  playing: false,
-  comparison: null,
+})
 
-  connect: (projectId: string) => {
-    get().disconnect()
-    set({ projectId, status: 'connecting', errorMessage: null, mesh: null, solve: null, baselineSolve: null })
+/** Initial progress estimates; the server replaces these with actual totals. */
+function analysisTotal(kind: string, params: Record<string, unknown>): number | null {
+  const count = (key: string) => Array.isArray(params[key]) ? params[key].length : 0
+  switch (kind) {
+    case 'parameter_sweep': return 2 * count('values')
+    case 'curl_curve': return 2 * count('pressures')
+    case 'convergence': return count('resolutions')
+    case 'material_table': return params.materials ? count('materials') : 3
+    case 'chamber_fill': return 3
+    case 'inverse_design': return 24
+    case 'buoyancy':
+    case 'mass_properties': return 2
+    case 'strain_margin':
+    case 'interface_strain':
+    case 'load_sensitivity':
+    case 'fraction_sensitivity':
+    case 'depth_envelope': return 1
+    default: return null
+  }
+}
 
-    const ws = new WebSocket(wsUrl(projectId))
-    socket = ws
+export const useDocStore = create<DocState>((set, get) => {
+  const invalidate = (cancel = true) => {
+    if (cancel && activeJob) send({ type: 'cancel', request_id: activeJob.id })
+    activeJob = null
+    documentEpoch++
+    set(derivedState())
+  }
 
-    ws.onopen = () => set({ status: 'connected' })
-    ws.onclose = () => set({ status: 'disconnected' })
-    ws.onerror = () => set({ status: 'error' })
+  const mutate = (msg: Record<string, unknown>) => {
+    const id = requestId()
+    pendingMutations.set(id, ++mutationSequence)
+    if (!send({ ...msg, request_id: id })) {
+      pendingMutations.delete(id)
+      set({ errorMessage: 'Connect to a project before editing.' })
+    }
+  }
 
-    ws.onmessage = (event) => {
-      const msg = JSON.parse(event.data) as ServerMessage
-      if (msg.type === 'document') {
-        const nodes: Record<string, FeatureNodeData> = {}
-        for (const n of msg.nodes) nodes[n.id] = n
-        set((state) => ({
-          projectName: msg.name,
-          nodes,
-          order: msg.order,
-          rootId: msg.root,
-          nodeNotes: msg.notes ?? {},
-          selectedNodeId: state.selectedNodeId && nodes[state.selectedNodeId] ? state.selectedNodeId : msg.root,
-        }))
-      } else if (msg.type === 'mesh') {
-        set({
-          mesh: {
+  const beginJob = (kind: JobKind, params: Record<string, unknown>): boolean => {
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      set({ errorMessage: 'Connect to a project before running a calculation.' })
+      return false
+    }
+    if (activeJob) {
+      set({ errorMessage: 'A calculation is already running. Wait for it to finish or cancel it first.' })
+      return false
+    }
+    const id = requestId()
+    activeJob = { id, kind }
+    send({ ...params, type: kind, request_id: id })
+    set({ errorMessage: null })
+    return true
+  }
+
+  return {
+    ...projectState(),
+    status: 'disconnected',
+    fitToken: 0,
+
+    connect: (projectId) => {
+      get().disconnect()
+      set({ projectId, status: 'connecting' })
+      const ws = new WebSocket(wsUrl(projectId))
+      socket = ws
+
+      ws.onopen = () => {
+        if (socket === ws) set({ status: 'connected' })
+      }
+      ws.onclose = () => {
+        if (socket !== ws) return
+        const errorMessage = get().errorMessage ?? 'Connection closed. Reopen the project to reconnect.'
+        get().disconnect()
+        set({ errorMessage })
+      }
+      ws.onerror = () => {
+        if (socket !== ws) return
+        get().disconnect()
+        set({ status: 'error', errorMessage: 'Connection failed. Reopen the project to reconnect.' })
+      }
+
+      ws.onmessage = (event) => {
+        if (socket !== ws) return
+        let msg: ServerMessage
+        try {
+          msg = JSON.parse(event.data) as ServerMessage
+        } catch {
+          activeJob = null
+          set({ ...idleJobs(), errorMessage: 'The server sent an unreadable response. Please retry.' })
+          return
+        }
+
+        if (msg.type === 'document' || msg.type === 'mesh') {
+          const ownSequence = pendingMutations.get(msg.request_id ?? '')
+          const ownMutation = ownSequence !== undefined
+          // Old broadcasts must not roll a newer document backwards.
+          if (msg.revision !== undefined && revision !== null && msg.revision < revision) {
+            if (msg.type === 'mesh') pendingMutations.delete(msg.request_id ?? '')
+            return
+          }
+          const nextSignature = msg.type === 'document'
+            ? JSON.stringify([msg.name, msg.root, msg.order, msg.nodes]) : null
+          const changed = msg.revision !== undefined
+            ? revision !== null && msg.revision !== revision
+            : nextSignature !== null && documentSignature !== null && nextSignature !== documentSignature
+          if (changed && !ownMutation) {
+            invalidate()
+            set({ mesh: null })
+          }
+          if (msg.revision !== undefined) revision = msg.revision
+          if (msg.type === 'mesh') pendingMutations.delete(msg.request_id ?? '')
+          // A slider can have several acknowledgements in flight. Do not
+          // replace its newest optimistic edit with an older acknowledgement.
+          if (ownSequence !== undefined && ownSequence < mutationSequence) return
+
+          if (msg.type === 'document') {
+            documentSignature = nextSignature
+            const nodes: Record<string, FeatureNodeData> = {}
+            for (const n of msg.nodes) nodes[n.id] = n
+            set((state) => ({
+              projectName: msg.name,
+              nodes,
+              order: msg.order,
+              rootId: msg.root,
+              nodeNotes: msg.notes ?? {},
+              selectedNodeId: state.selectedNodeId && nodes[state.selectedNodeId] ? state.selectedNodeId : msg.root,
+            }))
+          } else {
+            set({
+              mesh: {
+                vertices: Float32Array.from(msg.vertices),
+                faces: Uint32Array.from(msg.faces),
+                stiffness: msg.stiffness?.length ? Float32Array.from(msg.stiffness) : null,
+              },
+            })
+          }
+          return
+        }
+
+        if (msg.type === 'error') {
+          // An old failure must not stop a newer request's spinner.
+          if (msg.request_id && msg.request_id !== activeJob?.id) {
+            if (!pendingMutations.delete(msg.request_id)) return
+            set({ errorMessage: msg.message })
+            return
+          }
+          activeJob = null
+          set({ ...idleJobs(), errorMessage: msg.message })
+          return
+        }
+
+        // Every job response is matched to its invocation, not just its kind.
+        // That also excludes results delivered after cancel/edit/reconnect.
+        if (!activeJob || msg.request_id !== activeJob.id) return
+        // A mutation cancels work before its new document is broadcast. Its
+        // cancellation therefore legitimately carries a newer revision.
+        if (msg.type === 'cancelled') {
+          activeJob = null
+          set(idleJobs())
+          return
+        }
+        if (msg.revision !== undefined && revision !== null && msg.revision !== revision) return
+
+        if (msg.type === 'solve_started') {
+          set({ solving: true, errorMessage: null })
+        } else if (msg.type === 'solve') {
+          activeJob = null
+          const next: SolveData = {
             vertices: Float32Array.from(msg.vertices),
             faces: Uint32Array.from(msg.faces),
-            stiffness: msg.stiffness?.length ? Float32Array.from(msg.stiffness) : null,
-          },
-        })
-      } else if (msg.type === 'solve_started') {
-        set({ solving: true, errorMessage: null })
-      } else if (msg.type === 'solve') {
-        const next: SolveData = {
-          vertices: Float32Array.from(msg.vertices),
-          faces: Uint32Array.from(msg.faces),
-          displacementNormalized: Float32Array.from(msg.displacementNormalized),
-          maxDisplacement: msg.maxDisplacement,
-          converged: msg.converged,
-          steps: msg.steps,
-          quality: msg.quality,
-          notes: msg.notes ?? [],
+            displacementNormalized: Float32Array.from(msg.displacementNormalized),
+            maxDisplacement: msg.maxDisplacement,
+            converged: msg.converged,
+            steps: msg.steps,
+            quality: msg.quality,
+            notes: msg.notes ?? [],
+          }
+          set((state) => ({
+            solving: false,
+            showSolved: true,
+            solve: next,
+            baselineSolve: retainBaseline(state.solve, state.baselineSolve, next),
+            animation: null,
+            comparison: null,
+            playing: false,
+            frameIndex: 0,
+          }))
+        } else if (msg.type === 'animation_started') {
+          set({ animating: true, errorMessage: null, animationProgress: { done: 0, total: msg.frames } })
+        } else if (msg.type === 'animation_progress') {
+          set({ animationProgress: { done: msg.done, total: msg.total } })
+        } else if (msg.type === 'animation') {
+          activeJob = null
+          set({
+            animating: false,
+            animationProgress: null,
+            playing: true,
+            frameIndex: 0,
+            solve: null,
+            baselineSolve: null,
+            comparison: null,
+            animation: {
+              mode: msg.mode,
+              faces: Uint32Array.from(msg.faces),
+              frames: msg.frames.map((f) => Float32Array.from(f)),
+              displacement: msg.displacement.map((d) => Float32Array.from(d)),
+              labels: msg.labels,
+              notes: msg.notes ?? [],
+              peakDisplacement: msg.peakDisplacement,
+            },
+          })
+        } else if (msg.type === 'comparison_started') {
+          set({
+            animating: true,
+            errorMessage: null,
+            animationProgress: { done: 0, total: msg.materials.length * msg.frames },
+          })
+        } else if (msg.type === 'material_comparison') {
+          activeJob = null
+          set({
+            animating: false,
+            animationProgress: null,
+            playing: true,
+            frameIndex: 0,
+            solve: null,
+            baselineSolve: null,
+            animation: null,
+            comparison: {
+              faces: Uint32Array.from(msg.faces),
+              labels: msg.labels,
+              peakDisplacement: msg.peakDisplacement,
+              notes: msg.notes ?? [],
+              certifiable: msg.certifiable ?? false,
+              materials: msg.materials.map((m) => ({
+                name: m.name,
+                youngsModulus: m.youngsModulus,
+                peak: m.peak,
+                frames: m.frames.map((f) => Float32Array.from(f)),
+                displacement: m.displacement.map((d) => Float32Array.from(d)),
+              })),
+            },
+          })
+        } else if (msg.type === 'analysis_progress') {
+          set({ analysisProgress: { done: msg.done, total: msg.total } })
+        } else if (msg.type === 'analysis') {
+          activeJob = null
+          set({ analysis: msg, analysisRunning: false, analysisProgress: null })
         }
-        set((state) => ({
-          solving: false,
-          showSolved: true,
-          solve: next,
-          // Demote the outgoing result to the baseline when it came from a
-          // different QUALITY. Re-running the SAME quality is a repeat rather
-          // than a comparison, so it keeps whichever other quality is already
-          // held — otherwise a second click of Solve would quietly erase the
-          // contrast by making both slots the same quality.
-          baselineSolve: retainBaseline(state.solve, state.baselineSolve, next),
-        }))
-      } else if (msg.type === 'animation_started') {
-        set({ animating: true, errorMessage: null, animationProgress: { done: 0, total: msg.frames } })
-      } else if (msg.type === 'animation_progress') {
-        set({ animationProgress: { done: msg.done, total: msg.total } })
-      } else if (msg.type === 'animation') {
-        set({
-          animating: false,
-          animationProgress: null,
-          playing: true,
-          frameIndex: 0,
-          // a played animation supersedes a static solve; showing both would
-          // put two overlapping surfaces in the viewport
-          solve: null,
-          animation: {
-            mode: msg.mode,
-            faces: Uint32Array.from(msg.faces),
-            frames: msg.frames.map((f) => Float32Array.from(f)),
-            displacement: msg.displacement.map((d) => Float32Array.from(d)),
-            labels: msg.labels,
-            notes: msg.notes ?? [],
-            peakDisplacement: msg.peakDisplacement,
-          },
-        })
-      } else if (msg.type === 'comparison_started') {
-        set({
-          animating: true,
-          errorMessage: null,
-          animationProgress: { done: 0, total: msg.materials.length * msg.frames },
-        })
-      } else if (msg.type === 'material_comparison') {
-        set({
-          animating: false,
-          animationProgress: null,
-          playing: true,
-          frameIndex: 0,
-          // a comparison replaces both — three deforming parts plus a solve
-          // would be four overlapping surfaces in one viewport
-          solve: null,
-          animation: null,
-          comparison: {
-            faces: Uint32Array.from(msg.faces),
-            labels: msg.labels,
-            peakDisplacement: msg.peakDisplacement,
-            notes: msg.notes ?? [],
-            // `?? true` would be the wrong default here, unlike `notes ?? []`:
-            // a payload that omits the flag would be presented as certified.
-            certifiable: msg.certifiable ?? false,
-            materials: msg.materials.map((m) => ({
-              name: m.name,
-              youngsModulus: m.youngsModulus,
-              peak: m.peak,
-              frames: m.frames.map((f) => Float32Array.from(f)),
-              displacement: m.displacement.map((d) => Float32Array.from(d)),
-            })),
-          },
-        })
-      } else if (msg.type === 'analysis_progress') {
-        set({ analysisProgress: { done: msg.done, total: msg.total } })
-      } else if (msg.type === 'analysis') {
-        set({ analysis: msg, analysisRunning: false, analysisProgress: null })
-      } else if (msg.type === 'cancelled') {
-        set({ analysisRunning: false, analysisProgress: null })
-      } else if (msg.type === 'error') {
-        set({ errorMessage: msg.message, solving: false, animating: false, animationProgress: null })
       }
-    }
-  },
+    },
 
-  disconnect: () => {
-    socket?.close()
-    socket = null
-  },
+    disconnect: () => {
+      const previous = socket
+      socket = null
+      previous?.close()
+      activeJob = null
+      revision = null
+      documentSignature = null
+      pendingMutations.clear()
+      documentEpoch++
+      set((state) => ({ ...projectState(), status: 'disconnected', fitToken: state.fitToken + 1 }))
+    },
 
-  setViewMode: (mode) => set({ viewMode: mode }),
+    setViewMode: (mode) => set({ viewMode: mode }),
+    fitView: () => set((state) => ({ fitToken: state.fitToken + 1 })),
 
-  fitView: () => set((state) => ({ fitToken: state.fitToken + 1 })),
+    requestAnimation: (mode, frames) => {
+      if (beginJob('animate', { mode, frames })) {
+        set({ animating: true, animationProgress: { done: 0, total: frames } })
+      }
+    },
+    setFrame: (index) => set({ frameIndex: index }),
+    setPlaying: (playing) => set({ playing }),
+    clearAnimation: () => set({ animation: null, playing: false, frameIndex: 0 }),
 
-  requestAnimation: (mode, frames) => {
-    set({ animating: true, errorMessage: null, animationProgress: { done: 0, total: frames } })
-    send({ type: 'animate', mode, frames })
-  },
+    requestComparison: (materials) => {
+      if (beginJob('compare_materials', materials ? { materials } : {})) {
+        set({ animating: true, animationProgress: null })
+      }
+    },
+    clearComparison: () => set({ comparison: null, playing: false, frameIndex: 0 }),
 
-  setFrame: (index) => set({ frameIndex: index }),
-  setPlaying: (playing) => set({ playing }),
-  clearAnimation: () => set({ animation: null, playing: false, frameIndex: 0 }),
+    runAnalysis: (kind, params) => {
+      if (!beginJob('run_analysis', { kind, params })) return
+      const total = analysisTotal(kind, params)
+      set({ analysis: null, analysisRunning: true,
+            analysisProgress: total === null ? null : { done: 0, total } })
+    },
+    runSweep: (params) => get().runAnalysis('parameter_sweep', params),
+    runMaterialTable: (materials) => get().runAnalysis('material_table', materials ? { materials } : {}),
+    runChamberFill: (params) => get().runAnalysis('chamber_fill', params),
+    runInverseDesign: (params) => get().runAnalysis('inverse_design', params),
+    runInterfaceStrain: () => get().runAnalysis('interface_strain', {}),
+    runLoadSensitivity: () => get().runAnalysis('load_sensitivity', {}),
+    runFractionSensitivity: () => get().runAnalysis('fraction_sensitivity', {}),
+    runBuoyancy: (cavitiesFlooded = false) => get().runAnalysis('buoyancy', { cavities_flooded: cavitiesFlooded }),
+    runDepthEnvelope: (depthM, water) => get().runAnalysis('depth_envelope', {
+      depth_m: depthM, ...(water ? { water } : {}),
+    }),
+    runCurlCurve: (pressures, axis) => get().runAnalysis('curl_curve', { pressures, axis }),
+    runConvergence: (resolutions, response) => get().runAnalysis('convergence', { resolutions, response }),
+    runStrainMargin: (elongationAtBreak) => get().runAnalysis('strain_margin',
+      elongationAtBreak !== undefined ? { elongation_at_break: elongationAtBreak } : {}),
 
-  requestComparison: (materials) => {
-    set({ animating: true, errorMessage: null, animationProgress: null })
-    send(materials ? { type: 'compare_materials', materials } : { type: 'compare_materials' })
-  },
-  clearComparison: () => set({ comparison: null, playing: false, frameIndex: 0 }),
+    pickFeatureInto: (bcNodeId, point) => {
+      const pid = get().projectId
+      const epoch = documentEpoch
+      const ws = socket
+      if (!pid) return
+      pickFeature(pid, point)
+        .then((hit) => {
+          if (socket !== ws || documentEpoch !== epoch || !hit.inside) return
+          if (!get().nodes[bcNodeId]) return
+          get().setParam(bcNodeId, 'selector_params', { node_id: hit.node_id }, true)
+        })
+        .catch((err) => {
+          if (socket === ws && documentEpoch === epoch) set({ errorMessage: String(err) })
+        })
+    },
+    cancelAnalysis: () => {
+      if (activeJob) send({ type: 'cancel', request_id: activeJob.id })
+      activeJob = null
+      set(idleJobs())
+    },
+    clearAnalysis: () => set({ analysis: null, analysisProgress: null }),
 
-  runSweep: (params) => {
-    // A sweep is 2N solves. It clears the previous result rather than
-    // leaving it on screen under a spinner, because a stale exponent beside
-    // a running job reads as the answer to the job that is running.
-    set({ analysis: null, analysisRunning: true, errorMessage: null,
-          analysisProgress: { done: 0, total: 2 * params.values.length } })
-    send({ type: 'run_analysis', kind: 'parameter_sweep', request_id: 'sweep', params })
-  },
-  runMaterialTable: (materials) => {
-    // Solves once per material, so the total is N rather than a sweep's 2N.
-    const count = materials?.length ?? 3
-    set({ analysis: null, analysisRunning: true, errorMessage: null,
-          analysisProgress: { done: 0, total: count } })
-    send({ type: 'run_analysis', kind: 'material_table', request_id: 'materials',
-           params: materials ? { materials } : {} })
-  },
-  runChamberFill: (params) => {
-    // Two compliance samples plus the zero reference — the server's
-    // COMPLIANCE_SAMPLE_FRACTIONS, mirrored so the bar is right from the first
-    // frame rather than snapping when the first progress message lands.
-    set({ analysis: null, analysisRunning: true, errorMessage: null,
-          analysisProgress: { done: 0, total: 3 } })
-    send({ type: 'run_analysis', kind: 'chamber_fill', request_id: 'fill', params })
-  },
-  runInverseDesign: (params) => {
-    // Bisection halves the bracket each step and stops early once it is
-    // tighter than the noise supports, so the server's cap is an upper bound
-    // rather than a plan. The bar therefore usually finishes short.
-    set({ analysis: null, analysisRunning: true, errorMessage: null,
-          analysisProgress: { done: 0, total: 24 } })
-    send({ type: 'run_analysis', kind: 'inverse_design', request_id: 'inverse', params })
-  },
-  runInterfaceStrain: () => {
-    // Reuses the retained solve and adds one at a second resolution, the same
-    // shape as strain margin.
-    set({ analysis: null, analysisRunning: true, errorMessage: null,
-          analysisProgress: { done: 0, total: 1 } })
-    send({ type: 'run_analysis', kind: 'interface_strain', request_id: 'interface',
-           params: {} })
-  },
-  runLoadSensitivity: () => {
-    // total 1 and it means it: this analysis runs NO solve (nor does
-    // runFractionSensitivity below, which is built the same way).
-    // The adjoint reuses the stiffness the retained solve already built, so
-    // the progress bar exists to say "working", not to count solves.
-    set({ analysis: null, analysisRunning: true, errorMessage: null,
-          analysisProgress: { done: 0, total: 1 } })
-    send({ type: 'run_analysis', kind: 'load_sensitivity', request_id: 'loads',
-           params: {} })
-  },
-  runFractionSensitivity: () => {
-    // Like runLoadSensitivity, total 1 and no solve: one adjoint against the
-    // stiffness the retained solve already built, covering every element at
-    // once. The bar says "working", it does not count solves.
-    set({ analysis: null, analysisRunning: true, errorMessage: null,
-          analysisProgress: { done: 0, total: 1 } })
-    send({ type: 'run_analysis', kind: 'fraction_sensitivity', request_id: 'fractions',
-           params: {} })
-  },
-  runBuoyancy: (cavitiesFlooded = false) => {
-    // Two grids, like mass properties: the gap between them IS the reported
-    // uncertainty, so the bar counts two integrations rather than saying
-    // "working".
-    set({ analysis: null, analysisRunning: true, errorMessage: null,
-          analysisProgress: { done: 0, total: 2 } })
-    send({ type: 'run_analysis', kind: 'buoyancy', request_id: 'buoyancy',
-           params: { cavities_flooded: cavitiesFlooded } })
-  },
-  runDepthEnvelope: (depthM, water) => {
-    // No solve and no grid -- rho*g*h in three stated numbers -- so the bar is
-    // one step and is finished before it renders. It goes through the same
-    // progress path as every other kind anyway, because the panel's running
-    // state clears on the analysis message and not on a timer.
-    set({ analysis: null, analysisRunning: true, errorMessage: null,
-          analysisProgress: { done: 0, total: 1 } })
-    send({ type: 'run_analysis', kind: 'depth_envelope', request_id: 'depth',
-           params: { depth_m: depthM, ...(water ? { water } : {}) } })
-  },
-  runCurlCurve: (pressures, axis) => {
-    // Two solves per pressure — mirror.solve_debiased runs both cell-split
-    // handednesses. Counting one would leave the bar at half and looking stuck.
-    set({ analysis: null, analysisRunning: true, errorMessage: null,
-          analysisProgress: { done: 0, total: 2 * pressures.length } })
-    send({ type: 'run_analysis', kind: 'curl_curve', request_id: 'curl',
-           params: { pressures, axis } })
-  },
-  runConvergence: (resolutions, response) => {
-    // One solve per resolution, so the bar is exact from the first frame.
-    set({ analysis: null, analysisRunning: true, errorMessage: null,
-          analysisProgress: { done: 0, total: resolutions.length } })
-    send({ type: 'run_analysis', kind: 'convergence', request_id: 'convergence',
-           params: { resolutions, response } })
-  },
-  runStrainMargin: (elongationAtBreak) => {
-    // One extra solve, at a second resolution: the peak magnitude cannot be
-    // quoted from a single mesh, and the server refuses to mark it otherwise.
-    set({ analysis: null, analysisRunning: true, errorMessage: null,
-          analysisProgress: { done: 0, total: 1 } })
-    send({ type: 'run_analysis', kind: 'strain_margin', request_id: 'strain',
-           params: elongationAtBreak ? { elongation_at_break: elongationAtBreak } : {} })
-  },
-  pickFeatureInto: (bcNodeId, point) => {
-    const pid = get().projectId
-    if (!pid) return
-    pickFeature(pid, point)
-      .then((hit) => {
-        // A miss still resolves to the nearest feature, so ignoring it here
-        // is what stops a click on empty space silently re-anchoring a
-        // boundary condition to whichever feature happened to be closest.
-        if (!hit.inside) return
-        get().setParam(bcNodeId, 'selector_params', { node_id: hit.node_id }, true)
-      })
-      .catch((err) => set({ errorMessage: String(err) }))
-  },
-  cancelAnalysis: () => {
-    send({ type: 'cancel' })
-    set({ analysisRunning: false, analysisProgress: null })
-  },
-  clearAnalysis: () => set({ analysis: null, analysisProgress: null }),
+    requestSolve: (quality) => {
+      if (beginJob('solve', { quality })) set({ solving: true })
+    },
+    setShowSolved: (show) => set({ showSolved: show }),
+    selectNode: (id) => set({ selectedNodeId: id }),
 
-  requestSolve: (quality) => {
-    set({ solving: true, errorMessage: null })
-    send({ type: 'solve', quality })
-  },
-
-  setShowSolved: (show) => set({ showSolved: show }),
-
-  selectNode: (id) => set({ selectedNodeId: id }),
-
-  setParam: (nodeId, key, value, commit) => {
-    // optimistic local update so the param panel feels responsive even
-    // before the recompiled mesh streams back. The solve result is dropped
-    // because it describes the pre-edit geometry — keeping it on screen
-    // would show a deflection that belongs to a shape no longer displayed.
-    set((state) => ({
-      solve: null,
-      baselineSolve: null,
-      animation: null,
-      comparison: null,
-      playing: false,
-      nodes: {
-        ...state.nodes,
-        [nodeId]: { ...state.nodes[nodeId], params: { ...state.nodes[nodeId].params, [key]: value } },
-      },
-    }))
-    send({ type: 'set_param', node_id: nodeId, key, value, commit })
-  },
-
-  addNode: (nodeType, params, inputIds, name) => {
-    set({ solve: null, baselineSolve: null, animation: null, comparison: null, playing: false })
-    send({ type: 'add_node', node_type: nodeType, params, input_ids: inputIds, name, set_root: true })
-  },
-
-  setRootNode: (nodeId) => {
-    set({ rootId: nodeId, solve: null, baselineSolve: null, animation: null, comparison: null, playing: false })
-    send({ type: 'set_root', node_id: nodeId })
-  },
-
-  undo: () => {
-    set({ solve: null, baselineSolve: null, animation: null, comparison: null, playing: false })
-    send({ type: 'undo' })
-  },
-  redo: () => {
-    set({ solve: null, baselineSolve: null, animation: null, comparison: null, playing: false })
-    send({ type: 'redo' })
-  },
-}))
+    setParam: (nodeId, key, value, commit) => {
+      if (!get().nodes[nodeId]) return
+      invalidate()
+      set((state) => ({
+        nodes: {
+          ...state.nodes,
+          [nodeId]: { ...state.nodes[nodeId], params: { ...state.nodes[nodeId].params, [key]: value } },
+        },
+      }))
+      mutate({ type: 'set_param', node_id: nodeId, key, value, commit })
+    },
+    addNode: (nodeType, params, inputIds, name) => {
+      invalidate()
+      mutate({ type: 'add_node', node_type: nodeType, params, input_ids: inputIds, name, set_root: true })
+    },
+    setRootNode: (nodeId) => {
+      invalidate()
+      set({ rootId: nodeId })
+      mutate({ type: 'set_root', node_id: nodeId })
+    },
+    undo: () => {
+      invalidate()
+      mutate({ type: 'undo' })
+    },
+    redo: () => {
+      invalidate()
+      mutate({ type: 'redo' })
+    },
+  }
+})

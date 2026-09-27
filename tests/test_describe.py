@@ -173,10 +173,8 @@ class TestTheStartingPointIsHonestAboutHavingNone:
         assert "editable" in how
 
     def test_a_morphology_with_no_seed_returns_none(self):
-        """Handing a swimmer the nearest seed -- a gripper -- would be edited
-        into shape by someone who assumed the tool had understood them, and the
-        geometry would carry a provenance that never matched the intent."""
-        seed, how = starting_point(Intent(morphology="swimmer"))
+        """A morphology without its own starter should not get a gripper."""
+        seed, how = starting_point(Intent(morphology="crawler"))
         assert seed is None
         assert "authored from primitives" in how
 

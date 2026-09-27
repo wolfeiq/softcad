@@ -119,6 +119,8 @@ jobs:
         working-directory: frontend
       - run: npx oxlint src
         working-directory: frontend
+      - run: npm run check
+        working-directory: frontend
 
   solve:
     name: solve tier

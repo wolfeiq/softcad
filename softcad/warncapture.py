@@ -14,15 +14,25 @@ it is marked at 250 seconds wall clock, most of which is that window — while `
 -> `compile()`. ONE PERSON ADJUSTING A PARAMETER DURING THEIR
 OWN SOLVE was enough to route that solve's mesh warning, carrying its measured
 grading numbers, into a node's notes — or to lose it. And nothing forced the two
-sessions to be one person: the one-job-at-a-time guard is a per-connection
-local, and nothing serialises one session's solve against another's.
-(`_LOCK` below guards this module's own install and is not that.)
+sessions to be one person: the one-job-at-a-time guard was a per-connection
+local, and nothing then serialised one session's solve against another's.
+Jobs now have a project-wide guard and share one numerical worker; document
+compilation on the event loop can still overlap the worker's warning capture.
+(`_LOCK` below guards this module's warning lifecycle, not numerical jobs.)
 
 **WHAT THIS DOES INSTEAD.** One `showwarning` handler for the process, routing
 each warning to a stack of collectors registered for the thread that raised it,
-and forwarding every warning onward to whatever handler was in place before. No
+and forwarding every warning onward to the handler in place when the shared
+capture window began. No
 thread can see another's warnings, because routing is by `get_ident()` and a
 registry entry is pushed and popped on the same thread inside one call.
+
+The process-wide warning state has one shared lifetime: the first capture
+saves it and the last capture restores it. Independent `catch_warnings`
+windows are unsafe even without `record=True`: if A enters, B enters, then A
+exits first, A restores the original handler while B is still collecting.
+The active-capture count prevents both handler and filter restoration until
+every collector has finished.
 
 **A STACK PER THREAD, NOT A SLOT**, because the captures nest: a sweep runs
 `doc.compile()` inside the worker thread that is already inside a solve capture.
@@ -41,6 +51,12 @@ around every test item.** Installing once at import therefore produces a
 dispatcher that works in production and returns empty notes under the entire
 test suite. Measured both ways; re-asserting at entry is what makes the two
 agree.
+
+Reinstalling the dispatcher does not change that shared upstream handler.
+A nested foreign context may temporarily install another handler, but it
+must not redirect the enclosing solve's server log after that context ends.
+Foreign contexts around the entire shared window are supported; arbitrary
+foreign contexts whose exits cross the shared window's last exit are not.
 
 **FORWARDING IS NOT OPTIONAL.** `Document._compile` states the rule this module
 inherits — *"capturing must not be the same as swallowing"* — though it no
@@ -62,17 +78,17 @@ from typing import Dict, List
 __all__ = ["capturing", "install"]
 
 #: Collector stacks, keyed by the ident of the thread that registered them.
-#: Read and written only from the owning thread apart from `_dispatch`, which
-#: reads the entry for the thread it is already running on.
+#: Mutated under `_LOCK`; dispatch reads only the current thread's stack.
 _REGISTRY: Dict[int, List[List[warnings.WarningMessage]]] = {}
 
-#: The handler in place when this module first installed itself. Everything
-#: routed is forwarded here, so capturing never means swallowing.
+#: Upstream handler for the shared window, pinned until its last capture
+#: exits. A new window picks up its own current recording/logging handler.
 _PREVIOUS = None
 
-#: Guards `_PREVIOUS` only. The registry needs no lock: every mutation happens
-#: on the thread that owns the entry.
-_LOCK = threading.Lock()
+#: One shared warning-state window, regardless of thread or nesting order.
+_ACTIVE = 0
+_WINDOW = None
+_LOCK = threading.RLock()
 
 
 def _dispatch(message, category, filename, lineno, file=None, line=None):
@@ -127,15 +143,17 @@ def install() -> None:
 
     RE-ASSERTED RATHER THAN INSTALLED ONCE, because any `catch_warnings`
     window in the process displaces it — pytest opens one around every test.
-    `_PREVIOUS` is captured only the first time, so re-entering never chains
-    the dispatcher onto itself.
+    A new shared window picks up the current upstream handler. During an
+    active window, reinstall the dispatcher without changing that upstream:
+    a nested foreign handler must not hijack the enclosing solve's log.
+    Never chain the dispatcher onto itself.
     """
     global _PREVIOUS
     with _LOCK:
-        if _PREVIOUS is None:
-            current = warnings.showwarning
-            _PREVIOUS = None if current is _dispatch else current
-    warnings.showwarning = _dispatch
+        current = warnings.showwarning
+        if _ACTIVE == 0 and current is not _dispatch:
+            _PREVIOUS = current
+        warnings.showwarning = _dispatch
 
 
 @contextmanager
@@ -145,41 +163,30 @@ def capturing():
     The list is filled as warnings arrive rather than at exit, so a caller
     that wants a partial record after an exception can still read it.
     """
+    global _ACTIVE, _WINDOW
     collected: List[warnings.WarningMessage] = []
     ident = threading.get_ident()
-    stack = _REGISTRY.setdefault(ident, [])
-    stack.append(collected)
-    # THE FILTER STATE STILL HAS TO BE "always", AND THAT PART IS UNAVOIDABLY
-    # GLOBAL. Python remembers which warnings a location has already raised
-    # and stays silent the second time, so without this the same analysis run
-    # twice reports its mesh warnings once -- a note lost between solves.
-    #
-    # Scoping it with `catch_warnings()` is safe for the defect this module
-    # exists to fix: a global filter makes MORE warnings fire, and every one
-    # of them is still routed to the thread that raised it. What is NOT safe
-    # is `record=True`, which is what redirects other threads' warnings into
-    # one collector -- that is the part this replaces.
-    #
-    # `install()` IS CALLED HERE, NOT AT IMPORT, and what matters is that it
-    # runs on every ENTRY to this function. Hoisting it just above the `with`
-    # leaves ROUTING DURING THE CAPTURE unchanged -- a mutation run confirmed
-    # that, and it is why no test objects -- because assigning
-    # `warnings.showwarning` is what resets the internal route a foreign
-    # `record=True` window installs, and that happens either way before any
-    # warning can be raised.
-    #
-    # IT IS NOT FULLY EQUIVALENT, AND AN EARLIER COMMENT HERE CLAIMED IT WAS.
-    # `catch_warnings().__exit__` restores whatever `showwarning` held at
-    # entry, so calling `install()` INSIDE leaves the process as it found it,
-    # while hoisting leaves the dispatcher installed process-wide forever.
-    # Inside is the tidier of the two, and "equivalent for routing" is the
-    # honest claim rather than "provably equivalent".
+    with _LOCK:
+        if _ACTIVE == 0:
+            # This is one process-wide window, NOT a window per thread.
+            # Its exit may run on a different thread from its entry.
+            _WINDOW = warnings.catch_warnings()
+            _WINDOW.__enter__()
+        # Repeated warnings must reach every solve, even at the same source
+        # location. Reassert both routing and filtering after foreign contexts.
+        warnings.simplefilter("always")
+        install()
+        stack = _REGISTRY.setdefault(ident, [])
+        stack.append(collected)
+        _ACTIVE += 1
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("always")
-            install()
-            yield collected
+        yield collected
     finally:
-        stack.pop()
-        if not stack:
-            _REGISTRY.pop(ident, None)
+        with _LOCK:
+            stack.pop()
+            if not stack:
+                _REGISTRY.pop(ident, None)
+            _ACTIVE -= 1
+            if _ACTIVE == 0:
+                _WINDOW.__exit__(None, None, None)
+                _WINDOW = None

@@ -34,6 +34,8 @@ from typing import Tuple
 
 import numpy as np
 
+from .xpbd import DEFAULT_POISSON
+
 #: Edges of a tetrahedron, in the order their midpoint nodes are numbered.
 EDGES: Tuple[Tuple[int, int], ...] = ((0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3))
 
@@ -237,7 +239,7 @@ def solve_static_p2(
     bcs,
     model: str = "neo_hookean",
     coeffs=None,
-    poisson_override=None,
+    poisson_override=DEFAULT_POISSON,
     max_iterations: int = 200,
     tolerance: float = 1e-8,
 ):
@@ -267,16 +269,17 @@ def solve_static_p2(
     )
     from .tetmesh import surface_faces
     from .tier2 import (
-        DEFAULT_POISSON,
         Tier2Result,
         _deviatoric_energy,
         _invariants,
         _converged,
         _stiffness_scale,
         _resolve_coefficients,
+        validate_boundary_conditions,
     )
     from .xpbd import MM_TO_M
 
+    validate_boundary_conditions(bcs)
     nodes_mm, elements, edges = build_p2(mesh.vertices, mesh.tets)
     rest = nodes_mm * MM_TO_M
     n_nodes = len(rest)
@@ -288,9 +291,9 @@ def solve_static_p2(
     # the shared cap because the bulk modulus otherwise runs thousands of
     # times the shear modulus and wrecks the conditioning. Pass `None`
     # explicitly to solve at the material's own value and accept the cost.
-    if poisson_override is None:
-        poisson_override = DEFAULT_POISSON
-    nu = np.clip(np.full(len(mesh.tets), poisson_override), 0.0, 0.4999)
+    nu = (np.clip(np.full(len(mesh.tets), poisson_override), 0.0, 0.4999)
+          if poisson_override is not None
+          else np.clip(np.asarray(mesh.poisson_ratio), 0.0, 0.4995))
     E = np.asarray(mesh.youngs_modulus, dtype=np.float64)
     mu = E / (2.0 * (1.0 + nu))
     bulk = E / (3.0 * (1.0 - 2.0 * nu))

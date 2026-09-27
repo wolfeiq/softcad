@@ -74,7 +74,7 @@ MORPHOLOGIES: Dict[str, Dict[str, object]] = {
     "swimmer": {
         "summary": "a body propelled through fluid — a bell, a fin, a jet",
         "library": None,
-        "seed": None,
+        "seed": "swimmer",
     },
     "crawler": {
         "summary": "a body propelled against a surface",

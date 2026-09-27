@@ -236,7 +236,128 @@ def test_it_survives_a_foreign_recording_window():
         "not being re-asserted inside the capture")
     # And the foreign window is not robbed of it either: the dispatcher
     # forwards onward, so the warning still reaches whatever was listening.
-    assert len(foreign) >= 0  # shape only; the claim above is the one that bites
+    assert [str(w.message) for w in foreign] == [
+        "raised inside a foreign recording window"]
+
+
+def test_overlapping_captures_survive_out_of_order_exits():
+    """A enters, B enters, A exits, then B warns again at the same location."""
+    first_entered = threading.Event()
+    second_warned = threading.Event()
+    first_exited = threading.Event()
+    seen = {}
+    errors = []
+
+    def first():
+        try:
+            with warncapture.capturing() as caught:
+                first_entered.set()
+                assert second_warned.wait(timeout=10)
+                warnings.warn("from the first capture")
+            seen["first"] = [str(w.message) for w in caught]
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            first_exited.set()
+
+    def second():
+        try:
+            assert first_entered.wait(timeout=10)
+            with warncapture.capturing() as caught:
+                # The same call site also detects early restoration of an
+                # ignore/default filter, not just loss of the dispatcher.
+                for iteration in range(2):
+                    if iteration:
+                        assert first_exited.wait(timeout=10)
+                    warnings.warn("repeated warning from the second capture")
+                    second_warned.set()
+            seen["second"] = [str(w.message) for w in caught]
+        except BaseException as exc:
+            errors.append(exc)
+
+    with warnings.catch_warnings(record=True) as forwarded:
+        warnings.simplefilter("ignore")
+        before_handler = warnings.showwarning
+        before_filters = warnings.filters
+        original_filters = before_filters[:]
+        threads = [threading.Thread(target=first), threading.Thread(target=second)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+        assert all(not thread.is_alive() for thread in threads)
+        assert not errors
+        assert warnings.showwarning is before_handler
+        assert warnings.filters is before_filters
+        assert warnings.filters == original_filters
+
+    assert seen["first"] == ["from the first capture"]
+    assert seen["second"] == ["repeated warning from the second capture"] * 2
+    assert [str(w.message) for w in forwarded] == [
+        "repeated warning from the second capture", "from the first capture",
+        "repeated warning from the second capture",
+    ]
+    assert warncapture._REGISTRY == {}
+
+
+def test_exception_exit_restores_warning_state_and_allows_a_fresh_capture():
+    with warnings.catch_warnings(record=True) as forwarded:
+        warnings.simplefilter("ignore")
+        before_handler, before_filters = warnings.showwarning, warnings.filters
+        with pytest.raises(RuntimeError, match="failed job"):
+            with warncapture.capturing() as failed:
+                warnings.warn("before failure")
+                raise RuntimeError("failed job")
+        assert warnings.showwarning is before_handler
+        assert warnings.filters is before_filters
+        assert warncapture._REGISTRY == {}
+        with warncapture.capturing() as fresh:
+            warnings.warn("fresh job")
+    assert [str(w.message) for w in failed] == ["before failure"]
+    assert [str(w.message) for w in fresh] == ["fresh job"]
+    assert [str(w.message) for w in forwarded] == ["before failure", "fresh job"]
+
+
+def test_sequential_captures_forward_to_the_current_handler(monkeypatch):
+    first_log, second_log = [], []
+    for target, message in ((first_log, "first log"), (second_log, "second log")):
+        def handler(message, category, filename, lineno, file=None, line=None, _target=target):
+            _target.append(str(message))
+
+        monkeypatch.setattr(warnings, "showwarning", handler)
+        with warncapture.capturing():
+            warnings.warn(message)
+    assert first_log == ["first log"]
+    assert second_log == ["second log"]
+
+
+def test_shared_window_keeps_its_upstream_through_a_nested_foreign_handler():
+    """Nested captures reinstall routing; the enclosing job retains its log."""
+    first_log, foreign_log = [], []
+
+    def first_handler(message, category, filename, lineno, file=None, line=None):
+        first_log.append(str(message))
+
+    def foreign_handler(message, category, filename, lineno, file=None, line=None):
+        foreign_log.append(str(message))
+
+    with warnings.catch_warnings():
+        warnings.showwarning = first_handler
+        with warncapture.capturing() as outer:
+            warnings.warn("before the foreign window")
+            with warnings.catch_warnings():
+                warnings.showwarning = foreign_handler
+                with warncapture.capturing() as inner:
+                    warnings.warn("inside the foreign window")
+            warnings.warn("after the foreign window")
+        assert warnings.showwarning is first_handler
+
+    expected = ["before the foreign window", "inside the foreign window",
+                "after the foreign window"]
+    assert first_log == expected
+    assert foreign_log == []
+    assert [str(w.message) for w in outer] == expected
+    assert [str(w.message) for w in inner] == ["inside the foreign window"]
 
 
 def test_the_solver_note_capture_is_thread_isolated():

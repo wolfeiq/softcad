@@ -8,6 +8,8 @@ export default defineConfig({
     proxy: {
       '/projects': 'http://127.0.0.1:8000',
       '/materials': 'http://127.0.0.1:8000',
+      '/describe': 'http://127.0.0.1:8000',
+      '/envelopes': 'http://127.0.0.1:8000',
       '/export': 'http://127.0.0.1:8000',
       '/health': 'http://127.0.0.1:8000',
       '/ws': {

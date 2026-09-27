@@ -16,7 +16,14 @@ export interface FeatureNodeData {
   inputs: string[]
 }
 
-export interface DocumentMessage {
+/** The document revision and originating command identify which design a
+ * response belongs to. Initial connection messages have no request id. */
+export interface ResponseContext {
+  revision?: number
+  request_id?: string | null
+}
+
+export interface DocumentMessage extends ResponseContext {
   type: 'document'
   name: string
   root: string | null
@@ -28,7 +35,7 @@ export interface DocumentMessage {
   notes?: Record<string, string[]>
 }
 
-export interface MeshMessage {
+export interface MeshMessage extends ResponseContext {
   type: 'mesh'
   vertices: number[]
   faces: number[]
@@ -58,12 +65,12 @@ export interface MaterialPreset {
   elongation_at_break: number | null
 }
 
-export interface ErrorMessage {
+export interface ErrorMessage extends ResponseContext {
   type: 'error'
   message: string
 }
 
-export interface SolveMessage {
+export interface SolveMessage extends ResponseContext {
   type: 'solve'
   vertices: number[]
   faces: number[]
@@ -80,7 +87,7 @@ export interface SolveMessage {
   notes?: string[]
 }
 
-export interface AnimationMessage {
+export interface AnimationMessage extends ResponseContext {
   type: 'animation'
   mode: string
   faces: number[]
@@ -108,7 +115,7 @@ export interface ComparedMaterial {
   displacement: number[][]
 }
 
-export interface MaterialComparisonMessage {
+export interface MaterialComparisonMessage extends ResponseContext {
   type: 'material_comparison'
   peakDisplacement: number
   /** Shared: one mesh, one display surface, one load ramp. */
@@ -130,25 +137,25 @@ export interface MaterialComparisonMessage {
   notes: string[]
 }
 
-export interface ComparisonStartedMessage {
+export interface ComparisonStartedMessage extends ResponseContext {
   type: 'comparison_started'
   materials: string[]
   frames: number
 }
 
-export interface AnimationStartedMessage {
+export interface AnimationStartedMessage extends ResponseContext {
   type: 'animation_started'
   mode: string
   frames: number
 }
 
-export interface AnimationProgressMessage {
+export interface AnimationProgressMessage extends ResponseContext {
   type: 'animation_progress'
   done: number
   total: number
 }
 
-export interface SolveStartedMessage {
+export interface SolveStartedMessage extends ResponseContext {
   type: 'solve_started'
   quality: string
   resolution: number
@@ -209,7 +216,7 @@ export interface AnalysisEnvelope {
   caveats: string[]
 }
 
-export interface AnalysisMessage {
+export interface AnalysisMessage extends ResponseContext {
   type: 'analysis'
   request_id: string | null
   kind: string
@@ -229,7 +236,7 @@ export interface AnalysisMessage {
   retained: string[]
 }
 
-export interface AnalysisProgressMessage {
+export interface AnalysisProgressMessage extends ResponseContext {
   type: 'analysis_progress'
   request_id: string | null
   done: number
@@ -240,7 +247,7 @@ export interface AnalysisProgressMessage {
 /** Reply to a `cancel`. `was_running` distinguishes "stopped a job" from
  *  "there was nothing to stop", which the UI needs in order to avoid
  *  reporting a cancellation that did not happen. */
-export interface CancelledMessage {
+export interface CancelledMessage extends ResponseContext {
   type: 'cancelled'
   kind: string | null
   was_running: boolean

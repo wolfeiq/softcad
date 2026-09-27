@@ -7,6 +7,7 @@ log format needed."""
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -98,6 +99,11 @@ class ProjectRecord:
         self.id = id
         self.name = name
         self.document = document
+        # Monotonic even across undo/redo: returning to the same geometry
+        # must not revive a computation started before an intervening edit.
+        self.revision = 0
+        self.connections: set = set()
+        self.active_job: Optional[dict] = None
         self._history: List[str] = [document.to_json()]
         self._index = 0
         #: The most recent solve, or None. `_send_solve` used to compute the
@@ -150,6 +156,7 @@ class ProjectRecord:
         cheap unconditional drop cannot be got wrong and a stale-detection
         scheme can.
         """
+        self.revision += 1
         self.last_solve = None
         self.last_report = None
         # Every kind, not just the most recent one. A per-kind store makes it
@@ -187,6 +194,17 @@ class ProjectStore:
         self.directory.mkdir(parents=True, exist_ok=True)
         self._records: Dict[str, ProjectRecord] = {}
 
+    def _path(self, project_id: str) -> Path:
+        """Accept only our generated IDs and keep every file inside the store."""
+        if not isinstance(project_id, str) or re.fullmatch(r"[0-9a-f]{12}", project_id) is None:
+            raise FileNotFoundError(project_id)
+        root = self.directory.resolve()
+        path = root / f"{project_id}.json"
+        # Also reject an existing symlink that points outside the project store.
+        if path.resolve().parent != root:
+            raise FileNotFoundError(project_id)
+        return path
+
     def create(self, name: str, document: Optional[Document] = None) -> ProjectRecord:
         pid = uuid.uuid4().hex[:12]
         record = ProjectRecord(pid, name, document or Document())
@@ -195,6 +213,7 @@ class ProjectStore:
         return record
 
     def get(self, project_id: str) -> ProjectRecord:
+        self._path(project_id)
         if project_id not in self._records:
             self._load(project_id)
         return self._records[project_id]
@@ -213,22 +232,27 @@ class ProjectStore:
         return out
 
     def save(self, project_id: str) -> None:
+        path = self._path(project_id)
         record = self._records[project_id]
-        path = self.directory / f"{project_id}.json"
         payload = {"name": record.name, "document": json.loads(record.document.to_json())}
-        path.write_text(json.dumps(payload, indent=2))
+        temporary = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
+        try:
+            temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     def delete(self, project_id: str) -> None:
+        path = self._path(project_id)
         self._records.pop(project_id, None)
-        path = self.directory / f"{project_id}.json"
         if path.exists():
             path.unlink()
 
     def _load(self, project_id: str) -> None:
-        path = self.directory / f"{project_id}.json"
+        path = self._path(project_id)
         if not path.exists():
             raise FileNotFoundError(project_id)
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         document = Document.from_json(json.dumps(data["document"]))
         self._records[project_id] = ProjectRecord(project_id, data["name"], document)
 

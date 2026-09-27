@@ -10325,3 +10325,61 @@ would be wrong for them. But there are now two warning mechanisms and nothing
 says which a new warning should use.
 
 12 new tests; suite 1154 passed, 148 deselected.
+
+## 2026-09-27 — swimmer flotation reaches the app
+
+Users can now start an editable swimmer hull and run six static checks from the
+app: mass/volume, submerged buoyancy, surface waterline, submerged ballast,
+surface trim, and sealed-cavity pressure at depth. Controls expose water type,
+sealed/flooded cavities, up direction, sampling, and the relevant placement/depth
+inputs. Results include the server's qualification marks, basis, limits, and
+HTML/Markdown report links. Empty installations start with the swimmer hull.
+
+The eleven defects recorded in `AUDIT.md` have implementation fixes and
+regressions. Long WebSocket jobs use document snapshots and revision/request
+checks; editing, switching projects, cancellation and disconnects cannot restore
+an obsolete job's result. One worker bounds concurrent native analysis work;
+cancellation cannot forcibly stop native code. Undo/redo now save to disk, project
+IDs are contained in storage, and missing development API proxies are present.
+Accurate solvers explicitly reject unsupported contact conditions. P2 honours
+material Poisson ratios when requested, finite patterns preserve positioned
+geometry/material frames, and overlapping application warning-capture windows
+share their process-state lifetime. Arbitrary foreign warning contexts with
+crossing lifetimes remain outside that capture contract.
+
+Validation used one heavy Python process at a time with OMP, OpenBLAS and MKL
+thread counts pinned to one:
+
+- Default tier: **1,710 passed, one skipped**, covering all 1,711 selected tests
+  in serial batches. The skip is Windows file-symlink creation permission.
+  Existing instance-level synthetic geometry fixtures were updated for immutable
+  job clones; old frontend/doc source checks were updated to the current wording
+  and actions. Their numerical assertions were retained. JUnit results and later
+  reruns were reconciled by test ID; no failed case remains.
+- Focused core run: **40 passed** (21 pattern, 17 boundary-condition guard, two
+  marked P2 tests), including five small P2 solves. Four selected regressions
+  failed with historical core implementations loaded in memory. Three historical
+  frontend behaviors also failed their assertions: project-switch isolation,
+  edit invalidation, and refusal/busy cleanup.
+- Frontend production build, lint and `npm run check` passed. The latter includes
+  **18 executable store/live-proxy checks**, tier presentation and swimmer input
+  checks. Build retains the existing large-bundle warning.
+- Browser checks exercised all six analyses, salinity controls, cavity assumptions,
+  cancellation, project switching, and edit/undo. The displayed HTML report URL
+  was retrieved over HTTP and checked for its result and limitations. Each of the
+  six analysis routes also passed an immediate HTML-export regression.
+- `examples/gripper_finger.py` exported a watertight STL: 66,676 vertices and
+  133,348 faces. The restarted demo backend and frontend-proxied health route
+  returned `ok`. No browser reload was verified after the restart because the
+  automation browser surface was no longer available.
+
+Independent read-only code review found no new actionable defects. Claim review
+corrected stale agenda descriptions and overly absolute cancellation prose.
+The agenda now records the approved swimmer target and already-decided fTetWild
+migration; its fresh full solve-tier prerequisite and remeasurement remain.
+Queue #306's warning assertion is covered by this milestone (#307).
+
+This is static hydrostatics of the undeformed body. Swimming speed, thrust,
+drag, added mass, gait/control, physical time response, collapse resistance,
+and measured material-batch validation remain unbuilt. Qualification questions
+#61, #246 and #262 remain open. The full slow/solve tier was not run here.

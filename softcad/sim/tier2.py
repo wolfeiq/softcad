@@ -1097,6 +1097,25 @@ class LoadContribution:
     forces: object
 
 
+def validate_boundary_conditions(bcs: List) -> None:
+    """Refuse conditions the accurate energy does not implement.
+
+    Contact and self-contact are implemented only by the preview solver.
+    Dropping them here would let a converged solve pass through obstacles.
+    Keep this guard shared by meshing, direct solves and sensitivities.
+    """
+    supported = (FixedSupport, Gravity, AppliedLoad, AppliedPressure)
+    unsupported = sorted({type(bc).__name__ for bc in bcs
+                          if not isinstance(bc, supported)})
+    if unsupported:
+        raise ValueError(
+            "Tier 2/P2 accurate solvers do not support "
+            f"{', '.join(unsupported)} boundary conditions. "
+            "Use preview fidelity for contact, or remove the unsupported "
+            "conditions before solving."
+        )
+
+
 def load_contributions(mesh: TetMesh, bcs: List, volumes=None) -> List[LoadContribution]:
     """Per-load nodal forces, in `bcs` order, in newtons.
 
@@ -1106,6 +1125,7 @@ def load_contributions(mesh: TetMesh, bcs: List, volumes=None) -> List[LoadContr
     already bitten this project four times — the point of the split is that
     there is still exactly one place where a load becomes a force.
     """
+    validate_boundary_conditions(bcs)
     n = len(mesh.vertices)
     if volumes is None:
         volumes = np.abs(tet_volumes(mesh.vertices * MM_TO_M, mesh.tets))
@@ -1195,6 +1215,7 @@ class _Assembly:
 def _assemble(mesh: TetMesh, bcs: List, model: str,
               coeffs: Optional[dict], poisson_override: Optional[float]) -> "_Assembly":
     """Build the mesh state, loads and energy for a Tier 2 solve."""
+    validate_boundary_conditions(bcs)
     n = len(mesh.vertices)
     rest = mesh.vertices * MM_TO_M
 
@@ -1636,6 +1657,7 @@ def solve_accurate(
     """
     if order not in (1, 2):
         raise ValueError(f"order must be 1 (linear) or 2 (quadratic), got {order!r}")
+    validate_boundary_conditions(bcs)
 
     mesh = conforming_tetmesh(
         field,

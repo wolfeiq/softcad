@@ -40,8 +40,14 @@ def test_every_response_the_panel_offers_exists_in_the_registry():
 
 def test_the_analysis_kind_the_store_requests_is_one_the_server_knows():
     _requires_frontend()
-    kinds = set(re.findall(r"kind: '([a-z_]+)'", STORE.read_text(encoding="utf-8")))
-    assert kinds, "no analysis kind found in the store"
+    kinds = set(re.findall(r"runAnalysis\('([a-z_]+)'", STORE.read_text(encoding="utf-8")))
+    assert kinds, "no analysis kind found in the store adapters"
+    # The swimmer panel calls the same generic action using its declared
+    # options rather than a dedicated adapter method for each kind.
+    swimmer = (FRONTEND / "swimmerAnalysis.ts").read_text(encoding="utf-8")
+    swimmer_kinds = set(re.findall(r"kind: '([a-z_]+)'", swimmer))
+    assert swimmer_kinds, "no analysis kind found in the swimmer controls"
+    kinds |= swimmer_kinds
     unknown = sorted(kinds - set(ANALYSIS_KINDS))
     assert not unknown, f"store requests unknown analysis kinds: {unknown}"
 

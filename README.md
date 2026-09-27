@@ -1,6 +1,6 @@
 # softcad — a general-purpose CAD tool for soft robotics
 
-Status: **M0–M5 complete.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js interactive editor, material fields, both solver tiers, rod mode, mold/volume export, and the soft-robotics feature library all work and are verified — 1838 tests (1645 fast, 193 marked `slow`/`solve`), with every physics claim checked against a closed-form load case rather than against looking plausible.
+Status: **M0–M5 implemented; swimmer flotation workflow available.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js editor, material fields, solver tiers, rod mode, and fabrication tools are covered by 1906 tests (1711 fast, 195 marked `slow`/`solve`). Test counts describe coverage, not a guarantee of physical accuracy; use each result's qualification and measured fidelity envelope.
 
 Two things named in the architecture below are **not built**, and are listed here so the status line above is not read as covering them:
 
@@ -11,7 +11,7 @@ Both are re-exported from their packages, so `sc.mesh.dual_contour(...)` exists 
 
 Known limits, stated plainly:
 
-- Both solver tiers use **linear tetrahedra**, which shear-lock in bending, so both under-predict deflection and approach the analytic answer from the stiff side as the mesh refines (Tier 2 reaches ~0.7 of closed form where Tier 1 reaches ~0.5). Quadratic elements are the fix and are not implemented.
+- Tier 1 and linear Tier 2 shear-lock in bending and under-predict deflection. **Quadratic Tier 2 (P2) is available**, with higher computational cost. Accurate solves explicitly refuse obstacle/self-contact, which is implemented only in Tier 1; switching tiers never silently discards those conditions.
 - **Tier-2 cost scales with material stiffness contrast.** Newton-CG's iteration count follows the system's condition number, so a part grading rigid PLA into soft silicone — a ~10⁴ ratio — takes far longer than a uniform one. Uniform parts solve in a minute or two; strongly graded ones can take much longer, which is why the interactive path caps iterations and reports non-convergence rather than hanging.
 - The material presets are **literature values, not your batch**, and the grayscale-DLP path deliberately refuses to run without your printer's own measured calibration.
 
@@ -27,11 +27,11 @@ python -m uvicorn softcad.api.app:app --reload --port 8000
 
 # frontend (in a second terminal)
 cd frontend && npm install && npm run dev   # http://localhost:5173
-cd frontend && npm run check               # executable checks: tierDelta.ts, tierDiff.ts
+cd frontend && npm run check               # tier, project lifecycle, API routing and swimmer controls
 cd frontend && npm run build               # tsc -b + production bundle
 
 # tests + the M0 scripted demo
-python -m pytest tests/                      # fast tier; add --override-ini "addopts=" for all 1658
+python -m pytest tests/                      # fast tier; add --override-ini "addopts=" for all tests
 python examples/gripper_finger.py            # writes a watertight gripper_finger.stl
 ```
 
@@ -46,6 +46,16 @@ path — `.venv/Scripts/python.exe` is Windows-only and used to be written into
 every command here.
 
 ## Context
+
+### Start a swimmer flotation study
+
+In the app, choose **Start a swimmer hull** in the right panel. An empty installation starts with this model automatically. The hull, sealed cavity, tail and silicone assignment are ordinary editable features; selecting **swimmer** in Describe creates the same starter.
+
+The **Swimmer · flotation** panel runs mass/volume, submerged buoyancy, surface waterline, submerged ballast, surface trim, and sealed-cavity pressure at depth. Choose fresh or sea water and the sealed/flooded assumption explicitly. Depth is in metres; geometry and ballast placement are in millimetres. Standard and fine sampling each compare two grids.
+
+Results, qualification marks, interpretation and HTML/Markdown exports appear in the panel. Editing geometry clears outdated results; project switching clears the previous model's analysis and animation. Undo/redo persist to disk. Long calculations use a document snapshot; cancelled native work may finish in the background, but cannot publish stale results, and a single worker bounds resource use.
+
+These are **static checks of the undeformed shape**, not swimming predictions. Speed, thrust, drag, gait, collapse resistance and measured material-batch validation remain outside this workflow.
 
 Mainstream parametric CAD (SolidWorks, Solid Edge) is built for rigid, discretely-jointed mechanisms and linear-elastic FEA — it can't represent continuous deformation or hyperelastic materials well (SolidWorks Student edition can't even run hyperelastic simulation), and no dedicated soft-robotics CAD tool exists commercially or open-source today. Researchers currently stitch together Fusion360/SolidWorks/Rhino+Grasshopper for geometry and separate ANSYS/COMSOL for FEA by hand. This is a greenfield, clean-room project — general tool for the soft-robotics research community, not tied to any single robot design.
 
@@ -66,7 +76,7 @@ Closest prior art: **libfive/Antimony** (Matt Keeter) — the only real preceden
 
 ### Primitive & op set
 Primitives: `box`, `sphere`, `cylinder`, `cone`, `torus`, `sketch_profile`, `half_space`.
-Ops (closed under composition, all `Field × Field -> Field` or `Field -> Field`): `union/intersect/subtract` (standard SDF CSG), `smooth_union(a,b,k)` (compliant/rounded blends — the operation rigid CAD doesn't have), `offset`/`shell` (mold walls, membrane thickness), `linear/circular_pattern`/`mirror` (domain-repetition, cheap), and soft-robotics-specific **domain warps** `bend`/`twist`/`taper` (coordinate-space warps before evaluating the child field — free "what does this look like pre-curled" previews with no solve).
+Ops (closed under composition, all `Field × Field -> Field` or `Field -> Field`): `union/intersect/subtract` (standard SDF CSG), `smooth_union(a,b,k)` (compliant/rounded blends — the operation rigid CAD doesn't have), `offset`/`shell` (mold walls, membrane thickness), `linear/circular_pattern` (finite unions of transformed instances, including material fields) and `mirror`, and soft-robotics-specific **domain warps** `bend`/`twist`/`taper` (coordinate-space warps before evaluating the child field — free "what does this look like pre-curled" previews with no solve).
 
 ### Material as a co-located second field
 Material `M(x,y,z) -> (E, ν, ρ, hyperelastic model+coeffs)` evaluated at the same point as the SDF, not bolted on as a mesh attribute. Every geometry-combining op has a matched material-combining rule — critically, `smooth_union`'s blend weight `t` is reused to `lerp` materials, so a rigid mount smoothly grading into a silicone tip is one continuous field operation. Ship a materials preset library (Ecoflex/Dragon Skin/TPU/PLA with literature hyperelastic coefficients) so users don't hand-enter Yeoh/Ogden coefficients.

@@ -205,12 +205,15 @@ def test_the_open_questions_are_not_answered_by_assumption():
     leave the loop free to follow whichever half kept it moving.
     """
     text = ROADMAP.read_text(encoding="utf-8")
-    heading = "## Questions that would change this order"
+    heading = "## Product decisions and remaining questions"
     assert heading in text
     section = text[text.index(heading) :][:1200]
     assert "proceeding on the stated assumption" not in section, (
         "the assume-and-proceed line is back; rule 8 says to stop and ask"
     )
-    assert "stop-and-ask" in section, (
-        "the open questions no longer say they are stop-and-ask"
+    assert "Ask when such a choice" in section, (
+        "unresolved choices must still be asked when they affect the work"
     )
+    assert "**Target: locomotion or swimmer.**" in section
+    assert "**Material data: nothing measured.**" in section
+    assert "Assuming: a pneumatic gripper" not in section

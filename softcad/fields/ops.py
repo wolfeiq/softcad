@@ -1,6 +1,6 @@
 """Field-combining and field-shaping ops: CSG (union/intersect/subtract),
 smooth_union (the compliant/rounded blend rigid CAD doesn't have),
-offset/shell, mirror, and domain-repetition patterns. Every op is
+offset/shell, mirror, and finite patterns. Every op is
 `Field x Field -> Field` or `Field -> Field`, closed under composition.
 
 Every combining op carries a matched material-combining rule (see
@@ -13,9 +13,11 @@ operation instead of a separate authoring step.
 
 from __future__ import annotations
 
+import operator
 from typing import Callable, Optional
 
 import jax.numpy as jnp
+import numpy as np
 
 from ..materials.field import MaterialField, combine, warp
 from .core import Field
@@ -206,36 +208,77 @@ def reflect(field: Field, axis: str = "x") -> Field:
     return _warped(field, lambda p: p.at[..., idx].set(-p[..., idx]))
 
 
+def _pattern_count(count: int) -> int:
+    try:
+        value = operator.index(count)
+    except TypeError:
+        raise ValueError("pattern count must be a positive integer") from None
+    if isinstance(count, (bool, np.bool_)) or value < 1:
+        raise ValueError("pattern count must be a positive integer")
+    return value
+
+
+def _pattern(field: Field, instance_points: Callable) -> Field:
+    """Union all instances; sample material in the winning source frame.
+
+    A coordinate fold only works for a source confined to an assumed cell.
+    Arbitrary positioned or overlapping features require every copy to be
+    considered. Keeping the source palette avoids growing it with count.
+    """
+    def material_points(p):
+        points = instance_points(p)
+        winner = jnp.argmin(field(points), axis=-1)
+        return jnp.take_along_axis(
+            points, winner[..., None, None], axis=-2
+        )[..., 0, :]
+
+    material = (warp(field.material, material_points)
+                if field.material is not None else None)
+    return Field(lambda p: jnp.min(field(instance_points(p)), axis=-1),
+                 material=material)
+
+
 def linear_pattern(field: Field, direction, spacing: float, count: int) -> Field:
-    """Repeat `field` `count` times along `direction`, `spacing` apart,
-    starting at the original instance (domain-repetition — cheap, no
-    extra field evaluations beyond the base one)."""
-    direction = jnp.asarray(direction, dtype=jnp.float32)
-    direction = direction / jnp.linalg.norm(direction)
+    """Union `count` copies, translated by `i * spacing` along `direction`.
 
-    def remap(p):
-        t = jnp.sum(p * direction, axis=-1)
-        idx = jnp.clip(jnp.round(t / spacing), 0, count - 1)
-        return p - direction * (idx * spacing)[..., None]
-
-    return _warped(field, remap)
+    The first copy retains the source's position. Zero spacing repeats the
+    same instance; negative spacing reverses the direction.
+    """
+    count = _pattern_count(count)
+    direction = np.asarray(direction, dtype=float)
+    if (direction.shape != (3,) or not np.isfinite(direction).all()
+            or np.linalg.norm(direction) == 0):
+        raise ValueError("pattern direction must be a finite nonzero 3-vector")
+    if not np.isfinite(spacing):
+        raise ValueError("pattern spacing must be finite")
+    offsets = (jnp.arange(count)[:, None] * spacing
+               * jnp.asarray(direction / np.linalg.norm(direction)))
+    return _pattern(field, lambda p: p[..., None, :] - offsets)
 
 
 def circular_pattern(field: Field, count: int, center=(0.0, 0.0, 0.0), axis="z") -> Field:
-    """Repeat `field` `count` times around `axis` through `center`."""
+    """Union `count` equally rotated copies around `axis` through `center`.
+
+    Includes the source's original orientation, even when it crosses a
+    sector boundary or lies away from the zero-angle sector.
+    """
+    count = _pattern_count(count)
+    if axis not in _AXES:
+        raise ValueError("pattern axis must be x, y or z")
+    center = np.asarray(center, dtype=float)
+    if center.shape != (3,) or not np.isfinite(center).all():
+        raise ValueError("pattern center must be a finite 3-vector")
     center = jnp.asarray(center, dtype=jnp.float32)
     axis_idx = _AXES[axis]
     i0, i1 = [i for i in range(3) if i != axis_idx]
-    cell = 2.0 * jnp.pi / count
+    angles = -jnp.arange(count) * (2.0 * jnp.pi / count)
+    cos, sin = jnp.cos(angles), jnp.sin(angles)
 
-    def remap(p):
-        rel = p - center
-        angle = jnp.arctan2(rel[..., i1], rel[..., i0])
-        idx = jnp.round(angle / cell)
-        a0 = -idx * cell
-        cos, sin = jnp.cos(a0), jnp.sin(a0)
+    def instance_points(p):
+        rel = jnp.broadcast_to(p[..., None, :] - center,
+                               p.shape[:-1] + (count, 3))
         x0 = rel[..., i0] * cos - rel[..., i1] * sin
         x1 = rel[..., i0] * sin + rel[..., i1] * cos
-        return p.at[..., i0].set(x0 + center[i0]).at[..., i1].set(x1 + center[i1])
+        return rel.at[..., i0].set(x0).at[..., i1].set(x1) + center
 
-    return _warped(field, remap)
+    return _pattern(field, instance_points)

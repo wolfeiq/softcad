@@ -477,15 +477,13 @@ yeses as "nothing left":
   `api/export.py` for the `/shrinkage` route alone (imported at `:23`, called at `:556`;
   `:555` is the neighbouring `compensation`). The word appears in the UI; the module
   is still unreached.
-- **Three registered analyses have no UI control at all**: `material_fit`, `rod` and
-  `mass_properties`. Each is allowlisted, dispatched and handled, and each has a display label in
-  `SweepPanel.tsx`'s `ANALYSIS_LABELS` — which is what makes this easy to miss, since the label
-  makes a retained report render with a proper name. But `store.ts` sends exactly ten kinds
-  (`parameter_sweep`, `material_table`, `chamber_fill`, `inverse_design`, `interface_strain`,
-  `load_sensitivity`, `fraction_sensitivity`, `curl_curve`, `convergence`, `strain_margin`) against
-  thirteen in `ANALYSIS_KINDS`, and there is no dynamic-kind send. For `materials/fit.py` that is
-  deliberate — section E defers the panel for want of tensile data. For `rod` and `mass_properties`
-  nothing records a decision either way.
+- **Two registered analyses still have no dedicated UI control**: `material_fit` and
+  `rod`. The swimmer flotation panel now exposes `mass_properties`, `buoyancy`,
+  `ballast_trim`, `waterline`, `level_trim`, and `cavity_load`, alongside the existing
+  general analyses: 17 of 19 backend kinds have controls. Requests share a generic
+  store action, so a display label alone is no longer the evidence for reachability.
+  The material-fit panel remains deliberately deferred for want of tensile data;
+  a rod-mode control remains a separate integration task.
 
 The shrinkage one closed a gap that was worse than unreachable: `fab/__init__` says to pass
 the *compensated* part to `two_part_mold` rather than the drawn one, and the mold route was
@@ -542,24 +540,21 @@ inclusions".
 `PRODUCT.md:110-120` lists eleven items for Stage 3. Two are built (the two above). The
 other nine were at zero. **Buoyancy elements are now partly built** — #174 gives
 centre-of-buoyancy against centre-of-mass, net weight in water and a righting-moment
-readout (`PRODUCT.md:119`), for a part held FULLY SUBMERGED; a floating part needs a
-waterline solve and is not built. So eight remain at zero: interlock generation,
-delamination risk flagging, the insert-cast flag, embedded sensors, sensor response
-modelling, wire and tube egress, seal and gland placement, and sealed-cavity flagging.
+readout (`PRODUCT.md:119`). Waterline, level trim and sealed-cavity pressure loading
+are now implemented and exposed in the swimmer flotation panel (2026-09-27).
+Collapse resistance remains unmodelled. Interlock generation, delamination risk,
+insert-cast propagation, embedded sensors, sensor response modelling, wire/tube
+egress and seal/gland placement remain outstanding.
 
-Sealed-cavity flagging is now load-bearing rather than merely missing: the buoyancy
-readout cannot tell a flooded chamber from a gas-filled one, so it reports both bounds and
-makes the user choose. Stage 8 (Control) is at zero
+Sealed-cavity identification and pressure loading are now available. The buoyancy
+readout still requires an explicit sealed/flooded assumption: geometry cannot establish
+whether a physical assembly leaks. Collapse resistance remains absent. Stage 8 (Control) is at zero
 entirely. (This paragraph listed four of the nine and called them "the rest".)
 
-**Stage 8 (Control) has no code at all**, and neither do the eight remaining parts of
-Stage 3 listed above. Searching `softcad/` and `frontend/src` for tendons, fibre winding,
-electrodes, SMA, sensors, glands, MJCF or MuJoCo returns nothing. Buoyancy is no longer
-among them: #174 shipped `softcad/buoyancy.py`, `measure.displaced_volume` and a
-`buoyancy` analysis with two UI controls. It is HYDROSTATICS and changes no solve — a
-submerged part is still solved as a part in air, with no added mass and no drag — so the
-`unmodelled` verdicts on thrust and swim speed are unmoved and the sentence above stands
-for everything except buoyancy.
+**Stage 8 (Control) remains unbuilt**, as do the seven Stage 3 items listed
+above. The available swimmer checks are static hydrostatics and change no
+structural solve: a submerged part is still solved without added mass or drag.
+Thrust and swimming speed therefore remain `unmodelled`.
 
 (This paragraph read "Stage 1, Stage 3 and Stage 8 have no code at all" until 2026-09-13,
 twenty-nine lines below the text recording that Stage 1 exists and Stage 3 had started. It

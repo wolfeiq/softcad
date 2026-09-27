@@ -134,7 +134,7 @@
 .main {
   flex: 1;
   display: grid;
-  grid-template-columns: 220px 1fr 280px;
+  grid-template-columns: 220px minmax(0, 1fr) 320px;
   min-height: 0;
 }
 
@@ -675,6 +675,27 @@
   background: #1b1e24;
 }
 
+.right-rail {
+  min-height: 0;
+  overflow-y: auto;
+  background: #1b1e24;
+  border-left: 1px solid #2b2f37;
+}
+
+.right-rail > .panel {
+  overflow: visible;
+  border-left: none;
+}
+
+.project-error {
+  padding: 8px 12px;
+  background: #4d2821;
+  color: #ffd0b9;
+  font-size: 12px;
+}
+
+.project-error button { margin-left: 12px; }
+
 .left-column .feature-tree {
   border-right: none;
 }
@@ -734,4 +755,163 @@
 
 .verdict-name {
   color: #e4e6eb;
+}
+
+/* Hydrostatic checks sit beside the model and keep their latest report here,
+   so running a waterline never requires searching through the solver tools. */
+.swimmer-panel {
+  border-top: 1px solid #333e4b;
+  border-bottom: 1px solid #333e4b;
+  background: #1b222a;
+}
+
+.swimmer-panel h2 { color: #a8cfdf; }
+
+.swimmer-intro,
+.swimmer-question {
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 8px 0 12px;
+}
+
+.swimmer-hint,
+.swimmer-help,
+.swimmer-progress,
+.swimmer-export {
+  font-size: 11px;
+  color: #a8b2c0;
+  line-height: 1.5;
+  margin: 7px 0 12px;
+}
+
+.swimmer-fields {
+  margin: 14px 0 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid #35404d;
+  min-width: 0;
+}
+
+.swimmer-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 9px 0;
+  font-size: 11px;
+}
+
+.swimmer-field select,
+.swimmer-field input {
+  min-width: 0;
+  width: 168px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  border: 1px solid #415065;
+  padding: 6px;
+  background: #252f3c;
+  color: #e4e6eb;
+  font: inherit;
+}
+
+.swimmer-field input { width: 112px; }
+
+.swimmer-panel button {
+  border: 1px solid #415065;
+  background: #28384a;
+  color: #e4e6eb;
+  border-radius: 4px;
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.swimmer-panel button:hover:not(:disabled) { background: #344b63; }
+
+.swimmer-panel :disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.swimmer-panel fieldset:disabled { opacity: 1; }
+
+.swimmer-panel button:focus-visible,
+.swimmer-panel input:focus-visible,
+.swimmer-panel select:focus-visible,
+.swimmer-panel summary:focus-visible {
+  outline: 2px solid #a8cfdf;
+  outline-offset: 2px;
+}
+
+.swimmer-run,
+.swimmer-starter { width: 100%; }
+
+.swimmer-panel .swimmer-run {
+  background: #285374;
+  border-color: #477f9f;
+}
+
+.swimmer-progress button { margin-top: 6px; }
+.swimmer-help { margin-top: 14px; }
+.swimmer-help summary,
+.swimmer-result-notes summary { cursor: pointer; }
+
+.swimmer-warning {
+  color: #ebc886;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.swimmer-result {
+  border-top: 1px solid #415065;
+  margin-top: 16px;
+  padding-top: 10px;
+}
+
+.swimmer-result h3 {
+  font-size: 13px;
+  color: #c4e3f0;
+  margin: 0 0 10px;
+}
+
+.swimmer-quantities { margin: 8px 0; }
+.swimmer-quantities > div {
+  padding: 7px 0;
+  border-bottom: 1px solid #313d4a;
+}
+
+.swimmer-quantities dt {
+  font-size: 11px;
+  color: #b9c5d1;
+}
+
+.swimmer-quantities dd {
+  margin: 3px 0 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.swimmer-quantities small {
+  display: block;
+  font-size: 10px;
+  color: #a8b2c0;
+}
+
+.swimmer-quantities .unqualified dd { color: #ebc886; }
+
+.swimmer-result-notes {
+  font-size: 11px;
+  line-height: 1.55;
+  color: #b5c2cf;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+
+.swimmer-result-notes ul { padding-left: 18px; }
+
+@media (max-width: 1000px) {
+  .main { grid-template-columns: 190px minmax(0, 1fr) 300px; }
+  .swimmer-field select { width: 155px; }
 }
