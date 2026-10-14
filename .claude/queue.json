@@ -3619,7 +3619,7 @@
       "kind": "fix",
       "title": "Replace GM section-drift heuristics only after independent hydrostatic validation",
       "why": "Approved P0/go-build authorizes engineering qualification repair. Preserve the current conservative guard until a replacement passes smooth V-hull, hard-chine, near-neutral, empty-waterplane, sealed/flooded and narrow-stalk reference cases. Derive independent waterline, displacement, KB, waterplane inertia and GM using the requested water density (998.2 fresh, not hardcoded 1000); rho 505/506 stalk historical evidence proves two-grid agreement can certify the wrong magnitude. Prototype coherent refined hydrostatic integration if needed; do not replace 25% drift with another arbitrary threshold. Separate numerical-magnitude qualification, sampled sign consistency and physical capsize resistance; sampled sensitivity is not a guaranteed total error bound. Carry honest signed/unqualified answers through wire/UI/retained exports, retain features, and reconcile #263/#265 only against actual implementation. Scope softcad/waterplane.py and softcad/api/ws.py. See docs/COMPLETION_PLAN.md P0 and retained historical evidence.",
-      "status": "todo",
+      "status": "in_progress",
       "source": "auditor",
       "severity": "high",
       "evidence": "100x40x40 box rotated 45 deg about x, fresh water, resolution 96, 512 samples: GM -1.6161/+3.2797/+7.5069 at rho 250/350/450 against closed forms -1.5936/+3.2966/+7.5251; drift 1.3704/1.3048/1.2645; `trustworthy` False in all three. Closed form for the diamond prism at draft d: KB=2d/3, BM=(L(2d)^3/12)/(L d^2), KG=40/sqrt(2). Analytic drift for a wedge ~ 1 + 6c/d predicts 1.305 at d=23.69, c=1.05. Apex-down cone (r=20, h=60): drift 1.19 at res 96, 1.20 at res 64.",

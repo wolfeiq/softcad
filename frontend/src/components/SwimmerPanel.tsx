@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useDocStore } from '../store'
 import { buildSwimmerRequest, type SwimmerAnalysisKind, type SwimmerInputs } from '../swimmerAnalysis'
-import type { AnalysisMessage, AnalysisQuantity, WaterlineSampling } from '../types'
+import type { AnalysisMessage, AnalysisQuantity, WaterlineSampling, WaterlineStability } from '../types'
 import './swimmerPanel.css'
 
 const CHECKS: Record<SwimmerAnalysisKind, {
@@ -89,16 +89,96 @@ const formatNumber = (value: number | null | undefined): string =>
   value != null && Number.isFinite(value) ? new Intl.NumberFormat('en', { maximumSignificantDigits: 5 }).format(value) : 'Unavailable'
 const formatRange = (range: [number, number] | null): string =>
   range && range.every(Number.isFinite) ? `${formatNumber(range[0])} to ${formatNumber(range[1])} mm` : 'Unavailable'
+const formatSigned = (value: number | null | undefined): string =>
+  `${value != null && Number.isFinite(value) && value > 0 ? '+' : ''}${formatNumber(value)}`
+const qualifiedGm = (stability?: WaterlineStability): boolean =>
+  stability?.magnitudeQualified === true && stability.gmMm != null && Number.isFinite(stability.gmMm)
+const gmQualification = (qualified: boolean): string =>
+  qualified ? 'Qualified for supported rigid model' : 'Unverified numerical estimate'
 
 /** Keep the server's numerical value. Legacy height ± strings do not provide
  * a total geometry-error bound, so render those explicitly as estimates. */
-function ReportValue({ quantity, samplingEstimate = false }: { quantity: AnalysisQuantity; samplingEstimate?: boolean }) {
+function ReportValue({ quantity, samplingEstimate = false, stabilityQualified }: {
+  quantity: AnalysisQuantity; samplingEstimate?: boolean; stabilityQualified?: boolean
+}) {
   const signed = samplingEstimate && quantity.name === 'freeboard' && quantity.value > 0 ? '+' : ''
+  if (stabilityQualified !== undefined) return <>
+    <span className="swimmer-flow-mark">{gmQualification(stabilityQualified)}</span>
+    <span>{formatSigned(quantity.value)} <small>{quantity.unit}</small></span>
+  </>
   return <>
     {quantity.mark && !samplingEstimate && <span className="swimmer-flow-mark">{quantity.mark.replaceAll('**', '').trim()}</span>}
     {samplingEstimate && <span className="swimmer-flow-mark">Unverified geometry estimate</span>}
     <span>{samplingEstimate ? `${signed}${formatNumber(quantity.value)}` : quantity.rendered} <small>{quantity.unit}</small></span>
   </>
+}
+
+function StabilityEvidence({ stability, legacyGm }: { stability?: WaterlineStability; legacyGm?: AnalysisQuantity }) {
+  const gm = stability ? stability.gmMm : legacyGm?.value
+  const available = gm != null && Number.isFinite(gm)
+  const qualified = qualifiedGm(stability)
+  const signLabels = {
+    positive: 'Sampled GM readings are positive',
+    negative: 'Sampled GM readings are negative',
+    mixed_or_zero: 'Sampled GM readings include mixed signs or zero',
+    unavailable: 'Sampled-sign consistency is unavailable',
+  }
+  const terms = stability ? [
+    ['Buoyancy coordinate KB', stability.terms.kbMm, 'mm'],
+    ['Mass coordinate KG', stability.terms.kgMm, 'mm'],
+    ['Waterplane contribution BM', stability.terms.bmMm, 'mm'],
+    ['Displaced volume', stability.terms.displacementMm3, 'mm³'],
+    ['Waterplane area', stability.terms.waterplaneAreaMm2, 'mm²'],
+    ['Smaller principal waterplane moment', stability.terms.iMinMm4, 'mm⁴'],
+  ] as const : []
+  return <section aria-label="Small-angle stability">
+    <h3>Small-angle stability</h3>
+    <dl className="swimmer-flow-highlights">
+      <div className={qualified ? '' : 'swimmer-flow-unverified'}>
+        <dt>Signed metacentric height GM</dt>
+        <dd><span>{formatSigned(gm)}{available && <small> mm</small>}</span></dd>
+      </div>
+    </dl>
+    {available && <p className="swimmer-flow-help">{gm > 0
+      ? 'Positive GM gives a restoring tendency for a small tilt at an equilibrium attitude in the reported rigid model.'
+      : gm < 0
+        ? 'Negative GM gives a destabilizing tendency for a small tilt at an equilibrium attitude in the reported rigid model.'
+        : 'GM is zero; this estimate does not establish a restoring tendency.'}</p>}
+    <dl className="swimmer-flow-measurements">
+      <div><dt>Numerical model qualification</dt><dd>{gmQualification(qualified)}</dd></div>
+      <div><dt>Sampled-sign consistency</dt><dd>{signLabels[stability?.sampledSign ?? 'unavailable']}
+        <p>Agreement of sampled signs does not validate the GM magnitude.</p></dd></div>
+      <div><dt>Physical capsize resistance</dt><dd>Not validated
+        <p>Positive GM does not establish finite-angle stability, wave response or stability after deformation. The body may still capsize.</p></dd></div>
+    </dl>
+    {!stability ? <p className="swimmer-flow-footnote">Stability diagnostics are unavailable for this result. Any legacy GM value remains unverified, even if its older report marked it qualified.</p> : <>
+      <p className="swimmer-flow-help">{stability.equilibrium === 'aligned'
+        ? 'The model’s buoyancy and mass centres are aligned horizontally at the reported attitude. This alone does not validate physical stability.'
+        : stability.equilibrium === 'offset'
+          ? 'The model has a horizontal balance offset. The reported attitude is not a freely floating equilibrium.'
+          : 'Equilibrium at the reported attitude is unresolved.'}</p>
+      <dl className="swimmer-flow-measurements">
+        <div><dt>Stability-model waterline</dt><dd>{formatNumber(stability.modelWaterlineMm)}{stability.modelWaterlineMm != null && Number.isFinite(stability.modelWaterlineMm) ? ' mm' : ''}
+          <p>This belongs to the stability calculation. The sampled waterline, freeboard and draft above are separate estimates.</p></dd></div>
+        <div><dt>Observed sampled GM range</dt><dd>{formatRange(stability.observedGmRangeMm)}
+          <p>This observed GM range is not a physical error bound or a total uncertainty.</p></dd></div>
+      </dl>
+      <details className="swimmer-flow-details">
+        <summary>Stability method, assumptions and limits</summary>
+        <div>
+          <p>Method: {stability.method === 'polyhedral_uniform' ? 'uniform polyhedral rigid model' : 'sampled field'}.</p>
+          <p>Sampled GM estimate: {formatSigned(stability.sampledGmMm)}{stability.sampledGmMm != null && Number.isFinite(stability.sampledGmMm) ? ' mm' : ''}.</p>
+          <p>Earlier sampling guard: {stability.legacyGuardPassed ? 'passed' : 'did not pass'}. That guard alone does not qualify the GM magnitude.</p>
+          <p>KB and KG are coordinates along the selected up direction from a shared coordinate origin, not heights above a keel.</p>
+          <dl className="swimmer-flow-measurements">
+            {terms.map(([label, value, unit]) => <div key={label}><dt>{label}</dt><dd>{formatNumber(value)}{value != null && Number.isFinite(value) ? ` ${unit}` : ''}</dd></div>)}
+          </dl>
+          {stability.assumptions.length > 0 && <><strong>Model assumptions</strong><ul>{stability.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
+          {stability.limitations.length > 0 && <><strong>Limits of this result</strong><ul>{stability.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
+        </div>
+      </details>
+    </>}
+  </section>
 }
 
 function SamplingEvidence({ sampling }: { sampling?: WaterlineSampling }) {
@@ -147,6 +227,7 @@ function FlotationResult({ analysis, projectId, onEditModel }: {
   const freeboard = analysis.quantities.find(quantity => quantity.name === 'freeboard')?.value
   const nonPositiveClearance = (freeboard != null && Number.isFinite(freeboard) && freeboard <= 0) || analysis.sampling?.clearance === 'non_positive'
   const heightEstimate = (name: string) => waterline && ['freeboard', 'draft', 'waterline height'].includes(name)
+  const gmQuantity = (name: string) => waterline && name === 'metacentric height GM'
   const highlights = check.highlights.flatMap((highlight) => {
     const quantity = analysis.quantities.find((item) => item.name === highlight.name)
     return quantity ? [{ ...highlight, quantity }] : []
@@ -182,6 +263,7 @@ function FlotationResult({ analysis, projectId, onEditModel }: {
           ))}
         </dl>
       ) : <p className="swimmer-flow-help">No usable summary values were returned. Open the explanation below to see what prevented this check.</p>}
+      {waterline && <StabilityEvidence stability={analysis.stability} legacyGm={analysis.quantities.find(quantity => gmQuantity(quantity.name))} />}
       {waterline && <SamplingEvidence sampling={analysis.sampling} />}
       <p className="swimmer-flow-footnote">Read each value's qualification and basis before using it. These are static water checks; swimming speed and thrust are not predicted.</p>
       <details className="swimmer-flow-details">
@@ -196,10 +278,10 @@ function FlotationResult({ analysis, projectId, onEditModel }: {
         <summary>All measurements & how they were calculated</summary>
         <dl className="swimmer-flow-measurements">
           {analysis.quantities.map((quantity, index) => (
-            <div key={index} className={quantity.qualified && !heightEstimate(quantity.name) ? '' : 'swimmer-flow-unverified'}>
+            <div key={index} className={(gmQuantity(quantity.name) ? qualifiedGm(analysis.stability) : quantity.qualified && !heightEstimate(quantity.name)) ? '' : 'swimmer-flow-unverified'}>
               <dt>{quantity.name}</dt>
               <dd>
-                <ReportValue quantity={quantity} samplingEstimate={heightEstimate(quantity.name)} />
+                <ReportValue quantity={quantity} samplingEstimate={heightEstimate(quantity.name)} stabilityQualified={gmQuantity(quantity.name) ? qualifiedGm(analysis.stability) : undefined} />
                 {quantity.location && <p>Position: ({quantity.location.map((value) => value.toFixed(1)).join(', ')}) mm</p>}
                 <p>{quantity.basis}</p>
               </dd>

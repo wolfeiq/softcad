@@ -335,8 +335,8 @@ class TestTheDegenerateCasesAreNamedRatherThanAveraged:
 
 
 class TestMetacentricHeight:
-    """#260. `GM = KB + BM - KG`, and it is the OPPOSITE rule from the
-    submerged one `buoyancy()` ships: a floating hull can be stable with B
+    """#260. `GM = KB + BM - KG` adds the waterplane contribution to the
+    submerged B-G criterion in `buoyancy()`: a floating hull can be stable with B
     below G, because the waterplane supplies a righting moment as it heels.
 
     THE CLOSED FORM. For a prismatic box floating upright, `BM = I/V` with
@@ -441,19 +441,13 @@ class TestMetacentricHeight:
             f"{section.area_mm2:.1f}mm^2 -- dropping the cavity would give ~700")
 
     def test_a_narrow_waterplane_is_not_trusted(self, tmp_path, monkeypatch):
-        """THE CASE THE FIRST GATE MISSED, and it is why there is a second one.
+        """A wrong-section GM must remain unqualified.
 
-        Two 30x30x10 boxes joined by a 3mm stalk. Everything reads clean: the
-        root error is -0.41mm and does not converge, `awash` is False,
-        `root_is_interval` is False, and there is 10mm of freeboard. But the
-        slice lands in the STALK rather than the box 0.4mm above it -- 7.07mm^2
-        against 504.8 -- so BM is out by four orders of magnitude.
-
-        `abs(GM) > spread` does NOT catch it: the readings are -19.52 / -19.52
-        / -12.21, so 19.52 beats a spread of 7.31 and the flag would come back
-        True. GM survives there only because KB dominates it, which is luck.
-        `I_min` across the same three heights is 1.7e4 against 1.0000 on sound
-        parts, which is what `MAX_WATERPLANE_DRIFT` tests.
+        At fresh-water density the exact required displacement exceeds the
+        lower box plus stalk volume and enters the upper box. The sampled
+        root can remain in the stalk. Matching signs or small grid changes
+        cannot establish a correct magnitude; the independent slab oracle
+        is exercised by test_stability_qualification_api.py.
         """
         from softcad.api import ws as ws_module
 
@@ -473,7 +467,7 @@ class TestMetacentricHeight:
             f"waterplane changes by four orders across one cell")
 
     def test_a_sound_part_is_still_trusted(self, tmp_path, monkeypatch):
-        """The other half: a gate that refused everything would be useless."""
+        """The supported uniform box has a qualified rigid-model result."""
         msg = TestTheWaterlineReachesTheBrowser()._run(
             tmp_path, monkeypatch, _box(size=(60.0, 60.0, 12.0), material=CORK),
             {"resolutions": [24, 32]})
@@ -612,7 +606,7 @@ class TestTheWaterlineReachesTheBrowser:
         assert gm["unit"] == "mm"
         assert gm["value"] > 0.0, "a 60x60x12 raft is stable"
         assert "SMALLER PRINCIPAL" in gm["basis"]
-        assert "OPPOSITE rule" in gm["basis"]
+        assert "waterplane contribution BM" in gm["basis"]
 
     def test_a_flat_band_waterline_gets_no_gm_at_all(self, tmp_path, monkeypatch):
         """THE CASE THAT WOULD HAVE SHIPPED SILENTLY. Two bodies with a gap put

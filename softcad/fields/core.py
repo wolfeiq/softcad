@@ -35,19 +35,44 @@ class Field:
         fn: Callable[[jnp.ndarray], jnp.ndarray],
         provenance: Optional[str] = None,
         material: Optional["MaterialField"] = None,
+        *,
+        hydrostatic_model=None,
+        hydrostatic_dependencies=(),
     ):
         self.fn = fn
         self.provenance = provenance
         self.material = material
+        self._hydrostatic_model = hydrostatic_model
+        self._hydrostatic_fn = fn
+        self._hydrostatic_dependencies = tuple(
+            (field, field.hydrostatic_model) for field in hydrostatic_dependencies)
+
+    @property
+    def hydrostatic_model(self):
+        """Optional authored geometry, invalidated by changed callable ancestry.
+
+        Sampling a general Field cannot establish this contract. Operations
+        attach it only when they preserve an explicitly represented solid.
+        """
+        if self.fn is not self._hydrostatic_fn:
+            return None
+        if any(expected is None or field.hydrostatic_model is not expected
+               for field, expected in self._hydrostatic_dependencies):
+            return None
+        return self._hydrostatic_model
 
     def __call__(self, points) -> jnp.ndarray:
         return self.fn(jnp.asarray(points, dtype=jnp.float32))
 
     def with_provenance(self, node_id: str) -> "Field":
-        return Field(self.fn, provenance=node_id, material=self.material)
+        return Field(self.fn, provenance=node_id, material=self.material,
+                     hydrostatic_model=self.hydrostatic_model,
+                     hydrostatic_dependencies=[field for field, _ in self._hydrostatic_dependencies])
 
     def with_material(self, material: "MaterialField") -> "Field":
-        return Field(self.fn, provenance=self.provenance, material=material)
+        return Field(self.fn, provenance=self.provenance, material=material,
+                     hydrostatic_model=self.hydrostatic_model,
+                     hydrostatic_dependencies=[field for field, _ in self._hydrostatic_dependencies])
 
     # --- CSG operators -----------------------------------------------
     def __or__(self, other: "Field") -> "Field":

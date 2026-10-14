@@ -1,61 +1,15 @@
-"""The waterplane: the cross-section the water cuts, and its second moment.
+"""Sampled waterplane sections and small-angle hydrostatic diagnostics.
 
-**Why this is a dedicated slice and not a layer of the volume grid.** `I ~ r^4`
-for a second moment, so the shape of the cross-section matters more here than
-anywhere else in the project -- but that is NOT the reason for the slice, and
-saying so precisely matters because the first version of this task gave the
-wrong one. The recorded justification was a 2.66x discrepancy between the
-coarse layer and a fine slice; re-measured, that figure compared the coarse
-layer's SOLID-ONLY waterplane against a fine slice's ENVELOPE waterplane -- two
-different bodies. Like-for-like, envelope against envelope, the coarse layer
-and a 512-sample slice agree to within half a percent on all three floating
-seeds. It does not survive.
+The slice is evaluated at the requested height instead of borrowing the
+nearest volume-grid layer. Its cavity classification comes from that grid's
+3D fill; filling a slice in 2D would invent sealed volume in an open cup.
+Both the partial-cell weights and the cavity lookup are approximations. Their
+errors have no established universal direction or physical bound.
 
-Two reasons do survive:
-
-  * THE COARSE LAYER IS AT THE WRONG HEIGHT. Cell centres land where the grid
-    puts them, not where the waterline is. On `pneunet_finger` the nearest
-    centre is at 3.0436mm against a solved waterline of 3.2963mm, a quarter of
-    a millimetre off. THAT PART DOES NOT ACTUALLY CARE -- its section is
-    bit-identical at both heights, and constant across a 1.5mm sweep -- so this
-    reason is a hazard rather than a measured error, and an earlier draft of
-    this docstring claimed otherwise. It bites on a part whose cross-section
-    changes within a cell, which is exactly the waisted shape
-    `MAX_WATERPLANE_DRIFT` exists for.
-  * #148's THIN-FEATURE BLINDNESS IS REAL. A wall thinner than a cell falls
-    between centres and vanishes from the integral. None of the three seeds
-    exhibits it at the waterline, which is exactly why a test built only on
-    them would not catch it.
-
-**The cavity classification comes from the COARSE grid's 3D fill, by lookup.**
-A slice of the signed distance field sees only the solid, so on a sealed part
-it would measure a waterplane full of holes and divide it by a submerged volume
-computed on the envelope. The obvious repair -- flood-filling the slice in 2D
--- fails in the unsafe direction, because a 3D-sealed void is always
-2D-enclosed and the converse is false: an open-topped cup sliced below its rim
-reads 0 enclosed cells in 3D and 256 from a 2D fill, which is invented area,
-a larger `BM`, a larger `GM`, and a capsizing part reported stable.
-
-So each fine sample reads the 3D enclosed flag of the coarse cell it falls in.
-Measured against a fine-fill/coarse-classify classifier at n=512, this moves
-`I_min` by a few percent at most and -- the part that matters -- LOW on all
-three seeds under either reading of what "solid" means for the fill, which
-understates `BM` and therefore `GM`, and so never calls a capsizing part
-stable. The exact percentages depend on how the hybrid is reconstructed and are
-deliberately not quoted here; the SAFETY DIRECTION is what this rests on and it
-reproduces both ways. It also cannot commit the cup error, because it never
-runs a 2D fill at all.
-
-**No convergence gate here, and non-monotonicity is why.** `I_min` against the
-sample count does not settle monotonically -- verified at four different volume
-resolutions, and at some of them n=128 is closer to n=1024 than n=512 is -- so
-no fixed sample count can claim convergence and a two-slice gap would be
-reading noise. `SLICE_SAMPLES` is stated rather than justified as converged,
-and it is 512 because that is comfortably inside the range where the value
-stops moving by more than a fraction of a percent, not because a sequence
-proves it. The caller gates `GM` on something else entirely: how much the
-answer moves when the SLICE HEIGHT moves by one cell of the volume grid, which
-is the uncertainty the waterline itself carries.
+``sampled_metacentric_evidence`` keeps grid variation and section sensitivity
+visible without treating either as magnitude qualification. The separate
+supported polyhedral model in ``hydrostatics`` integrates its own displacement,
+centroids and section coherently; it never borrows a sampled waterline.
 """
 
 from __future__ import annotations
@@ -66,7 +20,7 @@ from typing import Optional, Sequence, Tuple
 import numpy as np
 
 __all__ = ["MAX_WATERPLANE_DRIFT", "SLICE_SAMPLES", "Waterplane",
-           "metacentric_height", "waterplane_at"]
+           "metacentric_height", "waterplane_at", "sampled_metacentric_evidence"]
 
 #: Samples along each axis of the slice.
 #:
@@ -79,28 +33,10 @@ __all__ = ["MAX_WATERPLANE_DRIFT", "SLICE_SAMPLES", "Waterplane",
 #: analysis: measured 0.085-0.24s each on the floating seeds.
 SLICE_SAMPLES = 512
 
-#: How far the waterplane's own second moment may drift across one cell of the
-#: volume grid before `GM` stops meaning anything, as a fraction.
-#:
-#: THIS IS THE TEST THAT CATCHES A NARROW WATERPLANE, and it exists because the
-#: obvious test does not. Gating `GM` on `abs(GM) > its own spread` -- the
-#: shape the horizontal-offset gate uses -- lets the waisted case straight
-#: through: on two 30x30x10 boxes joined by a 3mm stalk the readings are
-#: -19.52 / -19.52 / -12.21, so `abs(GM)` is 19.52 against a spread of 7.31 and
-#: the flag comes back TRUE for a part whose `BM` is out by four orders of
-#: magnitude. The commit that introduced that gate claimed it caught this case;
-#: it did not, and rule 11 measured that before it shipped.
-#:
-#: `I_min` across the same three heights separates them completely. Measured:
-#:
-#:      waisted stalk      1.7e4 x
-#:      60x60x12 raft      1.0000 x
-#:      30x30x40 box       1.0000 x
-#:
-#: Four orders between the failing case and the sound ones, so the threshold is
-#: not delicate. 0.25 is chosen well above the largest one-cell drift measured
-#: on a real part -- 10.4% on `closing_gripper`, against 0.4% and 0.0% on the
-#: other two seeds -- and far below the failure.
+#: Legacy 25% section-drift diagnostic, retained for Python compatibility.
+#: It is not an error bound and does not qualify a sampled GM magnitude.
+#: It measures section-height sensitivity, not GM error. Passing it does not
+#: establish that the sampled waterline is in the correct section.
 MAX_WATERPLANE_DRIFT = 0.25
 
 
@@ -177,7 +113,9 @@ def waterplane_at(
     than of the one the waterline was solved on -- which is #255, filed against
     a test in this very module's sibling for doing exactly that.
 
-    `bounds` is the part's extent in the plane, used only to size the slice.
+    `bounds` holds the volume grid's cell-centre extrema, not the part's
+    geometric extent or the outer cell faces. It sizes the slice, which adds
+    a full-cell margin before sampling.
     """
     axis = np.asarray(up, dtype=np.float64)
     axis = axis / np.linalg.norm(axis)
@@ -274,11 +212,9 @@ def metacentric_height(section: Waterplane, floating) -> Optional[float]:
     commit that cites it. Logic with an answer that can be wrong goes where a
     test can call it.
 
-    `None` when the plane misses the body. That is not an error: a part whose
-    waterline is a flat BAND has its surface in empty space between two bodies,
-    and the honest answer there is that neither the floating criterion nor the
-    submerged one applies -- not `KB - KG`, which is what the arithmetic would
-    quietly collapse to with `I` exactly zero.
+    `None` when the plane misses the body. An empty gap between disconnected
+    bodies is one cause; a sampled near-flat root flag alone does not prove
+    that geometry. An empty section must not silently collapse GM to KB - KG.
     """
     if section.area_mm2 <= 0.0:
         return None
@@ -287,3 +223,47 @@ def metacentric_height(section: Waterplane, floating) -> Optional[float]:
     kg = float(np.asarray(floating.centre_of_mass_mm) @ axis)
     bm = section.i_min_mm4 / floating.submerged_mm3
     return kb + bm - kg
+
+
+def sampled_metacentric_evidence(field, coarse, fine) -> dict:
+    """Keep four observed readings; none is a bound on physical GM error.
+
+    Each grid's central reading uses its own waterline, displacement and
+    centroids. The fine-grid +/- one-pitch probes hold those volume integrals
+    fixed, so they measure section sensitivity only, not alternate equilibria.
+    Missing readings prevent a statement that all sampled signs agree.
+    """
+    def at(floating, height):
+        if not floating.floats or floating.grid is None or not np.isfinite(height):
+            return None, None
+        section = waterplane_at(field, height, floating.up, floating.grid.centres,
+                                floating.grid.enclosed, floating.cell_mm,
+                                floating.grid.bounds)
+        gm = metacentric_height(section, floating)
+        return (float(gm) if gm is not None and np.isfinite(gm) else None), section
+
+    centre, section = at(fine, fine.waterline_mm)
+    low, section_low = at(fine, fine.waterline_mm - fine.cell_mm)
+    high, section_high = at(fine, fine.waterline_mm + fine.cell_mm)
+    coarse_gm, _ = at(coarse, coarse.waterline_mm)
+    readings = [coarse_gm, centre, low, high]
+    finite = [value for value in readings if value is not None]
+    interval = [min(finite), max(finite)] if finite else None
+    if len(finite) != len(readings) or coarse.root_is_interval or fine.root_is_interval:
+        sign = "unavailable"
+    elif min(finite) > 0:
+        sign = "positive"
+    elif max(finite) < 0:
+        sign = "negative"
+    else:
+        sign = "mixed_or_zero"
+    local = [value for value in (low, centre, high) if value is not None]
+    moments = [item.i_min_mm4 for item in (section_low, section, section_high)
+               if item is not None and item.area_mm2 > 0]
+    legacy_guard = (
+        len(local) == 3 and len(moments) == 3 and min(moments) > 0
+        and max(moments) / min(moments) <= 1 + MAX_WATERPLANE_DRIFT
+        and abs(centre) > max(local) - min(local))
+    return {"gm_mm": centre, "section": section, "range_mm": interval,
+            "sign": sign, "legacy_guard_passed": bool(legacy_guard),
+            "coarse_gm_mm": coarse_gm}

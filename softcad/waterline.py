@@ -116,7 +116,8 @@ class CoarseGrid:
     centres: np.ndarray
     #: Whether each cell is inside an ENCLOSED void, (N,).
     enclosed: np.ndarray
-    #: The sampling box, ((lo), (hi)), mm.
+    #: Bounds of the sampled cell CENTRES, ((lo), (hi)), mm. The outer cell
+    #: faces extend half a cell beyond these coordinates on each axis.
     bounds: Tuple[Tuple[float, float, float], Tuple[float, float, float]]
     #: Whether each cell is SOLID, (N,) -- the same mask `draft_mm` and
     #: `freeboard_mm` are measured over, and the same one `station_point_mm`

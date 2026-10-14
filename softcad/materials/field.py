@@ -43,12 +43,37 @@ class MaterialField:
         palette: Sequence[Material],
         weights_fn: Callable[[jnp.ndarray], jnp.ndarray],
         mixing: str = "voigt",
+        *,
+        _constant_density=None,
+        _density_dependencies=(),
     ):
         if mixing not in MIXING_LAWS:
             raise ValueError(f"unknown mixing law {mixing!r}; choices: {MIXING_LAWS}")
         self.palette: List[Material] = list(palette)
         self.weights_fn = weights_fn
         self.mixing = mixing
+        self._constant_density = _constant_density
+        self._density_weights_fn = weights_fn
+        self._density_palette = tuple(self.palette)
+        self._density_dependencies = tuple(_density_dependencies)
+
+    @property
+    def constant_density_kg_m3(self):
+        """Authored constant-density provenance, never inferred from samples.
+
+        A one-entry palette is insufficient: an arbitrary weights function can
+        still vary its magnitude. Mutating a palette or weights function (also
+        on a source of a warped material) invalidates the optional evidence.
+        """
+        if (self._constant_density is None or self.weights_fn is not self._density_weights_fn or
+                len(self.palette) != len(self._density_palette) or
+                any(current is not original for current, original in
+                    zip(self.palette, self._density_palette))):
+            return None
+        if any(source.constant_density_kg_m3 != self._constant_density
+               for source in self._density_dependencies):
+            return None
+        return self._constant_density
 
     def weights(self, points) -> jnp.ndarray:
         """`(..., 3)` points -> `(..., len(palette))` weights summing to 1.
@@ -120,7 +145,12 @@ def uniform(material: Material = DEFAULT_MATERIAL) -> MaterialField:
     def weights_fn(p):
         return jnp.ones(p.shape[:-1] + (1,), dtype=jnp.float32)
 
-    return MaterialField([material], weights_fn)
+    try:
+        density = float(material.rho)
+    except (TypeError, ValueError):
+        # Traced density remains an ordinary differentiable material field.
+        density = None
+    return MaterialField([material], weights_fn, _constant_density=density)
 
 
 def gradient(
@@ -163,7 +193,9 @@ def warp(field: MaterialField, remap: Callable[[jnp.ndarray], jnp.ndarray]) -> M
     """Apply a coordinate-space remap to a material field, so material
     follows its geometry through transforms, patterns, and domain warps
     (a twisted part's material twists with it)."""
-    return MaterialField(field.palette, lambda p: field.weights(remap(p)), mixing=field.mixing)
+    return MaterialField(field.palette, lambda p: field.weights(remap(p)), mixing=field.mixing,
+                         _constant_density=field.constant_density_kg_m3,
+                         _density_dependencies=(field,))
 
 
 def combine(a: MaterialField, b: MaterialField, blend_fn: Callable[[jnp.ndarray], jnp.ndarray]) -> MaterialField:

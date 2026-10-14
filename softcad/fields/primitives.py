@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import jax.numpy as jnp
 
+from ..hydrostatics import box_model, halfspace_model
 from .core import Field
 
 _AXES = {"x": 0, "y": 1, "z": 2}
@@ -27,7 +28,7 @@ def box(size, center=(0.0, 0.0, 0.0)) -> Field:
         inside = jnp.minimum(jnp.max(q, axis=-1), 0.0)
         return outside + inside
 
-    return Field(fn)
+    return Field(fn, hydrostatic_model=box_model(size, center))
 
 
 def sphere(radius, center=(0.0, 0.0, 0.0)) -> Field:
@@ -106,4 +107,4 @@ def half_space(point=(0.0, 0.0, 0.0), normal=(0.0, 0.0, 1.0)) -> Field:
     def fn(p):
         return jnp.sum((p - point) * normal, axis=-1)
 
-    return Field(fn)
+    return Field(fn, hydrostatic_model=halfspace_model(point, normal))

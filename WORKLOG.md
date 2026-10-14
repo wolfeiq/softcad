@@ -10613,3 +10613,105 @@ geometric accuracy and validated applicability/error conditions. #262 still owns
 GM qualification; its guard is retained. #250 still has unresolved submerged-
 fraction denominator qualification, and #184 owns the shared result contract.
 No whole-product or physical-validation completion is claimed.
+
+## 2026-10-14–15 — explicit numerical models for GM qualification (#262)
+
+User-facing P0 repair: flotation results now show signed metacentric height,
+numerical model qualification, sampled-sign consistency and physical capsize
+validation separately. Supported convex solids with uniform authored density
+receive a coherent polyhedral hydrostatic calculation. Generic fields retain
+their sampled readings without claiming a qualified magnitude. Positive GM
+alone is not a physical stability certificate, and negative GM remains a valid
+signed answer rather than being treated as a failed solve.
+
+The optional geometry model propagates through boxes, halfspaces, supported
+convex intersections and affine transforms. Clipping, volume/centroid moments,
+the equilibrium waterline and polygon waterplane inertia share that model.
+Uniform density requires constructor provenance, not agreement at sample points
+or a one-entry palette. Changed callables, source geometry or material weights
+invalidate provenance. JAX field evaluation and traced-parameter derivatives
+remain available; unsupported geometry takes the existing sampled path. Nonpositive
+scale factors cannot acquire the solid-model qualification.
+
+Numerical qualification is conditional on the authored solid and density. It
+uses float64 arithmetic and reports a root bracket, residual and horizontal
+alignment diagnostic; these are not manufactured-body error bounds. The model's
+waterline is shown separately from the existing sampled draft/freeboard values.
+Curves, unions, shells, flooded/sealed cavities and arbitrary fields do not gain
+qualified GM magnitudes in this checkpoint. Their readings and all six swimmer
+analyses remain available. Reports preserve assumptions, individual terms and
+qualification limits through retained HTML and Markdown exports.
+
+The public 25% drift constant remains for compatibility and as a diagnostic. It
+no longer supplies magnitude qualification. The obsolete numerical justifications
+in #263/#265 are removed, and #264's grid-bounds descriptions now consistently
+name cell-centre extrema. Churn review found unrelated repairs in the shared
+WebSocket hub; the GM calculation now has a dedicated coherent numerical model
+instead of another per-route empirical drift threshold.
+
+Validation used one numerical Python process at a time with OMP/OpenBLAS/MKL
+thread counts set to one:
+
+- The 56 independent hydrostatic reference cases passed. They cover stable and
+  unstable boxes, V hulls, hard chines, near-neutral/neutral-GM cases, oblique
+  axes, transformed geometry and requested fresh/sea-water densities, plus
+  unsupported cases and provenance invalidation. Independent slab integrals
+  for the density-505/506 narrow-stalk cases expose the sampled wrong-section
+  answer rather than treating a stable sign as a correct magnitude.
+- The integrated focused selection passed 145 tests in 45.72s, including actual
+  WebSocket messages, strict JSON parsing, retained HTML/Markdown reports and
+  existing swimmer/freeboard workflows. Fourteen additional persisted
+  provenance/parameter-gradient cases passed in 2.90s.
+- Transplanting the previous `_run_waterline` from `380df9c` in memory made all
+  seven selected API regressions fail. Letting the legacy guard qualify an
+  unknown field made its regression fail. Doubling principal waterplane inertia
+  made all four selected box references fail. Tracked source was unchanged
+  during these probes; evidence is in `.solve-tier/gm-262-*.log`.
+- Frontend build, lint and all checks passed. The actual component/store check
+  preserves signed and legacy readings and all analyses/report links. Three
+  mutations were detected: sign-only qualification, erasing negative GM and
+  claiming physical capsize validation. The existing large-bundle warning remains.
+
+The reference equations are independently derived in the tests. The small-angle
+relation GM = KB + I/V - KG agrees with the MIT 2.017J stability/trim notes:
+https://ocw.mit.edu/courses/2-017j-design-of-electromechanical-robotic-systems-fall-2009/feba89aba74b6dbf71ead4f18284ccb5_MIT2_017JF09_stability.pdf
+The restoring-force interpretation also requires an equilibrium attitude; the
+reported horizontal alignment does not establish finite-angle stability.
+
+The readiness rows remain Partial. Curved and cavity-bearing hydrostatic model
+coverage, #311's physical clearance contract, #250's submerged-fraction denominator
+qualification and #184's shared result contract remain open. Next is #310's
+HTTP/WebSocket job coordination, then P1's persisted intent/revision foundation.
+No whole-product or physical-validation completion is claimed.
+
+Authoring scope: the current guided swimmer is hollow and includes a unioned
+tail, so its live GM remains sampled and unqualified. The preset material library has
+no density below fresh or sea water; the guided fluid selector offers those
+two choices. Supported floating solid references therefore currently enter
+through Python/material construction or the API's explicit fluid density,
+not a newly added lightweight-material editor. Extending qualified calculations
+to the starter hull and completing material authoring remain part of the plan.
+
+Full gate: four serial default batches passed 524, 495, 363 and 472 tests,
+for **1,854 passed and one skipped**, with 195 marked tests deselected. Full
+collection found 2,050 tests (1,855 default-tier plus 195 slow/solve). Commands
+and logs are in `.solve-tier/p0-stability-20261014/`. The marked release-validation
+tier was not rerun in this checkpoint. Tested runtime code stayed fixed during
+the suite. Claim review then corrected two textual statements: floating GM adds
+the waterplane term to B-G rather than reversing its sign rule, and section
+drift measures sensitivity rather than establishing accuracy. The associated
+prose assertion was updated, without changing numerical arithmetic.
+
+Final verification after those textual corrections: 65 focused API/waterline/
+project-lifecycle tests passed in 37.72s; the single skip explicitly reports
+that this Windows account cannot create file symlinks. The gripper example
+exported 66,676 vertices and 133,348 faces, watertight. Logs are
+`.solve-tier/gm-262-final-prose.log` and `.solve-tier/gm-262-demo.log`.
+
+Restarted the verified local backend and reconnected the unchanged saved
+swimmer project. Its standard fresh-water/sealed check returned signed GM
++2.1867 mm and an observed sampled range of 2.1867–2.2456 mm, with unverified
+numerical magnitude and physical capsize resistance not validated. The guided
+form retained all six analyses, advanced settings and HTML/Markdown report links.
+Keyboard activation completed the live workflow. Screenshot:
+`.solve-tier/ui/gm-262-result.png`. No model dimensions were changed.

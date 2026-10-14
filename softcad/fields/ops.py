@@ -20,6 +20,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from ..materials.field import MaterialField, combine, warp
+from ..hydrostatics import intersect_models
 from .core import Field
 
 _AXES = {"x": 0, "y": 1, "z": 2}
@@ -106,7 +107,9 @@ def intersect(a: Field, b: Field) -> Field:
     # (measured 12180 elements to 19488), which wants its own regression
     # tests and its own commit.
     blend = lambda p: (b(p) > a(p)).astype(jnp.float32)
-    return Field(lambda p: jnp.maximum(a(p), b(p)), material=_combined_material(a, b, blend))
+    return Field(lambda p: jnp.maximum(a(p), b(p)), material=_combined_material(a, b, blend),
+                 hydrostatic_model=intersect_models(a.hydrostatic_model, b.hydrostatic_model),
+                 hydrostatic_dependencies=(a, b))
 
 
 def subtract(a: Field, b: Field) -> Field:

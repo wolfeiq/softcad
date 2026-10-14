@@ -254,6 +254,30 @@ export interface WaterlineSampling {
   limitations: string[]
 }
 
+/** Small-angle rigid-model diagnostics, separate from physical capsize validation. */
+export interface WaterlineStability {
+  method: 'polyhedral_uniform' | 'sampled_field'
+  magnitudeQualified: boolean
+  gmMm: number | null
+  sampledGmMm: number | null
+  observedGmRangeMm: [number, number] | null
+  sampledSign: 'positive' | 'negative' | 'mixed_or_zero' | 'unavailable'
+  physicalCapsizeValidated: false
+  equilibrium: 'aligned' | 'offset' | 'unresolved'
+  modelWaterlineMm: number | null
+  terms: {
+    kbMm: number | null
+    kgMm: number | null
+    bmMm: number | null
+    displacementMm3: number | null
+    waterplaneAreaMm2: number | null
+    iMinMm4: number | null
+  }
+  legacyGuardPassed: boolean
+  assumptions: string[]
+  limitations: string[]
+}
+
 export interface AnalysisMessage extends ResponseContext {
   type: 'analysis'
   request_id: string | null
@@ -274,6 +298,8 @@ export interface AnalysisMessage extends ResponseContext {
   retained: string[]
   /** Optional for older servers and analyses other than waterline. */
   sampling?: WaterlineSampling
+  /** Optional for older servers and analyses other than waterline. */
+  stability?: WaterlineStability
 }
 
 export interface AnalysisProgressMessage extends ResponseContext {

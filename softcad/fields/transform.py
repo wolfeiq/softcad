@@ -13,7 +13,9 @@ from __future__ import annotations
 from typing import Callable, Optional
 
 import jax.numpy as jnp
+import numpy as np
 
+from ..hydrostatics import transform_model
 from ..materials.field import warp
 from .core import Field
 
@@ -24,19 +26,24 @@ def _remapped(
     field: Field,
     remap: Callable[[jnp.ndarray], jnp.ndarray],
     distance_scale: Optional[Callable[[jnp.ndarray], jnp.ndarray]] = None,
+    *,
+    hydrostatic_model=None,
 ) -> Field:
     material = warp(field.material, remap) if field.material is not None else None
     # See `ops._warped`: remaps index with `p.at[...]`, which is JAX-only, and
     # `conforming_tetmesh` samples on a numpy grid. Coerce once here.
     if distance_scale is None:
-        return Field(lambda p: field(remap(jnp.asarray(p))), material=material)
+        return Field(lambda p: field(remap(jnp.asarray(p))), material=material,
+                     hydrostatic_model=hydrostatic_model, hydrostatic_dependencies=(field,))
     return Field(lambda p: field(remap(jnp.asarray(p))) * distance_scale(jnp.asarray(p)),
-                 material=material)
+                 material=material, hydrostatic_model=hydrostatic_model,
+                 hydrostatic_dependencies=(field,))
 
 
 def translate(field: Field, offset) -> Field:
     offset = jnp.asarray(offset, dtype=jnp.float32)
-    return _remapped(field, lambda p: p - offset)
+    model = transform_model(field.hydrostatic_model, np.eye(3), -offset)
+    return _remapped(field, lambda p: p - offset, hydrostatic_model=model)
 
 
 def scale(field: Field, factor) -> Field:
@@ -45,7 +52,18 @@ def scale(field: Field, factor) -> Field:
     ops applied after it."""
     factor = jnp.asarray(factor, dtype=jnp.float32)
     conservative = factor if factor.ndim == 0 else jnp.min(factor)
-    return _remapped(field, lambda p: p / factor, lambda p: conservative)
+    model = None
+    if field.hydrostatic_model is not None:
+        try:
+            values = np.broadcast_to(np.asarray(factor, dtype=np.float64), (3,))
+            # The existing negative-factor field flips its inside sign through
+            # conservative; it is not a reflected solid. Do not bless it here.
+            if np.isfinite(values).all() and np.all(values > 0):
+                model = transform_model(field.hydrostatic_model, np.diag(1 / values), np.zeros(3))
+        except (TypeError, ValueError):
+            pass
+    return _remapped(field, lambda p: p / factor, lambda p: conservative,
+                     hydrostatic_model=model)
 
 
 def rotate(field: Field, axis: str, angle_deg: float, center=(0.0, 0.0, 0.0)) -> Field:
@@ -61,7 +79,19 @@ def rotate(field: Field, axis: str, angle_deg: float, center=(0.0, 0.0, 0.0)) ->
         x1 = rel[..., i0] * sin + rel[..., i1] * cos
         return rel.at[..., i0].set(x0).at[..., i1].set(x1) + center
 
-    return _remapped(field, remap)
+    model = None
+    if field.hydrostatic_model is not None:
+        try:
+            cos, sin = float(jnp.cos(-theta)), float(jnp.sin(-theta))
+            matrix = np.eye(3)
+            matrix[i0, i0] = matrix[i1, i1] = cos
+            matrix[i0, i1], matrix[i1, i0] = -sin, sin
+            location = np.asarray(center, dtype=np.float64)
+            model = transform_model(field.hydrostatic_model, matrix, location - matrix @ location)
+        except (TypeError, ValueError):
+            # Traced transform parameters retain their ordinary field path.
+            pass
+    return _remapped(field, remap, hydrostatic_model=model)
 
 
 def twist(field: Field, rate: float, axis: str = "z") -> Field:

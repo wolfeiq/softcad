@@ -1,6 +1,6 @@
 # softcad — a general-purpose CAD tool for soft robotics
 
-Status: **M0–M5 implemented; swimmer flotation workflow available.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js editor, material fields, solver tiers, rod mode, and fabrication tools are covered by 1969 tests (1774 fast, 195 marked `slow`/`solve`). Test counts describe coverage, not a guarantee of physical accuracy; use each result's qualification and measured fidelity envelope.
+Status: **M0–M5 implemented; swimmer flotation workflow available.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js editor, material fields, solver tiers, rod mode, and fabrication tools are covered by 2050 tests (1855 fast, 195 marked `slow`/`solve`). Test counts describe coverage, not a guarantee of physical accuracy; use each result's qualification and measured fidelity envelope.
 
 Two things named in the architecture below are **not built**, and are listed here so the status line above is not read as covering them:
 
@@ -55,7 +55,7 @@ The app opens in a guided workspace:
 
 1. **Model:** choose **+ New swimmer** to create a separate project, then edit the hull, air pocket and material. Press Enter or leave a dimension field to apply it. An empty installation starts with this model automatically.
 2. **Check flotation:** keep **Will it float?** selected for a first check, choose water and sealed/flooded air pockets, then press **Check flotation**.
-3. **Results:** read the estimated draft/freeboard, uncertainty and qualification warnings. Open the explanation or all measurements for the full detail, or export the report.
+3. **Results:** read the signed draft/freeboard estimates and sampling limits. The **Small-angle stability** section separates signed GM, numerical model qualification and physical capsize validation. Open the explanation or all measurements for detail, or export the report. The cavity-bearing starter hull currently has an unverified sampled GM estimate; a positive value alone does not establish capsize resistance.
 
 **All tools / Advanced CAD** keeps the full editor available. Its groups contain shapes, soft-robot primitives, materials, loads, structural solves, animation, comparisons and view controls. Select a feature under **Features**, then use **Edit selected feature** to reach its parameters and fabrication exports, including sampled wall checks and percentage-shrinkage STL export. The other tabs expose flotation, analyses and sweeps, rod analysis and Describe. Rod mode is for straight slender bodies with a support and force/gravity; it does not support twist, pressure or contact. Advanced panel settings survive tab and workspace changes. **How to use** explains the guided workflow and viewport controls appear below the model.
 
