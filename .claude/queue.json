@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 310,
+  "next_id": 311,
   "tasks": [
     {
       "id": 1,
@@ -925,10 +925,12 @@
       "kind": "fix",
       "title": "Give the displacement legend an animation branch -- it now claims a shared tier scale over a playing animation",
       "why": "Viewport.tsx:655-656 resolves comparison then animation before it ever reaches the solved/diff branch at 661-662. StiffnessLegend.tsx has a branch for comparison (line 21) but none for animation, and its solved branch fires on `solve && showSolved` alone. When both solve and animation are non-null the viewport plays AnimationView -- coloured against animation.peakDisplacement -- while the legend prints legendScale(baselineSolve, solve). Before a38cd2b that was already a mislabel (the current solve's own peak); now it prints max(baseline, current) AND the words 'displacement, shared scale', asserting one scale across two tier surfaces that are not on screen at all. That is the #54 misread with a false claim attached, so a38cd2b made this case worse rather than unchanged. tierDiff.ts says legendScale answers 'for whichever view is on screen', which it has no input capable of deciding -- the fix is either an animation branch in the legend or an argument that lets legendScale know. [audit of a38cd2b]",
-      "status": "todo",
+      "status": "done",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "Reachable order, all in store.ts: solve tier2 (11.40) -> solve accurate (4.82, retainBaseline keeps tier2) -> Animate: the animation handler sets solve: null and leaves baselineSolve untouched -> click Solve again: requestSolve (store.ts:424-427) sets only `solving`, and the solve handler (store.ts:239-249) never clears `animation`. Resulting state: solve=accurate, baselineSolve=tier2, animation non-null. Scene returns <AnimationView /> at Viewport.tsx:656; the legend renders 'displacement, shared scale' / '11.40 mm' over a ramp whose 1.0 means animation.peakDisplacement. The Solve button is disabled only on `solving` (Toolbar.tsx:320), so nothing blocks the sequence."
+      "evidence": "Reachable order, all in store.ts: solve tier2 (11.40) -> solve accurate (4.82, retainBaseline keeps tier2) -> Animate: the animation handler sets solve: null and leaves baselineSolve untouched -> click Solve again: requestSolve (store.ts:424-427) sets only `solving`, and the solve handler (store.ts:239-249) never clears `animation`. Resulting state: solve=accurate, baselineSolve=tier2, animation non-null. Scene returns <AnimationView /> at Viewport.tsx:656; the legend renders 'displacement, shared scale' / '11.40 mm' over a ramp whose 1.0 means animation.peakDisplacement. The Solve button is disabled only on `solving` (Toolbar.tsx:320), so nothing blocks the sequence.",
+      "commit": "6b68070",
+      "done_seq": 84
     },
     {
       "id": 66,
@@ -4254,8 +4256,22 @@
       "kind": "feature",
       "title": "Map full product readiness and expose rod, wall and shrinkage tools",
       "why": "User explicitly requests completing the approved product plan with all existing features retained and a concrete accounting of remaining work. Reconcile every product-stage requirement against code and UI; expose existing rod analysis and wall/shrinkage fabrication routes with validation, stale-result protection and server qualifications. Correct the animation legend scale while preserving all existing tools.",
-      "status": "in_progress",
-      "source": "plan"
+      "status": "done",
+      "source": "plan",
+      "commit": "6b68070",
+      "done_seq": 83
+    },
+    {
+      "id": 310,
+      "seq": 310,
+      "front": false,
+      "kind": "fix",
+      "title": "Coordinate HTTP fabrication jobs with WebSocket calculations",
+      "why": "FabricationChecks maintains busy state locally and disables export siblings, but a rod or structural solve started afterward sees no store analysisRunning flag and can overlap HTTP wall/shrinkage work. The opposite start order is guarded. Share backend job coordination and expose the state to all panels; test both launch orders, cancellation and multiple clients. Included in completion plan P0.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "frontend/src/components/FabricationChecks.tsx uses local busy/setBusy and onBusyChange; RodPanel and Toolbar consult only useDocStore solving/animating/analysisRunning; export.py wall/shrinkage handlers do not acquire the WebSocket worker guard."
     }
   ]
 }
