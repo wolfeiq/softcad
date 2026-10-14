@@ -3391,7 +3391,7 @@
       "kind": "fix",
       "title": "Qualify signed freeboard and draft with explicit sampling assumptions and analytic reference cases",
       "why": "Reproduce near-neutral boxes, rotated/oblique bodies, cones and narrow features against analytic geometry. Preserve existing scalar fields while labeling their signed sampled meaning; never present non-positive freeboard as verified above-water clearance. A 30x30x40 mm box at resolution 48 and density 995 in water 998.2 gives draft 40.08690 versus analytic 39.87177 mm. A half-diagonal exclusion is not universal: cone(20,20) at centre (10.49,0,0.49) gives 0.97999954 > sqrt(3)/2 although its 1 mm cubic cell contains surface (10,0,0). General Field has no metric/domain contract. Add defensible sampling/range metadata without calling empirical ranges guaranteed physical uncertainty; refuse qualification when assumptions, containment, root or clearance are unresolved. Test wire/UI/exports, distinguish extent error from waterline error, and validate any new geometric contract before using it to certify. Keep all analyses accessible. Scope softcad/waterline.py, softcad/api/ws.py, frontend/src/components/SwimmerPanel.tsx and relevant field contracts. See docs/COMPLETION_PLAN.md P0 and retained historical evidence.",
-      "status": "in_progress",
+      "status": "done",
       "source": "auditor",
       "severity": "high",
       "evidence": "box(30,30,40), rho=995: freeboard_mm = -0.4626 / -0.2073 / -0.6364 / -0.1456 at resolutions 32/48/64/96, `awash` True at all four. Draft error +0.0463 at res 32 and +0.2151 at res 48, both DEEP, against `assert error <= 0.0` in the draft test (which runs only at rho=500). `test_a_barely_floating_part_is_flagged_awash` asserts `freeboard_mm <= cell_mm` and passes on every negative value above.",
@@ -3408,7 +3408,9 @@
         }
       ],
       "decision": "The approved P0 plan and go-build instruction authorize signed honest qualification and analytic reference-case engineering. Do not use the disproved fixed 1.5-cell or universal half-diagonal bound; no external decision is required to investigate and implement a defensible method.",
-      "decided_on": "2026-10-14"
+      "decided_on": "2026-10-14",
+      "commit": "2dea74b",
+      "done_seq": 87
     },
     {
       "id": 247,
@@ -3455,12 +3457,19 @@
       "seq": 250,
       "front": false,
       "kind": "fix",
-      "title": "`volume_converged` is the MASS convergence test in different units, yet it is the sole trust mark on the waterline height and the submerged fraction",
-      "why": "`submerged_mm3` is driven to `mass_g / rho_water * 1e6` by the root-find at every resolution -- the basis string says exactly that, \"equals mass/rho_water by construction\". So `volume_gap` measures only HOW MUCH THE MASS MOVED between grids. It carries no information about where the waterline landed, and none about the envelope volume.\n\nIt is nonetheless used as `trustworthy` for \"waterline height\", and for \"submerged fraction\" -- whose DENOMINATOR, `displacing_mm3`, is never compared between grids at all. And `displacing_mm3` is the sealed-cavity envelope: the very quantity the notes say flips the float/sink verdict when a thin wall leaks.\n\nMEASURED on `closing_gripper` at 64/96: `submerged_mm3` relative gap 2.494e-04 and `mass_g` relative gap 2.494e-04 -- identical to four digits, because they are the same number scaled. Meanwhile `waterline_mm` moved 0.786mm, `displacing_mm3` moved 57344.8 -> 58026.4 (1.175%), and `submerged_fraction` moved 0.82857 -> 0.81905 (1.16%). None of that is visible to the gate that certifies them.\n\nFIX: gate the waterline height on its own two-grid gap in millimetres against the cell, not on a volume identity; and gate the submerged fraction on the convergence of BOTH its numerator and its denominator. The envelope volume deserves a gap of its own regardless -- it is the number the float/sink verdict turns on.",
+      "title": "Submerged-fraction qualification ignores total-displacement denominator accuracy",
+      "why": "After #246, waterline height is explicitly unqualified, but submerged fraction still inherits volume_converged from submerged_mm3 alone. That numerator follows mass/rho_water at the root; displacing_mm3, the denominator, is never compared. Retain the historical closing_gripper evidence and reproduce it before changing qualification. Expose separate numerator, denominator and ratio variation, account for unresolved cavity and containment evidence, and distinguish observed agreement from physical accuracy. Do not restore the former proposed waterline-height pass based on a grid gap versus cell size. Scope softcad/api/ws.py and softcad/waterline.py.",
       "status": "todo",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "`closing_gripper` at 64/96: submerged_mm3 rel gap 2.494e-04, mass_g rel gap 2.494e-04 (identical); waterline_mm moved 0.786mm; displacing_mm3 57344.8 -> 58026.4 (1.175%); submerged_fraction 0.82857 -> 0.81905 (1.16%). `volume_converged` is the `trustworthy` for both \"waterline height\" and \"submerged fraction\"."
+      "evidence": "`closing_gripper` at 64/96: submerged_mm3 rel gap 2.494e-04, mass_g rel gap 2.494e-04 (identical); waterline_mm moved 0.786mm; displacing_mm3 57344.8 -> 58026.4 (1.175%); submerged_fraction 0.82857 -> 0.81905 (1.16%). `volume_converged` is the `trustworthy` for both \"waterline height\" and \"submerged fraction\".",
+      "revisions": [
+        {
+          "title": "`volume_converged` is the MASS convergence test in different units, yet it is the sole trust mark on the waterline height and the submerged fraction",
+          "why": "`submerged_mm3` is driven to `mass_g / rho_water * 1e6` by the root-find at every resolution -- the basis string says exactly that, \"equals mass/rho_water by construction\". So `volume_gap` measures only HOW MUCH THE MASS MOVED between grids. It carries no information about where the waterline landed, and none about the envelope volume.\n\nIt is nonetheless used as `trustworthy` for \"waterline height\", and for \"submerged fraction\" -- whose DENOMINATOR, `displacing_mm3`, is never compared between grids at all. And `displacing_mm3` is the sealed-cavity envelope: the very quantity the notes say flips the float/sink verdict when a thin wall leaks.\n\nMEASURED on `closing_gripper` at 64/96: `submerged_mm3` relative gap 2.494e-04 and `mass_g` relative gap 2.494e-04 -- identical to four digits, because they are the same number scaled. Meanwhile `waterline_mm` moved 0.786mm, `displacing_mm3` moved 57344.8 -> 58026.4 (1.175%), and `submerged_fraction` moved 0.82857 -> 0.81905 (1.16%). None of that is visible to the gate that certifies them.\n\nFIX: gate the waterline height on its own two-grid gap in millimetres against the cell, not on a volume identity; and gate the submerged fraction on the convergence of BOTH its numerator and its denominator. The envelope volume deserves a gap of its own regardless -- it is the number the float/sink verdict turns on.",
+          "reason": "#246 resolves the waterline-height part but does not repair submerged-fraction denominator qualification; preserve the original evidence in revisions."
+        }
+      ]
     },
     {
       "id": 251,
@@ -3529,10 +3538,12 @@
       "kind": "fix",
       "title": "The `V_flat` universal that rule 11 removed from `FLAT_ROOT_FRACTION` survives 55 lines away in the band field doc, in the same commit that reports it as fixed",
       "why": "`softcad/waterline.py`'s band field doc asserts: \"`V(z)` is exactly constant across an empty layer, so `V_flat` never equals `required_mm3` in floating point and the bisection walks THROUGH the band\".\n\n`FLAT_ROOT_FRACTION`'s comment, rewritten by the SAME commit 55 lines above, says the opposite: \"That holds whether or not `V_flat` happens to equal `required_mm3` ... An earlier draft of this comment asserted that the two can never be equal in floating point, which is a universal nothing here tests and which the conclusion does not need.\"\n\nSo one file carries both the retracted universal and its retraction, one commit apart. fada38c's message reports this as a rule-11 catch -- \"It also flagged a universal I had no test for ... The comment now argues that instead of asserting the universal\" -- and the correction reached one of the two places. THIS IS THE THIRD COMMIT RUNNING to retract a figure or claim in its message and leave an instance in the tree; #241 and #249 are the earlier two, and #249 was closed by this very commit.\n\nTHE \"SO\" IS ALSO A NON-SEQUITUR, independently of whether the universal is true: `V` being constant across a layer implies nothing whatever about whether that constant equals `required_mm3`. The two statements are about different things.\n\nFIX: replace the clause with the argument the other comment now uses -- `V(mid) < required` has the same answer at every height in the band, so one side of the bracket walks the whole way across regardless. And when a claim is retracted, grep the file for it rather than correcting the instance that was reported.",
-      "status": "todo",
+      "status": "done",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "`grep -n \"never equals \\`required_mm3\\`\" softcad/waterline.py` -> line 131, present at fada38c. Against `softcad/waterline.py:70-75`, rewritten in the same commit: \"That holds whether or not `V_flat` happens to equal `required_mm3` ... a universal nothing here tests\"."
+      "evidence": "`grep -n \"never equals \\`required_mm3\\`\" softcad/waterline.py` -> line 131, present at fada38c. Against `softcad/waterline.py:70-75`, rewritten in the same commit: \"That holds whether or not `V_flat` happens to equal `required_mm3` ... a universal nothing here tests\".",
+      "commit": "2dea74b",
+      "done_seq": 88
     },
     {
       "id": 257,
@@ -3555,10 +3566,12 @@
       "kind": "fix",
       "title": "The band fields' \"equal to `waterline_mm` when the root is a point\" is false on the sinking path and unenforced for a one-step walk",
       "why": "The band field doc states, unqualified: \"Equal to `waterline_mm` on both sides when the root is a point.\"\n\nTWO CASES IT DOES NOT COVER:\n\n(1) THE SINKING PATH sets `band_low_mm` and `band_high_mm` to NaN while `interval_mm` is 0.0. So the identity the new test pins on the two-body fixture -- `interval_mm == band_high_mm - band_low_mm` -- is FALSE there: 0.0 against NaN. Measured on a dense box (rho=2000) at resolution 32: `floats=False`, both band fields NaN, `interval_mm` 0.0, and the comparison returns False.\n\n(2) `root_is_interval = interval > step` classifies `interval == step` as a POINT -- one walk step taken, so a band end sits a full `cell/8` from `waterline_mm` while the doc promises equality.\n\nNOTHING IS WRONG DOWNSTREAM TODAY: no consumer reads the band fields outside `if fine.root_is_interval`, and every point-root case measured does come back equal as documented -- box rho=500 at four resolutions and three non-axis `up` vectors, all exactly equal. The gap is in the STATEMENT, which is a universal with two known exceptions.\n\nFIX: say \"when the root is a point and the part floats\", and either make the sinking path carry `waterline_mm`'s NaN consistently (it already does) or note that all four fields are NaN together there. For (2), either document the `> step` boundary or make `root_is_interval` use `>=`.",
-      "status": "todo",
+      "status": "done",
       "source": "auditor",
       "severity": "low",
-      "evidence": "Dense box rho=2000 res 32: floats False, band_low_mm nan, band_high_mm nan, interval_mm 0.0, `interval_mm == band_high_mm - band_low_mm` False. Point-root cases (box rho=500 at res 32/48/64/96; up=(0,0.3,1), (1,1,1), (0,1,0) at res 32): band_low == band_high == waterline_mm exactly in all. `root_is_interval = interval > step` in `softcad/waterline.py`."
+      "evidence": "Dense box rho=2000 res 32: floats False, band_low_mm nan, band_high_mm nan, interval_mm 0.0, `interval_mm == band_high_mm - band_low_mm` False. Point-root cases (box rho=500 at res 32/48/64/96; up=(0,0.3,1), (1,1,1), (0,1,0) at res 32): band_low == band_high == waterline_mm exactly in all. `root_is_interval = interval > step` in `softcad/waterline.py`.",
+      "commit": "2dea74b",
+      "done_seq": 89
     },
     {
       "id": 259,
