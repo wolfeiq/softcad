@@ -194,6 +194,13 @@ def solve_rod(
         if isinstance(bc, FixedSupport):
             fixed |= bc.selector.mask(rest_mm)
 
+    if not fixed.any():
+        raise ValueError(
+            "FixedSupport selects no rod nodes, so nothing anchors the body. "
+            "Move or widen the support region to cover at least two "
+            "centreline nodes, and check the rod axis and segment count."
+        )
+
     # A rod pinned at a single node is a pendulum, not a cantilever: nothing
     # fixes its orientation there, so it rotates freely about that node and
     # "deflects" by most of its own length. That looks like an enormous but
@@ -218,8 +225,13 @@ def solve_rod(
         elif isinstance(bc, AppliedLoad):
             selected = bc.selector.mask(rest_mm)
             count = int(selected.sum())
-            if count:
-                forces[selected] += np.asarray(bc.force, dtype=np.float64) / count
+            if not count:
+                raise ValueError(
+                    f"AppliedLoad {bc.name!r} selects no rod nodes, so its force "
+                    "would be ignored. Move or widen the load region to reach "
+                    "the centreline, and check the rod axis and segment count."
+                )
+            forces[selected] += np.asarray(bc.force, dtype=np.float64) / count
     accel = forces * inv_mass[:, None]
 
     # Compliances derived from each constraint's energy, not guessed — XPBD's

@@ -5062,7 +5062,6 @@ async def _run_mass_properties(websocket, record, params: dict, request_id) -> N
 async def _run_rod(websocket, record, params: dict, request_id) -> None:
     """Solve the part as a 1D Cosserat rod instead of a 3D continuum.
 
-    `sim/rod.py` is 339 tested lines and has never been reachable from the app.
     For a tentacle or a bending finger -- anything whose length dominates its
     cross-section -- a 3D tet solve spends nearly all its effort resolving a
     cross-section that barely deforms, and a rod carries the same bending
@@ -5085,6 +5084,7 @@ async def _run_rod(websocket, record, params: dict, request_id) -> None:
     """
     from ..report import TIER_ENVELOPES, Quantity
     from ..sim.rod import solve_as_rod
+    from ..sim.boundary import FixedSupport, AppliedLoad, Gravity
 
     axis = params.get("axis", "z")
     if axis not in ("x", "y", "z"):
@@ -5105,15 +5105,49 @@ async def _run_rod(websocket, record, params: dict, request_id) -> None:
         })
         return
 
-    segments = int(params.get("segments", ROD_SEGMENTS))
+    unsupported = sorted({type(bc).__name__ for bc in bcs
+                          if not isinstance(bc, (FixedSupport, AppliedLoad, Gravity))})
+    if unsupported:
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "rod mode cannot apply " + ", ".join(unsupported)
+                       + "; use a 3D solve for these boundary conditions.",
+        })
+        return
+    if (not any(isinstance(bc, FixedSupport) for bc in bcs)
+            or not any(isinstance(bc, (AppliedLoad, Gravity)) for bc in bcs)):
+        await websocket.send_json({
+            "type": "error", "request_id": request_id,
+            "message": "rod mode needs a FixedSupport and an AppliedLoad or Gravity.",
+        })
+        return
+
+    counts = {}
+    for name, default, minimum in (("segments", ROD_SEGMENTS, 2), ("max_steps", 400, 1)):
+        value = params.get(name, default)
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not np.isfinite(value) or value < minimum or value != int(value)):
+            await websocket.send_json({
+                "type": "error", "request_id": request_id,
+                "message": f"{name} must be a whole number of at least {minimum}.",
+            })
+            return
+        counts[name] = int(value)
+    segments = counts["segments"]
     total = 1
     await websocket.send_json({"type": "analysis_progress", "request_id": request_id,
                                "done": 0, "total": total})
 
     def run():
         field = record.document.compile()
+        if field.material is None:
+            raise ValueError(
+                "Rod analysis needs an assigned material. Add a Material or "
+                "Gradient feature to the active model before calculating its "
+                "deflection; no stiffness or density is assumed for you."
+            )
         return solve_as_rod(field, bcs, axis=axis, segments=segments,
-                            max_steps=int(params.get("max_steps", 400)))
+                            max_steps=counts["max_steps"])
 
     try:
         (centreline, properties, result), solver_notes = await _run_in_worker(
@@ -5138,8 +5172,8 @@ async def _run_rod(websocket, record, params: dict, request_id) -> None:
             value=float(result.tip_displacement),
             unit="mm",
             basis=(f"{len(result.positions)}-node Cosserat rod, {result.iterations} "
-                   "solver steps; the tier's band is the analytic cantilever at "
-                   "this node count"),
+                   "solver steps; the tier's benchmark band is for a 25-node "
+                   "analytic cantilever, not a guarantee at other node counts"),
             trustworthy=bool(result.converged),
         ),
         Quantity(

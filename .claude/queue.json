@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 309,
+  "next_id": 310,
   "tasks": [
     {
       "id": 1,
@@ -4246,6 +4246,16 @@
       "source": "plan",
       "commit": "7a9cd54",
       "done_seq": 82
+    },
+    {
+      "id": 309,
+      "seq": 309,
+      "front": true,
+      "kind": "feature",
+      "title": "Map full product readiness and expose rod, wall and shrinkage tools",
+      "why": "User explicitly requests completing the approved product plan with all existing features retained and a concrete accounting of remaining work. Reconcile every product-stage requirement against code and UI; expose existing rod analysis and wall/shrinkage fabrication routes with validation, stale-result protection and server qualifications. Correct the animation legend scale while preserving all existing tools.",
+      "status": "in_progress",
+      "source": "plan"
     }
   ]
 }

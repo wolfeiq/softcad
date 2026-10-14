@@ -1,0 +1,44 @@
+.rod-panel { color: #edf4f8; min-width: 0; font: 14px/1.55 -apple-system, 'Segoe UI', sans-serif; overflow-wrap: anywhere; }
+.rod-panel h2 { color: #edf4f8; font-size: 22px; line-height: 1.25; margin: 3px 0 12px; text-transform: none; letter-spacing: -0.02em; }
+.rod-panel h3 { color: #edf4f8; font-size: 19px; margin: 0 0 12px; }
+.rod-panel p { margin: 0 0 13px; }
+.rod-panel .rod-panel-eyebrow { color: #83e3c0; font-size: 12px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; margin-bottom: 8px; }
+.rod-panel-scope, .rod-panel-envelope, .rod-panel-pending, .rod-panel-saved { background: #142838; border: 1px solid #314354; border-radius: 9px; padding: 14px; margin: 16px 0; }
+.rod-panel-scope p, .rod-panel-envelope p { margin: 8px 0 0; color: #b8c9d6; font-size: 13px; }
+.rod-panel-inputs { border: 0; padding: 0; margin: 20px 0; min-width: 0; }
+.rod-panel-inputs label { display: grid; gap: 7px; margin-bottom: 16px; min-width: 0; }
+.rod-panel-inputs label > span { font-weight: 600; }
+.rod-panel-inputs small { color: #adbfce; font-size: 12px; line-height: 1.4; }
+.rod-panel-input-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+.rod-panel select, .rod-panel input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 43px; background: #172b3b; color: #edf4f8; border: 1px solid #41566a; border-radius: 8px; padding: 10px; font: inherit; }
+.rod-panel button { min-height: 42px; padding: 10px 14px; border-radius: 8px; border: 1px solid #456074; background: #1b3041; color: #edf4f8; font: inherit; font-weight: 600; white-space: normal; cursor: pointer; }
+.rod-panel .rod-panel-primary { width: 100%; background: #83e3c0; color: #092c27; border-color: #83e3c0; }
+.rod-panel .rod-panel-primary:hover:not(:disabled) { background: #a4efd4; }
+.rod-panel button:disabled, .rod-panel fieldset:disabled { opacity: 0.5; }
+.rod-panel button:disabled { cursor: not-allowed; }
+.rod-panel :is(button, input, select, summary, a):focus-visible { outline: 2px solid #83e3c0; outline-offset: 3px; }
+.rod-panel-warning { padding: 14px; border: 1px solid #6e5c3e; background: #352f25; color: #f5d69a; border-radius: 8px; margin: 16px 0; }
+.rod-panel-warning p:last-child, .rod-panel-pending p:last-child { margin-bottom: 0; }
+.rod-panel-result { margin-top: 28px; border-top: 1px solid #314354; padding-top: 22px; }
+.rod-panel-status { color: #b7d7ca; }
+.rod-panel-plot { margin: 20px 0; }
+.rod-panel-plot svg { display: block; width: 100%; height: auto; background: #112431; border-radius: 8px; }
+.rod-panel-plot line { stroke: #61788a; stroke-width: 1; }
+.rod-panel-plot .rod-panel-grid { stroke: #314657; stroke-dasharray: 4 4; }
+.rod-panel-plot text { fill: #b8cbd8; font: 11px -apple-system, 'Segoe UI', sans-serif; }
+.rod-panel-plot figcaption { margin-top: 8px; color: #adbfce; font-size: 12px; }
+.rod-panel-quantities { margin: 18px 0; }
+.rod-panel-quantities > div { margin: 0 0 20px; }
+.rod-panel-quantities dt { font-size: 14px; color: #d8e5ed; }
+.rod-panel-quantities dd { margin: 6px 0 0; color: #83e3c0; font-size: 20px; font-variant-numeric: tabular-nums; }
+.rod-panel-quantities small { font-size: 13px; color: #c8d8e2; }
+.rod-panel-quantities dd p { font-size: 12px; line-height: 1.5; color: #adbfce; margin: 6px 0 0; }
+.rod-panel-quantities .rod-panel-unqualified dd { color: #f5d69a; }
+.rod-panel-mark { display: block; color: #f5d69a; font-size: 11px; margin-bottom: 4px; }
+.rod-panel-details { border-top: 1px solid #314354; margin-top: 18px; padding-top: 13px; }
+.rod-panel-details summary { color: #d4e2eb; cursor: pointer; margin-bottom: 14px; }
+.rod-panel-details p, .rod-panel-details li { color: #adbfce; font-size: 13px; margin-bottom: 12px; }
+.rod-panel-details ul { padding-left: 18px; }
+.rod-panel-exports { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 18px; }
+.rod-panel-exports a { color: #83e3c0; text-underline-offset: 3px; }
+@media (max-width: 440px) { .rod-panel-input-row { grid-template-columns: 1fr; gap: 0; } }

@@ -10427,3 +10427,65 @@ Validation:
 
 The known physical qualification limits and unbuilt swimming dynamics recorded
 above remain. This change makes the existing capabilities easier to discover.
+
+## 2026-10-14 — full completion plan and additional usable analysis tools
+
+Queue #309 reconciles PRODUCT's nine stages, the approved plan, Mary's sketch/
+interaction requirements and cross-cutting work into `docs/COMPLETION_PLAN.md`
+and three source-backed readiness ledgers. The inventory has 144 rows:
+13 Ready, 57 Partial, 69 Missing and 5 Requires external evidence. Rows overlap
+and have different effort; these counts are not percent complete. The plan
+preserves existing features, prioritizes the known result-qualification bugs,
+then persistent intent, authoring, measured batches, fabrication, physical
+actuation/swimming, optimization, controls and release acceptance. Packaging,
+local versus hosted scope and the zero-GitHub-spend decision are explicit.
+
+All tools now exposes rod analysis with input/applicability guidance, a linear
+deflection plot, server qualifications/notes and retained report links. The API
+refuses unsupported boundary conditions, invalid discretization, missing drive/
+support or material; the rod solver refuses an empty combined support selection
+and any load that selects no rod nodes.
+The benchmark basis explicitly belongs to 25 nodes. Existing solvers and
+analyses remain reachable; the sweep tab is named Analyses & sweeps.
+
+Fabrication adds sampled minimum-wall reports and explicit linear/volumetric
+percentage-shrinkage STL requests. Existing part/USD/mold/slice exports remain.
+The mold's existing distance setting is labelled cavity offset to distinguish
+it from percentage compensation. New fabrication requests/results are discarded
+after document/project changes. Unknown wall locations serialize as null, not
+NaN or an invented origin. The displacement legend now follows animation data
+before retained static solves (queue #65).
+
+Validation used one numerical Python process at a time, with OMP/OpenBLAS/MKL
+thread counts set to one:
+
+- Frontend production build, lint and all `npm run check` checks passed. The
+  production build retains the existing large-bundle warning. Checks include
+  18 store/proxy scenarios, rod inputs/plots, fabrication units/freshness and
+  rendering the actual legend component.
+- 92 distinct focused Python tests passed: 26 rod/core/applicability/API checks,
+  59 export/wall/shrinkage/UI-registry checks, one separately selected marked
+  shrinkage HTTP export test, and six README honesty checks. A separate collection
+  reported 1,925 tests: 1,730 default-tier and 195 marked slow/solve.
+- Historical code loaded in isolated processes failed all 13 new rod request
+  guard regressions, all four applicability regressions and the no-sample wall
+  HTTP regression. The legend check also rejects an in-memory mutation that
+  removes animation precedence. The original source files were not changed
+  during these historical-code checks.
+- Browser checks verified retained advanced groups/exports, rod missing-support
+  and invalid-segment guidance, and preservation of the edited segment count
+  across tab changes. A real wall request displayed its value, location, sample
+  count and resolution caveat. A zero-percent linear export completed its HTTP
+  request and displayed scale factor 1. The browser download event timed out,
+  so file receipt was not verified through browser automation; the separate
+  HTTP test verified actual STL bytes and linear/volumetric response headers.
+- Independent plan/claim review corrected prerequisite cycles and added explicit
+  packaging/deployment gates. Independent code review found the empty-selection
+  and missing-material rod gaps, which were fixed and regression-tested.
+
+This is a focused checkpoint, not a fresh full numerical validation or a
+completed product. Freeboard/GM/material-comparison issues #246/#262/#61 remain
+open. HTTP fabrication busy state remains local to the export panel and can
+overlap a subsequently started WebSocket solve; shared job coordination is
+explicitly included in P0. The physical-data and larger solver/control/FSI
+dependencies remain in the requirement ledger.

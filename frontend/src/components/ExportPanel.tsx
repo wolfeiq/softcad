@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { checkUndercuts, downloadUrl, postDownload } from '../api'
 import { useDocStore } from '../store'
 import type { UndercutReport } from '../types'
+import FabricationChecks from './FabricationChecks'
 
 const AXES = ['x', 'y', 'z'] as const
 
@@ -15,6 +16,7 @@ export default function ExportPanel() {
   const [shrink, setShrink] = useState(0.2)
   const [report, setReport] = useState<UndercutReport | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [checksBusy, setChecksBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   if (!projectId) return null
@@ -39,7 +41,7 @@ export default function ExportPanel() {
 
       <button
         className="export-button"
-        disabled={busy !== null}
+        disabled={busy !== null || checksBusy}
         onClick={() =>
           run('stl', async () => {
             window.open(downloadUrl(`/export/${projectId}/stl`), '_blank')
@@ -57,7 +59,7 @@ export default function ExportPanel() {
           clicking this is the only one who can tell which they wanted. */}
       <button
         className="export-button"
-        disabled={busy !== null}
+        disabled={busy !== null || checksBusy}
         onClick={() =>
           run('usd', async () => {
             window.open(downloadUrl(`/export/${projectId}/usd`), '_blank')
@@ -94,13 +96,14 @@ export default function ExportPanel() {
         <input type="number" step={0.5} value={wall} onChange={(e) => setWall(parseFloat(e.target.value) || 0)} />
       </label>
       <label className="select-row">
-        <span>shrink</span>
+        <span>cavity offset (mm)</span>
         <input type="number" step={0.05} value={shrink} onChange={(e) => setShrink(parseFloat(e.target.value) || 0)} />
       </label>
+      <p className="param-note">This is a constant surface offset for the mold cavity. For a linear or volumetric cure-shrinkage percentage, use the compensated part export below.</p>
 
       <button
         className="export-button"
-        disabled={busy !== null}
+        disabled={busy !== null || checksBusy}
         onClick={() =>
           run('undercuts', async () => setReport(await checkUndercuts(projectId, moldBody)))
         }
@@ -117,7 +120,7 @@ export default function ExportPanel() {
 
       <button
         className="export-button"
-        disabled={busy !== null}
+        disabled={busy !== null || checksBusy}
         onClick={() =>
           run('mold', () => postDownload(`/export/${projectId}/mold`, moldBody, `${projectId}_mold.zip`))
         }
@@ -129,7 +132,7 @@ export default function ExportPanel() {
       {!hasMaterial && <p className="param-note">Needs a material — add a Material or Gradient feature.</p>}
       <button
         className="export-button"
-        disabled={busy !== null || !hasMaterial}
+        disabled={busy !== null || checksBusy || !hasMaterial}
         onClick={() =>
           run('labels', () =>
             postDownload(
@@ -148,6 +151,7 @@ export default function ExportPanel() {
       </p>
 
       {error && <p className="undercut-report warn">{error}</p>}
+      <FabricationChecks disabled={busy !== null} onBusyChange={setChecksBusy} />
     </div>
   )
 }

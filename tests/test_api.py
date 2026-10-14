@@ -2237,6 +2237,83 @@ def test_the_transports_segment_count_matches_the_modules():
     assert ROD_SEGMENTS == DEFAULT_SEGMENTS
 
 
+def test_a_short_rod_run_returns_its_own_curve_and_qualification(tmp_path, monkeypatch):
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    pid = _slender(fresh)
+    msg = _analysis(TestClient(app), pid, "rod", axis="z", segments=12, max_steps=2)
+    assert msg["type"] == "analysis", msg
+    assert msg["kind"] == "rod" and "Rod" in msg["envelope"]["name"]
+    assert len(msg["series"][0]["xs"]) == len(msg["series"][0]["ys"]) == 13
+    assert msg["series"][0]["ys"][-1] > 0
+    assert msg["certifiable"] is False, "two steps do not establish equilibrium"
+    assert {q["name"] for q in msg["quantities"]} >= {"tip deflection", "peak deflection", "bending stiffness EI"}
+    assert "Twist is not modelled" in " ".join(msg["notes"])
+
+
+@pytest.mark.parametrize("node_type,params,label", [
+    ("AppliedPressure", {"selector_kind": "all", "kilopascals": 5}, "AppliedPressure"),
+    ("ObstacleContact", {"obstacle": {"kind": "plane", "normal": [0, 0, 1], "offset": 0}}, "Contact"),
+    ("SelfContact", {}, "SelfContact"),
+])
+def test_rod_refuses_boundary_conditions_it_would_ignore(tmp_path, monkeypatch, node_type, params, label):
+    from softcad.tree.nodes import NODE_TYPES
+
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    pid = _slender(fresh)
+    doc = fresh.get(pid).document
+    doc.add(NODE_TYPES[node_type](name="Unsupported rod BC", params=params,
+                                  inputs=[doc.get_node(doc.root_id)]))
+    # A sentinel prevents a historical implementation from spending minutes
+    # computing a plausible answer with this boundary condition discarded.
+    def should_not_solve(*args, **kwargs):
+        raise ValueError("solver reached before boundary-condition refusal")
+    monkeypatch.setattr("softcad.sim.rod.solve_as_rod", should_not_solve)
+
+    msg = _analysis(TestClient(app), pid, "rod")
+    assert msg["type"] == "error", msg
+    assert "rod mode cannot apply" in msg["message"] and label in msg["message"]
+    assert msg["request_id"] == "rod"
+
+
+@pytest.mark.parametrize("name,value", [
+    ("segments", 1), ("segments", 3.5), ("segments", True),
+    ("max_steps", 0), ("max_steps", -1), ("max_steps", 2.5),
+    ("max_steps", None), ("max_steps", "not a number"),
+])
+def test_rod_rejects_invalid_discretization_before_solving(tmp_path, monkeypatch, name, value):
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    pid = _slender(fresh)
+    def should_not_solve(*args, **kwargs):
+        raise ValueError("solver reached before input refusal")
+    monkeypatch.setattr("softcad.sim.rod.solve_as_rod", should_not_solve)
+
+    msg = _analysis(TestClient(app), pid, "rod", **{name: value})
+    assert msg["type"] == "error", msg
+    assert f"{name} must be a whole number" in msg["message"]
+    assert msg["request_id"] == "rod"
+
+
+@pytest.mark.parametrize("missing", ["FixedSupport", "AppliedLoad"])
+def test_rod_requires_a_support_and_drive(tmp_path, monkeypatch, missing):
+    fresh = _fresh_store(tmp_path, monkeypatch)
+    pid = _slender(fresh)
+    doc = fresh.get(pid).document
+    # Keep the geometry connected while bypassing exactly one BC feature.
+    nodes = [doc.get_node(node_id) for node_id in doc.node_ids]
+    target = next(node for node in nodes if node.node_type == missing)
+    for node in nodes:
+        node.inputs = [target.inputs[0] if entry is target else entry for entry in node.inputs]
+    if doc.root_id == target.id:
+        doc.set_root(target.inputs[0].id)
+    def should_not_solve(*args, **kwargs):
+        raise ValueError("solver reached without support and drive")
+    monkeypatch.setattr("softcad.sim.rod.solve_as_rod", should_not_solve)
+
+    msg = _analysis(TestClient(app), pid, "rod")
+    assert msg["type"] == "error", msg
+    assert "FixedSupport and an AppliedLoad or Gravity" in msg["message"]
+
+
 def test_ogden_works_on_a_single_curve(tmp_path, monkeypatch):
     """Auditor finding #30. The plain stretch/stress path is the shape this
     route's docstring makes the headline case, and `model="ogden"` failed on it

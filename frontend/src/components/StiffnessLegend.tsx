@@ -14,6 +14,7 @@ export default function StiffnessLegend() {
   const baselineSolve = useDocStore((s) => s.baselineSolve)
   const showSolved = useDocStore((s) => s.showSolved)
   const comparison = useDocStore((s) => s.comparison)
+  const animation = useDocStore((s) => s.animation)
 
   // A comparison's whole claim is that one scale spans every part on screen,
   // so the legend has to say what that scale is in millimetres. Without the
@@ -25,6 +26,19 @@ export default function StiffnessLegend() {
         <span className="legend-end">0</span>
         <span className="legend-ramp legend-ramp-deformation" />
         <span className="legend-end">{comparison.peakDisplacement.toFixed(2)} mm</span>
+      </div>
+    )
+  }
+
+  // Scene draws animation before either retained solve, regardless of
+  // showSolved. Its colours use one peak across its own frames.
+  if (animation) {
+    return (
+      <div className="legend">
+        <span className="legend-title">displacement, animation scale</span>
+        <span className="legend-end">0</span>
+        <span className="legend-ramp legend-ramp-deformation" />
+        <span className="legend-end">{animation.peakDisplacement.toFixed(2)} mm</span>
       </div>
     )
   }

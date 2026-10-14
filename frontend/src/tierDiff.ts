@@ -322,7 +322,9 @@ export interface LegendScale {
   shared: boolean
 }
 
-/** What the displacement legend must print, for whichever view is on screen.
+/** Scale for a current solve or a pair of retained solves.
+ * Animation and material-comparison views choose their own scales before
+ * calling this helper, in the same precedence as the viewport.
  *
  * Gated on `shouldDrawDiff` and not on a re-derived `baseline && current`:
  * that predicate is what the viewport switches on, so the legend follows it
@@ -330,9 +332,8 @@ export interface LegendScale {
  * drawing a pair changes. Re-deriving the condition here is how the legend
  * came to disagree with the viewport in the first place.
  *
- * The fallback is the current solve's own peak, which is correct whenever one
- * surface is drawn alone — and also whenever the pair is refused, since then
- * the viewport draws the current solve by itself.
+ * The fallback is the current solve's own peak when the pair is refused and
+ * the viewport draws that solve by itself.
  */
 export function legendScale(
   baseline: DiffSurface | null,

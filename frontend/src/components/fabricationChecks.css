@@ -1,0 +1,60 @@
+.fabrication-checks {
+  color: #dce6ee;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.fabrication-checks section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #34404d;
+}
+.fabrication-checks h3 {
+  margin: 0 0 9px;
+  color: #f0f5f8;
+  font-size: 15px;
+  font-weight: 650;
+}
+.fabrication-checks p { margin: 8px 0 12px; }
+.fabrication-checks label {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+}
+.fabrication-checks label > span { color: #e3ebf1; }
+.fabrication-checks small, .fabrication-checks-hint { color: #aebbc8; }
+.fabrication-checks input, .fabrication-checks select {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid #425266;
+  border-radius: 6px;
+  color: #edf3f6;
+  background: #182430;
+  font: inherit;
+}
+.fabrication-checks input::placeholder { color: #95a5b6; }
+.fabrication-checks input:focus-visible, .fabrication-checks select:focus-visible,
+.fabrication-checks button:focus-visible, .fabrication-checks summary:focus-visible {
+  outline: 2px solid #83e3c0;
+  outline-offset: 2px;
+}
+.fabrication-checks summary { padding: 6px 0; color: #bfcfda; cursor: pointer; }
+.fabrication-checks details p { color: #aebbc8; }
+.fabrication-checks .export-button { min-height: 40px; font-size: 13px; line-height: 1.4; }
+.fabrication-checks-result {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid #3a4b5a;
+  border-radius: 7px;
+  background: #172631;
+  overflow-wrap: anywhere;
+}
+.fabrication-checks-result.warning { border-color: #8b7048; background: #30291f; }
+.fabrication-checks-result strong { font-size: 14px; }
+.fabrication-checks-result dl { margin: 12px 0; }
+.fabrication-checks-result dl > div { margin: 8px 0; }
+.fabrication-checks-result dt { color: #aebfcc; font-size: 12px; }
+.fabrication-checks-result dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
+.fabrication-checks-result p { margin-bottom: 0; }
+.fabrication-checks-error { padding: 10px; color: #ffcabf; background: #402824; border-radius: 6px; }

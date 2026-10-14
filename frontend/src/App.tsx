@@ -9,6 +9,7 @@ import DescribePanel from './components/DescribePanel'
 import FeatureTreePanel from './components/FeatureTreePanel'
 import ParamPanel from './components/ParamPanel'
 import SweepPanel from './components/SweepPanel'
+import RodPanel from './components/RodPanel'
 import SwimmerPanel from './components/SwimmerPanel'
 import Viewport from './components/Viewport'
 import StiffnessLegend from './components/StiffnessLegend'
@@ -59,7 +60,7 @@ export default function App() {
   const [workspace, setWorkspace] = useState<'guided' | 'advanced'>('guided')
   const [step, setStep] = useState<'model' | 'setup' | 'results'>('model')
   const [help, setHelp] = useState(false)
-  const [advancedTab, setAdvancedTab] = useState<'features' | 'parameters' | 'flotation' | 'sweep' | 'describe'>('features')
+  const [advancedTab, setAdvancedTab] = useState<'features' | 'parameters' | 'flotation' | 'sweep' | 'rod' | 'describe'>('features')
   const [selectedProject, setSelectedProject] = useState<string | null>(rememberedProject)
   const bodyRef = useRef<HTMLDivElement>(null)
   const projectId = useDocStore((s) => s.projectId)
@@ -206,11 +207,12 @@ export default function App() {
           <main className="workspace-layout workspace-advanced-layout">
             <section className="workspace-preview" aria-label="CAD viewport"><div className="workspace-preview-heading"><div><strong>Design & simulation</strong><span>{featureCount} features · {status}</span></div><button onClick={fitView} disabled={!mesh}>Fit model</button></div><div className="viewport-wrap">{workspace === 'advanced' && <Viewport key="advanced" />}<StiffnessLegend /><Transport /></div><p className="workspace-view-hint">Drag to rotate · Scroll to zoom · Right-drag to pan</p></section>
             <section className="workspace-controls workspace-advanced-controls">
-              <nav className="workspace-panel-tabs" aria-label="CAD panels">{(['features', 'parameters', 'flotation', 'sweep', 'describe'] as const).map((tab) => <button key={tab} aria-pressed={advancedTab === tab} onClick={() => setAdvancedTab(tab)}>{{ features: 'Features', parameters: 'Edit & export', flotation: 'Flotation', sweep: 'Parameter sweep', describe: 'Describe a design' }[tab]}</button>)}</nav>
+              <nav className="workspace-panel-tabs" aria-label="CAD panels">{(['features', 'parameters', 'flotation', 'sweep', 'rod', 'describe'] as const).map((tab) => <button key={tab} aria-pressed={advancedTab === tab} onClick={() => setAdvancedTab(tab)}>{{ features: 'Features', parameters: 'Edit & export', flotation: 'Flotation', sweep: 'Analyses & sweeps', rod: 'Rod analysis', describe: 'Describe a design' }[tab]}</button>)}</nav>
               <div hidden={advancedTab !== 'features'}><p className="workspace-panel-hint">Select a feature to edit it. Shape tools above add new features to the design.</p><FeatureTreePanel /><button className="workspace-secondary" onClick={() => setAdvancedTab('parameters')}>Edit selected feature →</button></div>
               <div hidden={advancedTab !== 'parameters'}><ParamPanel /></div>
               <div hidden={advancedTab !== 'flotation'}><SwimmerPanel key={projectId} creating={creating} onCreateSwimmer={handleNewSwimmer} /></div>
               <div hidden={advancedTab !== 'sweep'}><SweepPanel /></div>
+              <div hidden={advancedTab !== 'rod'}><RodPanel key={projectId} onEditModel={() => setAdvancedTab('parameters')} /></div>
               <div hidden={advancedTab !== 'describe'}><DescribePanel onCreated={handleDescribed} /></div>
             </section>
           </main>

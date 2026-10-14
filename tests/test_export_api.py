@@ -278,6 +278,37 @@ def test_the_wall_route_refuses_a_resolution_that_cannot_see_a_ridge(tmp_path, m
     assert "medial ridge" in r.json()["detail"]
 
 
+def test_the_wall_route_serializes_an_unmeasurable_location_as_null(tmp_path, monkeypatch):
+    """No medial sample is a legitimate result, not invalid JSON or (0,0,0).
+
+    Exercise the HTTP adapter with the exact sentinel report returned by the
+    numerical sampler's no-ridge branch. Its geometry search is covered in
+    test_wall; this regression targets strict JSON serialization of that result.
+    """
+    import numpy as np
+    from softcad.fab.wall import MinWallReport
+
+    _fresh_store(tmp_path, monkeypatch)
+    client = TestClient(app)
+    pid = _project(client, seed="gripper_finger")
+    report = MinWallReport(min_wall=float("nan"), spacing=1.0,
+                           location=np.full(3, np.nan), ridge_samples=0,
+                           resolution=8)
+    monkeypatch.setattr("softcad.api.export.minimum_wall", lambda *args, **kwargs: report)
+
+    response = client.post(f"/export/{pid}/wall",
+                           json={"resolution": 8, "process_minimum": 2.0})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["minWall"] is None
+    assert body["location"] is None, "an unmeasured location must not become the origin"
+    assert body["measurable"] is False
+    assert body["certifies"] is False
+    assert body["ridgeSamples"] == 0
+    assert body["resolvableBelow"] == 2.0
+    assert body["caveat"], "unknown measurements still need the sampling limitation"
+
+
 @pytest.mark.solve
 def test_shrinkage_compensation_is_exportable_and_says_which_kind(tmp_path, monkeypatch):
     """Stage 9. `fab/__init__` says plainly to pass the compensated part to

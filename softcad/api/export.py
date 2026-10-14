@@ -507,6 +507,10 @@ def check_minimum_wall(project_id: str, body: WallRequest):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
+    # No medial ridge means both the thickness and its location are unknown.
+    # JSON cannot carry NaN, and substituting the origin would invent a place
+    # at which no wall was measured. Preserve the unknown as null instead.
+    location = np.asarray(report.location, dtype=float).ravel()
     payload = {
         "minWall": None if not np.isfinite(report.min_wall) else float(report.min_wall),
         "spacing": float(report.spacing),
@@ -514,7 +518,8 @@ def check_minimum_wall(project_id: str, body: WallRequest):
         "measurable": bool(report.measurable),
         "ridgeSamples": int(report.ridge_samples),
         "resolution": int(report.resolution),
-        "location": [float(v) for v in np.asarray(report.location).ravel()],
+        "location": ([float(v) for v in location]
+                     if np.all(np.isfinite(location)) else None),
         "caveat": (
             "A failure here is conclusive; a pass is not. A wall thinner than "
             f"{report.resolvable_below:.4g} mm is invisible to this sampling, and "
