@@ -225,6 +225,35 @@ export interface AnalysisEnvelope {
   caveats: string[]
 }
 
+/** Observed sampling spread. These ranges do not bound the physical geometry. */
+export interface WaterlineSampling {
+  kind: 'observed_grid_range'
+  rangeIsPhysicalBound: false
+  freeboardMm: [number, number] | null
+  draftMm: [number, number] | null
+  waterlineMm: [number, number] | null
+  gridChangeMm: {
+    freeboard: number | null
+    draft: number | null
+    waterline: number | null
+    top: number | null
+    bottom: number | null
+  }
+  grids: {
+    resolution: number
+    cellMm: number
+    floats: boolean
+    sampledBottomMm: number | null
+    sampledTopMm: number | null
+    waterlineMm: number | null
+    rootBandMm: [number, number] | null
+    shellClear: boolean
+    extentSource: 'interior_centres' | 'partial_cells' | 'unknown'
+  }[]
+  clearance: 'non_positive' | 'unresolved' | 'sampled_positive'
+  limitations: string[]
+}
+
 export interface AnalysisMessage extends ResponseContext {
   type: 'analysis'
   request_id: string | null
@@ -243,6 +272,8 @@ export interface AnalysisMessage extends ResponseContext {
    *  any document edit drops all of them and a client-side list would go on
    *  offering links to reports that no longer exist. */
   retained: string[]
+  /** Optional for older servers and analyses other than waterline. */
+  sampling?: WaterlineSampling
 }
 
 export interface AnalysisProgressMessage extends ResponseContext {

@@ -2642,7 +2642,7 @@ def _flotation_params(params: dict):
     except (TypeError, ValueError):
         raise ValueError(
             "`resolutions` must be two integers, coarse then fine — the gap "
-            "between them is what makes the number certifiable or not.")
+            "between their results records observed grid variation.")
     if coarse_res < 8 or fine_res <= coarse_res:
         raise ValueError(
             f"resolutions must rise and start at 8 or more; got {coarse_res} "
@@ -2663,6 +2663,100 @@ def _flotation_params(params: dict):
     return coarse_res, fine_res, density, flooded, up, bounds
 
 
+def _waterline_sampling(coarse, fine) -> dict:
+    """Observed outputs of two grids, never an enclosure of the CAD surface.
+
+    Include each returned root as well as its sampled flat band. Field values
+    have no universal distance or domain contract; even an empty sampled shell
+    cannot establish whole-geometry containment. Agreement is not an error bound.
+    """
+    def finite(value):
+        return float(value) if math.isfinite(value) else None
+
+    def root_band(result):
+        values = (result.waterline_mm, result.band_low_mm, result.band_high_mm)
+        if not result.floats or not all(math.isfinite(v) for v in values):
+            return None
+        return [float(min(values)), float(max(values))]
+
+    def observed(attribute):
+        ranges = [getattr(result, attribute) for result in (coarse, fine)]
+        available = [interval for interval in ranges if interval is not None]
+        return ([min(interval[0] for interval in available),
+                 max(interval[1] for interval in available)] if available else None)
+
+    def change(attribute):
+        if not coarse.floats or not fine.floats:
+            return None
+        return finite(abs(getattr(fine, attribute) - getattr(coarse, attribute)))
+
+    grids = [{
+        "resolution": result.resolution, "cellMm": result.cell_mm,
+        "floats": result.floats,
+        "sampledBottomMm": finite(result.sampled_bottom_mm),
+        "sampledTopMm": finite(result.sampled_top_mm),
+        "waterlineMm": finite(result.waterline_mm),
+        "rootBandMm": root_band(result),
+        "shellClear": result.sampling_shell_clear,
+        "extentSource": result.extent_source,
+    } for result in (coarse, fine)]
+    freeboard = observed("sampled_freeboard_range_mm")
+    draft = observed("sampled_draft_range_mm")
+    complete = all(result.sampled_freeboard_range_mm is not None and
+                   result.sampled_draft_range_mm is not None
+                   for result in (coarse, fine))
+    roots = [grid["rootBandMm"] for grid in grids if grid["rootBandMm"] is not None]
+    limitations = [
+        "Observed ranges cover only the sampled grids and sampled root bands; "
+        "they are not a physical error bound. Unsampled tips, thin walls and "
+        "disconnected geometry can be missed.",
+        "The field has no verified distance or whole-domain contract. An empty "
+        "sampled shell and agreement between grids do not verify clearance.",
+        "Extent sampling and waterline integration can both contribute error, "
+        "in either direction. Total physical uncertainty is unknown.",
+    ]
+    if not all(result.floats for result in (coarse, fine)):
+        limitations.append("The grids disagree on whether a floating root exists; "
+                           "the observed range contains only available floating results.")
+    if not complete:
+        limitations.append("Complete extent/root evidence is unavailable on at least "
+                           "one grid; the observed ranges include only available samples.")
+    if not all(result.sampling_shell_clear for result in (coarse, fine)):
+        limitations.append("The sampled shell check failed on at least one grid; "
+                           "the sampled region may clip the body.")
+    if not all(result.extent_source == "interior_centres" for result in (coarse, fine)):
+        limitations.append("At least one grid lacks interior-centre extent evidence. "
+                           "Partial-cell centres can lie outside the body.")
+    if any(result.root_is_interval for result in (coarse, fine)):
+        limitations.append("At least one grid detects a near-flat root band at "
+                           "the displacement tolerance; its sampled endpoints "
+                           "are included in the range. Exact nonuniqueness is not established.")
+    if np.count_nonzero(fine.up) > 1:
+        limitations.append("For oblique up directions the submerged-cell fraction "
+                           "is a linear approximation, not an exact plane/cube cut.")
+
+    if fine.floats and math.isfinite(fine.freeboard_mm) and fine.freeboard_mm <= 0:
+        clearance = "non_positive"
+    elif (not complete or freeboard is None or freeboard[0] <= 0 or not all(result.floats and
+            result.sampling_shell_clear and result.extent_source == "interior_centres"
+            and not result.root_is_interval for result in (coarse, fine))):
+        clearance = "unresolved"
+    else:
+        clearance = "sampled_positive"
+    return {
+        "kind": "observed_grid_range", "rangeIsPhysicalBound": False,
+        "freeboardMm": freeboard, "draftMm": draft,
+        "waterlineMm": ([min(interval[0] for interval in roots),
+                         max(interval[1] for interval in roots)] if roots else None),
+        "gridChangeMm": {"freeboard": change("freeboard_mm"),
+                         "draft": change("draft_mm"),
+                         "waterline": change("waterline_mm"),
+                         "top": change("sampled_top_mm"),
+                         "bottom": change("sampled_bottom_mm")},
+        "grids": grids, "clearance": clearance, "limitations": limitations,
+    }
+
+
 async def _run_waterline(websocket, record, params: dict, request_id) -> None:
     """Where a floating part sits, and whether it floats in the attitude drawn.
 
@@ -2677,13 +2771,10 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
     qualification gate; the result does not solve a freely rotating body's
     equilibrium attitude or predict finite-angle capsize.
 
-    **The convergence gate sits on DRAFT and FREEBOARD, not on the waterline
-    height.** `waterline_mm` is a coordinate in whatever frame the user drew
-    in, so a relative gate on it converges by translating the part. Measured on
-    `closing_gripper` at the default 64/96 grids: the waterline moves 0.786mm,
-    which is 1.71% of its own 45.93mm and passes; the freeboard moves 0.953mm,
-    which is 6.82% of its own 13.97mm and fails. Same part, same run, opposite
-    verdicts. The quantity a reader acts on is how much stands proud.
+    Draft and freeboard remain signed sampled estimates. Their observed
+    ranges and grid changes describe numerical variation, not total physical
+    uncertainty. Without a verified geometric/error contract these lengths
+    cannot certify clearance, even when both grids agree.
     """
     from ..report import TIER_ENVELOPES, Quantity
     from ..waterline import FRESH_WATER_KG_M3, SEA_WATER_KG_M3, waterline
@@ -2737,9 +2828,8 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
                        f"{reading}. There is no waterline. Use the `buoyancy` "
                        "analysis, which holds it fully submerged and reports "
                        "which way up it hangs — and if the part is meant to "
-                       "float, check the cavity reading first: every material "
-                       "in this project is denser than water, so a part floats "
-                       "here only on sealed air.",
+                       "float, check its material density and cavity reading: "
+                       "sealed air can supply displacement without solid mass.",
         })
         return
 
@@ -2750,8 +2840,9 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
     # be stable with B below G, because the waterplane supplies a righting
     # moment as it heels, and a fully submerged body cannot.
     #
-    # GATED ON WHAT THE SLICE DOES ACROSS ONE CELL OF THE VOLUME GRID, which is
-    # the uncertainty `waterline_mm` already carries. NOT on a slice-pair
+    # GATED ON WHAT THE SLICE DOES ACROSS ONE CELL OF THE VOLUME GRID. This is
+    # sampled section sensitivity, not waterline uncertainty or a total error
+    # bound; independent replacement validation remains task #262. NOT a slice-pair
     # resolution study: `I_min` against sample count does not settle
     # monotonically, so a two-resolution gap there reads noise. And not on
     # `awash`, which was this task's first design and is a fig leaf -- on a
@@ -2791,47 +2882,61 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
     gm_resolved = (gm_centre is not None and len(readings) == 3
                    and abs(gm_centre) > gm_spread and waterplane_steady)
 
-    def gap(attribute) -> float:
-        return abs(float(getattr(fine, attribute)) - float(getattr(coarse, attribute)))
+    def gap(attribute):
+        if not coarse.floats:
+            return None
+        difference = abs(float(getattr(fine, attribute)) - float(getattr(coarse, attribute)))
+        return difference if math.isfinite(difference) else None
 
-    freeboard_gap = gap("freeboard_mm")
-    draft_gap = gap("draft_mm")
     offset_gap = gap("horizontal_offset_mm")
     volume_gap = gap("submerged_mm3")
 
-    # RELATIVE ON THE QUANTITIES THAT HAVE A SCALE OF THEIR OWN, and freeboard
-    # and draft do: they are lengths measured from the part, not coordinates in
-    # the user's frame.
-    freeboard_converged = freeboard_gap <= MASS_CONVERGED_CHANGE * abs(fine.freeboard_mm)
-    draft_converged = draft_gap <= MASS_CONVERGED_CHANGE * abs(fine.draft_mm)
-    volume_converged = volume_gap <= MASS_CONVERGED_CHANGE * abs(fine.submerged_mm3)
+    volume_converged = (volume_gap is not None and
+                        volume_gap <= MASS_CONVERGED_CHANGE * abs(fine.submerged_mm3))
     # The offset is compared against ITSELF, which is the only honest test for
     # a quantity whose interesting value is zero: an offset smaller than the
     # gap between grids is indistinguishable from none.
-    offset_resolved = abs(fine.horizontal_offset_mm) > offset_gap
+    offset_resolved = offset_gap is not None and abs(fine.horizontal_offset_mm) > offset_gap
 
     basis = (f"cell-centred grid with a partial-cell fraction, {fine_res} cells "
              f"along the longest axis against {coarse_res}; cavities taken as "
              f"{reading}; water at {density:g} kg/m^3, a datasheet value — "
              f"nothing in this project is measured")
 
+    sampling = _waterline_sampling(coarse, fine)
+
+    def number(value):
+        return f"{value:.6g}" if value is not None else "unavailable"
+
+    def range_basis(name):
+        interval = sampling[f"{name}Mm"]
+        change = sampling["gridChangeMm"][name]
+        observed = (f"[{interval[0]:.6g}, {interval[1]:.6g}] mm"
+                    if interval is not None else "unavailable")
+        delta = f"{change:.6g} mm" if change is not None else "unavailable"
+        return (f"Observed {name} range across sampled grids and root bands: "
+                f"{observed}; grid-to-grid change: {delta}. This is not a "
+                "physical error bound; total physical uncertainty is unknown.")
+
     built = [
         Quantity(name="waterline height", value=fine.waterline_mm, unit="mm",
-                 basis=f"root of rho_water * V_submerged(z) = M; {basis}",
-                 trustworthy=volume_converged,
-                 uncertainty=gap("waterline_mm")),
+                 basis=f"root of sampled rho_water * V_submerged(z) = M; "
+                       f"{range_basis('waterline')} {basis}",
+                 trustworthy=False),
         Quantity(name="draft", value=fine.draft_mm, unit="mm",
-                 basis=f"waterline less the lowest occupied cell CENTRE, so it "
-                       f"is SHALLOW by up to one cell ({fine.cell_mm:.4g}mm) — the "
-                       f"extent's error, not the waterline's, and measured at "
-                       f"0.93 cells on a box; {basis}",
-                 trustworthy=draft_converged, uncertainty=draft_gap),
+                 basis=f"sampled waterline less the lowest selected cell centre; "
+                       f"extent and waterline errors can make this either shallow "
+                       f"or deep relative to the physical body. "
+                       f"{range_basis('draft')} {basis}",
+                 trustworthy=False),
         Quantity(name="freeboard", value=fine.freeboard_mm, unit="mm",
-                 basis=f"highest occupied cell centre less the waterline, "
-                       f"UNDERSTATED by its own extent error of up to one cell "
-                       f"— independent of the draft's, not inherited from it; "
-                       f"{basis}",
-                 trustworthy=freeboard_converged, uncertainty=freeboard_gap),
+                 basis=f"signed estimate: highest selected cell centre less "
+                       f"the sampled waterline. A non-positive value is not "
+                       f"verified above-water clearance; a positive sampled "
+                       f"value is not a guarantee either. Extent and waterline "
+                       f"errors can act in either direction. "
+                       f"{range_basis('freeboard')} {basis}",
+                 trustworthy=False),
         Quantity(name="displacement at the waterline", value=fine.submerged_mm3,
                  unit="mm^3",
                  basis=f"sum of each cell's displacing volume below the "
@@ -2854,10 +2959,10 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
     # area instead, and the gate below is exactly those two:
     #
     #   * the section AT THE WATERLINE is empty, so there is no BM to divide;
-    #   * `root_is_interval` -- the waterline is a flat BAND, so the surface
-    #     sits in empty space between two bodies and GM would collapse to
-    #     KB - KG, the SUBMERGED rule wearing the floating one's name, with no
-    #     NaN and nothing flagged.
+    #   * `root_is_interval` -- the sampled displacement stays nearly flat
+    #     across a band at the detector's tolerance. A single waterplane
+    #     section is not qualified there. An exact empty gap is one possible
+    #     cause, but the flag alone does not establish that geometry.
     #
     # An empty section at z_w +/- cell is NOT one of them: it makes the spread
     # infinite and so lands `trustworthy` False, which is the right answer and
@@ -2875,13 +2980,14 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
                   f"the submerged one -- a floating hull can be stable with B "
                   f"below G. The uncertainty is how far GM moves when the slice "
                   f"height moves by one cell, not a resolution study; {basis}",
-            trustworthy=gm_resolved, uncertainty=gm_spread))
+            trustworthy=gm_resolved,
+            uncertainty=gm_spread if math.isfinite(gm_spread) else None))
     else:
         built.append(Quantity(
             name="waterplane area", value=section.area_mm2, unit="mm^2",
             basis=f"the cut at the waterline, {section.samples} samples per "
                   f"axis. GM is NOT reported for this part: "
-                  f"{'the waterline is a flat band, so the surface lies in empty space between two bodies' if fine.root_is_interval else 'the section at the waterline is empty'}"
+                  f"{'a sampled near-flat root band prevents qualification of a single section' if fine.root_is_interval else 'the section at the waterline is empty'}"
                   f"; {basis}",
             trustworthy=False))
 
@@ -2889,11 +2995,39 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
 
     notes = list(solver_notes)
     notes.append(
-        f"It floats: {100.0 * fine.submerged_fraction:.1f}% of the body is under "
-        f"water, drawing {fine.draft_mm:.2f}mm with {fine.freeboard_mm:.2f}mm "
-        f"proud. The centre of buoyancy is the centroid of the SUBMERGED "
+        f"The sampled model has a floating root: "
+        f"{100.0 * fine.submerged_fraction:.1f}% of its displacement is under "
+        f"water, with sampled draft {fine.draft_mm:.2f} mm and signed freeboard "
+        f"{fine.freeboard_mm:.2f} mm. The centre of buoyancy is the centroid of the SUBMERGED "
         f"PORTION ONLY — a different point from the whole-body centroid the "
         f"`buoyancy` analysis uses, and it moves as the part settles.")
+    if sampling["clearance"] == "non_positive":
+        notes.append("No above-water clearance is verified: the numerical waterline "
+                     "is at or above the sampled top. This does not prove the "
+                     "physical body is fully submerged.")
+    elif sampling["clearance"] == "unresolved":
+        notes.append("Above-water clearance is unresolved by these samples. Read "
+                     "the observed range and sampling limits before changing the design.")
+    else:
+        notes.append("The sampled freeboard is positive on both grids, but "
+                     "above-water clearance remains unverified without a physical error bound.")
+    notes.extend(sampling["limitations"])
+    for grid in sampling["grids"]:
+        band = grid["rootBandMm"]
+        notes.append(
+            f"Sampling grid {grid['resolution']}: pitch {grid['cellMm']:.6g} mm; "
+            f"selected bottom/top {number(grid['sampledBottomMm'])} / "
+            f"{number(grid['sampledTopMm'])} mm; extent source {grid['extentSource']}; "
+            f"sampled shell {'clear' if grid['shellClear'] else 'not clear'}; "
+            f"sampled root band "
+            f"{f'[{band[0]:.6g}, {band[1]:.6g}] mm' if band else 'unavailable'}. "
+            "These coordinates describe the sampled region, not guaranteed CAD extents.")
+    changes = sampling["gridChangeMm"]
+    notes.append(f"Separate grid-to-grid changes: sampled top "
+                 f"{number(changes['top'])} mm, sampled bottom "
+                 f"{number(changes['bottom'])} mm, waterline "
+                 f"{number(changes['waterline'])} mm. They are observed "
+                 "differences, not independent error bounds.")
     if offset_resolved:
         notes.append(
             f"IT DOES NOT FLOAT LEVEL AS DRAWN. The centre of buoyancy sits "
@@ -2902,13 +3036,17 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
             "A free body rotates until that offset is gone, so the attitude "
             "measured here is not the one it settles into. Every figure above "
             "describes the part as drawn, not as it will sit.")
-    else:
+    elif offset_gap is not None:
         notes.append(
             f"The horizontal offset between the two centres is "
             f"{fine.horizontal_offset_mm:.4g}mm against a grid-to-grid gap of "
             f"{offset_gap:.4g}mm, so it is indistinguishable from zero at these "
             "resolutions. That is not the same as floating level — it is the "
             "tool declining to claim either way.")
+    else:
+        notes.append("Horizontal-offset grid comparison is unavailable because "
+                     "both grids did not supply finite floating results. No "
+                     "level-attitude conclusion is qualified.")
     notes.append(
         "Small-angle metacentric height GM is reported when the waterplane "
         "can be sampled; read its qualification mark and uncertainty. Positive "
@@ -2916,35 +3054,26 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
         "finite-angle capsize resistance, wave response or stability after "
         "deformation. A part this reports as floating may still capsize.")
     if fine.root_is_interval:
-        # THE ENDS, NOT A WIDTH AND A CLAIM ABOUT THE MIDDLE. This said "the
-        # figure above is its middle" until #245, and it is not: `V(z)` is
-        # exactly constant across the band, so the bisection walks through it
-        # and converges on an EDGE. A reader who took the note at its word
-        # reconstructed the band half its own width away from where it is.
+        from ..waterline import FLAT_ROOT_FRACTION
         notes.append(
-            f"The waterline is a RANGE, not a point: the displacement is flat "
-            f"from {fine.band_low_mm:.4g}mm to {fine.band_high_mm:.4g}mm — "
-            f"{fine.interval_mm:.4g}mm — so every height in that band balances "
-            f"the weight equally. The figure above is one END of it, not its "
-            f"middle: the search converges on an edge because the displacement "
-            f"never changes across the band. That happens when the part has an "
-            f"empty layer at the water's level — two bodies with a gap, or a "
-            f"deep notch.")
+            f"A sampled near-flat root band extends from {fine.band_low_mm:.6g} "
+            f"to {fine.band_high_mm:.6g} mm around the returned root "
+            f"{fine.waterline_mm:.6g} mm. The detector compares displacement "
+            f"changes with {FLAT_ROOT_FRACTION:g} of the total sampled displacement. "
+            "The recorded endpoints and root are included in the observed ranges. "
+            "This does not establish exact nonuniqueness or bound physical waterline error.")
     if fine.awash:
         notes.append(
-            f"It floats AWASH — the waterline is within one cell "
-            f"({fine.cell_mm:.4g}mm) of the top of the body — so the freeboard "
-            "is at the grid's noise floor and the part is close to neutrally "
-            "buoyant. Read this as 'barely floats', and note that a part this "
-            "close to submerged is governed by the `buoyancy` analysis's rule "
-            "rather than a floating one.")
+            f"The legacy awash indicator is set because sampled freeboard is "
+            f"no greater than one grid pitch ({fine.cell_mm:.4g} mm). This "
+            "heuristic does not locate the true surface, bound clearance error, "
+            "or select between floating and submerged stability models.")
     if not flooded:
         notes.append(
-            "Cavities taken as SEALED, and that is what makes it float: every "
-            "material in this project is denser than water, so a solid part of "
-            "any of them sinks. A cavity whose wall is thinner than a cell is "
-            "invisible to this grid, and here that does not shift a number — it "
-            "changes the verdict. Run the flooded reading as the other bound.")
+            "Cavities taken as SEALED. Air pockets can make a body float even "
+            "when its solid material is denser than water. Walls thinner than "
+            "the grid pitch can be missed, changing the sampled cavity state "
+            "and floating verdict. Compare the flooded displacement reading too.")
     else:
         notes.append(
             "Cavities taken as FLOODED on a PARTIALLY submerged part, which is "
@@ -2956,7 +3085,9 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
         "the part is taken as rigid at its rest shape — a soft part floating "
         "changes shape under its own weight and this does not.")
 
-    certifiable = bool(freeboard_converged and draft_converged and volume_converged)
+    # No verified geometry/error contract exists for general Field callables.
+    # Small two-grid changes cannot certify physical draft or freeboard.
+    certifiable = False
 
     _retain_report(record, "Waterline", "geometry", built, notes, kind="waterline")
     await websocket.send_json({
@@ -2967,20 +3098,7 @@ async def _run_waterline(websocket, record, params: dict, request_id) -> None:
         "series": [],
         "overlays": [],
         "envelope": TIER_ENVELOPES["geometry"].to_dict(),
-        # The two-grid gate every geometric readout uses, on the quantities a
-        # reader acts on. NOT on `waterline_mm`, which is a coordinate: a
-        # relative gate on it passes by translating the part away from the
-        # origin, which is the defect shape this repo keeps filing.
-        #
-        # RELATIVE TO THE FINE VALUE, which is ONE of the two shapes
-        # `_buoyancy_convergence` uses -- not the `max(|coarse|, |fine|)` form
-        # with a floor that its separation gate adopted after a leaking cavity
-        # passed at coarse 1.4e-15 against fine 0.3057. The structural-zero
-        # case that motivated the floor cannot arise for these three: a
-        # freeboard, a draft and a displacement are zero only for a part that
-        # is not floating, which is refused before this line. An offset CAN be
-        # structurally zero, which is why it is judged against its own gap
-        # instead of appearing here.
+        "sampling": sampling,
         "certifiable": certifiable,
         "notes": notes,
         "retained": list(record.reports),

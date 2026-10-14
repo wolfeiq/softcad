@@ -1,30 +1,20 @@
 """Where a floating part sits, checked against Archimedes.
 
-#244. `buoyancy()` holds a part FULLY SUBMERGED and its shipped note said a
-floating part "needs a waterline solve and a metacentric criterion -- and
-nothing here does that". This is the waterline half. The metacentric half is
-deliberately absent and the notes say so.
+#244 supplies the sampled waterline; #260 adds the separate metacentric
+calculation. Neither turns a sampled geometric extent into an exact surface.
 
 THE CLOSED FORM THESE TESTS ARE BUILT ON. A uniform prismatic body floats at
 `draft / height = rho_solid / rho_water`, exactly, for any cross-section. That
 makes the whole chain checkable without a solver: mass integral, displacement
 integral, and the root between them.
 
-THE ERROR IS NOT WHERE IT LOOKS. Measured on a 30x30x40 box, the WATERLINE
-converges cleanly and sits one to two orders under the draft error at every
-density and resolution tried -- at rho=500 it is 5.8e-05mm at resolution 32
-falling to 5.0e-07mm at 128. (It is NOT "exact to 1e-4 at every resolution": at
-rho=750 the residual is 1.62e-02mm at resolution 32, so that reading held for
-one density only.) The whole visible error is in DRAFT, which measures down to
-the lowest occupied cell CENTRE and is therefore shallow by up to ONE cell --
-`distance <= 0` selects cells whose centre is inside, and the lowest such
-centre can sit a full cell above the true face. Measured 0.93 cells at
-resolution 64. Tests here pin the waterline tightly and the draft loosely,
-because that is which is which.
-
-(On a prismatic part the clipped-height sum is exact whatever the sub-cell
-shape, which is why the waterline lands so precisely. A blobby part has no such
-guarantee, and the two-grid gate is what covers it there.)
+Draft/freeboard use selected cell centres and a separately approximated root.
+For the moderate-density box below, the root error is small and the draft is
+within one cell of the analytic value. That is a fixture-specific observation:
+at rho=995, resolution 48, the same box's draft is too DEEP. The new sampling
+tests separate root error from extent error and include tapered, oblique and
+unresolved geometry. Neither a two-grid gap nor a cell width bounds the total
+physical error for an arbitrary Field.
 """
 
 from __future__ import annotations
@@ -78,33 +68,18 @@ class TestArchimedesOnAPrismaticBody:
         required_mm3 = w.mass_g / FRESH_WATER_KG_M3 * 1.0e6
         assert w.submerged_mm3 == pytest.approx(required_mm3, rel=1e-9)
 
-    def test_draft_is_shallow_by_under_one_cell_and_never_deep(self):
-        """DRAFT, pinned loosely and in ONE DIRECTION. It measures down to the
-        lowest occupied cell CENTRE, so solid may reach a FULL cell deeper --
-        `distance <= 0` selects centres, and the lowest inside centre can sit a
-        whole cell above the true face. Measured 0.93 cells at resolution 64,
-        which is why the assertion below reads `<= cell` and not `<= cell/2`.
-        Same choice and same sign as `displaced_volume`'s `lowest_solid_mm`.
+    def test_moderate_density_box_draft_remains_within_its_recorded_accuracy(self):
+        """Retain the measured numerical check without making it universal.
 
-        ERRING SHALLOW UNDERSTATES HOW DEEP THE PART SITS, and that is the safe
-        direction for the draft ITSELF. It says nothing about the freeboard:
-        `freeboard_mm` is `highest_solid - z_w` and never reads `lowest_solid`,
-        so it carries its own extent error from the opposite face. Measured,
-        both come out understated by the same amount at every resolution --
-        which is two independent facts that happen to agree on a symmetric box,
-        not one fact. An earlier version of this docstring claimed the draft's
-        sign protected the freeboard; it does not.
+        This rho=500 box is within one cell at these resolutions. The
+        near-neutral and tapered fixtures in test_waterline_sampling show why
+        neither this tolerance nor the old one-sided error claim is general.
         """
         part = _box()
-        exact = CORK.density_kg_m3 * 40.0 / FRESH_WATER_KG_M3 if hasattr(
-            CORK, "density_kg_m3") else 500.0 / FRESH_WATER_KG_M3 * 40.0
+        exact = 500.0 / FRESH_WATER_KG_M3 * 40.0
         for resolution in (32, 64, 96, 128):
             w = waterline(part, resolution=resolution)
             error = w.draft_mm - exact
-            assert error <= 0.0, (
-                f"res {resolution}: draft came out DEEP by {-error:.4g}mm, and "
-                "a draft that overstates how deep a part sits overstates its "
-                "freeboard's safety")
             assert abs(error) <= w.cell_mm, (
                 f"res {resolution}: {abs(error):.4g}mm against a cell of "
                 f"{w.cell_mm:.4g}mm")
@@ -348,9 +323,10 @@ class TestTheDegenerateCasesAreNamedRatherThanAveraged:
             w.mass_g / FRESH_WATER_KG_M3 * 1.0e6, rel=1e-6)
 
     def test_a_barely_floating_part_is_flagged_awash(self):
-        """Density just under the water's: almost all of it is under, the
-        freeboard is at the grid's noise floor, and the honest reading is
-        'barely floats' rather than a freeboard quoted to four digits."""
+        """Retain the legacy sampled-top warning for this near-neutral box.
+
+        The awash flag is a heuristic, not a bound on physical freeboard.
+        """
         part = _box(material=Material(name="awash", E=2.0e5, nu=0.45, rho=995.0))
         w = waterline(part, resolution=48)
         assert w.floats is True
@@ -589,29 +565,6 @@ class TestTheWaterlineReachesTheBrowser:
         exact = 500.0 / FRESH_WATER_KG_M3 * 40.0
         assert self._quantity(msg, "draft")["value"] == pytest.approx(exact, abs=2.0)
         assert all(q["basis"].strip() for q in msg["quantities"])
-
-    def test_the_convergence_gate_is_on_freeboard_not_the_waterline_height(
-            self, tmp_path, monkeypatch):
-        """`waterline_mm` is a COORDINATE in the user's frame, so a relative
-        gate on it converges by translating the part away from the origin.
-
-        RE-MEASURED for #245 rather than copied across. `closing_gripper` at
-        64/96: the waterline moves 0.786mm, 1.71% of its own 45.93mm, and
-        passes; the freeboard moves 0.953mm, 6.82% of its own 13.97mm, and
-        fails. Same part, same run, opposite verdicts.
-
-        This docstring carried "the same 0.79mm move is 1.7% ... and 5.5%"
-        until #245 -- figures 2028f0f's own commit message retracted while
-        leaving them in the tree. They are not even the same move: the
-        waterline and the freeboard move by different amounts.
-        """
-        import inspect
-
-        from softcad.api import ws
-
-        source = inspect.getsource(ws._run_waterline)
-        assert "freeboard_converged and draft_converged" in source
-        assert "MASS_CONVERGED_CHANGE * abs(fine.waterline_mm)" not in source
 
     def test_a_sinking_part_is_refused_by_name(self, tmp_path, monkeypatch):
         """Not a waterline at the bottom of the box. The refusal names the

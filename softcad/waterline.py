@@ -1,4 +1,4 @@
-"""Where a floating part sits in the water, and whether it floats as drawn.
+"""Sampled hydrostatic estimates for a part at its drawn attitude.
 
 **The half `buoyancy()` declined, in a note it shipped until this landed.**
 That note said a floating part "needs a waterline solve and a metacentric
@@ -18,10 +18,9 @@ makes the cell-size leak warning matter more here than it does for a submerged
 part: a cavity too thin-walled for the grid to see does not shift a number
 here, it changes the verdict from floats to sinks.
 
-**THE METACENTRIC CRITERION IS NOT HERE, deliberately.** `GM = KB + BM - KG`
-with `BM = I_waterplane / V_submerged` is the right criterion and it is a
-separate task, because the waterplane integral has a problem this module would
-otherwise have to guess at: the sealed reading's displacing body is the
+**THE METACENTRIC CRITERION LIVES IN `waterplane.py`.** `GM = KB + BM - KG`
+with `BM = I_waterplane / V_submerged` needs a separate waterplane integral:
+the sealed reading's displacing body is the
 ENVELOPE, so its waterplane is the envelope cross-section, while a slice of the
 signed distance field can only see the SOLID cross-section. Measured at the
 solved waterline on `pneunet_finger`, resolution 48: 430 enclosed-void cells
@@ -32,15 +31,17 @@ not be sealed. On an open-topped cup sliced below the rim the 3D mask finds no
 enclosed cell and a 2D fill finds 256, which is invented waterplane area, hence
 a larger `BM`, a larger `GM`, and a capsizing part reported stable.
 
-So this module answers the vertical question completely and does not answer the
-rotational one at all. Everything here is a reduction over the same
-cell-centred grid `mass_properties` and `displaced_volume` already build.
+This module estimates the vertical balance on the same cell-centred sampling
+scheme that `mass_properties` and `displaced_volume` use. Solving that sampled
+balance does not establish the physical waterline or exact geometric extents.
+General fields do not carry a verified distance metric or domain enclosure;
+the ranges below describe sampled outputs, not guaranteed physical error bounds.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional, Sequence, Tuple
+from typing import Literal, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -57,26 +58,16 @@ __all__ = [
     "waterline",
 ]
 
-#: How flat `V(z)` may be, as a fraction of the part's TOTAL displacement,
-#: before the root is called an interval rather than a point. Nothing per-cell
-#: enters it: the walk steps by `cell/8` and compares against
-#: `FLAT_ROOT_FRACTION * displacing_mm3`.
+#: Allowed change in sampled displacement relative to its value at the root,
+#: as a fraction of TOTAL displacement. The walk samples heights `cell/8`
+#: apart and calls a band an interval when its width exceeds one such step.
+#: This detects nearly flat as well as exactly flat regions; it does not prove
+#: exact force balance at every height or bound the physical waterline error.
 #:
-#: A part in two pieces with a gap -- or any part with an empty layer at the
-#: level the water happens to reach -- has a `V(z)` that is exactly constant
-#: across that layer, so every height in it satisfies the force balance. The
-#: bisection still returns a number, and it is an EDGE of that range rather
-#: than its midpoint. The search cannot stop INSIDE the band: `V(mid) <
-#: required` has the same answer at every height in it, so one side of the
-#: bracket walks the whole way across. That holds whether or not `V_flat`
-#: happens to equal `required_mm3` -- if it does, the test is false throughout
-#: and `high` descends to the low end; if it does not, the same thing happens
-#: from whichever side. An earlier draft of this comment asserted that the two
-#: can never be equal in floating point, which is a universal nothing here
-#: tests and which the conclusion does not need. This said
-#: "it is the midpoint of a range" until #245, which is why the ends are now
-#: reported as `band_low_mm` and `band_high_mm` rather than a width and a
-#: claim about the centre.
+#: An exactly flat plateau can contain the required displacement. Bisection
+#: then approaches an edge, not necessarily the midpoint. The sampled band
+#: endpoints are therefore retained explicitly rather than reconstructed from
+#: a width centred on the returned waterline.
 FLAT_ROOT_FRACTION = 1.0e-6
 
 
@@ -149,7 +140,7 @@ class CoarseGrid:
 
 @dataclass(frozen=True)
 class Waterline:
-    """One part, one fluid, one attitude -- the vertical answer only."""
+    """One part, one fluid, one attitude -- a sampled vertical balance."""
 
     #: The fluid, kg/m^3. A datasheet value; nothing here is measured.
     water_density_kg_m3: float
@@ -157,20 +148,23 @@ class Waterline:
     up: Tuple[float, float, float]
     #: Cells along the longest axis of the sampling box.
     resolution: int
-    #: Whether enclosed voids were taken as flooded. `False` -- sealed -- is
-    #: what makes a part float at all in this tool.
+    #: Whether enclosed voids were taken as flooded. Sealed voids can add
+    #: displacement without solid mass; low-density solids can also float.
     cavities_flooded: bool
 
-    #: Whether a waterline exists. False means the part sinks: there is no
-    #: height at which it displaces its own weight.
+    #: Whether the sampled balance has a partially submerged root. False means
+    #: the required displacement is at least the total sampled displacement.
     floats: bool
     #: Height of the water surface along `up`, mm, in the part's own frame.
-    #: A COORDINATE, so it means nothing without the part beside it -- which is
-    #: why the convergence gate sits on draft and freeboard instead.
+    #: A coordinate: translating the part changes it. Grid agreement alone
+    #: establishes neither its physical accuracy nor clearance above it.
     waterline_mm: float
-    #: How deep the part sits: waterline less the lowest solid point, mm.
+    #: Signed sampled draft: waterline less the lowest selected cell centre,
+    #: mm. It combines sampled-root and sampled-extent errors; its error
+    #: relative to physical draft need not be one-sided.
     draft_mm: float
-    #: How much stands proud: highest solid point less the waterline, mm.
+    #: Signed sampled freeboard: highest selected cell centre less the
+    #: waterline, mm. A non-positive value is not above-water clearance.
     freeboard_mm: float
 
     #: Displacement at the waterline, mm^3, and the whole body for comparison.
@@ -242,8 +236,9 @@ class Waterline:
     #: `fraction > 0.0` when no cell centre is interior at all -- a part
     #: thinner than a cell. On that branch the cell is only PART solid and its
     #: centre can lie outside the surface, measured at +2.30mm (0.40 cells) on
-    #: a 0.8mm plate at resolution 10. So: inside by construction on the
-    #: `distance <= 0` branch, and within about half a cell on the other.
+    #: a 0.8mm plate at resolution 10. The fallback establishes only that the
+    #: field value is below cell/2; interpreting it as a physical distance
+    #: requires a metric contract that a general Field does not provide.
     #:
     #: (That figure is the SHIPPED one. The plain-argmax cell of the same tied
     #: column reads +2.70mm; quoting it here would have described this field
@@ -256,27 +251,21 @@ class Waterline:
     #: `None` on the sinking path and when the offset is exactly zero.
     station_point_mm: Optional[Tuple[float, float, float]]
 
-    #: True when `V(z)` is flat at the root, so the waterline is a range.
+    #: True when the sampled near-flat band is wider than `cell_mm / 8`.
+    #: The tolerance is FLAT_ROOT_FRACTION of total sampled displacement.
     root_is_interval: bool
-    #: The ENDS of that range, mm, and they are reported rather than a claimed
-    #: midpoint. `V(z)` is exactly constant across an empty layer, so
-    #: `V_flat` never equals `required_mm3` in floating point and the bisection
-    #: walks THROUGH the band to one of its edges, because `V(mid) < required`
-    #: has the same answer everywhere in it -- measured on the two-body
-    #: fixture, `band_high_mm` came back bit-identical to `waterline_mm`, i.e.
-    #: not one step was taken upward. `interval_mm` was therefore right while
-    #: the position was half a width out, and a reader told "the figure is the
-    #: middle" reconstructed the band half its own width away.
-    #:
-    #: Equal to `waterline_mm` on both sides when the root is a point.
+    #: Sampled endpoints of that band, mm. The returned waterline need not be
+    #: its midpoint. The band may have one step of width even when
+    #: root_is_interval is False, and is not a physical uncertainty interval.
     band_low_mm: float
     band_high_mm: float
-    #: The width of that range, mm. Zero when the root is a point.
+    #: Width of the sampled near-flat band, mm.
     interval_mm: float
-    #: True when the waterline sits within one cell of the top of the body,
-    #: so the part floats awash and the surface is at the noise floor.
+    #: Legacy sampling heuristic, retained unchanged: freeboard_mm <= cell_mm
+    #: on the floating path. It includes every negative sampled freeboard and
+    #: does not classify the actual surface or prove near-neutral buoyancy.
     awash: bool
-    #: The grid's cell size, mm -- the scale every figure here is uncertain by.
+    #: Grid pitch in mm, not a universal error bound on the reported figures.
     cell_mm: float
 
     #: The sampling grid this answer came from: cell centres, the 3D enclosed
@@ -291,6 +280,49 @@ class Waterline:
     #:
     #: `None` on the sinking path, where there is no waterline to cut at.
     grid: Optional["CoarseGrid"] = None
+
+    #: Extreme selected cell-centre projections along up, in mm. These are
+    #: sampled coordinates, not exact geometric extrema. Defaults leave older
+    #: constructed results without invented extent evidence.
+    sampled_bottom_mm: float = float("nan")
+    sampled_top_mm: float = float("nan")
+    #: The selection used by draft/freeboard. Partial cells are the fallback
+    #: when no centre has distance <= 0; their centres may be outside the body.
+    extent_source: Literal["interior_centres", "partial_cells", "unknown"] = "unknown"
+    #: Result of the sampler's outer-shell check. True is conditional on that
+    #: check's distance assumptions and cannot exclude disconnected geometry
+    #: outside the sampled box. False includes missing evidence in old results.
+    sampling_shell_clear: bool = False
+
+    def _sampled_root_range_mm(self) -> Optional[Tuple[float, float]]:
+        endpoints = (self.waterline_mm, self.band_low_mm, self.band_high_mm)
+        if not self.floats or not np.isfinite(endpoints).all():
+            return None
+        return min(endpoints), max(endpoints)
+
+    @property
+    def sampled_freeboard_range_mm(self) -> Optional[Tuple[float, float]]:
+        """Signed sampled-top offsets across the recorded root band.
+
+        Includes the returned root explicitly. This describes the numerical
+        readings and is not a bound on the body's physical freeboard.
+        """
+        roots = self._sampled_root_range_mm()
+        if roots is None or not np.isfinite(self.sampled_top_mm):
+            return None
+        return self.sampled_top_mm - roots[1], self.sampled_top_mm - roots[0]
+
+    @property
+    def sampled_draft_range_mm(self) -> Optional[Tuple[float, float]]:
+        """Signed sampled-bottom offsets across the recorded root band.
+
+        Includes the returned root explicitly; sampled extent error and
+        physical waterline error are not bounded by this range.
+        """
+        roots = self._sampled_root_range_mm()
+        if roots is None or not np.isfinite(self.sampled_bottom_mm):
+            return None
+        return roots[0] - self.sampled_bottom_mm, roots[1] - self.sampled_bottom_mm
 
     @property
     def submerged_fraction(self) -> float:
@@ -337,9 +369,9 @@ def waterline(
     clipped-height fraction is the exact cube fraction only when it is; on an
     oblique axis it is a linear approximation to the piecewise-cubic
     plane-cuts-cube fraction. Still continuous and monotone, so the bisection
-    holds, with an O(cell) error confined to the one-cell band at the surface
-    -- the same order as the sub-cell shape error below, and stated here for
-    the same reason.
+    holds for the sampled model. This does not establish a one-cell bound on
+    the resulting waterline or geometric extent error, particularly near a
+    nearly flat displacement curve or an unresolved feature.
     """
     axis = np.asarray(up, dtype=np.float64)
     norm = float(np.linalg.norm(axis))
@@ -374,7 +406,7 @@ def waterline(
             f"resolution {resolution} over these bounds needs {entry:,} cells, "
             f"past the {MAX_CELLS:,} this will allocate. Lower `resolution`.")
 
-    centres, fraction, distance, volume_per_cell, counts, _contained = (
+    centres, fraction, distance, volume_per_cell, counts, sampling_shell_clear = (
         _grow_until_contained(field, lo, hi, cell, margin, max_growths))
 
     solid_weight = fraction * volume_per_cell
@@ -444,8 +476,10 @@ def waterline(
 
     heights = centres @ axis
     occupied = distance <= 0.0
+    extent_source = "interior_centres"
     if not occupied.any():
         occupied = fraction > 0.0
+        extent_source = "partial_cells"
     lowest_solid = float(heights[occupied].min())
     highest_solid = float(heights[occupied].max())
 
@@ -472,14 +506,17 @@ def waterline(
             station_limit_mm=float("nan"), station_point_mm=None,
             root_is_interval=False, band_low_mm=float("nan"),
             band_high_mm=float("nan"), interval_mm=0.0, awash=False,
-            cell_mm=float(cell))
+            cell_mm=float(cell),
+            sampled_bottom_mm=lowest_solid, sampled_top_mm=highest_solid,
+            extent_source=extent_source,
+            sampling_shell_clear=bool(sampling_shell_clear))
 
     # THE BRACKET IS THE SUPPORT OF THE INTEGRAND, NOT THE EXTENT OF THE SOLID.
     #
     # This read `lowest_solid - cell, highest_solid + cell` until #245, and
     # those come from `occupied = distance <= 0.0` -- CELL CENTRES. `displacing`
-    # includes the sliver layer, cells with `fraction > 0` but `distance > 0`,
-    # whose centres sit up to a full cell higher. So `V(high)` fell SHORT of
+    # includes cells with `fraction > 0` but `distance > 0`, whose centres can
+    # sit higher. So `V(high)` fell SHORT of
     # `displacing_mm3`, the sink test above let through a root that was not in
     # the bracket, and the 200 iterations drove `high` onto its own endpoint:
     # `z_w` shipped as the bracket's own upper end with `floats=True`, a
@@ -533,9 +570,9 @@ def waterline(
             high = mid
     z_w = 0.5 * (low + high)
 
-    # IS THE ROOT A POINT? `V(z)` is flat wherever a layer is empty, and every
-    # height in that range satisfies the balance equally. Walk out from the
-    # root while the displacement has not moved by a meaningful amount.
+    # Walk out from the root while the sampled displacement changes by no more
+    # than the declared fraction of total displacement. This includes nearly
+    # flat regions, not just exact plateaus, and is not a physical error bound.
     step = cell / 8.0
     tolerance = FLAT_ROOT_FRACTION * displacing_mm3
     at_root = float(submerged_at(z_w).sum())
@@ -662,6 +699,9 @@ def waterline(
         interval_mm=interval,
         awash=bool(highest_solid - z_w <= cell),
         cell_mm=float(cell),
+        sampled_bottom_mm=lowest_solid, sampled_top_mm=highest_solid,
+        extent_source=extent_source,
+        sampling_shell_clear=bool(sampling_shell_clear),
         grid=CoarseGrid(
             centres=centres,
             enclosed=(enclosed if not cavities_flooded

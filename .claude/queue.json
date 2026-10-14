@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 311,
+  "next_id": 312,
   "tasks": [
     {
       "id": 1,
@@ -3391,7 +3391,7 @@
       "kind": "fix",
       "title": "Qualify signed freeboard and draft with explicit sampling assumptions and analytic reference cases",
       "why": "Reproduce near-neutral boxes, rotated/oblique bodies, cones and narrow features against analytic geometry. Preserve existing scalar fields while labeling their signed sampled meaning; never present non-positive freeboard as verified above-water clearance. A 30x30x40 mm box at resolution 48 and density 995 in water 998.2 gives draft 40.08690 versus analytic 39.87177 mm. A half-diagonal exclusion is not universal: cone(20,20) at centre (10.49,0,0.49) gives 0.97999954 > sqrt(3)/2 although its 1 mm cubic cell contains surface (10,0,0). General Field has no metric/domain contract. Add defensible sampling/range metadata without calling empirical ranges guaranteed physical uncertainty; refuse qualification when assumptions, containment, root or clearance are unresolved. Test wire/UI/exports, distinguish extent error from waterline error, and validate any new geometric contract before using it to certify. Keep all analyses accessible. Scope softcad/waterline.py, softcad/api/ws.py, frontend/src/components/SwimmerPanel.tsx and relevant field contracts. See docs/COMPLETION_PLAN.md P0 and retained historical evidence.",
-      "status": "todo",
+      "status": "in_progress",
       "source": "auditor",
       "severity": "high",
       "evidence": "box(30,30,40), rho=995: freeboard_mm = -0.4626 / -0.2073 / -0.6364 / -0.1456 at resolutions 32/48/64/96, `awash` True at all four. Draft error +0.0463 at res 32 and +0.2151 at res 48, both DEEP, against `assert error <= 0.0` in the draft test (which runs only at rho=500). `test_a_barely_floating_part_is_flagged_awash` asserts `freeboard_mm <= cell_mm` and passes on every negative value above.",
@@ -4289,6 +4289,16 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "frontend/src/components/FabricationChecks.tsx uses local busy/setBusy and onBusyChange; RodPanel and Toolbar consult only useDocStore solving/animating/analysisRunning; export.py wall/shrinkage handlers do not acquire the WebSocket worker guard."
+    },
+    {
+      "id": 311,
+      "seq": 311,
+      "front": false,
+      "kind": "feature",
+      "title": "Establish validated geometric accuracy for draft and freeboard",
+      "why": "Link docs/COMPLETION_PLAN.md P0/P5 and readiness I.03. #246 repairs reporting while preserving the existing integrator and leaving physical clearance unverified. Establish explicit supported geometry and domain assumptions, independently validate them, and develop quantitative accuracy evidence for volume integration/root location and geometric extrema separately. Address missed thin features, unresolved cavities and disconnected geometry. Preserve the accessible unverified general-Field path. Qualify supported results only under validated applicability and error conditions; two-grid agreement alone is not a physical bound. Carry assumptions, evidence and unresolved cases through Python, API, UI and retained exports. Related #184, #185, #197, #250 and #262 remain separate; retain their historical evidence.",
+      "status": "todo",
+      "source": "plan"
     }
   ]
 }

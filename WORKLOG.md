@@ -10548,3 +10548,68 @@ fields. These are reproductions, not flotation repairs: #246/#262 remain open.
 The P0 plan/requirement ledger now distinguishes that remaining work from this
 comparison repair. No physical-validation or whole-product completion claim is
 made; #184's shared qualification contract remains outstanding.
+
+## 2026-10-14 — signed flotation estimates and sampling evidence (#246)
+
+User-facing P0 repair: freeboard and draft remain accessible as signed sampled
+estimates. A negative freeboard no longer reads as a height standing above water,
+and draft is no longer described as necessarily shallow. The numerical scalar
+calculations are preserved; this is a reporting and qualification repair, not an
+improvement to geometric integration accuracy.
+
+Waterline results now retain selected top/bottom cell-centre heights, the extent
+selection method, grid pitch and sampled shell-check result. Root-aware ranges
+include both the returned root and the recorded near-flat band. The API combines
+the observed ranges from both grids and reports root/extent changes separately.
+Missing evidence, fallback partial-cell centres, failed shell checks and grids
+that disagree about flotation remain explicit. Nonfinite unavailable comparison
+uncertainties are not emitted as NaN JSON.
+
+The guided UI shows signed estimates, observed ranges and expandable sampling
+details while keeping all six analyses, advanced settings, model editing and
+HTML/Markdown report links. Legacy results without diagnostics cannot imply
+clearance. Retained reports carry the same ranges and explanations. Neither an
+observed range nor agreement between grids is called a physical error bound;
+draft, freeboard and waterline height remain unverified while that bound is
+unknown. Near-flat bands are documented as tolerance-based observations, closing
+the related #256/#258 prose defects without changing the root detector.
+
+Validation used serial Python processes with OMP/OpenBLAS/MKL thread counts of one:
+
+- All 78 focused checks passed in 36.80s, covering independent box/cone/oblique
+  geometry references, a missed thin fin, partial-cell fallback, failed shell
+  checks, root bands, real WebSocket messages, strict JSON parsing, existing
+  swimmer workflows and retained HTML/Markdown exports. The 15 new core checks
+  also passed separately in 9.04s.
+- Transplanting the previous `waterline` and `_run_waterline` function bodies
+  from `2e6d10c` in memory made all five selected regressions fail. Separate
+  in-memory mutations made the root-inclusion regression fail and all three
+  missing-coarse-evidence regressions fail. Tracked source was unchanged during
+  these probes. Logs are `.solve-tier/freeboard-246-*.log`.
+- Frontend build, lint, TypeScript and all checks passed. Actual component
+  rendering and store-receive checks cover negative/zero legacy estimates,
+  observed ranges, retained controls/exports and rejection of stale results;
+  both frontend mutations were detected. The existing large-bundle build
+  warning remains.
+- The complete default suite passed in four serial batches: 446, 467, 373 and
+  487 passes, totaling **1,773 passed and one skipped**. The skip was separately
+  confirmed: this Windows account cannot create file symlinks. Logs and exact
+  commands are in `.solve-tier/p0-freeboard-20261014/`. Full collection confirmed
+  1,969 tests: 1,774 default-tier and 195 marked slow/solve. The marked release
+  validation tier was not rerun. Tested runtime code stayed fixed during the
+  suite; a remaining comment about exact empty-space bands was corrected afterward.
+- The gripper example exported 66,676 vertices and 133,348 faces, watertight.
+  Independent code and mathematical review found no remaining runtime defect
+  in this patch.
+- Restarted the local backend, reconnected the saved swimmer project and ran
+  its standard 64/96-grid flotation check through the guided UI. The live result
+  displayed signed estimates, observed ranges, an unverified-clearance notice
+  and both report links. Removed a duplicate warning label found in that check,
+  then reran frontend build/lint/all checks successfully. Screenshot:
+  `.solve-tier/ui/freeboard-246-result.png`. No model dimensions were changed.
+
+The readiness rows remain Partial. Follow-up #311 explicitly tracks quantitative
+geometric accuracy and validated applicability/error conditions. #262 still owns
+GM qualification; its guard is retained. #250 still has unresolved submerged-
+fraction denominator qualification, and #184 owns the shared result contract.
+No whole-product or physical-validation completion is claimed.

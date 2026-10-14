@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useDocStore } from '../store'
 import { buildSwimmerRequest, type SwimmerAnalysisKind, type SwimmerInputs } from '../swimmerAnalysis'
-import type { AnalysisMessage, AnalysisQuantity } from '../types'
+import type { AnalysisMessage, AnalysisQuantity, WaterlineSampling } from '../types'
 import './swimmerPanel.css'
 
 const CHECKS: Record<SwimmerAnalysisKind, {
@@ -19,8 +19,8 @@ const CHECKS: Record<SwimmerAnalysisKind, {
     action: 'Check flotation',
     next: 'Want more of the hull above water? Try a larger air pocket or a lighter body, then check again.',
     highlights: [
-      { name: 'freeboard', label: 'Above the water', help: 'Height of the top of the body above the surface.' },
-      { name: 'draft', label: 'Below the water', help: 'Depth from the surface to the bottom of the body.' },
+      { name: 'freeboard', label: 'Signed freeboard estimate', help: 'Sampled top minus the estimated waterline. Zero or negative does not show above-water clearance.' },
+      { name: 'draft', label: 'Draft estimate', help: 'Estimated waterline minus the sampled bottom of the body.' },
       { name: 'submerged fraction', label: 'Body under water' },
     ],
   },
@@ -85,12 +85,55 @@ function isSwimmerKind(kind: string): kind is SwimmerAnalysisKind {
   return Object.prototype.hasOwnProperty.call(CHECKS, kind)
 }
 
-/** The server owns the value, its uncertainty and whether it can be trusted. */
-function ReportValue({ quantity }: { quantity: AnalysisQuantity }) {
+const formatNumber = (value: number | null | undefined): string =>
+  value != null && Number.isFinite(value) ? new Intl.NumberFormat('en', { maximumSignificantDigits: 5 }).format(value) : 'Unavailable'
+const formatRange = (range: [number, number] | null): string =>
+  range && range.every(Number.isFinite) ? `${formatNumber(range[0])} to ${formatNumber(range[1])} mm` : 'Unavailable'
+
+/** Keep the server's numerical value. Legacy height ± strings do not provide
+ * a total geometry-error bound, so render those explicitly as estimates. */
+function ReportValue({ quantity, samplingEstimate = false }: { quantity: AnalysisQuantity; samplingEstimate?: boolean }) {
+  const signed = samplingEstimate && quantity.name === 'freeboard' && quantity.value > 0 ? '+' : ''
   return <>
-    {quantity.mark && <span className="swimmer-flow-mark">{quantity.mark.replaceAll('**', '').trim()}</span>}
-    <span>{quantity.rendered} <small>{quantity.unit}</small></span>
+    {quantity.mark && !samplingEstimate && <span className="swimmer-flow-mark">{quantity.mark.replaceAll('**', '').trim()}</span>}
+    {samplingEstimate && <span className="swimmer-flow-mark">Unverified geometry estimate</span>}
+    <span>{samplingEstimate ? `${signed}${formatNumber(quantity.value)}` : quantity.rendered} <small>{quantity.unit}</small></span>
   </>
+}
+
+function SamplingEvidence({ sampling }: { sampling?: WaterlineSampling }) {
+  if (!sampling) return <p className="swimmer-flow-footnote">Sampling diagnostics are unavailable for this result. The height estimates do not establish physical clearance or a total error bound.</p>
+  const changes = [
+    ['Freeboard', sampling.gridChangeMm.freeboard], ['Draft', sampling.gridChangeMm.draft],
+    ['Waterline', sampling.gridChangeMm.waterline], ['Sampled top', sampling.gridChangeMm.top],
+    ['Sampled bottom', sampling.gridChangeMm.bottom],
+  ] as const
+  const extentLabels = { interior_centres: 'interior grid centres', partial_cells: 'partial cells', unknown: 'unknown' }
+  return <section aria-label="Waterline sampling evidence">
+    <strong>Observed range across grids and root bands</strong>
+    <p className="swimmer-flow-footnote">This is an observed sampling range, not a physical error bound. Unsampled geometry and other numerical errors can lie outside it.</p>
+    <dl className="swimmer-flow-measurements">
+      <div><dt>Freeboard range</dt><dd>{formatRange(sampling.freeboardMm)}</dd></div>
+      <div><dt>Draft range</dt><dd>{formatRange(sampling.draftMm)}</dd></div>
+      <div><dt>Waterline range</dt><dd>{formatRange(sampling.waterlineMm)}</dd></div>
+    </dl>
+    <details className="swimmer-flow-details">
+      <summary>Grid changes and sampling details</summary>
+      <div>
+        <p>Grid-to-grid changes are reported separately. Small changes do not bound unsampled geometry or establish physical accuracy.</p>
+        <dl className="swimmer-flow-measurements">
+          {changes.map(([name, value]) => <div key={name}><dt>{name} grid change</dt><dd>{formatNumber(value)}{value != null && Number.isFinite(value) ? ' mm' : ''}</dd></div>)}
+        </dl>
+        {sampling.grids.map((grid, index) => <div key={index}>
+          <strong>Grid {grid.resolution} · cell size {formatNumber(grid.cellMm)} mm</strong>
+          <p>{grid.floats ? 'A floating solution was sampled.' : 'No floating solution was sampled.'} Boundary shell {grid.shellClear ? 'clear' : 'not clear'}.</p>
+          <p>Sampled bottom: {formatNumber(grid.sampledBottomMm)} mm; sampled top: {formatNumber(grid.sampledTopMm)} mm. Extents from {extentLabels[grid.extentSource]}.</p>
+          <p>Waterline: {formatNumber(grid.waterlineMm)} mm; numerical root band: {formatRange(grid.rootBandMm)}.</p>
+        </div>)}
+        {sampling.limitations.length > 0 && <ul>{sampling.limitations.map((limitation, index) => <li key={index}>{limitation}</li>)}</ul>}
+      </div>
+    </details>
+  </section>
 }
 
 function FlotationResult({ analysis, projectId, onEditModel }: {
@@ -100,11 +143,15 @@ function FlotationResult({ analysis, projectId, onEditModel }: {
 }) {
   if (!isSwimmerKind(analysis.kind)) return null
   const check = CHECKS[analysis.kind]
+  const waterline = analysis.kind === 'waterline'
+  const freeboard = analysis.quantities.find(quantity => quantity.name === 'freeboard')?.value
+  const nonPositiveClearance = (freeboard != null && Number.isFinite(freeboard) && freeboard <= 0) || analysis.sampling?.clearance === 'non_positive'
+  const heightEstimate = (name: string) => waterline && ['freeboard', 'draft', 'waterline height'].includes(name)
   const highlights = check.highlights.flatMap((highlight) => {
     const quantity = analysis.quantities.find((item) => item.name === highlight.name)
     return quantity ? [{ ...highlight, quantity }] : []
   })
-  const unverified = !analysis.certifiable || analysis.quantities.some((quantity) => !quantity.qualified)
+  const unverified = waterline || !analysis.certifiable || analysis.quantities.some((quantity) => !quantity.qualified)
   const report = `/export/${encodeURIComponent(projectId)}/report`
   const query = `?kind=${encodeURIComponent(analysis.kind)}`
 
@@ -113,21 +160,30 @@ function FlotationResult({ analysis, projectId, onEditModel }: {
       <p className="swimmer-flow-eyebrow">Your result</p>
       <h2>{check.title}</h2>
       <p className="swimmer-flow-help">For the body as drawn, before it bends or moves.</p>
-      {unverified && <div className="swimmer-flow-warning" role="status">
+      {waterline && <div className="swimmer-flow-warning" role="status">
+        <strong>{nonPositiveClearance ? 'No verified clearance above water' : 'Above-water clearance remains unverified'}</strong>
+        <p>{nonPositiveClearance
+          ? 'The signed freeboard estimate is zero or negative. It does not show verified clearance above the water. Review the sampled geometry and waterline before acting on this result.'
+          : analysis.sampling?.clearance === 'sampled_positive'
+            ? 'The sampled freeboard is positive. The observed range does not bound the true geometry or total error, so it cannot verify clearance.'
+            : 'Sampling has not resolved the clearance. A positive estimate alone cannot verify how much of the real body remains above water.'}</p>
+      </div>}
+      {unverified && !waterline && <div className="swimmer-flow-warning" role="status">
         <strong>Some results need checking</strong>
         <p>{!analysis.certifiable ? 'This calculation did not pass all of its qualification checks.' : 'Some individual values are marked unverified.'} Read the explanation and limits before using these figures.</p>
       </div>}
       {highlights.length > 0 ? (
         <dl className="swimmer-flow-highlights">
           {highlights.map(({ name, label, help, quantity }) => (
-            <div key={name} className={quantity.qualified ? '' : 'swimmer-flow-unverified'}>
+            <div key={name} className={quantity.qualified && !heightEstimate(name) ? '' : 'swimmer-flow-unverified'}>
               <dt>{label}</dt>
-              <dd><ReportValue quantity={quantity} />{help && <p>{help}</p>}</dd>
+              <dd><ReportValue quantity={quantity} samplingEstimate={heightEstimate(name)} />{help && <p>{help}</p>}</dd>
             </div>
           ))}
         </dl>
       ) : <p className="swimmer-flow-help">No usable summary values were returned. Open the explanation below to see what prevented this check.</p>}
-      <p className="swimmer-flow-footnote">The ± amount shows reported uncertainty. These are static water checks; swimming speed and thrust are not predicted.</p>
+      {waterline && <SamplingEvidence sampling={analysis.sampling} />}
+      <p className="swimmer-flow-footnote">Read each value's qualification and basis before using it. These are static water checks; swimming speed and thrust are not predicted.</p>
       <details className="swimmer-flow-details">
         <summary>{unverified ? 'Read why · explanation & limits' : 'Read the explanation & limits'}</summary>
         <div>
@@ -140,10 +196,10 @@ function FlotationResult({ analysis, projectId, onEditModel }: {
         <summary>All measurements & how they were calculated</summary>
         <dl className="swimmer-flow-measurements">
           {analysis.quantities.map((quantity, index) => (
-            <div key={index} className={quantity.qualified ? '' : 'swimmer-flow-unverified'}>
+            <div key={index} className={quantity.qualified && !heightEstimate(quantity.name) ? '' : 'swimmer-flow-unverified'}>
               <dt>{quantity.name}</dt>
               <dd>
-                <ReportValue quantity={quantity} />
+                <ReportValue quantity={quantity} samplingEstimate={heightEstimate(quantity.name)} />
                 {quantity.location && <p>Position: ({quantity.location.map((value) => value.toFixed(1)).join(', ')}) mm</p>}
                 <p>{quantity.basis}</p>
               </dd>
@@ -296,7 +352,7 @@ export default function SwimmerPanel({ onCreateSwimmer, creating, view = 'all', 
                   <option value="standard">Standard · start here</option>
                   <option value="fine">Finer · slower, for thin walls</option>
                 </select>
-                <small>Compares two grids to estimate uncertainty: {input.resolution === 'standard' ? '64 and 96' : '96 and 144'} cells along the longest side.</small>
+                <small>Compares two sampling grids: {input.resolution === 'standard' ? '64 and 96' : '96 and 144'} cells along the longest side. Agreement alone is not a physical error bound.</small>
               </label>
             </div>
           </details>
