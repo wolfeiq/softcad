@@ -491,8 +491,8 @@ async def _send_animation(websocket: WebSocket, record: ProjectRecord, msg: dict
                 for d in animation.displacement
             ],
             "labels": animation.labels,
-            # What this animation cannot be read for. `dynamic` carries one;
-            # `ramp` carries none, because its frames are true equilibria. The
+            # What this animation cannot be read for. Dynamic timing and ramp
+            # numerical-rest qualifications travel with their frames. The
             # solve path has sent its notes to the browser since 2.67 on the
             # rule that a warning reaching no user is not a warning, and a
             # per-frame millisecond figure is a far more quotable number than
@@ -505,8 +505,20 @@ async def _send_animation(websocket: WebSocket, record: ProjectRecord, msg: dict
             # that the clock is not the material's.
             "notes": list(animation.notes) + solver_notes,
             "peakDisplacement": round(peak, 3),
+            **_animation_convergence(animation),
         }
     )
+
+
+def _animation_convergence(animation) -> dict:
+    """Keep unchecked/dynamic frames distinct from a successful rest test."""
+    return {
+        "converged": animation.converged,
+        "frameSolves": [
+            {"converged": frame.converged, "steps": frame.steps, "maxSteps": frame.max_steps}
+            for frame in animation.frame_solves
+        ] if animation.frame_solves is not None else None,
+    }
 
 
 async def _send_material_comparison(
@@ -604,19 +616,15 @@ async def _send_material_comparison(
                     "peak": round(animation.peak_displacement, 3),
                     "frames": [f.reshape(-1).round(3).tolist() for f in animation.frames],
                     "displacement": normalised(animation.displacement),
+                    **_animation_convergence(animation),
                 }
                 for material, animation in zip(comparison.materials, comparison.animations)
             ],
-            # `not untrusted` alone, and not `_run_material_table`'s
-            # `not unconverged and not untrusted`: `AnimatedComparison` and
-            # `Animation` carry no `converged` field, so copying that line
-            # verbatim would have read a convergence flag that does not exist
-            # on this path. An untrusted fitted law is the half that does
-            # apply — the law does not follow the data it was fitted to, so
-            # the deflection drawn for it is not that material's behaviour,
-            # and `_resolve_materials` has already said why in the notes.
-            "certifiable": not untrusted,
-            "notes": list(fitted_notes) + solver_notes,
+            # Every frame, including zero load, must have reached numerical
+            # rest. This is a necessary condition, not a new accuracy claim;
+            # applicability and calibration caveats remain in the notes.
+            "certifiable": comparison.converged and not untrusted,
+            "notes": list(fitted_notes) + comparison.notes + solver_notes,
         }
     )
 

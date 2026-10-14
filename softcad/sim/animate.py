@@ -4,11 +4,10 @@ static number off it.
 Two modes, because "how does it move" has two honest answers and they are not
 interchangeable:
 
-- **`ramp`** (quasi-static): solve the part at a sequence of load fractions
-  and play the equilibria back. Every frame is a true static solution, so the
-  sequence shows the real deformation *path* — how the shape evolves as you
-  pressurize a chamber or push a fingertip. This is the one to trust for a
-  design decision.
+- **`ramp`** (quasi-static): attempt numerical rest at a sequence of load
+  fractions. Each frame records whether its solve reached rest within the
+  iteration cap. Unfinished frames remain visible, but cannot qualify a
+  material ranking. Numerical rest is not an independent accuracy check.
 
 - **`dynamic`**: integrate forward in time under a constant load with light
   damping, capturing the motion as it happens. This is where a soft part
@@ -59,6 +58,15 @@ DYNAMIC_CAVEAT = (
 )
 
 
+@dataclass(frozen=True)
+class FrameSolve:
+    """The numerical rest verdict for one load level, including the zero load."""
+
+    converged: bool
+    steps: int
+    max_steps: int
+
+
 @dataclass
 class Animation:
     mesh: TetMesh                    # the solver mesh the motion was computed on
@@ -69,14 +77,22 @@ class Animation:
     peak_displacement: float         # over the whole animation, in mm
     labels: List[str]                # what each frame represents
     display_vertices: np.ndarray     # the display surface at rest
-    #: What this animation cannot be read for. Empty for `ramp`, whose frames
-    #: are true equilibria; non-empty for `dynamic`, whose timing is set by a
-    #: numerical constant rather than by the material (see `DYNAMIC_CAVEAT`).
+    #: Mode limitations and, for a ramp, the numerical-rest qualification.
     notes: List[str] = dc_field(default_factory=list)
+    #: None means not checked, including dynamic motion. Never assume success
+    #: for an older caller or for a diagnostic list missing even one frame.
+    frame_solves: Optional[List[FrameSolve]] = None
 
     @property
     def n_frames(self) -> int:
         return len(self.frames)
+
+    @property
+    def converged(self) -> Optional[bool]:
+        if (self.mode != "ramp" or not self.frames or self.frame_solves is None
+                or len(self.frame_solves) != self.n_frames):
+            return None
+        return all(frame.converged is True for frame in self.frame_solves)
 
 
 def _scaled(bcs: List, factor: float) -> List:
@@ -149,7 +165,8 @@ def _display_surface(field, mesh, resolution: int = 64):
 
 
 def _finalize(field, mesh, frames, mode, labels, display_resolution: int = 64,
-              display=None, notes: Optional[List[str]] = None) -> Animation:
+              display=None, notes: Optional[List[str]] = None,
+              frame_solves: Optional[List[FrameSolve]] = None) -> Animation:
     rest = mesh.vertices
     magnitudes = [np.linalg.norm(f - rest, axis=1) for f in frames]
     peak = float(max((m.max() for m in magnitudes), default=0.0))
@@ -174,6 +191,7 @@ def _finalize(field, mesh, frames, mode, labels, display_resolution: int = 64,
             labels=labels,
             display_vertices=surface_rest,
             notes=list(notes or []),
+            frame_solves=frame_solves,
         )
 
     return Animation(
@@ -187,6 +205,7 @@ def _finalize(field, mesh, frames, mode, labels, display_resolution: int = 64,
         labels=labels,
         display_vertices=mesh.vertices,
         notes=list(notes or []),
+        frame_solves=frame_solves,
     )
 
 
@@ -202,7 +221,7 @@ def ramp(
     progress: Optional[Callable[[int, int], None]] = None,
     display=None,
 ) -> Animation:
-    """Quasi-static load ramp: an equilibrium at each of `frames` load levels.
+    """Quasi-static load ramp with a rest verdict at each load level.
 
     Each solve warm-starts from the previous frame, which is both faster and
     better-behaved than restarting from rest — a large load applied in one
@@ -217,17 +236,34 @@ def ramp(
     solver = XPBDSolver(mesh, bcs, quality=quality)
     solver.field = field
 
-    captured, labels = [], []
+    captured, labels, frame_solves = [], [], []
     for index in range(frames + 1):
         fraction = index / frames
         solver.bcs = _scaled(bcs, fraction)
-        solver.solve_to_rest(max_steps=max_steps)
-        captured.append(solver.positions / 1e-3)
+        result = solver.solve_to_rest(max_steps=max_steps)
+        if not np.isfinite(result.positions).all():
+            raise ValueError(f"ramp frame {index} produced non-finite positions")
+        captured.append(np.asarray(result.positions).copy())
+        frame_solves.append(FrameSolve(bool(result.converged), int(result.iterations), max_steps))
         labels.append(f"{fraction * 100:.0f}% load")
         if progress:
             progress(index, frames)
 
-    return _finalize(field, mesh, captured, "ramp", labels, display_resolution, display)
+    unfinished = sum(not frame.converged for frame in frame_solves)
+    qualification = (
+        f"{unfinished} of {len(frame_solves)} load frames did not reach numerical rest "
+        f"within the {max_steps}-step per-frame cap. These unfinished frames cannot "
+        "support a material ranking."
+        if unfinished else
+        f"All {len(frame_solves)} load frames reached numerical rest within the "
+        f"{max_steps}-step per-frame cap."
+    )
+    return _finalize(
+        field, mesh, captured, "ramp", labels, display_resolution, display,
+        notes=[qualification, "Numerical rest does not establish mesh or time-step accuracy, "
+               "material calibration, or physical validity."],
+        frame_solves=frame_solves,
+    )
 
 
 def dynamic(

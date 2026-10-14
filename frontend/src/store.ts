@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { pickFeature, wsUrl } from './api.ts'
 import type {
-  AnalysisMessage, FeatureNodeData, ParamValue, ServerMessage } from './types'
+  AnalysisMessage, FeatureNodeData, FrameSolve, ParamValue, ServerMessage } from './types'
 import { retainBaseline, type SolveData } from './tierDelta.ts'
 
 // Keep component imports stable while the numerical comparison helpers also
@@ -22,10 +22,11 @@ interface AnimationData {
   frames: Float32Array[]
   displacement: Float32Array[]
   labels: string[]
-  /** What this animation cannot be read for — see `DYNAMIC_CAVEAT` in
-   *  `sim/animate.py`. Empty for `ramp`, whose frames are true equilibria. */
+  /** Mode limitations and ramp numerical-rest qualification. */
   notes: string[]
   peakDisplacement: number
+  converged: boolean | null
+  frameSolves: FrameSolve[] | null
 }
 
 interface ComparedMaterialData {
@@ -34,6 +35,8 @@ interface ComparedMaterialData {
   peak: number
   frames: Float32Array[]
   displacement: Float32Array[]
+  converged: boolean | null
+  frameSolves: FrameSolve[] | null
 }
 
 interface ComparisonData {
@@ -45,7 +48,7 @@ interface ComparisonData {
   materials: ComparedMaterialData[]
   /** fitted-material caveats and solver warnings, for the transport chip */
   notes: string[]
-  /** false when an untrusted fitted law is in the set */
+  /** Requires checked rest at every frame and no untrusted fitted law. */
   certifiable: boolean
 }
 
@@ -433,6 +436,11 @@ export const useDocStore = create<DocState>((set, get) => {
               labels: msg.labels,
               notes: msg.notes ?? [],
               peakDisplacement: msg.peakDisplacement,
+              converged: msg.mode !== 'ramp' || !msg.frames.length ||
+                msg.frameSolves?.length !== msg.frames.length ? null :
+                msg.frameSolves.some(frame => frame.converged !== true) ? false :
+                  msg.converged === true ? true : msg.converged === false ? false : null,
+              frameSolves: msg.frameSolves ?? null,
             },
           })
         } else if (msg.type === 'comparison_started') {
@@ -456,11 +464,16 @@ export const useDocStore = create<DocState>((set, get) => {
               labels: msg.labels,
               peakDisplacement: msg.peakDisplacement,
               notes: msg.notes ?? [],
-              certifiable: msg.certifiable ?? false,
+              certifiable: msg.certifiable === true && msg.materials.length > 0 &&
+                msg.materials.every(m => m.converged === true && m.frames.length > 0 &&
+                  m.frameSolves?.length === m.frames.length &&
+                  m.frameSolves.every(frame => frame.converged === true)),
               materials: msg.materials.map((m) => ({
                 name: m.name,
                 youngsModulus: m.youngsModulus,
                 peak: m.peak,
+                converged: m.converged ?? null,
+                frameSolves: m.frameSolves ?? null,
                 frames: m.frames.map((f) => Float32Array.from(f)),
                 displacement: m.displacement.map((d) => Float32Array.from(d)),
               })),

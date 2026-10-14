@@ -87,6 +87,12 @@ export interface SolveMessage extends ResponseContext {
   notes?: string[]
 }
 
+export interface FrameSolve {
+  converged: boolean
+  steps: number
+  maxSteps: number
+}
+
 export interface AnimationMessage extends ResponseContext {
   type: 'animation'
   mode: string
@@ -95,10 +101,12 @@ export interface AnimationMessage extends ResponseContext {
   frames: number[][]
   displacement: number[][]
   labels: string[]
-  /** What this animation cannot be read for. `dynamic` carries one note about
-   *  its timing; `ramp` carries none. */
+  /** Mode limitations, numerical-rest qualification, and solver warnings. */
   notes?: string[]
   peakDisplacement: number
+  /** Unknown on older servers and not applicable to dynamic frames. */
+  converged?: boolean | null
+  frameSolves?: FrameSolve[] | null
 }
 
 export interface ComparedMaterial {
@@ -113,6 +121,8 @@ export interface ComparedMaterial {
    * colours as the softest and erase the very difference being shown.
    */
   displacement: number[][]
+  converged?: boolean | null
+  frameSolves?: FrameSolve[] | null
 }
 
 export interface MaterialComparisonMessage extends ResponseContext {
@@ -124,13 +134,12 @@ export interface MaterialComparisonMessage extends ResponseContext {
   labels: string[]
   materials: ComparedMaterial[]
   /**
-   * False when a fitted law in the set failed its own fit checks. There is no
-   * convergence half to this flag the way there is for `analysis`: an animated
-   * comparison carries no per-material converged mark.
+   * Requires checked convergence for every frame and no failed fitted law.
+   * Numerical rest is not independent physical/accuracy validation.
    */
   certifiable: boolean
   /**
-   * Fitted-material caveats and solver warnings, in that order. They arrive
+   * Fitted-material caveats, per-material ramp notes and solver warnings. They arrive
    * here and not on `comparison_started` because the solver's have not been
    * raised yet when that message is sent.
    */

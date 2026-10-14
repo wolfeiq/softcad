@@ -227,6 +227,24 @@ class AnimatedComparison:
     load_description: str
     peak_displacement: float               # mm, over every material
 
+    @property
+    def converged(self) -> bool:
+        return (bool(self.animations) and len(self.animations) == len(self.materials)
+                and all(animation.converged is True for animation in self.animations))
+
+    @property
+    def notes(self) -> List[str]:
+        notes = []
+        for material, animation in zip(self.materials, self.animations):
+            notes.extend(f"{material.name}: {note}" for note in animation.notes)
+            if animation.converged is None:
+                notes.append(f"{material.name}: complete per-frame convergence checks are "
+                             "unavailable; this comparison cannot qualify a ranking.")
+            elif animation.converged is False and not animation.notes:
+                notes.append(f"{material.name}: at least one load frame did not reach "
+                             "numerical rest; this comparison cannot qualify a ranking.")
+        return notes
+
     def softest(self) -> "Animation":
         return max(self.animations, key=lambda a: a.peak_displacement)
 
@@ -234,12 +252,15 @@ class AnimatedComparison:
         return min(self.animations, key=lambda a: a.peak_displacement)
 
     def table(self) -> str:
-        """Peak deflection per material, anchored on the softest."""
+        """Peak deflection and numerical-rest status, anchored on the softest."""
         rows = sorted(zip(self.materials, self.animations), key=lambda p: -p[0].E)
         softest = max(a.peak_displacement for a in self.animations)
         lines = [
             f"{self.load_description}",
-            f"{'material':<22}{'E':>12}{'peak':>13}{'x stiffer':>13}",
+            "All frames reached numerical rest; accuracy still requires validation."
+            if self.converged else
+            "Not qualified: unfinished or unchecked frames; ratios are not a material ranking.",
+            f"{'material':<22}{'E':>12}{'peak':>13}{'x stiffer':>13}  {'rest status'}",
             "-" * 60,
         ]
         for material, animation in rows:
@@ -247,9 +268,10 @@ class AnimatedComparison:
                      if animation.peak_displacement > 0 else float("nan"))
             lines.append(
                 f"{material.name:<22}{_format_modulus(material.E):>12}"
-                f"{animation.peak_displacement:>10.2f} mm{ratio:>12.1f}x"
+                f"{animation.peak_displacement:>10.2f} mm{ratio:>12.1f}x  "
+                f"{'reached' if animation.converged is True else 'unfinished' if animation.converged is False else 'unchecked'}"
             )
-        return "\n".join(lines)
+        return "\n".join(lines + self.notes)
 
 
 def compare_animated(

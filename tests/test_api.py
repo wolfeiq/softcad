@@ -341,9 +341,8 @@ def test_the_dynamic_caveat_reaches_the_browser(tmp_path, monkeypatch):
     place the claim can be checked; the module-level tests in
     `test_animate.py` cannot see the payload.
 
-    `ramp` is asserted in the same test on purpose. The distinction is the
-    point — a caveat on both modes would say the trustworthy one is as
-    untrustworthy as the other, and that difference is why both exist.
+    `ramp` is asserted in the same test because its convergence qualification
+    must not claim the integrator clock of dynamic motion.
 
     **It no longer asserts `ramp`'s notes are empty, and that is a finding
     rather than a concession.** It could assert that only while the solve ran
@@ -383,7 +382,7 @@ def test_the_dynamic_caveat_reaches_the_browser(tmp_path, monkeypatch):
     ramp_notes = _animate("ramp")["notes"]
     ramp_joined = " ".join(ramp_notes)
     assert "damping" not in ramp_joined, (
-        f"ramp frames are true equilibria and carry no clock: {ramp_notes}")
+        f"ramp load fractions carry no dynamic clock: {ramp_notes}")
     # and the solver's warnings about the part reach BOTH modes, since the part
     # is the same one — this is what emptiness used to stand in for, and it is
     # the half that proves the wrap in #60 is live on this path
@@ -1921,19 +1920,13 @@ def test_the_animated_comparison_carries_its_notes_and_its_trust_mark(
 
 
 @pytest.mark.solve  # a real two-material comparison, same cost as the one above
-def test_a_trustworthy_comparison_still_certifies(tmp_path, monkeypatch):
-    """The other half of the flag, and the reason it is worth a second test:
-    a `certifiable` that is always False is as useless as one always True, and
-    the presets alone must not trip it.
+def test_preset_comparison_reports_its_unfinished_frames_at_the_shipped_budget(tmp_path, monkeypatch):
+    """Run the real shipped 25-step route, without replacing any solver.
 
-    It asserts `notes == []` again. It could not when it was written: every
-    warning raised in the worker thread became a note, so this comparison
-    arrived carrying scikit-image's "Setting the shape on a NumPy array has
-    been deprecated in NumPy 2.5" -- library chatter presented as a remark
-    about the user's part. That was filed as #58 and fixed by
-    `SILENT_NOTE_CATEGORIES`, so the strong assertion is available now and is
-    the one worth making: a clean run of two datasheet presets has nothing
-    whatever to say, and any note at all means something did.
+    Datasheet presets do not prove that a frame reached numerical rest. This
+    fixture was formerly declared trustworthy solely because no fitted law
+    failed, although its ramp exhausted the cap. Keep that real regression;
+    the controlled all-converged wire case lives in test_animation_qualification.
     """
     _fresh_store(tmp_path, monkeypatch)
     client = TestClient(app)
@@ -1951,9 +1944,14 @@ def test_a_trustworthy_comparison_still_certifies(tmp_path, monkeypatch):
             msg = ws.receive_json()
 
     assert msg["type"] == "material_comparison", msg
-    assert msg["certifiable"] is True
-    assert msg["notes"] == [], (
-        f"a clean two-preset comparison has nothing to say: {msg['notes']}")
+    diagnostics = [frame for material in msg["materials"] for frame in material["frameSolves"]]
+    assert all(len(material["frameSolves"]) == len(material["frames"]) for material in msg["materials"])
+    assert all(frame["maxSteps"] == 25 and 0 < frame["steps"] <= 25 for frame in diagnostics)
+    assert any(frame["converged"] is False for frame in diagnostics), "fixture must exercise an unfinished solve"
+    assert msg["certifiable"] is False
+    assert "25-step" in " ".join(msg["notes"])
+    assert "did not reach numerical rest" in " ".join(msg["notes"])
+    assert not any("deprecated in NumPy" in note for note in msg["notes"])
 
 
 def test_the_persist_note_no_longer_claims_every_solve_uses_the_fit(

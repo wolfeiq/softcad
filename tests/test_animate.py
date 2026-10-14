@@ -51,8 +51,8 @@ AT_REST = 1e-3
 
 @pytest.mark.solve  # measured 89s
 def test_ramp_walks_the_deformation_up_monotonically():
-    """Each frame is a true equilibrium at a load fraction, so the sequence is
-    the real deformation path rather than a solver's convergence history."""
+    """Increasing load levels produce increasing deflection in this fixture;
+    that trend alone does not prove convergence or physical accuracy."""
     animation = ramp(_tentacle(), _bcs(), resolution=6, frames=5, max_steps=25, display_resolution=28)
 
     assert animation.n_frames == 6
@@ -201,10 +201,9 @@ def test_the_caveat_quotes_the_damping_actually_used():
     assert "0.017" in " ".join(animation.notes)
 
 
-def test_ramp_carries_no_such_caveat():
-    """Every `ramp` frame is a true static solution, so there is nothing to
-    warn about. A note attached to both modes would say that the trustworthy
-    mode is as untrustworthy as the other one, and the difference between them
-    is the only reason both exist."""
+def test_ramp_qualifies_rest_without_claiming_a_dynamic_clock():
+    """A load ramp has no physical clock, but still needs convergence checks."""
     animation = ramp(_tentacle(), _bcs(), resolution=5, frames=2, display_resolution=28)
-    assert animation.notes == []
+    assert "damping" not in " ".join(animation.notes)
+    assert "numerical rest" in " ".join(animation.notes)
+    assert len(animation.frame_solves) == animation.n_frames

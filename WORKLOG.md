@@ -10489,3 +10489,62 @@ open. HTTP fabrication busy state remains local to the export panel and can
 overlap a subsequently started WebSocket solve; shared job coordination is
 explicitly included in P0. The physical-data and larger solver/control/FSI
 dependencies remain in the requirement ledger.
+
+## 2026-10-14 — comparison convergence and readable playback qualification (#61/#64)
+
+User-facing repair in P0: an unfinished material-comparison animation no longer
+passes its qualification gate merely because its materials are presets. Ramp
+frames retain their numerical-rest verdict, iteration count and iteration cap.
+Missing or incomplete diagnostics remain unchecked; dynamic playback has no
+quasi-static convergence verdict. The existing 25-step interactive cap stays.
+Numerical rest is explicitly a prerequisite, not physical accuracy validation.
+
+The Python comparison table marks unfinished/unchecked ratios. The WebSocket
+payload carries frame diagnostics for standalone ramps and each compared
+material. The store rejects contradictory or incomplete success evidence.
+Playback displays iteration counts and unfinished-frame warnings, with
+expandable Result notes for the full explanation. Both #64 issues are covered:
+a failed qualification no longer invents an untrusted-fit cause, and notes on
+an otherwise qualified result have a visible warning cue. Playback controls,
+comparison views and the shared deflection scale remain available.
+
+Validation used one numerical process at a time and OMP/OpenBLAS/MKL thread
+counts of one:
+
+- The 20 new controlled-verdict Python tests passed, including actual WebSocket
+  serialization, missing diagnostics, failed middle frames, fitted-law vetoes
+  and both display-surface paths. Restoring the historical `ramp` and comparison
+  handler bodies from `43a706e` in memory made all six selected propagation/wire
+  regressions fail. A separate in-memory removal of the finite-position guard
+  made its regression fail. Source files were unchanged during these checks.
+- Frontend production build, lint and all checks passed, including actual
+  component rendering and store reception. Two in-memory frontend mutations
+  independently restored and detected the two #64 defects. The existing
+  large-bundle build warning remains.
+- The real shipped-budget two-material WebSocket comparison passed in 219.83s
+  (`test_preset_comparison_reports_its_unfinished_frames_at_the_shipped_budget`).
+  It produced unfinished frames, retained the 25-step cap and returned an
+  unqualified result with the reason.
+- The complete default suite passed in four serial file batches: 455, 462, 355
+  and 477 passed, for 1,749 passes and one skip. The skip was separately confirmed:
+  this Windows account cannot create file symlinks. A local log-reader encoding
+  error interrupted the runner after the first successful batch; the remaining
+  batches resumed without changing tested source files. Logs and commands are
+  in `.solve-tier/p0-comparison-20261014/`. Full collection confirmed 1,945 tests:
+  1,750 default-tier and 195 marked slow/solve. Apart from the real comparison
+  case above, the marked release-validation tier was not rerun in this checkpoint.
+- `examples/gripper_finger.py` exported a watertight mesh with 66,676 vertices
+  and 133,348 faces. Independent code review found no additional defects.
+
+Separate freeboard preflight: a 30x30x40 mm box at density 995 kg/m3 in water at
+998.2 kg/m3 returned freeboard -0.46265, -0.20727 and -0.66525 mm at resolutions
+32, 48 and 64. At resolution 48 its draft was 40.08690 mm against the analytic
+39.87177 mm, so the current one-sided shallow-error claim is false. A unit cell
+centred at (10.49, 0, 0.49) contains the cone(20,20) surface point (10,0,0), yet
+the cone field at the cell centre is 0.97999954, greater than the half-diagonal
+0.86602540.
+Thus a proposed half-diagonal distance exclusion is not universal for current
+fields. These are reproductions, not flotation repairs: #246/#262 remain open.
+The P0 plan/requirement ledger now distinguishes that remaining work from this
+comparison repair. No physical-validation or whole-product completion claim is
+made; #184's shared qualification contract remains outstanding.
