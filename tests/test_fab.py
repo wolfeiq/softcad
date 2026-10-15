@@ -447,7 +447,8 @@ def test_sphere_split_at_its_equator_has_no_undercuts():
     report = detect_undercuts(sc.sphere(10.0), parting_plane("z", 0.0), resolution=40)
     assert report.is_moldable
     assert report.fraction < 0.01
-    assert "no significant undercuts" in report.summary()
+    assert "below the legacy 1% threshold" in report.summary()
+    assert "physical release and complete coverage remain unknown" in report.summary()
 
 
 def test_dumbbell_waist_is_reported_as_an_undercut():
@@ -462,7 +463,8 @@ def test_dumbbell_waist_is_reported_as_an_undercut():
     assert report.fraction > 0.1
     assert len(report.points) > 0
     assert report.worst_depth > 0
-    assert "undercuts on" in report.summary()
+    assert "at or above the legacy 1% threshold" in report.summary()
+    assert "not a surface-area fraction or measured obstruction depth" in report.summary()
 
 
 def test_undercut_verdict_depends_on_the_parting_surface():

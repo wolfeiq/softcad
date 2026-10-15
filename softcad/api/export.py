@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import hashlib
 import io
 import json
 import zipfile
@@ -162,6 +163,7 @@ class MoldRequest(BaseModel):
     pin_positions: Optional[list] = None
     pin_radius: float = 2.0
     pin_height: float = 8.0
+    pin_clearance: float = 0.15
     resolution: int = 80
     #: Added to a declared insert's seat so the insert actually drops in.
     #:
@@ -416,7 +418,7 @@ def _build_draft(project_id: str):
 
     field, document = _compile_with_document(project_id)
     settings = document.fabrication_settings
-    if settings is None:
+    if settings is None or "draft" not in settings:
         raise HTTPException(409, "save the draft-check settings before running this check")
     draft = settings["draft"]
     try:
@@ -509,41 +511,130 @@ async def retained_draft(project_id: str, request: Request, expected_revision_id
     })
 
 
+def _effective_request_mold(body: MoldRequest) -> dict:
+    """Normalize legacy request names without changing their defaults or XYZ pins."""
+    return {"axis": body.axis, "position_mm": body.value, "wall_mm": body.wall,
+            "cavity_offset_mm": body.shrink, "resolution": body.resolution,
+            "seat_clearance_mm": body.seat_clearance,
+            "pins": {"centres_xyz_mm": [list(position) for position in (body.pin_positions or [])],
+                     "radius_mm": body.pin_radius, "height_mm": body.pin_height,
+                     "clearance_mm": body.pin_clearance}}
+
+
+def _effective_saved_mold(recipe: dict) -> dict:
+    from ..fabrication_settings import mold_pin_positions, validate_mold_recipe
+
+    recipe = validate_mold_recipe(recipe)
+    return {key: recipe[key] for key in ("axis", "position_mm", "wall_mm",
+            "cavity_offset_mm", "resolution", "seat_clearance_mm")} | {
+        "pins": {"centres_xyz_mm": mold_pin_positions(recipe),
+                 **{key: recipe["pins"][key] for key in ("radius_mm", "height_mm", "clearance_mm")}}}
+
+
 def _build_mold(project_id: str, body: MoldRequest):
-    """Both mold halves as STLs in a zip, together with the undercut report —
-    the report travels with the files because an unmoldable geometry still
-    produces perfectly valid-looking STLs, and silently handing those over is
-    how a user finds out at the casting bench instead of at the screen."""
+    """Legacy explicit-request export; saved recipes do not replace its inputs."""
+    return _build_mold_package(project_id, _effective_request_mold(body), "request")
+
+
+class MoldRecipeRequest(BaseModel):
+    """The admitted saved recipe is authoritative; no request overrides."""
+    model_config = ConfigDict(extra="forbid")
+
+
+def _build_saved_mold(project_id: str):
+    settings = _record(project_id).document.fabrication_settings
+    if settings is None or "mold" not in settings:
+        raise HTTPException(409, "save a mold recipe before downloading its mold halves")
+    return _build_mold_package(project_id, _effective_saved_mold(settings["mold"]), "saved")
+
+
+def _build_mold_package(project_id: str, effective: dict, recipe_source: str):
+    """Both existing STL halves and diagnostics, pinned to the reserved inputs.
+
+    The manifest describes nominal construction and sampled diagnostics. It
+    does not qualify physical release, fit, pin placement or unique alignment.
+    """
     field, document = _compile_with_document(project_id)
-    parting = parting_plane(body.axis, body.value)
+    record = _record(project_id)
+    parting = parting_plane(effective["axis"], effective["position_mm"])
 
     pins = None
-    if body.pin_positions:
+    pin_settings = effective["pins"]
+    if pin_settings["centres_xyz_mm"]:
         pins = registration_pins(
-            [tuple(p) for p in body.pin_positions], radius=body.pin_radius, height=body.pin_height
+            [tuple(p) for p in pin_settings["centres_xyz_mm"]],
+            radius=pin_settings["radius_mm"], height=pin_settings["height_mm"],
+            axis=effective["axis"],
         )
 
     # Declared inserts are placed, not cast: the cavity leaves them a seat
     # rather than a void to fill. Read off the DOCUMENT, because the
     # compiled field cannot say which volume was declared rigid.
     inclusions = document.inclusions()
-    halves = two_part_mold(field, parting, wall=body.wall, shrink=body.shrink,
+    halves = two_part_mold(field, parting, wall=effective["wall_mm"], shrink=effective["cavity_offset_mm"],
                            pins=pins, inclusions=inclusions,
-                           seat_clearance=body.seat_clearance)
+                           pin_clearance=pin_settings["clearance_mm"],
+                           seat_clearance=effective["seat_clearance_mm"])
     report = detect_undercuts(field, parting, resolution=48)
     seats = seat_reachability(halves, parting)
-    resolution = (body.resolution,) * 3
+    resolution = (effective["resolution"],) * 3
+    limitations = [
+        "Nominal geometry only; physical release and fit have not been validated.",
+        "Clearances are saved inputs, not measured manufacturing tolerances. Pin height is the total "
+        "centered cylinder height; half protrudes beyond the parting plane for saved recipes.",
+        "Pin placement, overlap with the cavity, unique alignment and adequate sampling are unverified.",
+        "Cavity offset is an implicit-field offset in mm, separate from percentage cure compensation; "
+        "general fields need not be metric distance fields.",
+        "Undercut fractions count sampled field-band points, not surface area; worst_depth is a "
+        "normal-projection/grid-spacing proxy, not a measured obstruction or extraction distance.",
+        "Seat reachability is a sampled nominal diagnostic and may miss thin enclosing skins.",
+        "The manifest identifies inputs and member bytes; it is not a manufacturing or reproducibility certificate.",
+    ]
+    members = {
+        f"{project_id}_core.stl": _stl_bytes(halves.core, resolution),
+        f"{project_id}_cavity.stl": _stl_bytes(halves.cavity, resolution),
+        "undercut_report.txt": (report.summary() + "\n" + seats.summary() + "\n\n"
+                                 + "\n".join(limitations) + "\n").encode("utf-8"),
+    }
+    canonical_source = json.dumps(json.loads(document.to_json()), sort_keys=True,
+                                  separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        software_version = version("softcad")
+    except PackageNotFoundError:
+        software_version = "unknown"
+    manifest = {
+        "schema_version": 1, "kind": "nominal_two_part_mold",
+        "project_id": record.id, "revision_id": record.revision_id,
+        "project_revision": record.revision, "active_variant_id": record.active_variant_id,
+        "software": {"name": "softcad", "version": software_version}, "units": "mm",
+        "recipe_source": recipe_source, "effective_recipe": effective,
+        "saved_recipe": (document.fabrication_settings["mold"] if recipe_source == "saved" else None),
+        "source_document": {
+            "sha256": hashlib.sha256(canonical_source).hexdigest(),
+            "canonicalization": "UTF-8 JSON; sorted keys; compact separators; ensure_ascii=False; allow_nan=False",
+        },
+        "members": [{"name": name, "sha256": hashlib.sha256(data).hexdigest(), "size_bytes": len(data)}
+                    for name, data in members.items()],
+        "diagnostics": {
+            "undercuts": {"fraction": report.fraction, "worst_depth_mm": report.worst_depth,
+                          "flagged_sample_count": len(report.points),
+                          "legacy_is_moldable": bool(report.is_moldable), "resolution": 48,
+                          "basis": "sampled field-band normals relative to the nominal parting plane; not area or physical release"},
+            "seats": {"declared_count": len(halves.seats), "all_reachable": bool(seats.all_reachable),
+                      "checks": [{"label": label, "reachable": bool(reachable)} for label, reachable in seats.seats],
+                      "resolution": 40, "basis": "sampled face-adjacent path from declared insert to cast-volume exterior"},
+        },
+        "qualification": {"certifiable": False, "physical_release": "unknown", "physical_fit": "unknown"},
+        "limitations": limitations,
+    }
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr(f"{project_id}_core.stl", _stl_bytes(halves.core, resolution))
-        archive.writestr(f"{project_id}_cavity.stl", _stl_bytes(halves.cavity, resolution))
-        # One report, both questions. A user at the casting bench asks "can I
-        # pour this", and the answers are "will the halves release" and "can
-        # I get the inserts in" -- two files would mean reading one and
-        # missing the other.
-        archive.writestr("undercut_report.txt",
-                         report.summary() + "\n" + seats.summary() + "\n")
+        for name, data in members.items():
+            archive.writestr(name, data)
+        archive.writestr("manifest.json", json.dumps(manifest, sort_keys=True, indent=2,
+                                                     ensure_ascii=False, allow_nan=False).encode("utf-8"))
     buffer.seek(0)
 
     return StreamingResponse(
@@ -831,6 +922,11 @@ async def check_undercuts(project_id: str, body: MoldRequest, request: Request):
 @router.post("/{project_id}/mold")
 async def export_mold(project_id: str, body: MoldRequest, request: Request):
     return await _coordinated(request, project_id, "export_mold", _build_mold, body)
+
+
+@router.post("/{project_id}/mold-recipe")
+async def export_mold_recipe(project_id: str, body: MoldRecipeRequest, request: Request):
+    return await _coordinated(request, project_id, "export_mold", _build_saved_mold)
 
 
 @router.post("/{project_id}/volume")

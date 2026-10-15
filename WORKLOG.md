@@ -11594,3 +11594,49 @@ Final collection found 2529 tests (2334 default, 195 slow/solve) in 5.71s.
 Numerical release validation, the real-mesh cases, and #321's deferred actual
 mass integrations remain open under #310. No complete release or physics
 qualification is claimed by this software checkpoint.
+
+## 2026-10-15 — #323 saved nominal mold recipes and pinned ZIPs
+
+Adds a usable saved recipe workflow in Edit & export: parting axis/position,
+wall, cavity offset, optional registration pin rows and explicit clearances.
+Checks and downloads consume saved inputs; dirty/stale forms require save or
+reload. All existing export/check paths remain reachable. The existing legacy
+request endpoint retains its defaults and XYZ pins; the saved endpoint takes
+an empty object and reads only its admitted recipe. Pins now follow the chosen
+axis instead of always receiving the kernel's z default.
+
+The optional nested settings envelope gains explicit v2 draft/mold siblings.
+Historical absence and v1 are preserved, sibling saves merge under captured
+revision guards, and history/checkpoints/variants/restart keep the settings.
+The outer document format stays unchanged. Admission now copies the actual
+active variant ID into the working snapshot. Both mold ZIP paths retain their
+two STLs/report and add admitted input/variant/recipe metadata, source hash and
+hashes/sizes of actual ZIP members. The source itself is not embedded. Usage
+and qualification limits are documented in docs/MOLD_RECIPES.md.
+
+The existing undercut summary no longer labels band-sample counts as surface
+area or a normal/grid-spacing proxy as physical obstruction depth. Its legacy
+numeric <1% flag remains unchanged, while empty/missed sampling and unknown
+physical release are explicit. Pin alignment and fit are also unverified.
+
+Validation while an unrelated heavy simulation occupied the numerical slot:
+57 storage/HTTP/WebSocket protocol checks passed in 4.55s with all numerical
+kernels mocked (.solve-tier/mold323-workflow.log). Fifteen scalar field/report
+checks passed in 8.28s, covering x/y/z pins, nonzero planes, socket annuli and
+both API adapters; meshing/sampling were mocked and the real ZIP case was
+deselected (.solve-tier/mold323-scalar.log). These are not full export tests.
+
+Five in-memory backend mutations produced 17 behavioral failures without
+setup/collection errors: omitted pin axis 8, admitted variant omission 3,
+missing draft-subsection guard 1, ignored saved recipe 3, live-record snapshot
+binding 2. The last checks computation snapshot isolation, not independent
+removal of every publication guard. Production source was never mutated.
+Evidence: .solve-tier/mold323-axis-mutation.log and mold323-mutation-*.log.
+
+Frontend focused checks passed 20 cases including five detected mutations;
+the full npm check chain, TypeScript/build and lint passed. Build retains its
+existing bundle-size warning. Logs: .solve-tier/mold323-frontend-*.log.
+Independent read-only review found no concrete backend/frontend defects.
+The separate slow real HTTP ZIP test, broader numerical release suite,
+browser interaction and #321/#322 numerical debt remain pending under #310.
+No full manufacturing-package completion or physical fit/release is claimed.

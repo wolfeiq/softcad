@@ -11,6 +11,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import * as store from './src/store.ts'
 import * as requests from './src/projectRequests.ts'
 import * as fabricationInputs from './src/fabricationInputs.ts'
+import * as moldRecipe from './src/moldRecipe.ts'
+import * as fabricationSettings from './src/fabricationSettings.ts'
 
 const { projectResponse, downloadProjectBlob } = requests
 const require = createRequire(import.meta.url)
@@ -277,7 +279,8 @@ try {
       const dependencies = id => id === 'react' ? fakeReact
         : id === '../store' ? { ...store, useDocStore: Object.assign(selector => selector(state()), { getState: state }) }
           : id === '../projectRequests' ? requests : id === '../fabricationInputs' ? fabricationInputs
-            : ['./FabricationChecks', './MoldDraftCheck'].includes(id) ? { default: () => null } : id.endsWith('.css') ? {} : require(id)
+            : id === '../moldRecipe' ? moldRecipe : id === '../fabricationSettings' ? fabricationSettings
+              : ['./FabricationChecks', './MoldDraftCheck', './MoldRecipeEditor'].includes(id) ? { default: () => null } : id.endsWith('.css') ? {} : require(id)
       new Function('require', 'exports', ts.transpileModule(source, { compilerOptions: {
         jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
       } }).outputText)(dependencies, exports)
@@ -297,13 +300,18 @@ try {
     for (const [operation, component, element, label] of [
       ['stl', 'ExportPanel', 'button', 'Download part STL'],
       ['usd', 'ExportPanel', 'button', 'Download USD'],
-      ['undercuts', 'ExportPanel', 'button', 'Check undercuts'],
-      ['mold', 'ExportPanel', 'button', 'Download mold halves'],
+      ['undercuts', 'MoldRecipeEditor', 'button', 'Check undercuts'],
+      ['mold-recipe', 'MoldRecipeEditor', 'button', 'Download mold halves'],
       ['volume', 'ExportPanel', 'button', 'Multi-material slices'],
       ['wall', 'FabricationChecks', 'form', 'Check wall thickness'],
       ['shrinkage', 'FabricationChecks', 'form', 'Download shrinkage-compensated part STL'],
     ]) {
-      connect()
+      const ws = connect()
+      if (component === 'MoldRecipeEditor') {
+        ws.receive(documentMessage(0, { revision_id: 'mold-input', fabrication_settings:
+          fabricationSettings.withMoldRecipe(null, moldRecipe.buildMoldRecipe(moldRecipe.moldFields())) }))
+        ws.receive(meshMessage())
+      }
       const calls = []
       globalThis.fetch = async (path, options) => {
         calls.push(path)
@@ -311,13 +319,14 @@ try {
         assert.equal(options.headers['X-Request-ID'], state().pendingJob.requestId)
         assert.equal(options.headers['X-Project-Revision'], '0')
         const headers = { 'X-Project-Revision': '0', 'X-Job-ID': 'server-job',
+          ...(state().revisionId ? { 'X-Design-Revision': state().revisionId } : {}),
           'X-Scale-Factor': '1.020408', 'X-Linear-Shrinkage': '0.02', 'X-Shrinkage-Kind': 'linear' }
         const payload = operation === 'wall' ? { minWall: 3, spacing: 0.5, resolvableBelow: 1,
           measurable: true, ridgeSamples: 15, resolution: 64, location: [0, 1, 2], caveat: 'Fixture only.' }
           : { fraction: 0, worstDepth: 0, isMoldable: true, summary: 'Fixture only.', pointCount: 1 }
         return new Response(JSON.stringify(payload), { headers })
       }
-      const handler = find(handlerTree(component, { 2: '2', 3: 'linear' }), element, label)
+      const handler = find(handlerTree(component, component === 'FabricationChecks' ? { 2: '2', 3: 'linear' } : {}), element, label)
       assert.ok(handler, `${component}: ${label}`)
       const before = clicks.length
       if (element === 'form') handler.props.onSubmit({ preventDefault() {} })

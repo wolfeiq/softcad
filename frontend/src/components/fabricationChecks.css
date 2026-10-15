@@ -58,3 +58,6 @@
 .fabrication-checks-result dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
 .fabrication-checks-result p { margin-bottom: 0; }
 .fabrication-checks-error { padding: 10px; color: #ffcabf; background: #402824; border-radius: 6px; }
+.mold-recipe code { overflow-wrap: anywhere; }
+.mold-recipe .mold-pin { border: 1px solid #425266; border-radius: 6px; margin: 12px 0; padding: 10px; }
+.mold-recipe .mold-pin legend { padding: 0 6px; }

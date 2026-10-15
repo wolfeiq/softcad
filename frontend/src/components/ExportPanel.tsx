@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { projectBusy, useDocStore, type HttpJob } from '../store'
-import { downloadProjectBlob, projectResponse, requireCurrentJob } from '../projectRequests'
-import type { UndercutReport } from '../types'
+import { downloadProjectBlob, projectResponse } from '../projectRequests'
 import FabricationChecks from './FabricationChecks'
-
-const AXES = ['x', 'y', 'z'] as const
+import MoldRecipeEditor from './MoldRecipeEditor'
 
 export default function ExportPanel() {
   const projectId = useDocStore((s) => s.projectId)
@@ -13,11 +11,6 @@ export default function ExportPanel() {
   const pendingEdits = useDocStore((s) => s.pendingEdits)
   const ready = useDocStore((s) => s.status === 'connected' && s.documentRevision !== null && !!s.mesh)
 
-  const [axis, setAxis] = useState<'x' | 'y' | 'z'>('z')
-  const [value, setValue] = useState(0)
-  const [wall, setWall] = useState(8)
-  const [shrink, setShrink] = useState(0.2)
-  const [report, setReport] = useState<UndercutReport | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const active = useRef<HttpJob | null>(null)
@@ -27,7 +20,6 @@ export default function ExportPanel() {
       if (next.documentEpoch !== previous.documentEpoch) {
         active.current = null
         setBusy(null)
-        setReport(null)
         setError(null)
       }
     })
@@ -36,7 +28,6 @@ export default function ExportPanel() {
 
   if (!projectId) return null
 
-  const moldBody = { axis, value, wall, shrink, resolution: 72 }
   const unavailable = computing || !!pendingEdits || !ready
 
   async function run(label: string, fn: (job: HttpJob) => Promise<void>) {
@@ -96,62 +87,7 @@ export default function ExportPanel() {
         an export after an edit reverts to nominal rather than describing a shape that no longer exists.
       </p>
 
-      <div className="param-group-label">parting surface</div>
-      <label className="select-row">
-        <span>axis</span>
-        <select value={axis} onChange={(e) => setAxis(e.target.value as 'x' | 'y' | 'z')}>
-          {AXES.map((a) => (
-            <option key={a} value={a}>
-              {a}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="select-row">
-        <span>at</span>
-        <input type="number" step={0.5} value={value} onChange={(e) => setValue(parseFloat(e.target.value) || 0)} />
-      </label>
-      <label className="select-row">
-        <span>wall</span>
-        <input type="number" step={0.5} value={wall} onChange={(e) => setWall(parseFloat(e.target.value) || 0)} />
-      </label>
-      <label className="select-row">
-        <span>cavity offset (mm)</span>
-        <input type="number" step={0.05} value={shrink} onChange={(e) => setShrink(parseFloat(e.target.value) || 0)} />
-      </label>
-      <p className="param-note">This is a constant surface offset for the mold cavity. For a linear or volumetric cure-shrinkage percentage, use the compensated part export below.</p>
-
-      <button
-        className="export-button"
-        disabled={unavailable}
-        onClick={() =>
-          run('undercuts', async (job) => {
-            const response = await projectResponse(job, 'undercuts', moldBody)
-            const result: UndercutReport = await response.json()
-            requireCurrentJob(job)
-            setReport(result)
-          })
-        }
-      >
-        {busy === 'undercuts' ? 'Checking…' : 'Check undercuts'}
-      </button>
-
-      {report && (
-        <p className={`undercut-report ${report.isMoldable ? 'ok' : 'warn'}`}>
-          {report.isMoldable ? '✓ ' : '⚠ '}
-          {report.summary}
-        </p>
-      )}
-
-      <button
-        className="export-button"
-        disabled={unavailable}
-        onClick={() =>
-          run('mold', async (job) => downloadProjectBlob(job, await projectResponse(job, 'mold', moldBody), `${job.projectId}_mold.zip`))
-        }
-      >
-        {busy === 'mold' ? 'Building…' : 'Download mold halves (zip)'}
-      </button>
+      <MoldRecipeEditor />
 
       <div className="param-group-label">volume export</div>
       {!hasMaterial && <p className="param-note">Needs a material — add a Material or Gradient feature.</p>}

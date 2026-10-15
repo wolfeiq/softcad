@@ -469,11 +469,11 @@ export const useDocStore = create<DocState>((set, get) => {
     setFabricationSettings: (settings, expectedRevisionId) => {
       const state = get()
       if (!socket || socket.readyState !== WebSocket.OPEN || state.status !== 'connected' || !state.revisionId || state.revisionId !== expectedRevisionId) {
-        set({ errorMessage: 'The design changed or disconnected. Reload saved draft settings before applying.' })
+        set({ errorMessage: 'The design changed or disconnected. Reload saved fabrication settings before applying.' })
         return false
       }
       if (pendingMutations.size || projectBusy(state)) {
-        set({ errorMessage: 'Wait for the current edit or calculation before saving draft settings.' })
+        set({ errorMessage: 'Wait for the current edit or calculation before saving fabrication settings.' })
         return false
       }
       // Keep the accepted design and its results until persistence succeeds.

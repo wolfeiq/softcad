@@ -90,6 +90,8 @@ Exit: the same measured batch can be imported, fitted, used in a design, exporte
 
 ## P4 — complete fabrication planning and regeneration
 
+The #323 increment adds saved nominal two-part mold recipes and editable registration pins, including axis-correct pin construction, sibling-preserving draft settings and exact variant admission. Mold ZIPs retain both halves and the existing report and add a manifest of admitted inputs and member hashes. The app exposes saved-only checks/exports with stale-form and job guards; the legacy explicit-request API remains available. This is a partial fabrication foundation, not a complete manufacturing package or physical fit/release qualification. See `docs/MOLD_RECIPES.md` and WORKLOG.md for validation and remaining gates.
+
 The #319 increment adds saved nominal mold draft-check settings, shared-job execution and revision-pinned JSON reports in Edit & export. Signed minimum, median, fifth percentile, sample fractions and missing-evidence counts remain visible. Invalid normals, invalid field samples, empty sampling and ambiguous parting-plane samples leave the threshold verdict unknown. A percentile meeting the requested angle is only sampled evidence; physical release, complete surface coverage and deformed demolding remain unverified. Settings participate in Undo, saved revisions and variants; computed reports remain session-only. The existing mold export, undercut and wall controls remain separate. Broader fabrication preparation and the release gates remain open; validation is recorded in `WORKLOG.md`.
 
 - Make the selected fabrication route constrain design choices and validation, rather than only select an export button. Preserve STL, USD, multi-material slices and mold ZIP exports.

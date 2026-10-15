@@ -89,6 +89,7 @@ def admit(record, kind, request_id=None, socket=None):
     working = ProjectRecord(record.id, record.name, Document.from_json(source))
     working.revision = record.revision
     working.revision_id = record.revision_id
+    working.active_variant_id = record.active_variant_id
     working.last_solve = record.last_solve
     working.last_report = record.last_report
     working.reports = dict(record.reports)

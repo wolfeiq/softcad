@@ -1,16 +1,34 @@
 export interface OccurrenceStep { pattern_id: string; index: number }
 
-/** Saved nominal draft-check inputs, not a complete manufacturing recipe. */
-export interface FabricationSettings {
-  schema_version: 1
-  draft: {
-    axis: 'x' | 'y' | 'z'
-    position_mm: number
-    required_degrees: number
-    resolution: number
-    bounds_mm: [[number, number, number], [number, number, number]] | null
+export interface DraftSettings {
+  axis: 'x' | 'y' | 'z'
+  position_mm: number
+  required_degrees: number
+  resolution: number
+  bounds_mm: [[number, number, number], [number, number, number]] | null
+}
+
+/** User-supplied nominal mold inputs; no measured fit or release qualification. */
+export interface MoldRecipe {
+  axis: 'x' | 'y' | 'z'
+  position_mm: number
+  wall_mm: number
+  cavity_offset_mm: number
+  resolution: number
+  seat_clearance_mm: number
+  pins: {
+    centres_uv_mm: [number, number][]
+    radius_mm: number
+    height_mm: number
+    clearance_mm: number
   }
 }
+
+/** Legacy absence stays absent; version 2 requires at least one explicit subsection. */
+export type FabricationSettings =
+  | { schema_version: 1; draft: DraftSettings; mold?: never }
+  | ({ schema_version: 2 } & ({ draft: DraftSettings; mold?: MoldRecipe } | { draft?: DraftSettings; mold: MoldRecipe }))
+export type FabricationSettingsWithDraft = FabricationSettings & { draft: DraftSettings }
 
 export type ParamValue =
   | number

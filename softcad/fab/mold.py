@@ -3,8 +3,8 @@ soft-robotics-specific fabrication feature, and pure SDF-space work.
 
 A mold half is `mold_block - part - other_half`, where the split comes from a
 user-authored *parting surface field* (a plane by default, but any `Field`
-works). Registration pins are `smooth_union`'d cylinder pairs straddling the
-parting surface; sprue and vent channels are subtracted cylinders.
+works). Registration pins are cylinders straddling the parting surface,
+optionally blended at their roots; sprue and vent channels are subtracted fields.
 
 Undercut detection is a warning, not an auto-fix. Whether a region is truly
 unmoldable depends on the parting surface the user intends, how much the
@@ -68,8 +68,9 @@ def registration_pins(
     axis: str = "z",
 ) -> Field:
     """Cylinders straddling the parting surface at `positions`. Added to one
-    half and subtracted (with clearance) from the other, so the halves only
-    close in one alignment."""
+    half and subtracted (with clearance) from the other. Placement, unique
+    alignment and physical fit require separate checks. Height is the full
+    centered cylinder height, not its protrusion into the other half."""
     field = None
     for position in positions:
         pin = cylinder(radius, height, center=position, axis=axis)
@@ -94,11 +95,11 @@ def two_part_mold(
 ) -> MoldHalves:
     """Build both halves of a mold around `part`.
 
-    `shrink` grows the cavity to compensate for cure shrinkage — silicones
-    contract on curing, so a cavity cut to nominal size yields an undersized
-    part. `wall` is the block thickness added around the part's bounds.
-    `pin_clearance` is added to the pin sockets so the halves actually close;
-    a zero-clearance socket is an interference fit that will not seat.
+    `shrink` is a signed constant field offset of the cavity, not a calibrated
+    percentage cure-shrinkage law. General implicit fields need not be metric
+    distance fields. `wall` is added around the part's bounds.
+    `pin_clearance` offsets the pin sockets. It is an unmeasured design input;
+    neither positive nor zero clearance establishes physical assembly fit.
 
     `inclusions` are declared rigid inserts — `sim.inclusion.RigidInclusion`,
     as `Document.inclusions()` returns them. Their volume is **not cast**: the
@@ -190,30 +191,31 @@ def _part_bounds(part: Field, samples: int = 64, search: float = 200.0) -> Tuple
 
 @dataclass
 class UndercutReport:
-    """`fraction` is the share of sampled surface area whose normal faces
-    back toward the parting surface — i.e. surface that a rigid mold half
-    would have to pull through itself to release."""
+    """Nominal normal-direction diagnostic over selected field-band samples.
+
+    `fraction` counts samples, not surface area. Empty sampling also returns
+    zero in the existing detector; this record alone cannot establish coverage
+    or physical release. `worst_depth` is a normal/grid-spacing proxy.
+    """
 
     fraction: float
-    points: np.ndarray          # sampled surface points flagged as undercut
-    worst_depth: float          # how far the worst offender sits behind its draw direction
+    points: np.ndarray          # field-band points flagged by the normal test
+    worst_depth: float          # normal alignment times grid spacing, not extraction depth
 
     @property
     def is_moldable(self) -> bool:
-        # A hard zero is the wrong bar: a discretely sampled surface will
-        # always show a few grazing-angle points near the parting line where
-        # the numeric normal is ambiguous. What matters is whether there is a
-        # *region* of back-facing surface.
+        # Preserve the existing <1% sampled flag for callers. Despite this
+        # legacy name, it is not a physical moldability or coverage verdict.
         return self.fraction < 0.01
 
     def summary(self) -> str:
-        if self.is_moldable:
-            return f"no significant undercuts ({self.fraction * 100:.2f}% of sampled surface)"
+        threshold = "below" if self.is_moldable else "at or above"
         return (
-            f"undercuts on {self.fraction * 100:.1f}% of sampled surface; "
-            f"worst sits {self.worst_depth:.2f}mm behind its draw direction. "
-            "Rigid halves cannot release this without tearing — move the "
-            "parting surface, split into more parts, or accept a flexible pull."
+            f"Nominal undercut flags on {self.fraction * 100:.2f}% of selected field-band samples "
+            f"({threshold} the legacy 1% threshold); normal/grid-spacing indicator "
+            f"{self.worst_depth:.2f} mm. This is not a surface-area fraction or measured "
+            "obstruction depth. Sampling may be empty or miss features; physical release "
+            "and complete coverage remain unknown."
         )
 
 

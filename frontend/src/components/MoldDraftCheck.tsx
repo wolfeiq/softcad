@@ -29,7 +29,7 @@ export default function MoldDraftCheck({ disabled = false }: { disabled?: boolea
   const visible = result && sameFabricationDocument(result.run.document, current) && result.run.revisionId === revisionId &&
     sameDraftSettings(result.run.settings, settings) && !editing ? result.report : null
   let validated: FabricationSettings | null = null, issue: string | null = null
-  try { validated = buildDraftSettings(fields) } catch (caught) { issue = (caught as Error).message }
+  try { validated = buildDraftSettings(fields, settings) } catch (caught) { issue = (caught as Error).message }
 
   useEffect(() => {
     if (saved && !pendingEdits) { setDraft(null); setError(null); setNotice('Draft settings saved. Run the check for this input revision.') }
@@ -67,7 +67,7 @@ export default function MoldDraftCheck({ disabled = false }: { disabled?: boolea
       sameDraftSettings(run.settings, latest.fabricationSettings) && sameFabricationDocument(run.document, { ...latest, epoch: latest.documentEpoch })
   }
   const runCheck = async () => {
-    if (unavailable || editing || !settings || !revisionId || !liveInputs()) return
+    if (unavailable || editing || !settings?.draft || !revisionId || !liveInputs()) return
     const latest = useDocStore.getState()
     if (!latest.rootId || !latest.mesh) return
     let run: Run | null = null
@@ -88,8 +88,8 @@ export default function MoldDraftCheck({ disabled = false }: { disabled?: boolea
   return <section aria-labelledby="fabrication-draft-title">
     <h3 id="fabrication-draft-title">Check mold draft angles</h3>
     <p>Save a parting plane and required angle, then sample the current undeformed shape. Each half pulls outward along its own positive or negative axis direction. Zero is parallel to the pull, negative angles oppose it, and +90° is perpendicular.</p>
-    <p className="fabrication-checks-hint">These settings belong only to this nominal draft check. They do not change the separate mold export or undercut controls.</p>
-    {!settings && <p>No draft settings have been saved for this design. The proposed defaults below must be saved before running.</p>}
+    <p className="fabrication-checks-hint">These settings belong only to this nominal draft check. Saving them preserves the separate mold recipe; the two parting planes are not synchronized automatically.</p>
+    {!settings?.draft && <p>No draft settings have been saved for this design. The proposed defaults below must be saved before running.</p>}
     <fieldset disabled={unavailable || stale}>
       <label><span>Parting axis</span><select aria-label="Draft parting axis" value={fields.axis} onChange={event => update({ axis: event.target.value })}>
         {['x', 'y', 'z'].map(axis => <option key={axis} value={axis}>{axis}</option>)}
@@ -111,11 +111,11 @@ export default function MoldDraftCheck({ disabled = false }: { disabled?: boolea
     {issue && <p className="fabrication-checks-error" role="alert">{issue} Saved settings have not changed.</p>}
     {stale && !saved && <p className="fabrication-checks-error" role="alert">The design or active variant changed while you were editing. Your text is retained. Reload saved draft settings before applying.</p>}
     {editing?.submitted && !pendingEdits && !saved && state.errorMessage && <p className="fabrication-checks-error" role="alert">Draft settings were not saved: {state.errorMessage}</p>}
-    <button type="button" className="export-button" disabled={unavailable || stale || !!issue || (!!settings && !editing)} onClick={save}>
+    <button type="button" className="export-button" disabled={unavailable || stale || !!issue || (!!settings?.draft && !editing)} onClick={save}>
       {editing?.submitted && pendingEdits ? 'Saving draft settings…' : 'Save draft settings'}
     </button>
     {editing && <button type="button" disabled={pendingEdits > 0 || status !== 'connected'} onClick={() => { setDraft(null); setError(null); setNotice(null) }}>Reload saved draft settings</button>}
-    <button type="button" className="export-button" disabled={unavailable || !!editing || !settings || !state.rootId || !state.mesh} onClick={() => void runCheck()}>
+    <button type="button" className="export-button" disabled={unavailable || !!editing || !settings?.draft || !state.rootId || !state.mesh} onClick={() => void runCheck()}>
       {busy ? 'Checking draft angles…' : 'Run saved draft check'}
     </button>
     {notice && <p role="status">{notice}</p>}
