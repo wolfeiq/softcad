@@ -88,7 +88,8 @@ class TestTheTierBandsMatchTheMeasurements:
     def test_every_band_in_the_table_is_a_real_envelope(self):
         """Catches a stale number in a row this test does not map by name —
         the table states Tier 1's band twice, in two different rows."""
-        known = {e.fraction_of_closed_form for e in TIER_ENVELOPES.values()}
+        known = {e.fraction_of_closed_form for e in TIER_ENVELOPES.values()
+                 if e.fraction_of_closed_form is not None}
         for found in BAND.finditer(_capability_table().replace("*", "")):
             low = float(found.group(1))
             high = float(found.group(2)) if found.group(2) else low

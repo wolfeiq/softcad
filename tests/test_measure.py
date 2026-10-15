@@ -108,10 +108,9 @@ def test_the_error_falls_across_a_wide_gap_but_not_at_every_step():
 def test_a_part_the_bounds_clip_says_so_instead_of_reporting_a_number():
     """The failure this integrator exists to prevent: silently low, no error.
 
-    A 0.4mm fin reaching x=70 is invisible to both bounds sources in this repo
-    — `tight_bounds` returns 32.27 and `_auto_bounds` 31.28 — because each
-    samples a coarse lattice whose spacing is wider than the fin. Integrating
-    over those bounds throws 37.7mm of the part away.
+    Deliberately supplied bounds stop at x=32, while the 0.4mm fin reaches x=70.
+    Supported automatic bounds now include the fin, so use explicit clipping
+    to exercise the shell warning independently of automatic domain coverage.
 
     So the outer shell of the grid is checked, and a shell holding part of the
     solid means the box clipped. `contained` is False here and stays False:
@@ -123,7 +122,8 @@ def test_a_part_the_bounds_clip_says_so_instead_of_reporting_a_number():
     fin = union(sc.box((60.0, 10.0, 10.0)),
                 sc.box((100.0, 0.4, 10.0), center=(20.0, 0.0, 0.0)))
 
-    clipped = mass_properties(fin, resolution=64)
+    clipped = mass_properties(fin, resolution=64,
+                              bounds=((-32, -6, -6), (32, 6, 6)))
     assert clipped.contained is False, (
         "the bounds cut the fin off; the shell check must notice")
 

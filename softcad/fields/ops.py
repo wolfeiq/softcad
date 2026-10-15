@@ -22,6 +22,8 @@ import numpy as np
 from ..materials.field import MaterialField, combine, warp
 from ..hydrostatics import intersect_models
 from .core import Field
+from .domain import (union_domains, intersection_domains, shifted_level,
+                     affine_domain, symmetric_domain, translated_copies, rotated_copies)
 
 _AXES = {"x": 0, "y": 1, "z": 2}
 
@@ -89,7 +91,9 @@ def union(a: Field, b: Field) -> Field:
     them apart. Written as the one comparison it actually is.
     """
     blend = lambda p: (b(p) < a(p)).astype(jnp.float32)
-    return Field(lambda p: jnp.minimum(a(p), b(p)), material=_combined_material(a, b, blend))
+    return Field(lambda p: jnp.minimum(a(p), b(p)), material=_combined_material(a, b, blend),
+                 authored_domain=union_domains((a.authored_domain, b.authored_domain)),
+                 domain_dependencies=(a, b))
 
 
 def intersect(a: Field, b: Field) -> Field:
@@ -109,12 +113,15 @@ def intersect(a: Field, b: Field) -> Field:
     blend = lambda p: (b(p) > a(p)).astype(jnp.float32)
     return Field(lambda p: jnp.maximum(a(p), b(p)), material=_combined_material(a, b, blend),
                  hydrostatic_model=intersect_models(a.hydrostatic_model, b.hydrostatic_model),
-                 hydrostatic_dependencies=(a, b))
+                 hydrostatic_dependencies=(a, b),
+                 authored_domain=intersection_domains((a.authored_domain, b.authored_domain)),
+                 domain_dependencies=tuple(field for field in (a, b) if field.authored_domain is not None))
 
 
 def subtract(a: Field, b: Field) -> Field:
     """`a` with `b` removed. `b` contributes no material — it only carves."""
-    return Field(lambda p: jnp.maximum(a(p), -b(p)), material=a.material)
+    return Field(lambda p: jnp.maximum(a(p), -b(p)), material=a.material,
+                 authored_domain=a.authored_domain, domain_dependencies=(a,))
 
 
 def _smooth_union_weight(a: Field, b: Field, k: float) -> Callable[[jnp.ndarray], jnp.ndarray]:
@@ -127,18 +134,23 @@ def smooth_union(a: Field, b: Field, k: float) -> Field:
     0 degenerates to a plain `union`."""
     if k <= 0:
         return union(a, b)
+    k = jnp.array(k, copy=True)
 
     def fn(p):
         da, db = a(p), b(p)
         h = jnp.clip(0.5 + 0.5 * (db - da) / k, 0.0, 1.0)
         return db * (1.0 - h) + da * h - k * h * (1.0 - h)
 
-    return Field(fn, material=_combined_material(a, b, _smooth_union_weight(a, b, k)))
+    # smooth-min >= min(a,b)-k/4, so phi<=t lies in the operands' t+k/4 sublevels.
+    return Field(fn, material=_combined_material(a, b, _smooth_union_weight(a, b, k)),
+                 authored_domain=union_domains((a.authored_domain, b.authored_domain), k / 4.0),
+                 domain_dependencies=(a, b))
 
 
 def smooth_intersect(a: Field, b: Field, k: float) -> Field:
     if k <= 0:
         return intersect(a, b)
+    k = jnp.array(k, copy=True)
 
     def fn(p):
         da, db = a(p), b(p)
@@ -146,7 +158,10 @@ def smooth_intersect(a: Field, b: Field, k: float) -> Field:
         return db * (1.0 - h) + da * h + k * h * (1.0 - h)
 
     blend = lambda p: 1.0 - jnp.clip(0.5 - 0.5 * (b(p) - a(p)) / k, 0.0, 1.0)
-    return Field(fn, material=_combined_material(a, b, blend))
+    # Smooth max is >= each operand, retaining the intersection enclosure.
+    return Field(fn, material=_combined_material(a, b, blend),
+                 authored_domain=intersection_domains((a.authored_domain, b.authored_domain)),
+                 domain_dependencies=tuple(field for field in (a, b) if field.authored_domain is not None))
 
 
 def smooth_subtract(a: Field, b: Field, k: float) -> Field:
@@ -156,7 +171,9 @@ def smooth_subtract(a: Field, b: Field, k: float) -> Field:
 
 def offset(field: Field, distance: float) -> Field:
     """Grow (`distance > 0`) or shrink (`< 0`) the field's boundary."""
-    return Field(lambda p: field(p) - distance, material=field.material)
+    distance = jnp.array(distance, copy=True)
+    return Field(lambda p: field(p) - distance, material=field.material,
+                 authored_domain=shifted_level(field.authored_domain, distance), domain_dependencies=(field,))
 
 
 def shell(field: Field, thickness: float) -> Field:
@@ -172,10 +189,13 @@ def shell(field: Field, thickness: float) -> Field:
     The kernel keeps thickness traceable for differentiable Python use.
     Shell feature nodes separately validate their concrete authored values.
     """
-    return Field(lambda p: jnp.abs(field(p)) - thickness / 2.0, material=field.material)
+    thickness = jnp.array(thickness, copy=True)
+    # |phi|<=t+thickness/2 is a subset of phi<=t+thickness/2.
+    return Field(lambda p: jnp.abs(field(p)) - thickness / 2.0, material=field.material,
+                 authored_domain=shifted_level(field.authored_domain, thickness / 2.0), domain_dependencies=(field,))
 
 
-def _warped(field: Field, remap: Callable[[jnp.ndarray], jnp.ndarray]) -> Field:
+def _warped(field: Field, remap: Callable[[jnp.ndarray], jnp.ndarray], authored_domain=None) -> Field:
     """Build a field whose domain is remapped, carrying material through
     the same remap so material stays locked to the geometry it describes."""
     material = warp(field.material, remap) if field.material is not None else None
@@ -186,7 +206,8 @@ def _warped(field: Field, remap: Callable[[jnp.ndarray], jnp.ndarray]) -> Field:
     # survived, purely because those two happen to compute `p - center`
     # against a `jnp` constant first and so are handed a JAX array by
     # accident. Fixing the choke point removes the whole class.
-    return Field(lambda p: field(remap(jnp.asarray(p))), material=material)
+    return Field(lambda p: field(remap(jnp.asarray(p))), material=material,
+                 authored_domain=authored_domain, domain_dependencies=(field,))
 
 
 def mirror(field: Field, axis: str = "x") -> Field:
@@ -205,7 +226,8 @@ def mirror(field: Field, axis: str = "x") -> Field:
     becomes a part compared against a different part, not against its mirror.
     """
     idx = _AXES[axis]
-    return _warped(field, lambda p: p.at[..., idx].set(jnp.abs(p[..., idx])))
+    return _warped(field, lambda p: p.at[..., idx].set(jnp.abs(p[..., idx])),
+                   symmetric_domain(field.authored_domain, idx))
 
 
 def reflect(field: Field, axis: str = "x") -> Field:
@@ -218,7 +240,10 @@ def reflect(field: Field, axis: str = "x") -> Field:
     This is what `curvature.flip_pair_curl` means by a mirrored part.
     """
     idx = _AXES[axis]
-    return _warped(field, lambda p: p.at[..., idx].set(-p[..., idx]))
+    matrix = np.eye(3)
+    matrix[idx, idx] = -1.0
+    return _warped(field, lambda p: p.at[..., idx].set(-p[..., idx]),
+                   affine_domain(field.authored_domain, matrix))
 
 
 def _pattern_count(count: int) -> int:
@@ -231,7 +256,7 @@ def _pattern_count(count: int) -> int:
     return value
 
 
-def _pattern(field: Field, instance_points: Callable) -> Field:
+def _pattern(field: Field, instance_points: Callable, authored_domain=None) -> Field:
     """Union all instances; sample material in the winning source frame.
 
     A coordinate fold only works for a source confined to an assumed cell.
@@ -248,7 +273,7 @@ def _pattern(field: Field, instance_points: Callable) -> Field:
     material = (warp(field.material, material_points)
                 if field.material is not None else None)
     return Field(lambda p: jnp.min(field(instance_points(p)), axis=-1),
-                 material=material)
+                 material=material, authored_domain=authored_domain, domain_dependencies=(field,))
 
 
 def _linear_pattern_points(direction, spacing: float, count: int) -> Callable:
@@ -262,7 +287,10 @@ def _linear_pattern_points(direction, spacing: float, count: int) -> Callable:
         raise ValueError("pattern spacing must be finite")
     offsets = (jnp.arange(count)[:, None] * spacing
                * jnp.asarray(direction / np.linalg.norm(direction)))
-    return lambda p: jnp.asarray(p)[..., None, :] - offsets
+    def remap(p):
+        return jnp.asarray(p)[..., None, :] - offsets
+    remap.domain_offsets = offsets
+    return remap
 
 
 def _circular_pattern_points(count: int, center=(0.0, 0.0, 0.0), axis="z") -> Callable:
@@ -273,7 +301,7 @@ def _circular_pattern_points(count: int, center=(0.0, 0.0, 0.0), axis="z") -> Ca
     center = np.asarray(center, dtype=float)
     if center.shape != (3,) or not np.isfinite(center).all():
         raise ValueError("pattern center must be a finite 3-vector")
-    center = jnp.asarray(center, dtype=jnp.float32)
+    center = jnp.array(center, dtype=jnp.float32, copy=True)
     axis_idx = _AXES[axis]
     i0, i1 = [i for i in range(3) if i != axis_idx]
     angles = -jnp.arange(count) * (2.0 * jnp.pi / count)
@@ -287,6 +315,7 @@ def _circular_pattern_points(count: int, center=(0.0, 0.0, 0.0), axis="z") -> Ca
         x1 = rel[..., i0] * sin + rel[..., i1] * cos
         return rel.at[..., i0].set(x0).at[..., i1].set(x1) + center
 
+    instance_points.domain_rotation = (cos, sin, center, axis_idx)
     return instance_points
 
 
@@ -296,7 +325,8 @@ def linear_pattern(field: Field, direction, spacing: float, count: int) -> Field
     The first copy retains the source's position. Zero spacing repeats the
     same instance; negative spacing reverses the direction.
     """
-    return _pattern(field, _linear_pattern_points(direction, spacing, count))
+    remap = _linear_pattern_points(direction, spacing, count)
+    return _pattern(field, remap, translated_copies(field.authored_domain, remap.domain_offsets))
 
 
 def circular_pattern(field: Field, count: int, center=(0.0, 0.0, 0.0), axis="z") -> Field:
@@ -305,4 +335,5 @@ def circular_pattern(field: Field, count: int, center=(0.0, 0.0, 0.0), axis="z")
     Includes the source's original orientation, even when it crosses a
     sector boundary or lies away from the zero-angle sector.
     """
-    return _pattern(field, _circular_pattern_points(count, center, axis))
+    remap = _circular_pattern_points(count, center, axis)
+    return _pattern(field, remap, rotated_copies(field.authored_domain, *remap.domain_rotation))

@@ -11,12 +11,15 @@ import numpy as np
 import trimesh
 from skimage import measure
 
+from ..fields.domain import outward_bounds
+
 
 def marching_cubes(field, bounds=None, resolution=(64, 64, 64), padding=2.0):
     """Mesh `field`'s zero level set. `bounds` is
     `((xmin, ymin, zmin), (xmax, ymax, zmax))`; if omitted, it's
-    auto-estimated by sampling a coarse grid and padding around the
-    negative (inside) region."""
+    obtained from a supported authored geometry domain plus padding.
+    Generic fields fall back to a coarse sampled estimate, which can miss
+    disconnected or thin features; pass explicit bounds when known."""
     if bounds is None:
         bounds = _auto_bounds(field, padding=padding)
     (xmin, ymin, zmin), (xmax, ymax, zmax) = bounds
@@ -43,12 +46,20 @@ def marching_cubes(field, bounds=None, resolution=(64, 64, 64), padding=2.0):
 
 
 def _auto_bounds(field, coarse_res: int = 48, padding: float = 2.0, initial_radius: float = 4.0, max_radius: float = 1e5):
-    """Grow a cubical search box geometrically until it contains the whole
-    inside region with margin to spare. A single fixed-size coarse pass is
-    not safe: its grid spacing must be small relative to the object, but the
-    object's scale isn't known up front — a large fixed search radius (to
-    catch big objects) makes the coarse grid too sparse to properly bound a
-    small one, undershooting its extent and clipping the final mesh."""
+    """Use the supported authored domain, otherwise a sampled search heuristic.
+
+    A domain encloses every authored component before any grid is sampled.
+    It does not guarantee that the requested grid resolves those components.
+    For unknown fields, an observed island clear of the search shell cannot
+    prove that distant or sub-grid features are absent. The legacy fallback
+    therefore remains an estimate, not a global geometry enclosure.
+    """
+    domain = field.sublevel_bounds() if hasattr(field, "sublevel_bounds") else None
+    if domain is not None:
+        bounds = outward_bounds(domain, padding=padding)
+        if bounds is None:
+            raise ValueError("authored bounds cannot form a finite float32 sampling grid; rescale the design or pass explicit bounds")
+        return bounds
     radius = initial_radius
     while radius <= max_radius:
         xs = np.linspace(-radius, radius, coarse_res)

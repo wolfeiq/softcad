@@ -55,7 +55,9 @@ class TierEnvelope:
     #: So there is no single correction factor. A part deforming by both — a
     #: pressurised bellows bending because one side extends more — sits
     #: somewhere between, and this project has not resolved where.
-    fraction_of_closed_form: Tuple[float, float]
+    # None means no established numerical accuracy band. It must not be
+    # represented by 1.0, which would claim exactness in rendered reports.
+    fraction_of_closed_form: Optional[Tuple[float, float]]
     #: What that fraction was measured against.
     basis: str
     #: Limits that travel with any number this tier produces.
@@ -76,6 +78,8 @@ class TierEnvelope:
     solver: bool = True
 
     def summary(self) -> str:
+        if self.fraction_of_closed_form is None:
+            return f"{self.name}: no established accuracy band; {self.basis}"
         low, high = self.fraction_of_closed_form
         band = f"{low:.3f}" if low == high else f"{low:.2f}-{high:.2f}"
         return f"{self.name}: {band} of closed form, against {self.basis}"
@@ -84,8 +88,8 @@ class TierEnvelope:
         return {
             "name": self.name,
             "summary": self.summary(),
-            "low": self.fraction_of_closed_form[0],
-            "high": self.fraction_of_closed_form[1],
+            "low": self.fraction_of_closed_form[0] if self.fraction_of_closed_form is not None else None,
+            "high": self.fraction_of_closed_form[1] if self.fraction_of_closed_form is not None else None,
             "basis": self.basis,
             "caveats": list(self.caveats),
         }
@@ -247,6 +251,18 @@ TIER_ENVELOPES: Dict[str, TierEnvelope] = {
             "2.0% at 12, verified by summed tet volume against the analytic one",
             "says nothing about whether the part works, only about what shape "
             "it is",
+        ),
+        solver=False,
+    ),
+    "mass_sampling": TierEnvelope(
+        name="Mass properties (sampled estimates)",
+        fraction_of_closed_form=None,
+        basis="partial-cell field integration with sampled material density; no independent integration-error bound",
+        caveats=(
+            "Grid-to-grid changes are observed sensitivity, not total uncertainty; agreement can miss the same feature twice.",
+            "Supported authored bounds enclose the geometry domain but do not establish that its thin features are resolved.",
+            "Partial-cell field values need not be metric distances; volume, mass and centre estimates can err in either direction.",
+            "Physical validation and material-density uncertainty remain unknown.",
         ),
         solver=False,
     ),
@@ -572,10 +588,12 @@ class Report:
             ]
 
         envelope = self.envelope
+        envelope_lead = (f"Calculated with <strong>{esc(envelope.name)}</strong>: "
+                         if envelope.fraction_of_closed_form is None else
+                         f"Solved with <strong>{esc(envelope.name)}</strong>, measured at ")
         rows += [
             "<h2>Accuracy envelope</h2>",
-            f"<p>Solved with <strong>{esc(envelope.name)}</strong>, measured at "
-            f"{esc(envelope.summary().split(': ', 1)[1])}.</p>",
+            f"<p>{envelope_lead}{esc(envelope.summary().split(': ', 1)[1])}.</p>",
             "<p>Every number below inherits these limits:</p><ul>",
         ]
         rows += [f"<li>{esc(c)}</li>" for c in envelope.caveats]
@@ -648,11 +666,14 @@ class Report:
                 "",
             ]
 
+        envelope = self.envelope
+        envelope_lead = (f"Calculated with **{envelope.name}**: "
+                         if envelope.fraction_of_closed_form is None else
+                         f"Solved with **{envelope.name}**, measured at ")
         lines += [
             "## Accuracy envelope",
             "",
-            f"Solved with **{self.envelope.name}**, measured at "
-            f"{self.envelope.summary().split(': ', 1)[1]}.",
+            f"{envelope_lead}{envelope.summary().split(': ', 1)[1]}.",
             "",
             "Every number below inherits these limits:",
             "",

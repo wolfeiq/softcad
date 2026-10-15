@@ -176,7 +176,10 @@ def _clip(field: Field, parting: Field, keep_negative: bool) -> Field:
     should be: a mold whose block is hollow and whose cavity is solid.
     """
     signed = parting if keep_negative else Field(lambda p: -parting(p))
-    return Field(lambda p: jnp.maximum(field(p), signed(p)), material=field.material)
+    # Clipping can only remove points from each source sublevel set, even
+    # when the user-supplied parting field has no bounded-domain contract.
+    return Field(lambda p: jnp.maximum(field(p), signed(p)), material=field.material,
+                 authored_domain=field.authored_domain, domain_dependencies=(field,))
 
 
 def _part_bounds(part: Field, samples: int = 64, search: float = 200.0) -> Tuple:

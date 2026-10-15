@@ -76,12 +76,10 @@ from .fields import Field
 
 #: How many times the box may grow before the part is called unbounded. The
 #: margin starts at two cells and doubles each time, so four retries reach
-#: thirty-two cells past the bounds given. That is not always enough and is not meant to be: neither
-#: bounds source in this repo sees a 0.4mm fin reaching 37.7mm past the solid
-#: they report (`tight_bounds` gives x=32.27 and `_auto_bounds` 31.28, against
-#: a true 70.0), so growing until it fits would mean growing without a bound.
-#: The honest outcome there is `contained=False` and a caller who passes
-#: `bounds`, not a number that looks measured.
+#: thirty-two cells past the bounds given. Explicit bounds or the generic-field
+#: sampling fallback may still omit remote geometry after these bounded retries.
+#: Supported authored domains now include known features before sampling, but
+#: neither domain coverage nor a clear sampled shell verifies integration error.
 MAX_GROWTHS = 4
 
 #: Refuse to allocate past this many cells, at entry as well as while growing.
@@ -112,6 +110,8 @@ class MassProperties:
     volume_mm3: float
     centroid_mm: Tuple[float, float, float]
     resolution: int
+    #: Legacy name: whether the sampled outer-shell heuristic cleared. It is
+    #: not a general Field containment proof or an integration-accuracy verdict.
     contained: bool
     #: Edge of one cubic sampling cell, in mm. Reported because it IS the
     #: resolvability condition: a feature thinner than about this is not
@@ -446,10 +446,11 @@ def _shell_is_empty(distance: np.ndarray, counts: np.ndarray, cell: float) -> bo
     TWO axes: struts, fibres and lattice infill, which is soft-robotics geometry
     rather than a corner case.
 
-    Half a cell DIAGONAL is the conservative radius: every point of a cubic
-    cell lies within `sqrt(3)/2 * h` of its centre, so a shell cell whose
-    centre is further than that from the surface cannot contain solid. The
-    layer becomes hole-free by construction rather than by luck.
+    For a metric signed-distance field, half a cell DIAGONAL is a conservative
+    radius: every point lies within `sqrt(3)/2 * h` of its centre. General
+    Fields have no such metric contract, so this remains a shell heuristic,
+    not a guaranteed exclusion. Even a valid empty shell does not rule out a
+    disconnected component beyond the sampled box or unresolved internal detail.
 
     **The margin starts at two cells, and that is a cost fix rather than a
     correctness one** — which is the opposite of what the task prescribing this
@@ -526,23 +527,16 @@ def mass_properties(
 ) -> MassProperties:
     """Volume, centroid, and — where the field carries a material — mass.
 
-    **The bounds are part of the integrator.** `tight_bounds` is not safe here
-    on its own, and the way it fails is the one this function exists to
-    prevent: silently low, with no error. It returns the extent of the interior
-    samples of a 64-cube lattice, so a feature thinner than that lattice's
-    spacing is invisible to it. Measured on a 60x10x10 bar carrying a 0.4mm fin
-    out to x=70, it returns an upper x of 32.27 — cutting 37.7mm of the part
-    off — and the integral then reads 6030.7mm^3 against a true 6160.0, low by
-    2.1%, growing without limit as the fin lengthens. On a plain 60x0.3x40
-    plate it does not even return: `_auto_bounds`' coarse pass never sees the
-    plate and it raises. That ValueError is left to propagate, because a caller
-    who can pass `bounds` should be told to rather than handed a number.
+    `tight_bounds` retains supported authored domains; unknown fields use its
+    sampled fallback. A complete domain does not make the partial-cell rule
+    accurate: thin features inside it can be missed or overestimated.
 
-    So the box is padded by a whole cell on every side and then *checked*: if
-    any cell in the outer shell holds part of the solid, the box clipped, and
-    it grows and re-integrates. `contained` records whether that check passed
-    on the box finally used. A result with `contained` false is a lower bound
-    on the volume, not a measurement of it.
+    The box starts with two cells of padding and grows when its sampled outer
+    shell fails the distance-based heuristic. The legacy `contained` flag
+    records that sampled check only. For general Fields it is not a proof of
+    containment; a failed check warns of possible clipping. Partial-cell bias
+    can have either sign, so even clipped results are not guaranteed lower
+    bounds. Comparing resolutions records variation, not total uncertainty.
     """
     if bounds is None:
         from .sim.tetmesh import tight_bounds

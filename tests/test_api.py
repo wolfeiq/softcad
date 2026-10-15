@@ -319,6 +319,10 @@ def test_the_accuracy_envelope_is_reachable_from_the_browser():
     for key, env in TIER_ENVELOPES.items():
         got = payload[key]
         assert got["summary"] == env.summary()
+        if env.fraction_of_closed_form is None:
+            assert got["low"] is None and got["high"] is None
+            assert "no established accuracy band" in got["summary"]
+            continue
         low, high = env.fraction_of_closed_form
         assert got["low"] == pytest.approx(low)
         assert got["high"] == pytest.approx(high)
@@ -826,7 +830,8 @@ def test_mass_properties_reach_the_browser(tmp_path, monkeypatch):
 
     assert msg["type"] == "analysis"
     assert msg["kind"] == "mass_properties"
-    assert msg["envelope"]["name"] == "Geometry (no solve)"
+    assert msg["envelope"]["name"] == "Mass properties (sampled estimates)"
+    assert msg["envelope"]["low"] is None and msg["envelope"]["high"] is None
 
     named = {q["name"]: q for q in msg["quantities"]}
     assert "volume" in named and "mass" in named and "mean density" in named
@@ -835,11 +840,15 @@ def test_mass_properties_reach_the_browser(tmp_path, monkeypatch):
     assert named["volume"]["value"] > 0.0
     assert named["mass"]["value"] > 0.0
 
-    # the uncertainty is the gap between the two grids, and it is what
-    # `certifiable` keys on -- a readout that certified itself because the
-    # arithmetic finished would mean nothing
-    assert named["volume"]["uncertainty"] is not None
-    assert msg["certifiable"] is True
+    # Observed agreement remains visible, without becoming verified accuracy
+    # or a total uncertainty bound for this sampled integration.
+    assert named["volume"]["uncertainty"] is None
+    assert msg["certifiable"] is False
+    assert msg["qualification"]["sampled_grid_converged"] is True
+    assert msg["qualification"]["grid_gaps"]["volume_mm3"] >= 0
+    assert msg["qualification"]["accuracy_verified"] is False
+    assert msg["qualification"]["physical_validation"] == "unknown"
+    assert all(quantity["qualified"] is False for quantity in named.values())
 
     # the centre of mass is reported per axis and carries the part's own frame
     assert "centre of mass x" in named
@@ -861,10 +870,9 @@ def test_mass_properties_reach_the_browser(tmp_path, monkeypatch):
 def test_a_part_whose_bounds_clip_it_says_so_over_the_wire(tmp_path, monkeypatch):
     """The failure mode the integrator exists to prevent, asserted end to end.
 
-    A 0.4mm fin reaching well past the body is invisible to both bounds sources
-    in this project, so the sampled box cuts it off. The readout must come back
-    marked uncertifiable and say why, rather than report a mass that is quietly
-    a lower bound.
+    Explicit deliberately clipped bounds preserve the shell-warning behavior.
+    Automatic authored bounds now include the fin; they are not this fixture.
+    The estimates remain unverified and the warning must reach the browser.
     """
     from softcad.tree.document import Document
     from softcad.tree.nodes import BooleanNode, BoxNode
@@ -881,25 +889,24 @@ def test_a_part_whose_bounds_clip_it_says_so_over_the_wire(tmp_path, monkeypatch
     client = TestClient(app)
     record = fresh.create("finned", doc)
 
-    msg = _analysis(client, record.id, "mass_properties")
+    msg = _analysis(client, record.id, "mass_properties",
+                    bounds=((-32, -6, -6), (32, 6, 6)))
 
     assert msg["type"] == "analysis"
     assert msg["certifiable"] is False, (
-        "the box clipped the fin, so the volume is a lower bound and nothing "
-        "here may certify it")
+        "the supplied box clips the fin; no whole-part accuracy is verified")
+    assert msg["qualification"]["sampled_shell_clear"] is False
     joined = " ".join(msg["notes"]).lower()
-    assert "lower bound" in joined
+    assert "sampled box shell check failed" in joined
     assert "bounds" in joined
 
 
 def test_a_strut_the_grid_cannot_see_is_not_certified_over_the_wire(tmp_path, monkeypatch):
     """The wire half of the containment fix.
 
-    The existing clipped-part test uses a 100x0.4x10 fin — thin in ONE axis,
-    which the partial-cell fraction always sees. This one is 0.15mm square:
-    thin in TWO, so it sits between cell centres and contributes nothing to the
-    volume at all. Before the shell test read the SDF, this case came back
-    `certifiable: true` with 40mm of a 100mm strut outside the box.
+    A deliberately clipped explicit box leaves the two-axis-thin strut's tip
+    outside it. The distance-based sampled-shell warning must still reach the
+    user, without relying on the obsolete automatic-bounds omission.
     """
     from softcad.tree.document import Document
     from softcad.tree.nodes import BooleanNode, BoxNode
@@ -916,15 +923,16 @@ def test_a_strut_the_grid_cannot_see_is_not_certified_over_the_wire(tmp_path, mo
     client = TestClient(app)
     record = fresh.create("strutted", doc)
 
-    msg = _analysis(client, record.id, "mass_properties")
+    msg = _analysis(client, record.id, "mass_properties",
+                    bounds=((-32, -6, -6), (32, 6, 6)))
 
     assert msg["type"] == "analysis"
     assert msg["certifiable"] is False, (
-        "40mm of strut is outside the sampled box and the grid cannot see it; "
-        "nothing here may certify the mass")
+        "the supplied region clips the strut; no whole-part accuracy is verified")
+    assert msg["qualification"]["sampled_shell_clear"] is False
 
     joined = " ".join(msg["notes"]).lower()
-    assert "lower bound" in joined
+    assert "sampled box shell check failed" in joined
     # the resolvability condition has to reach the reader, since no signal
     # inside the grid can tell them a feature was missed
     assert "not measured" in joined and "mm" in joined

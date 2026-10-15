@@ -11425,3 +11425,117 @@ geometry domains instead of treating an empty sampled search boundary as proof
 that no distant component exists. Generic-field coverage and finite-resolution
 feature detection remain separate limitations. #310 keeps the remaining export
 and broader numerical release debt. Nothing was pushed.
+
+## 2026-10-15 — #321 authored geometry bounds
+
+The real-export check recorded under #320 reproduced three separated authored
+boxes exporting as one STL component. The sampled automatic search stopped at
+the origin component. #321 replaces that inference for supported fields with
+explicit authored sublevel envelopes propagated through primitives, Boolean
+operations, positive affine transforms, shells/offsets, finite patterns,
+material/provenance wrappers and mold clipping. Unknown geometry retains the
+explicitly heuristic legacy fallback. This is domain coverage, not mesh
+resolution, a distance metric or a physical/hydrostatic error qualification.
+
+Parameters captured by supported formulas are copied so mutable NumPy inputs
+cannot leave stale envelopes. Callable ancestry changes invalidate metadata.
+The simulation-domain consumer retains the whole known envelope instead of
+resampling it down to observed occupied points. This changes grid placement;
+old solver accuracy measurements cannot be assumed unchanged. The existing
+largest-connected-body tetrahedralization filter also remains a separate
+limitation. See docs/GEOMETRY_BOUNDS.md.
+
+Production implementation was frozen for independent review before numerical
+validation. Another machine-wide numerical job occupied the slot during test
+preparation, so no overlapping heavy Softcad numerical process was launched. The
+new regressions include actual HTTP STL readers, independently expected part
+counts/placements, nested and transformed domains, field-level shell growth,
+callable mutation and mold clipping. Validation results follow when run.
+
+Independent frozen-source review found no further #321 domain defect. It also
+identified a separate existing omission: structured tetrahedralization keeps
+one face-connected component without returning that selection, while animation
+can interpolate the full source surface from only the retained solver nodes.
+This is queued as high-priority #322, independently triaged proceed; existing
+USD volume warnings remain useful but cannot expose an omission shared by both
+exported surface and simulation geometry. #323 records the next saved-mold-recipe
+vertical with backward-compatible sibling settings, pin controls and embedded
+export provenance. Neither follow-on item was started while #321 was active.
+
+An initial read-only collection prepared the bounded test groups. Its log was later replaced by the final collection recorded below; collection does not execute tests. The new domain/export tests add 28 cases.
+
+While the heavy numerical slot remained occupied, a bounded scalar/domain-only selection passed: 21 passed, five mesh/domain-consumer cases deselected in 4.50s (.solve-tier/bounds321-scalar.log). It evaluates small point arrays and metadata only; actual STL, meshing and solver gates were not run in parallel with the external simulation.
+
+Three additional bounded domain-consumer checks passed in 3.03s (.solve-tier/bounds321-domains.log): remote unequal solids, a thin distant component retained in tight bounds, and mold clipping preserving the pattern domain. These exercised the authored-envelope paths without allocating mesh/solve grids. Numerical release and actual STL regressions remain pending.
+
+The serial focused gate passed 114 tests in 15.88s, including both actual 96^3
+HTTP STL routes and all 28 new domain/export cases. Independent STL readers
+confirmed the expected linear and off-origin circular component counts,
+placements, volumes and gaps. Log: .solve-tier/bounds321-focused.log.
+An in-memory mutation disabling authored metadata then produced five behavioral
+failures in 3.86s: both HTTP export cases, direct pattern meshing, distant unequal
+solids and the thin remote tight-bounds case. There were no collection/setup
+errors. Source/test SHA256 fingerprints remained unchanged throughout; mutation
+was process-local only. Log: .solve-tier/bounds321-mutation.log and
+.solve-tier/bounds321-source-freeze.json. The full default gate was then started
+in bounded serial groups; its results are recorded below when complete.
+
+The first default group completed with 185 passed and two failures in 270.76s
+(30 slow/solve cases excluded). Both failures were existing mass-properties wire
+regressions: their old automatic-clipping premise no longer applies with the
+complete authored envelope, but the mass route still promoted grid agreement
+plus an empty sampled shell to certifiable/trustworthy. That does not establish
+resolution coverage or a total error bound. The gate stopped before production
+edits. Original evidence is retained as bounds321-group01-before-mass.log/.xml
+and bounds321-default-before-mass.log. The repair will preserve deliberately
+clipped-input warning coverage, add an independently positioned strut missed by
+both grids, and retain estimates while separating grid evidence from verified
+accuracy. No clean full-suite pass is claimed at this checkpoint.
+
+The shifted-strut core counterexample passed both 64/96 cases before the mass
+reporting change. The actual API fixture could not create its temporary project
+store under sandbox permissions; that attempt is not a wire regression pass.
+The outside-sandbox retry was rejected by automatic approval review while an
+external heavy numerical simulation was active. The actual integrator/wire
+regression and full default gate remain pending; no overlapping heavy Softcad
+run was started. Log: .solve-tier/mass321-before.log.
+
+The mass-reporting repair keeps all estimates, retains exact numeric grid gaps
+in an additive qualification payload and prints those differences in retained
+reports. Total uncertainty is null and sampled estimates remain unverified;
+the separate mass_sampling envelope has no established accuracy band. Existing
+solver envelopes are unchanged. Deliberately clipped bounds replace obsolete
+automatic-clipping assumptions in the original tests.
+
+Non-numerical actual WebSocket/report checks passed both matching-clear and
+different-clipped cases (2 passed, 3 actual-integration cases deselected, 3.03s).
+They replace geometry compilation, preview and integration with fixed values;
+they validate transport and report semantics, not numerical accuracy. Restoring
+only the old adapter in memory made both regressions fail on behavior (false
+certification and mislabelled uncertainty), with no setup/collection error.
+Logs: .solve-tier/mass321-protocol.log and mass321-protocol-mutation.log.
+The envelope/data-honesty checks passed 22 tests in 2.41s. Independent review
+found /envelopes still indexed the new unknown band; the existing actual HTTP
+regression failed with TypeError before the serializer correction and passed
+in 2.76s afterward. Logs: mass321-envelope.log and
+mass321-envelope-api-before.log / mass321-envelope-api-after.log.
+
+Final collection found 2501 tests (2306 default, 195 marked slow/solve) in 4.14s.
+The numerical release gate is not complete: group 1's two old mass-route
+failures have the reporting/fixture repair and protocol evidence above, but the
+actual integrator/wire cases, revised clipped fixtures, remainder of the default
+suite and slow/solve qualification still require the heavy slot. Retain this
+debt under #310; this recoverable software checkpoint does not declare a clean
+release or physical validation. Continue independent software work on #322.
+
+The frozen frontend build, lint and full check chain passed. Build retained its
+existing large-bundle warning; lint reported no warnings. Successful logs are
+.solve-tier/bounds321-frontend-build.log, bounds321-frontend-lint.log and
+bounds321-frontend-check.log. Initial sandbox spawn-permission failures are kept
+separately as *-sandbox.log. The intentional old-chart mutation emits its known
+NaN warning and is detected by the regression check; it is not a production
+rendering pass with invalid coordinates.
+
+Final stdlib-only AST parsing passed for all 19 changed/new Python files;
+.solve-tier/bounds321-ast.json records the exact paths. This is syntax evidence
+only and executes no imported numerical code.

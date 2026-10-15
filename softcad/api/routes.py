@@ -45,19 +45,16 @@ describe_router = APIRouter(prefix="/describe", tags=["describe"])
 
 @envelopes_router.get("")
 def list_envelopes():
-    """This project's measured accuracy envelope, per solve tier.
+    """Recorded numerical bands and explicitly unknown analysis accuracy.
 
     Surfaced so the UI can state it beside the solve controls rather than
-    leaving it in the README. The numbers are already measured and
-    `TierEnvelope.summary()` already formats them — the only thing missing
-    was a way for the browser to ask.
+    leaving it in the README. Unknown bands remain null rather than acquiring
+    numerical endpoints from unrelated measurements.
     """
     from ..report import TIER_ENVELOPES
 
     return [
-        {"key": key, "name": env.name, "summary": env.summary(),
-         "low": env.fraction_of_closed_form[0], "high": env.fraction_of_closed_form[1],
-         "basis": env.basis, "caveats": list(getattr(env, "caveats", []) or [])}
+        {"key": key, **env.to_dict()}
         for key, env in TIER_ENVELOPES.items()
     ]
 

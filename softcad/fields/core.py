@@ -38,6 +38,8 @@ class Field:
         *,
         hydrostatic_model=None,
         hydrostatic_dependencies=(),
+        authored_domain=None,
+        domain_dependencies=(),
     ):
         self.fn = fn
         self.provenance = provenance
@@ -46,6 +48,25 @@ class Field:
         self._hydrostatic_fn = fn
         self._hydrostatic_dependencies = tuple(
             (field, field.hydrostatic_model) for field in hydrostatic_dependencies)
+        self._authored_domain = authored_domain
+        self._domain_fn = fn
+        self._domain_dependencies = tuple(
+            (field, field.authored_domain) for field in domain_dependencies)
+
+    @property
+    def authored_domain(self):
+        """Optional sublevel-set envelope; independent of physical qualification."""
+        if self.fn is not self._domain_fn:
+            return None
+        if any(expected is None or field.authored_domain is not expected
+               for field, expected in self._domain_dependencies):
+            return None
+        return self._authored_domain
+
+    def sublevel_bounds(self, level=0.0):
+        """An authored envelope of phi<=level, or None for unknown geometry."""
+        domain = self.authored_domain
+        return None if domain is None else domain.bounds(level)
 
     @property
     def hydrostatic_model(self):
@@ -67,12 +88,16 @@ class Field:
     def with_provenance(self, node_id: str) -> "Field":
         return Field(self.fn, provenance=node_id, material=self.material,
                      hydrostatic_model=self.hydrostatic_model,
-                     hydrostatic_dependencies=[field for field, _ in self._hydrostatic_dependencies])
+                     hydrostatic_dependencies=[field for field, _ in self._hydrostatic_dependencies],
+                     authored_domain=self.authored_domain,
+                     domain_dependencies=[field for field, _ in self._domain_dependencies])
 
     def with_material(self, material: "MaterialField") -> "Field":
         return Field(self.fn, provenance=self.provenance, material=material,
                      hydrostatic_model=self.hydrostatic_model,
-                     hydrostatic_dependencies=[field for field, _ in self._hydrostatic_dependencies])
+                     hydrostatic_dependencies=[field for field, _ in self._hydrostatic_dependencies],
+                     authored_domain=self.authored_domain,
+                     domain_dependencies=[field for field, _ in self._domain_dependencies])
 
     # --- CSG operators -----------------------------------------------
     def __or__(self, other: "Field") -> "Field":

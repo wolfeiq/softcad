@@ -153,6 +153,13 @@ def test_every_tier_envelope_is_self_consistent():
     """Guards the data itself: a band whose low exceeds its high, or an
     entry with no caveats, would render as a confident envelope."""
     for key, envelope in TIER_ENVELOPES.items():
+        if envelope.fraction_of_closed_form is None:
+            assert not envelope.solver
+            assert envelope.caveats and envelope.basis.strip()
+            assert "no established accuracy band" in envelope.summary()
+            assert envelope.to_dict()["low"] is None
+            assert envelope.to_dict()["high"] is None
+            continue
         low, high = envelope.fraction_of_closed_form
         # `<= 1.0` was an unstated extra. The docstring guards "a band whose
         # low exceeds its high, or an entry with no caveats" -- the upper cap

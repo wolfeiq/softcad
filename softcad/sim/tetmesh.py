@@ -25,6 +25,7 @@ import numpy as np
 from . import diagnostics
 from .inclusion import inclusion_mask
 from ..mesh.marching_cubes import _auto_bounds
+from ..fields.domain import outward_bounds
 
 # The 6-tet split of a unit cube. Vertices are indexed by their (i,j,k)
 # corner offsets flattened as i*4 + j*2 + k. Every tet includes the cube's
@@ -153,13 +154,23 @@ class TetMesh:
 
 
 def tight_bounds(field, samples: int = 64) -> tuple:
-    """The field's actual extent, without the margin `_auto_bounds` adds.
+    """A supported authored enclosure, or a sampled estimate for unknown fields.
 
     Meshing wants padding so the surface isn't clipped; tetrahedralizing
     wants the opposite, because padding is grid cells that fall outside the
     solid. On a slender part those wasted cells come out of the thin
     direction's budget, which is exactly where elements are needed most.
+    Keep a known authored enclosure intact: re-tightening it around occupied
+    samples could discard thin or disconnected components. It may be loose,
+    especially for CSG; it is not a claim that this grid resolves the solid.
+    The unknown-field fallback can miss features and is not a global bound.
     """
+    domain = field.sublevel_bounds() if hasattr(field, "sublevel_bounds") else None
+    if domain is not None:
+        bounds = outward_bounds(domain)
+        if bounds is None:
+            raise ValueError("authored bounds cannot form a finite float32 sampling grid; rescale the design or pass explicit bounds")
+        return bounds
     lo, hi = _auto_bounds(field)
     axes = [np.linspace(lo[d], hi[d], samples) for d in range(3)]
     grid = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1)

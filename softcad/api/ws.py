@@ -1123,19 +1123,16 @@ ANALYSIS_KINDS = ("parameter_sweep", "material_table", "strain_margin",
                   "ballast_trim", "depth_envelope", "waterline",
                   "level_trim", "cavity_load")
 
-#: The pair of grids a mass readout is integrated on. The coarse one is not
-#: decoration: the gap between them IS the reported uncertainty, and it is what
-#: `certifiable` keys on, because a geometric integral is trustworthy when it
-#: has stopped moving with resolution rather than when the arithmetic finished.
-#: 64 is `sample_volume`'s own default and 96 is the next step that reliably
-#: resolves a 1mm feature on a 60mm part.
+#: The pair of grids used for the mass estimate and its observed sensitivity
+#: to resolution. Their difference is retained as evidence, not as a total
+#: uncertainty bound: both grids can miss the same feature. Neither grid
+#: agreement nor a clear sampled shell independently verifies accuracy.
 MASS_RESOLUTIONS = (64, 96)
 
-#: How far apart the two grids may land before the number stops being
-#: certifiable, as a fraction. Taken from `sim/convergence.CONVERGED_CHANGE`
-#: rather than invented here, so the two places in this repo that decide
-#: whether a number has converged use one threshold. The measured gaps on a
-#: uniform bar sit an order of magnitude inside it.
+#: Historical relative-gap threshold, shared with
+#: `sim/convergence.CONVERGED_CHANGE`. For mass readouts this only labels the
+#: sampled volume-grid agreement; it does not certify the estimate or bound
+#: integration, geometry, material-density or physical error.
 MASS_CONVERGED_CHANGE = 0.02
 
 
@@ -1425,8 +1422,8 @@ def _retain_report(record: ProjectRecord, title: str, tier: str, quantities, not
     did not hold.
 
     `Report.__post_init__` refuses a tier that is not in `TIER_ENVELOPES`, so
-    an analysis cannot be exported without stating the accuracy band it sits
-    in. That is the guard, and it is why `tier` is passed rather than defaulted.
+    an analysis must state its accuracy basis and limits, including when no
+    accuracy band has been established. That is why `tier` is explicit.
     """
     from ..report import Report
 
@@ -5163,13 +5160,12 @@ async def _run_mass_properties(websocket, record, params: dict, request_id) -> N
     which is never reported, so a user could export a part for casting and had
     no way to ask what it weighs.
 
-    **Integrated twice, and the gap between the grids is the uncertainty.**
-    Every other analysis here decides `certifiable` from something the solver
-    says about itself. A geometric integral has no solver to ask, and "the
-    arithmetic completed" would be a meaningless thing to certify -- the
-    honest reading is the one `convergence` already uses, that a number is
-    trustworthy once it has stopped moving with resolution. So it runs on two
-    grids and reports `abs(fine - coarse)` as each quantity's uncertainty.
+    **Integrated twice; the gap is observed grid sensitivity, not uncertainty.**
+    Both grids can miss the same thin feature even inside a complete authored
+    domain. Earlier responses promoted a small gap and a clear sampled shell
+    to verified accuracy and printed the gap with a plus/minus sign. Retain
+    those exact differences as qualification evidence, while total uncertainty
+    remains unknown and the sampled estimates remain unverified.
 
     **Rest configuration only**, and the notes say so. Mass does not change
     when a part deforms; the centre of mass does, and the deformed one is what
@@ -5190,8 +5186,7 @@ async def _run_mass_properties(websocket, record, params: dict, request_id) -> N
         await websocket.send_json({
             "type": "error", "request_id": request_id,
             "message": "`resolutions` must be two integers, coarse then fine — "
-                       "the gap between them is what makes the number "
-                       "certifiable or not.",
+                       "their gap records observed grid variation.",
         })
         return
     if coarse_res < 8 or fine_res <= coarse_res:
@@ -5219,9 +5214,8 @@ async def _run_mass_properties(websocket, record, params: dict, request_id) -> N
         (coarse, fine), solver_notes = await _run_in_worker(
             _capturing_solver_notes, run)
     except ValueError as exc:
-        # `tight_bounds` raises on a part its coarse lattice never sees -- a
-        # 60x0.3x40 plate, for one. The message says to pass bounds, so it is
-        # forwarded rather than turned into a number.
+        # Unknown-field automatic bounds or an unresolved integration may
+        # fail. Forward the actionable refusal rather than invent a value.
         await websocket.send_json({
             "type": "error", "request_id": request_id, "message": str(exc)})
         return
@@ -5235,7 +5229,12 @@ async def _run_mass_properties(websocket, record, params: dict, request_id) -> N
     volume_gap = _gap(fine.volume_mm3, coarse.volume_mm3)
     volume_converged = volume_gap <= MASS_CONVERGED_CHANGE * abs(fine.volume_mm3)
     basis = (f"cell-centred grid with a partial-cell fraction, {fine_res} cells "
-             f"along the longest axis, against {coarse_res}")
+             f"along the longest axis, against {coarse_res}; sampled estimate, "
+             "with no independent integration-error bound")
+    grid_gaps = {
+        "volume_mm3": volume_gap, "mass_g": None,
+        "mean_density_kg_m3": None, "centre_of_mass_distance_mm": None,
+    }
 
     built = [
         Quantity(
@@ -5243,46 +5242,62 @@ async def _run_mass_properties(websocket, record, params: dict, request_id) -> N
             value=float(fine.volume_mm3),
             unit="mm^3",
             basis=basis,
-            uncertainty=volume_gap,
-            trustworthy=bool(volume_converged and fine.contained),
+            uncertainty=None,
+            trustworthy=False,
         ),
     ]
 
     if fine.has_material:
         mass_gap = _gap(fine.mass_g, coarse.mass_g)
+        grid_gaps["mass_g"] = mass_gap
+        grid_gaps["mean_density_kg_m3"] = _gap(fine.mean_density_kg_m3, coarse.mean_density_kg_m3)
         built.append(Quantity(
             name="mass",
             value=float(fine.mass_g),
             unit="g",
             basis=basis + "; density from the material field at each cell centre",
-            uncertainty=mass_gap,
-            trustworthy=bool(
-                mass_gap <= MASS_CONVERGED_CHANGE * abs(fine.mass_g) and fine.contained),
+            uncertainty=None,
+            trustworthy=False,
         ))
         built.append(Quantity(
             name="mean density",
             value=float(fine.mean_density_kg_m3),
             unit="kg/m^3",
             basis="mass over volume, both from the fine grid",
-            trustworthy=bool(volume_converged and fine.contained),
+            trustworthy=False,
         ))
         # The centre of mass is compared in ABSOLUTE mm, never relatively: a
         # symmetric part in its own frame has a centre of mass of exactly 0.0,
         # and a relative gate there divides by zero.
         centre_gap = float(np.linalg.norm(
             np.asarray(fine.centre_of_mass_mm) - np.asarray(coarse.centre_of_mass_mm)))
+        grid_gaps["centre_of_mass_distance_mm"] = centre_gap
         for axis, value in zip("xyz", fine.centre_of_mass_mm):
             built.append(Quantity(
                 name=f"centre of mass {axis}",
                 value=float(value),
                 unit="mm",
                 basis=basis + "; density-weighted, in the document's own frame",
-                uncertainty=centre_gap,
-                trustworthy=bool(centre_gap <= 0.05 and fine.contained),
+                uncertainty=None,
+                trustworthy=False,
                 location=tuple(float(v) for v in fine.centre_of_mass_mm),
             ))
 
     quantities = [q.to_dict() for q in built]
+    qualification = {
+        "method": "sampled_partial_cells",
+        "accuracy_verified": False,
+        "physical_validation": "unknown",
+        "sampled_grid_converged": bool(volume_converged),
+        "convergence_metric": "relative_volume_gap",
+        "relative_gap_limit": MASS_CONVERGED_CHANGE,
+        "sampled_shell_clear": bool(coarse.contained and fine.contained),
+        "grid_gap_is_total_uncertainty": False,
+        "grid_gaps": grid_gaps,
+        "grids": [{"resolution": result.resolution, "cell_mm": result.cell_mm,
+                   "sampled_shell_clear": bool(result.contained)}
+                  for result in (coarse, fine)],
+    }
 
     notes = [
         "REST CONFIGURATION. Every number here integrates the undeformed part. "
@@ -5292,27 +5307,38 @@ async def _run_mass_properties(websocket, record, params: dict, request_id) -> N
         "is omitted for want of a number, not forgotten.",
         f"Integrated on two grids, {coarse_res} and {fine_res} cells along the "
         f"longest axis — cells of {coarse.cell_mm:.3f}mm and "
-        f"{fine.cell_mm:.3f}mm. The uncertainty on each quantity is the gap "
-        f"between the two.",
-        f"A FEATURE THINNER THAN ABOUT {fine.cell_mm:.3f}mm IS NOT MEASURED, and "
-        f"the error runs both ways. Thin in one axis it reads high, because a "
-        f"cell whose centre sits just outside a thin wall still counts part of "
-        f"it. Thin in TWO axes it reads LOW, and can vanish entirely: a 0.25mm "
-        f"square strut sits between cell centres and contributes nothing at "
-        f"all. No detector inside the grid has been found for that — one "
-        f"candidate, the ratio of full cells to solid ones, reads 0.6476 on a "
-        f"part whose strut is invisible against 0.6485 on the plain bar — "
-        f"so check this cell size against a dimension you already know.",
+        f"{fine.cell_mm:.3f}mm. Each grid-to-grid gap is observed sensitivity, "
+        "not a total uncertainty. Earlier results printed these gaps as uncertainty; "
+        "they are now retained separately because both grids can share an error.",
+        f"Observed volume grid-to-grid gap: {volume_gap:.12g} mm^3. "
+        f"It {'meets' if volume_converged else 'does not meet'} the existing "
+        f"{MASS_CONVERGED_CHANGE:.0%} relative-gap diagnostic. Passing this "
+        "diagnostic does not verify numerical accuracy.",
+        "ACCURACY UNVERIFIED. Supported authored bounds can enclose all geometry "
+        "without resolving it. A clear sampled shell and agreement between grids "
+        "do not establish an integration-error bound or physical validation. "
+        "All estimates remain available; total uncertainty is unknown.",
+        f"A FEATURE THINNER THAN ABOUT {fine.cell_mm:.3f}mm IS NOT MEASURED "
+        "RELIABLY. Partial cells can overestimate a thin wall, while a strut "
+        "thin in two axes can contribute nothing at all. Both grids can miss "
+        "the same feature. Check the cell pitch against known dimensions; "
+        "the sampled grid cannot prove that unseen features are absent.",
     ]
-    if not fine.contained:
+    if fine.has_material:
         notes.append(
-            "THE SAMPLED BOX DOES NOT CONTAIN THE PART, so every number here is "
-            "a LOWER BOUND rather than a measurement. The outer shell of the "
-            "grid still holds solid after growing the box, which means the "
-            "automatic bounds clipped something -- a thin fin or a spur is the "
-            "usual cause, and neither bounds source in this project sees a "
-            "feature finer than its own sampling lattice. Pass `bounds` that "
-            "contain the part.")
+            f"Observed mass grid-to-grid gap: {grid_gaps['mass_g']:.12g} g; "
+            f"mean-density gap: {grid_gaps['mean_density_kg_m3']:.12g} kg/m^3; "
+            f"centre-of-mass displacement between grids: "
+            f"{grid_gaps['centre_of_mass_distance_mm']:.12g} mm. "
+            "These are numerical differences, not error bounds or measured material uncertainty.")
+    if not qualification["sampled_shell_clear"]:
+        notes.append(
+            "THE SAMPLED BOX SHELL CHECK FAILED on at least one grid after "
+            "growing its bounds. The sampled region may clip the part. "
+            "This distance-based shell check is a heuristic for general fields; "
+            "it is not a proof of global containment. Pass bounds that contain "
+            "the intended geometry. Partial-cell bias can have either sign, "
+            "so even clipped estimates are not guaranteed lower bounds.")
     if not volume_converged:
         notes.append(
             f"The two grids disagree by {volume_gap:.4g} mm^3, more than the "
@@ -5320,8 +5346,8 @@ async def _run_mass_properties(websocket, record, params: dict, request_id) -> N
             "volume has not settled. Raise the resolutions.")
     notes.extend(solver_notes)
 
-    certifiable = bool(volume_converged and fine.contained)
-    _retain_report(record, "Mass properties", "geometry", built, notes,
+    certifiable = False
+    _retain_report(record, "Mass properties", "mass_sampling", built, notes,
                    kind="mass_properties")
     await websocket.send_json({
         "type": "analysis",
@@ -5330,7 +5356,8 @@ async def _run_mass_properties(websocket, record, params: dict, request_id) -> N
         "quantities": quantities,
         "series": [],
         "overlays": [],
-        "envelope": TIER_ENVELOPES["geometry"].to_dict(),
+        "envelope": TIER_ENVELOPES["mass_sampling"].to_dict(),
+        "qualification": qualification,
         "certifiable": certifiable,
         "notes": notes,
         "retained": list(record.reports),

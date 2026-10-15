@@ -325,8 +325,9 @@ export interface AnalysisSeries {
 export interface AnalysisEnvelope {
   name: string
   summary: string
-  low: number
-  high: number
+  /** Null means no validated accuracy band is available for this method. */
+  low: number | null
+  high: number | null
   basis: string
   caveats: string[]
 }

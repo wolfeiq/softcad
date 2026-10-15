@@ -18,6 +18,7 @@ import numpy as np
 from ..hydrostatics import transform_model
 from ..materials.field import warp
 from .core import Field
+from .domain import concrete, affine_domain, inverse_remap_domain
 
 _AXES = {"x": 0, "y": 1, "z": 2}
 
@@ -28,29 +29,33 @@ def _remapped(
     distance_scale: Optional[Callable[[jnp.ndarray], jnp.ndarray]] = None,
     *,
     hydrostatic_model=None,
+    authored_domain=None,
 ) -> Field:
     material = warp(field.material, remap) if field.material is not None else None
     # See `ops._warped`: remaps index with `p.at[...]`, which is JAX-only, and
     # `conforming_tetmesh` samples on a numpy grid. Coerce once here.
     if distance_scale is None:
         return Field(lambda p: field(remap(jnp.asarray(p))), material=material,
-                     hydrostatic_model=hydrostatic_model, hydrostatic_dependencies=(field,))
+                     hydrostatic_model=hydrostatic_model, hydrostatic_dependencies=(field,),
+                     authored_domain=authored_domain, domain_dependencies=(field,))
     return Field(lambda p: field(remap(jnp.asarray(p))) * distance_scale(jnp.asarray(p)),
                  material=material, hydrostatic_model=hydrostatic_model,
-                 hydrostatic_dependencies=(field,))
+                 hydrostatic_dependencies=(field,), authored_domain=authored_domain,
+                 domain_dependencies=(field,))
 
 
 def translate(field: Field, offset) -> Field:
-    offset = jnp.asarray(offset, dtype=jnp.float32)
+    offset = jnp.array(offset, dtype=jnp.float32, copy=True)
     model = transform_model(field.hydrostatic_model, np.eye(3), -offset)
-    return _remapped(field, lambda p: p - offset, hydrostatic_model=model)
+    return _remapped(field, lambda p: p - offset, hydrostatic_model=model,
+                     authored_domain=affine_domain(field.authored_domain, np.eye(3), offset))
 
 
 def scale(field: Field, factor) -> Field:
     """Uniform or per-axis scale. Non-uniform scale doesn't preserve exact
     distance metric — fine for meshing, not exact for downstream offset/shell
     ops applied after it."""
-    factor = jnp.asarray(factor, dtype=jnp.float32)
+    factor = jnp.array(factor, dtype=jnp.float32, copy=True)
     conservative = factor if factor.ndim == 0 else jnp.min(factor)
     model = None
     if field.hydrostatic_model is not None:
@@ -62,36 +67,37 @@ def scale(field: Field, factor) -> Field:
                 model = transform_model(field.hydrostatic_model, np.diag(1 / values), np.zeros(3))
         except (TypeError, ValueError):
             pass
+    values = concrete(factor, (3,))
+    domain = (affine_domain(field.authored_domain, np.diag(values), value_scale=np.min(values))
+              if values is not None and np.all(values > 0) else None)
     return _remapped(field, lambda p: p / factor, lambda p: conservative,
-                     hydrostatic_model=model)
+                     hydrostatic_model=model, authored_domain=domain)
 
 
 def rotate(field: Field, axis: str, angle_deg: float, center=(0.0, 0.0, 0.0)) -> Field:
     axis_idx = _AXES[axis]
     i0, i1 = [i for i in range(3) if i != axis_idx]
     theta = jnp.deg2rad(angle_deg)
-    center = jnp.asarray(center, dtype=jnp.float32)
+    center = jnp.array(center, dtype=jnp.float32, copy=True)
+    cos, sin = jnp.cos(-theta), jnp.sin(-theta)
 
     def remap(p):
         rel = p - center
-        cos, sin = jnp.cos(-theta), jnp.sin(-theta)
         x0 = rel[..., i0] * cos - rel[..., i1] * sin
         x1 = rel[..., i0] * sin + rel[..., i1] * cos
         return rel.at[..., i0].set(x0).at[..., i1].set(x1) + center
 
-    model = None
-    if field.hydrostatic_model is not None:
-        try:
-            cos, sin = float(jnp.cos(-theta)), float(jnp.sin(-theta))
-            matrix = np.eye(3)
-            matrix[i0, i0] = matrix[i1, i1] = cos
-            matrix[i0, i1], matrix[i1, i0] = -sin, sin
-            location = np.asarray(center, dtype=np.float64)
+    model, domain = None, None
+    constants = concrete((cos, sin))
+    location = concrete(center, (3,))
+    if constants is not None and location is not None:
+        matrix = np.eye(3)
+        matrix[i0, i0] = matrix[i1, i1] = constants[0]
+        matrix[i0, i1], matrix[i1, i0] = -constants[1], constants[1]
+        domain = inverse_remap_domain(field.authored_domain, matrix, location)
+        if field.hydrostatic_model is not None:
             model = transform_model(field.hydrostatic_model, matrix, location - matrix @ location)
-        except (TypeError, ValueError):
-            # Traced transform parameters retain their ordinary field path.
-            pass
-    return _remapped(field, remap, hydrostatic_model=model)
+    return _remapped(field, remap, hydrostatic_model=model, authored_domain=domain)
 
 
 def twist(field: Field, rate: float, axis: str = "z") -> Field:
