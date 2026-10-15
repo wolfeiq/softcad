@@ -11802,3 +11802,45 @@ stretch and one unseen mode; independence and physical validity stayed unknown.
 The JSON endpoint returned the same counts and signed-error metrics. Screenshot:
 .solve-tier/ui/evaluation325-rows.png; downloaded record: evaluation325-result.json
 in the same directory. No mechanical computation or physical experiment occurred.
+
+## 2026-10-15 — #327 restore buoyancy regression premises after authored bounds
+
+The current default gate passed its first group (187 tests), then stopped with
+four failures among 145 tests in group 2. These were sampling-domain-dependent
+fixtures: the old target no longer straddled reachable separation, the current
+cube lattice understated volume at both resolutions, and the current cavity
+fixture resolved its void on both grids. Independent diagnostic measurements
+reproduced each historical premise with the old explicit domain; no production
+buoyancy algorithm or qualification was changed to make the tests pass.
+
+The wire branch test now covers both automatic authored bounds and a frozen
+historical domain. It first checks nondegenerate real measured brackets, chooses
+targets inside them, and distinguishes separation/reachable values from depth
+limits in the emitted note. The leak test first verifies zero versus one cavity,
+unresolved versus resolved wall and zero versus positive separation. The volume
+counterexample uses an explicit domain and retains both over- and under-estimate
+assertions. The ballast advice check uses the actual part mass and checks both
+grids against the printed suggestion, instead of its former loose 200 g ceiling.
+
+The initial focused run passed 63 tests in 26.09s; after that run the suggestion
+mass bound was strengthened. Three in-memory mutations produced four behavioral
+failures and no setup/collection errors: wrong reachable quantity (two cases),
+unsafe pole suggestion (one), and bypassed separation convergence (one). The
+serial default gate is resuming from group 2, including the final strengthened
+assertions. Logs: .solve-tier/probe-buoyancy327.log,
+.solve-tier/buoyancy327-focused.log, buoyancy327-mutation-*.log,
+and buoyancy327-default-gate.log. A full-suite pass is still pending.
+
+Independent postcommit audits of dfe42ca and its queue checkpoint 254bed8 returned
+no findings. The synthetic frozen-material evaluation was also reloaded in the
+live browser and retained the same saved report, identities and error metrics;
+this verifies persistence/UI flow, not experimental or physical validity.
+
+The resumed default gate passed group 2: 146 tests in 73.9s, including the final
+both-grid ballast-mass assertions. Group 3 then passed 221 tests in 14.8s. These
+are runner wall times; later groups had not completed at that checkpoint.
+
+The resumed run then stopped in group 4 with 177 passed and two failures in
+historical draft-minimum and mesh-elongation fixtures. They are tracked in #329;
+remaining groups, the gripper example and the broader numerical baseline remain
+unverified. This checkpoint closes the four buoyancy fixture failures only.

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 328,
+  "next_id": 330,
   "tasks": [
     {
       "id": 1,
@@ -4316,7 +4316,7 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "frontend/src/components/FabricationChecks.tsx uses local busy/setBusy and onBusyChange; RodPanel and Toolbar consult only useDocStore solving/animating/analysisRunning; export.py wall/shrinkage handlers do not acquire the WebSocket worker guard.",
-      "blocked_why": "Coordinator implemented in 8b46fe9; earlier #320 default coverage reconciled 2272 passed/1 platform skip. Authored bounds/mass qualification repaired in f2bce29, component scope in 463294a, mold recipes in 829e69d, channel guides in 21a30c6 and frozen curve evaluations in a44ed73. Current debt: actual #321 mass wire integrations/revised clipping tests, one #322 boundary-debris real case (three explicit-bounds actual cases now passed), #323/#324 real saved ZIPs, #323/#324/#325 live browser interaction, corrected full real exports, updated default suite/gripper and broader numerical baseline. Focused mocked/scalar evidence does not close these gates. An unrelated external numerical worker currently occupies the single-heavy-process slot; continue independent software work. Physical validation remains separate."
+      "blocked_why": "Shared coordinator is implemented. Current focused real gates pass: 18 mass/wire tests, four actual component cases, 106 fabrication/recipe/channel/export tests and six real export checks. Synthetic frozen-evaluation browser creation/report/reload and JSON retrieval verified. Default gate: original group1 187pass; corrected group2 146pass and group3 221pass; group4 stopped with two failures/177pass in draft and cell-shape fixtures, tracked in #329. Remaining: those failures, remaining default groups, gripper and broader slow/solve baseline, live saved mold/channel and OBJ browser acceptance. No external numerical worker currently blocks these gates. Physical validation remains separate."
     },
     {
       "id": 311,
@@ -4533,6 +4533,26 @@
       "kind": "fix",
       "title": "Reproduce and repair four buoyancy regressions in the current default gate",
       "why": "Current dfe42ca default gate passed group 1 (187 tests) and failed group 2 with four failures in tests/test_buoyancy.py after authored bounds changed sampling domains. Re-establish the branch, volume-sign and cavity-leak fixture premises using measured real geometry; preserve behavioral assertions and repair production qualification if a genuine defect reproduces. Do not blindly change numeric literals or infer physical validity from grid agreement. Resume the serial default gate and keep its validation debt explicit.",
+      "status": "in_progress",
+      "source": "plan"
+    },
+    {
+      "id": 328,
+      "seq": 328,
+      "front": false,
+      "kind": "fix",
+      "title": "Make blank-project creation usable without native browser prompts",
+      "why": "Live in-app browser acceptance found New blank design focused but created no project: App.tsx uses window.prompt, and the embedded surface exposed no usable dialog. Replace this with an accessible inline named-project form shared by existing entry points, retain cancel and visible errors, preserve swimmer creation and all existing tools, prevent duplicate requests while pending, and keep a successfully created project accessible if refreshing the project list fails. Validate actual UI submit/cancel/failure/retry behavior and live browser creation/reload. This is a concrete P1 usability repair, independent of numerical validation.",
+      "status": "todo",
+      "source": "plan"
+    },
+    {
+      "id": 329,
+      "seq": 329,
+      "front": false,
+      "kind": "fix",
+      "title": "Reconcile draft and mesh cell-shape regression premises with authored bounds",
+      "why": "Resumed default gate after #327 passes groups 2 and 3 but group 4 fails two historical numerical fixtures: tests/test_draft.py::test_the_minimum_overshoots_where_the_percentile_is_exact and test_envelope_cell_shape.py expected elongation1.63 now1.666667. Reproduce actual geometry/lattice premises, preserve independent geometry checks and mutation-sensitive behavior, and repair genuine production defects if present. Authored bounds must remain complete; do not restore sampled clipping to match old numbers. Resume remaining default groups and record exact source coverage.",
       "status": "todo",
       "source": "plan"
     }

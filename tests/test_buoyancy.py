@@ -57,6 +57,15 @@ def _hollow_cube(cavity_z: float, material=DENSE):
         mfield.uniform(material))
 
 
+# Frozen sampling domains for historical lattice-phase regressions. These are
+# explicit analysis inputs, not automatic-bound estimates or accuracy claims.
+# Authored bounds intentionally changed the default lattice in #321.
+ARM_REGRESSION_BOUNDS = ((-10.16210739614995, -10.16210739614995, -20.36406619385343),
+                         (10.16210739614995, 10.16210739614995, 20.36406619385342))
+CUBE_REGRESSION_BOUNDS = ((-10.364741641337385,) * 3,
+                          (10.364741641337384,) * 3)
+
+
 class TestAgainstClosedForm:
 
     def test_a_uniform_sphere_has_its_centre_of_buoyancy_at_its_centre_of_mass(self):
@@ -797,32 +806,32 @@ class TestBallastTrimReachesTheBrowser:
             "empty list and its export links vanish")
         assert "ballast_trim" in msg["retained"], msg["retained"]
 
+    @pytest.mark.parametrize("bounds", [None, ARM_REGRESSION_BOUNDS],
+                             ids=["authored-domain", "historical-lattice"])
     def test_every_attitude_branch_renders_its_own_state(
-            self, tmp_path, monkeypatch):
-        """#217's branch table, on a part with a REAL righting arm.
+            self, tmp_path, monkeypatch, bounds):
+        """Real-grid branch coverage, independent of automatic lattice phase.
 
-        The previous version ran on a uniform box whose separation is ~1e-16.
-        On that part `ballast_depth_limit_mm` and `reachable_separation_mm`
-        differ by the separation -- i.e. by nothing -- and both format to the
-        same "14.583"/"14.740". So an assertion naming those strings passed
-        whichever quantity the note printed, and #214 shipped a note that
-        bracketed the target with the depth limits when feasibility is
-        `target < separation + limit`. Three highs in this handler were the
-        same mistake: the right case identified, the wrong numbers named for
-        it. A test that cannot tell two quantities apart cannot catch that.
-
-        This part has a 1.47mm righting arm, so separation, limit and reachable
-        are all distinct -- 1.47 / 18.2 / 19.6 -- and each assertion below
-        fails if the note names a different one.
+        Readings are measured before exercising the wire handler. Targets are
+        chosen inside their distinct brackets; reported numbers must identify
+        the correct measured quantity, not the depth in a separation sentence.
         """
         part = (sc.box((20.0, 20.0, 40.0))
                 - sc.sphere(8.0, center=(0.0, 0.0, 10.0))).with_material(
             mfield.uniform(DENSE))
 
+        measured = [buoyancy(part, resolution=r, bounds=bounds) for r in (32, 48)]
+        separations = [v.separation_mm for v in measured]
+        reachable = [v.separation_mm + v.ballast_depth_limit_mm for v in measured]
+        limits = [v.ballast_depth_limit_mm for v in measured]
+        assert abs(separations[1] - separations[0]) > 1e-3
+        assert abs(reachable[1] - reachable[0]) > .1
+        assert min(separations) > 1.0
+
         def run(target):
             msg = self._inject(tmp_path, monkeypatch, f"b{target}", part,
                                {"resolutions": [32, 48],
-                                "target_separation_mm": target})
+                                "target_separation_mm": target, "bounds": bounds})
             assert msg["type"] == "analysis", msg
             note = [n for n in msg["notes"] if n.startswith("Attitude:")]
             assert len(note) == 1, msg["notes"]
@@ -833,15 +842,8 @@ class TestBallastTrimReachesTheBrowser:
         assert "already at or past" in note
         assert q["value"] == 0.0 and q["trustworthy"] is True
 
-        # FEASIBLE on both: a mass and a band. NOT trustworthy, and that is
-        # correct rather than a defect -- on this part the upright mass moves
-        # 2.75% between the two grids, above the 2% threshold. It does not
-        # converge at the shipped defaults either (2.76% at [64,96]), and the
-        # movement is not monotonic, because the dominant input is the depth
-        # limit: a cell-centre extremum that jitters with lattice phase rather
-        # than an integral that settles. Filed separately. The uniform box row
-        # in the floor test covers the trustworthy-FEASIBLE case; this part
-        # cannot, and pretending otherwise is what the old fixture did.
+        # FEASIBLE on both: a mass and an observed two-grid band. This
+        # fixture's mass varies by more than the existing numerical threshold.
         msg, q, note = run(10.0)
         assert "placed" in note and "below the centre of mass" in note
         assert q["value"] > 0.0
@@ -849,7 +851,7 @@ class TestBallastTrimReachesTheBrowser:
             "the band is what makes the refusal legible -- without it the "
             "user sees only a bare untrustworthy mark")
         assert q["trustworthy"] is False, (
-            "2.75% against a 2% threshold; if this ever passes, either the "
+            "the measured ballast gap exceeds the 2% threshold; either the "
             "threshold moved or the depth limit started converging")
 
         # INFEASIBLE on both: 0.0 is the ABSENCE of an answer.
@@ -859,20 +861,15 @@ class TestBallastTrimReachesTheBrowser:
 
         # Straddling the SEPARATION: the note names the separations, and the
         # target really does lie between them.
-        msg, q, note = run(1.48)
+        msg, q, note = run(sum(separations) / 2)
         assert "about the TARGET" in note, note
-        assert "1.472" in note and "1.494" in note, note
-        assert "18.1" not in note and "19.6" not in note, (
-            "this disagreement is bracketed by the separations; naming the "
-            "limits or the reachable separations is the #214 defect")
+        assert all(f"{value:+.4g}mm" in note for value in separations), note
+        assert all(f"{value:+.4g}mm" not in note for value in limits + reachable), note
         assert q["trustworthy"] is False and q["uncertainty"] is not None
 
-        # Straddling the REACHABLE separation. This is #214: the note used to
-        # print the depth limits, 18.173 and 18.391, and assert a target of
-        # 19.76 fell between them. It does not -- it is above both.
-        msg, q, note = run(19.7647)
-        assert "19.65" in note or "19.64" in note, note
-        assert "19.88" in note, note
+        # Straddling the reachable separation, not the ballast depth alone.
+        msg, q, note = run(sum(reachable) / 2)
+        assert all(f"{value:+.4g}mm" in note for value in reachable), note
         # The PHYSICS, not just the numbers. A point ballast has no volume and
         # cannot move the centre of buoyancy; it lowers the centre of mass, and
         # this figure is the separation that results. The note said "lift the
@@ -886,11 +883,7 @@ class TestBallastTrimReachesTheBrowser:
             "number is a separation, and naming it a position invites the "
             "reader to place something at that height")
 
-        assert "18.17" not in note and "18.39" not in note, (
-            "feasibility is `target < separation + limit`, so the bracket is "
-            "the reachable separation; the depth limits do not bracket this "
-            "target at all and telling the user to clear them sends them to "
-            "an infeasible margin")
+        assert all(f"{value:+.4g}mm" not in note for value in limits), note
         assert q["trustworthy"] is False and q["uncertainty"] is None
 
     def test_the_advice_in_the_reachable_straddle_note_is_actually_reachable(
@@ -914,9 +907,14 @@ class TestBallastTrimReachesTheBrowser:
         part = (sc.box((20.0, 20.0, 40.0))
                 - sc.sphere(8.0, center=(0.0, 0.0, 10.0))).with_material(
             mfield.uniform(DENSE))
+        readings = [buoyancy(part, resolution=r, bounds=ARM_REGRESSION_BOUNDS)
+                    for r in (32, 48)]
+        reach = [v.separation_mm + v.ballast_depth_limit_mm for v in readings]
+        assert min(reach) < 19.7647 < max(reach), "premise: grids straddle reach"
         msg = self._inject(tmp_path, monkeypatch, "advice", part,
                            {"resolutions": [32, 48],
-                            "target_separation_mm": 19.7647})
+                            "target_separation_mm": 19.7647,
+                            "bounds": ARM_REGRESSION_BOUNDS})
         import re
 
         note = [n for n in msg["notes"] if n.startswith("Attitude:")][0]
@@ -928,7 +926,8 @@ class TestBallastTrimReachesTheBrowser:
 
         follow = self._inject(tmp_path, monkeypatch, "advice2", part,
                               {"resolutions": [32, 48],
-                               "target_separation_mm": suggested})
+                               "target_separation_mm": suggested,
+                               "bounds": ARM_REGRESSION_BOUNDS})
         followed = [n for n in follow["notes"] if n.startswith("Attitude:")][0]
         assert "UNDETERMINED" not in followed, (
             f"the note offered {suggested}mm as reachable by both grids; "
@@ -940,9 +939,14 @@ class TestBallastTrimReachesTheBrowser:
         # the part's mass, which is not an answer a user can act on.
         mass = self._quantity(follow, "hang upright")["value"]
         assert mass > 0.0, follow["quantities"]
-        assert mass < 200.0, (
-            f"the suggestion promised a ballast no heavier than the part, and "
-            f"the part is about 28 g; this asks for {mass:,.1f} g")
+        for reading in readings:
+            prediction = trim(reading, target_separation_mm=suggested)
+            assert prediction.upright_feasible
+            assert 0 < prediction.upright_mass_g <= reading.weight_n / GRAVITY_M_S2 * 1000
+        part_mass = readings[1].weight_n / GRAVITY_M_S2 * 1000
+        assert mass <= part_mass, (
+            f"the suggestion promised ballast no heavier than the {part_mass:g} g "
+            f"part; this asks for {mass:g} g")
 
     def test_the_attitude_state_is_exclusive_by_construction(self):
         """`already` and `feasible` cannot both hold, and it is asserted.
@@ -1060,18 +1064,19 @@ class TestWhatItCannotSee:
             "and the answer it ships is about half the truth")
 
     def test_the_sealed_volume_error_is_not_one_signed(self):
-        """The envelope runs HIGH on coarse grids and low on fine ones.
+        """An explicit lattice makes the envelope run high, then low.
 
         The first version of this feature carried the cavity's error on the
         envelope and concluded the sealed reading always understates buoyancy,
-        "safe in that direction". At resolution 32 — which the wire tests
-        themselves use — it runs the other way.
+        "safe in that direction". On this frozen domain resolution 32 runs the other way. The
+        current authored default domain is a different lattice; neither choice
+        establishes a one-sided error bound.
         """
         part = _hollow_cube(+3.0)
         truth = 8000.0
 
-        coarse = displaced_volume(part, resolution=32).envelope_mm3
-        fine = displaced_volume(part, resolution=64).envelope_mm3
+        coarse = displaced_volume(part, resolution=32, bounds=CUBE_REGRESSION_BOUNDS).envelope_mm3
+        fine = displaced_volume(part, resolution=64, bounds=CUBE_REGRESSION_BOUNDS).envelope_mm3
 
         assert coarse > truth, "coarse grids overstate the displaced volume"
         assert fine < truth, "fine grids understate it"
@@ -1158,8 +1163,14 @@ class TestTheTrustMarksMeanSomething(TestItReachesTheApp):
         part = (sc.box((20.0, 20.0, 20.0))
                 - sc.sphere(9.0, center=(0.0, 0.0, 0.5))).with_material(
             mfield.uniform(DENSE))
+        readings = [buoyancy(part, resolution=r, bounds=CUBE_REGRESSION_BOUNDS)
+                    for r in (32, 48)]
+        assert [v.cavity_count for v in readings] == [0, 1]
+        assert [v.wall_unresolved for v in readings] == [True, False]
+        assert abs(readings[0].separation_mm) < 1e-9
+        assert readings[1].separation_mm > .3
         msg = self._inject(tmp_path, monkeypatch, "leak", part,
-                           {"resolutions": [32, 48]})
+                           {"resolutions": [32, 48], "bounds": CUBE_REGRESSION_BOUNDS})
 
         assert msg["type"] == "analysis", msg
         separation = self._quantity(msg, "above centre of mass")
