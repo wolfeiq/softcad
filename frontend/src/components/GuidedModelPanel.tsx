@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useState } from 'react'
 import { listMaterials } from '../api'
 import { dimensionEdit, recognizeGuidedSwimmer, wallThicknesses, type DimensionGroup, type GuidedSwimmer } from '../guidedModel'
-import { useDocStore } from '../store'
+import { projectBusy, useDocStore } from '../store'
 import type { MaterialPreset } from '../types'
 import './guidedModel.css'
 
@@ -94,9 +94,7 @@ export default function GuidedModelPanel({ onCreateSwimmer, creating, onContinue
   const rootId = useDocStore((state) => state.rootId)
   const status = useDocStore((state) => state.status)
   const projectName = useDocStore((state) => state.projectName)
-  const solving = useDocStore((state) => state.solving)
-  const animating = useDocStore((state) => state.animating)
-  const analysisRunning = useDocStore((state) => state.analysisRunning)
+  const computing = useDocStore(projectBusy)
   const setParam = useDocStore((state) => state.setParam)
   const errorMessage = useDocStore((state) => state.errorMessage)
   const [materials, setMaterials] = useState<MaterialPreset[]>([])
@@ -117,7 +115,7 @@ export default function GuidedModelPanel({ onCreateSwimmer, creating, onContinue
 
   const { model, reason } = recognizeGuidedSwimmer(nodes, order, rootId)
   const connected = status === 'connected'
-  const busy = creating || solving || animating || analysisRunning
+  const busy = creating || computing
   const disabled = !connected || busy
   const hasBody = !!rootId && order.length > 0
   const invalid = model !== null && Object.values(invalidFields).some(Boolean)

@@ -4308,7 +4308,7 @@
       "kind": "fix",
       "title": "Coordinate HTTP fabrication jobs with WebSocket calculations",
       "why": "FabricationChecks maintains busy state locally and disables export siblings, but a rod or structural solve started afterward sees no store analysisRunning flag and can overlap HTTP wall/shrinkage work. The opposite start order is guarded. Share backend job coordination and expose the state to all panels; test both launch orders, cancellation and multiple clients. Included in completion plan P0.",
-      "status": "todo",
+      "status": "in_progress",
       "source": "auditor",
       "severity": "medium",
       "evidence": "frontend/src/components/FabricationChecks.tsx uses local busy/setBusy and onBusyChange; RodPanel and Toolbar consult only useDocStore solving/animating/analysisRunning; export.py wall/shrinkage handlers do not acquire the WebSocket worker guard."

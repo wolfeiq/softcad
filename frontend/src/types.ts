@@ -21,6 +21,22 @@ export interface FeatureNodeData {
 export interface ResponseContext {
   revision?: number
   request_id?: string | null
+  job_id?: string | null
+}
+
+export interface ProjectJob {
+  id: string
+  request_id: string | null
+  kind: string
+  state: 'running' | 'cancelling'
+  revision: number
+}
+
+export interface JobStateMessage extends ResponseContext {
+  type: 'job_state'
+  job: ProjectJob | null
+  generation: number
+  revision: number
 }
 
 export interface DocumentMessage extends ResponseContext {
@@ -33,6 +49,8 @@ export interface DocumentMessage extends ResponseContext {
    *  that states its own design limit (a gripper whose fingers will not
    *  close) used to write that only to the server log. */
   notes?: Record<string, string[]>
+  job?: ProjectJob | null
+  generation?: number
 }
 
 export interface MeshMessage extends ResponseContext {
@@ -172,6 +190,7 @@ export interface SolveStartedMessage extends ResponseContext {
 
 export type ServerMessage =
   | DocumentMessage
+  | JobStateMessage
   | AnalysisMessage
   | CancelledMessage
   | AnalysisProgressMessage
@@ -317,4 +336,6 @@ export interface CancelledMessage extends ResponseContext {
   type: 'cancelled'
   kind: string | null
   was_running: boolean
+  job?: ProjectJob | null
+  generation?: number
 }

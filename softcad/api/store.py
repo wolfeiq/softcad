@@ -103,7 +103,13 @@ class ProjectRecord:
         # must not revive a computation started before an intervening edit.
         self.revision = 0
         self.connections: set = set()
+        self.job_connections: set = set()
         self.active_job: Optional[dict] = None
+        self.job_generation = 0
+        # Request IDs are unique within this in-memory project session. A
+        # cancellation that precedes HTTP admission must survive until that
+        # request arrives. Neither this set nor jobs persist across restart.
+        self.cancelled_requests: set[str] = set()
         self._history: List[str] = [document.to_json()]
         self._index = 0
         #: The most recent solve, or None. `_send_solve` used to compute the

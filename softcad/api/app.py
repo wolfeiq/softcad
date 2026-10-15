@@ -21,6 +21,9 @@ app.add_middleware(
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition", "X-Job-ID", "X-Project-Revision", "X-Undercut-Fraction",
+                    "X-Moldable", "X-Inserts-Seated", "X-Seats-Reachable",
+                    "X-Shrinkage-Kind", "X-Linear-Shrinkage", "X-Scale-Factor"],
 )
 
 app.include_router(router)

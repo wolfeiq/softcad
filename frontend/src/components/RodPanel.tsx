@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useDocStore } from '../store'
+import { projectBusy, useDocStore } from '../store'
 import { buildRodRequest, DEFAULT_ROD_INPUTS, rodPlot, rodSetupIssue, type RodInputs } from '../rodInputs'
 import type { AnalysisMessage, AnalysisSeries } from '../types'
 import './rodPanel.css'
@@ -80,8 +80,6 @@ export default function RodPanel({ onEditModel }: { onEditModel?: () => void }) 
   const projectId = useDocStore((state) => state.projectId)
   const analysis = useDocStore((state) => state.analysis)
   const running = useDocStore((state) => state.analysisRunning)
-  const solving = useDocStore((state) => state.solving)
-  const animating = useDocStore((state) => state.animating)
   const progress = useDocStore((state) => state.analysisProgress)
   const error = useDocStore((state) => state.errorMessage)
   const runAnalysis = useDocStore((state) => state.runAnalysis)
@@ -93,7 +91,7 @@ export default function RodPanel({ onEditModel }: { onEditModel?: () => void }) 
   const setupIssue = boundaryIssue || (!mesh ? 'Wait for the model preview to finish before running this analysis.'
     : !mesh.stiffness?.length ? 'Assign a Material or Gradient to the active model using Materials & loads. Rod deflection needs its stiffness and density.' : null)
   const connected = status === 'connected' && !!projectId
-  const busy = running || solving || animating
+  const busy = useDocStore(projectBusy)
   const result = analysis?.kind === 'rod' ? analysis : null
   const hasRetainedRod = analysis?.retained.includes('rod')
 
@@ -132,7 +130,7 @@ export default function RodPanel({ onEditModel }: { onEditModel?: () => void }) 
     {request.error && <p className="rod-panel-warning" role="alert">{request.error}</p>}
     <button type="button" className="rod-panel-primary" disabled={!connected || busy || !!setupIssue || !!request.error} onClick={start}>Run rod analysis</button>
     {busy && <div className="rod-panel-pending" role="status">
-      <p>A calculation is running{running && progress ? ` (${progress.done} / ${progress.total})` : ''}. Its result will appear when it finishes.</p>
+      <p>A project calculation is running{running && progress ? ` (${progress.done} / ${progress.total})` : ''}. See the project job status above.</p>
       <button type="button" onClick={cancel}>Stop calculation</button>
     </div>}
     {error && <p className="rod-panel-warning" role="alert">{error}</p>}

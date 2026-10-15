@@ -10715,3 +10715,97 @@ numerical magnitude and physical capsize resistance not validated. The guided
 form retained all six analyses, advanced settings and HTML/Markdown report links.
 Keyboard activation completed the live workflow. Screenshot:
 `.solve-tier/ui/gm-262-result.png`. No model dimensions were changed.
+
+### 2026-10-15 — #310 shared fabrication/calculation jobs (validation checkpoint)
+
+Claimed #310 after independent triage confirmed the HTTP/WS overlap. The current
+user-approved completion plan explicitly puts this task next, overriding the
+older feature-due queue recommendation. Churn was below the repair threshold.
+
+Computational HTTP exports now reserve the same project job as WebSocket
+calculations, compile a separate document snapshot, and use the same single
+numerical executor. This covers STL, USD, undercuts, mold ZIP, volume slices,
+minimum wall and percentage shrinkage. Retained report rendering stays available.
+Cancellation discards queued computation where possible, suppresses publication,
+and keeps running native work in a visible cancelling state until it drains.
+Edits, including edit then undo, cannot revive an old result. Request IDs also
+prevent a cancel that arrives before HTTP admission from being lost. This state
+is in-memory, not durable revision history.
+
+The app has project-wide busy controls and a cancellation banner, including jobs
+started by another viewer. All seven existing computational export controls use
+checked responses; file exports additionally use guarded Blob downloads. The response's session revision
+and job ID are checked, followed by an input-epoch check after consuming its body.
+The WebSocket app opts into job notifications with `?jobs=1`; legacy clients
+retain their existing progress/result sequence. Cancellation acknowledgements
+carry authoritative state/generation so delayed messages cannot revive a spinner.
+
+Validation completed so far (one Softcad numerical test process at a time, with
+OMP/OPENBLAS/MKL thread counts set to 1):
+- Focused coordination/lifecycle suite: 40 passed, one Windows symlink-permission
+  skip in 9.23s (`.solve-tier/jobs-310-focused.log`).
+- After the acknowledgement update, 19 controlled-worker wire tests plus three
+  existing UI-route checks: 22 passed in 3.85s
+  (`.solve-tier/jobs-310-final-light.log`).
+- Original export handler from 8510beb restored in memory: the overlap regression
+  failed as intended (HTTP 200 where conflict 409 is required). Restoring live
+  document lookup failed the snapshot regression (+1 mm became -4 mm at the
+  probe point after editing the box). Disabling queued-future cancellation failed
+  the no-computation-after-cancel regression (two worker calls rather than one).
+  Logs: `jobs-310-historical.log`, `jobs-310-snapshot-mutation.log`, and
+  `jobs-310-queued-mutation.log` under `.solve-tier`. The first historical harness
+  attempt retained FastAPI's included router and was rejected as invalid evidence;
+  the recorded successful mutation replaces that router explicitly.
+- Existing API/export suite completed: 126 passed and two source-string UI-route
+  assertions failed, 46 marked cases deselected, in 139.46s. Those assertions
+  referenced URLs moved into the shared request helper; they now check the
+  dispatched operation and shared URL, and pass in the lightweight rerun above.
+- Frontend `npm run check`, `npm run build`, and `npm run lint` passed after the
+  final protocol and ownership changes. Twenty new checks exercise the actual store, all seven
+  button/form handlers and HTTP dispatches, stale downloads, project changes,
+  reordered cancellations and rendered status. Four in-memory mutations were
+  detected: removing the final download freshness check, removing shared busy
+  gating, restoring global cancellation during remote invalidation, and letting
+  old HTTP cleanup cancel a newer foreign job. The ownership cases were found in
+  independent review and repaired before the full gate. Logs:
+  `.solve-tier/jobs-310-frontend-check.log`, `jobs-310-frontend-build.log`, and
+  `jobs-310-frontend-lint.log`. The existing Vite bundle-size warning remains.
+- Collection: 2,069 total; 1,874 default and 195 marked slow/solve cases. README
+  counts updated. Collection does not mean those tests have all been rerun.
+
+The full default gate, gripper example, final claim check, commit and postcommit
+reconciliation remain pending. An unrelated project already had an active heavy
+numerical Python worker when process inspection identified it. No further heavy
+Softcad validation is being started while that workload runs. The API/export
+suite produced a complete pytest summary; its results above are from completed
+tests, not a passing full gate. Source and lightweight
+review can continue. Resume #310 before claiming another task; the staged delivery
+order after it is P1 intent/environment and durable revision identity.
+
+Independent source audit after the ownership repair returned no findings. The
+remaining numerical gate can resume via `.solve-tier/gate_310.py` once the other
+heavy workload has stopped, followed by the gripper example, final claim check,
+local commit and postcommit audit. Read-only P1 preparation is saved in
+`.solve-tier/p1-preparation.md`; no P1 implementation or claim has started.
+
+At 06:25 UTC the external worker had exited and the default gate resumed.
+Its first batch completed with 527 passed, one Windows symlink-permission skip,
+and 64 deselected in 291.66s of pytest time (315.25s including process startup).
+Evidence: `.solve-tier/p0-jobs-20261015/default-0.log` and
+`default-results.json`. A new external numerical worker started during this run.
+After identifying it, only the verified Softcad gate and test processes were
+stopped. Batch two is incomplete; it is not counted as passing. The first batch
+is retained for resumption. The ignored local gate runner now checks for other
+Python processes before each batch and every 15 seconds while waiting; it stops
+its own test process tree if a competing process appears. This reduces overlap
+but is not a machine-wide lock and cannot prevent another task from starting.
+The full gate, gripper example and commit remain pending.
+
+At 08:21 UTC the user explicitly requested continued building after being told
+that implementation was waiting behind other projects' numerical work. Preserve
+#310 as a local checkpoint with incomplete release validation, then continue the
+P1 software foundation. This delivery decision overrides the local loop's
+full-gate-before-commit sequencing; it does not waive the remaining tests or mark
+#310 complete. Only lightweight, non-numerical checks may run while the competing
+simulation is active. The full default gate must be refreshed for subsequent
+source changes; the saved first batch describes the #310 checkpoint only.

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { useDocStore } from '../store'
+import { projectBusy, useDocStore, type HttpJob } from '../store'
+import { downloadProjectBlob, projectResponse } from '../projectRequests'
 import {
   readWallReport, sameFabricationDocument, shrinkageRequest, wallRequest, wallVerdict,
   type FabricationDocument, type WallReport,
@@ -9,17 +10,8 @@ import './fabricationChecks.css'
 type Operation = 'wall' | 'shrinkage'
 interface RequestContext {
   document: FabricationDocument
-  controller: AbortController
+  job: HttpJob
   operation: Operation
-}
-
-async function responseError(response: Response): Promise<string> {
-  try {
-    const body = await response.json()
-    return typeof body.detail === 'string' ? body.detail : `Request failed (${response.status}): ${JSON.stringify(body.detail ?? body)}`
-  } catch {
-    return `Request failed (${response.status}). Try again.`
-  }
 }
 
 const mm = (value: number) => `${value.toLocaleString(undefined, { maximumSignificantDigits: 5 })} mm`
@@ -32,8 +24,11 @@ export default function FabricationChecks({ disabled = false, onBusyChange }: {
   const nodes = useDocStore((s) => s.nodes)
   const rootId = useDocStore((s) => s.rootId)
   const status = useDocStore((s) => s.status)
+  const epoch = useDocStore((s) => s.documentEpoch)
+  const pendingEdits = useDocStore((s) => s.pendingEdits)
+  const revision = useDocStore((s) => s.documentRevision)
   const hasMesh = useDocStore((s) => s.mesh !== null)
-  const computing = useDocStore((s) => s.solving || s.animating || s.analysisRunning)
+  const computing = useDocStore(projectBusy)
   const [minimum, setMinimum] = useState('')
   const [wallResolution, setWallResolution] = useState('64')
   const [percent, setPercent] = useState('')
@@ -52,9 +47,9 @@ export default function FabricationChecks({ disabled = false, onBusyChange }: {
 
   useEffect(() => {
     const unsubscribe = useDocStore.subscribe((next, previous) => {
-      if (next.projectId !== previous.projectId || next.nodes !== previous.nodes
+      if (next.documentEpoch !== previous.documentEpoch || next.projectId !== previous.projectId || next.nodes !== previous.nodes
         || next.rootId !== previous.rootId || next.status !== previous.status) {
-        active.current?.controller.abort()
+        active.current?.job.cancel()
         active.current = null
         setBusy(null)
         setWall(null)
@@ -64,21 +59,25 @@ export default function FabricationChecks({ disabled = false, onBusyChange }: {
     })
     return () => {
       unsubscribe()
-      active.current?.controller.abort()
+      active.current?.job.cancel()
       active.current = null
     }
   }, [])
 
-  const current = { projectId, nodes, rootId, status }
+  const current = { projectId, nodes, rootId, status, epoch }
   const visibleWall = wall && sameFabricationDocument(wall.document, current) ? wall.report : null
   const visibleDownload = download && sameFabricationDocument(download.document, current) ? download : null
-  const unavailable = disabled || busy !== null || computing || status !== 'connected' || !projectId || !rootId || !hasMesh
+  const unavailable = disabled || busy !== null || computing || !!pendingEdits || revision === null
+    || status !== 'connected' || !projectId || !rootId || !hasMesh
 
   function begin(operation: Operation): RequestContext | null {
     const state = useDocStore.getState()
     if (unavailable || state.status !== 'connected' || !state.projectId || !state.rootId || !state.mesh) return null
-    const context = { document: { projectId: state.projectId, nodes: state.nodes, rootId: state.rootId, status: state.status },
-      controller: new AbortController(), operation }
+    let job: HttpJob
+    try { job = state.beginHttpJob(operation) }
+    catch (caught) { setError((caught as Error).message); return null }
+    const context = { document: { projectId: state.projectId, nodes: state.nodes, rootId: state.rootId, status: state.status,
+      epoch: state.documentEpoch }, job, operation }
     active.current = context
     setBusy(operation)
     setError(null)
@@ -86,17 +85,13 @@ export default function FabricationChecks({ disabled = false, onBusyChange }: {
   }
 
   function isCurrent(context: RequestContext) {
-    return active.current === context && !context.controller.signal.aborted
-      && sameFabricationDocument(context.document, useDocStore.getState())
+    const state = useDocStore.getState()
+    return active.current === context && context.job.isCurrent()
+      && sameFabricationDocument(context.document, { ...state, epoch: state.documentEpoch })
   }
 
   async function post(context: RequestContext, body: unknown) {
-    const response = await fetch(`/export/${context.document.projectId}/${context.operation}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-      signal: context.controller.signal,
-    })
-    if (!response.ok) throw new Error(await responseError(response))
-    return response
+    return projectResponse(context.job, context.operation, body)
   }
 
   function finish(context: RequestContext, caught?: unknown) {
@@ -107,6 +102,7 @@ export default function FabricationChecks({ disabled = false, onBusyChange }: {
       active.current = null
       setBusy(null)
     }
+    context.job.finish()
   }
 
   async function checkWall() {
@@ -143,14 +139,8 @@ export default function FabricationChecks({ disabled = false, onBusyChange }: {
         || response.headers.get('X-Shrinkage-Kind') !== body.kind) {
         throw new Error('The export did not return consistent shrinkage settings. No file was downloaded.')
       }
-      const blob = await response.blob()
+      await downloadProjectBlob(context.job, response, `${context.document.projectId}_${body.kind}_${requestedPercent}pct_compensated.stl`)
       if (isCurrent(context)) {
-        const url = URL.createObjectURL(blob)
-        const link = document.createElement('a')
-        link.href = url
-        link.download = `${context.document.projectId}_${body.kind}_${requestedPercent}pct_compensated.stl`
-        link.click()
-        setTimeout(() => URL.revokeObjectURL(url), 10_000)
         setDownload({ document: context.document, factor, linear, kind: body.kind, percent: requestedPercent })
       }
       finish(context)

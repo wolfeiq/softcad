@@ -100,3 +100,8 @@
   .workspace-view-hint { font-size: 10px; }
   .workspace-view-hint span { padding: 0 2px; }
 }
+.workspace-job { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 24px; background: #f5ebd2; color: #3f3726; border-bottom: 1px solid #ddc99b; }
+.workspace-job > div { display: grid; gap: 4px; }
+.workspace-job span { font-size: 13px; }
+.workspace-job button { flex-shrink: 0; }
+@media (max-width: 600px) { .workspace-job { align-items: flex-start; flex-direction: column; padding: 12px 16px; } }

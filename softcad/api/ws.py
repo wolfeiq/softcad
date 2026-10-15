@@ -8,9 +8,6 @@ undo snapshot and disk save; `commit: true` (drag release) persists.
 from __future__ import annotations
 
 import asyncio
-import contextvars
-from concurrent.futures import ThreadPoolExecutor
-from functools import partial
 import json
 import logging
 import math
@@ -28,21 +25,11 @@ from ..sim.boundary import AppliedLoad, AppliedPressure, FixedSupport, Gravity
 from ..sim.tetmesh import outer_surface_faces, tetrahedralize
 from ..sim.xpbd import DEFAULT_QUALITY, XPBDSolver
 from ..tree.nodes import NODE_TYPES
-from ..tree.document import Document
 from .store import FittedMaterial, ProjectRecord, SolveSnapshot, store
+from . import jobs
+from .jobs import run_in_worker as _run_in_worker
 
 _log = logging.getLogger(__name__)
-_WORKERS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="softcad-analysis")
-
-
-async def _run_in_worker(fn, *args, **kwargs):
-    # Cancelling an await cannot stop native solver code already running.
-    # One worker bounds resource use even if a user cancels and starts again.
-    # Cancellation attempts to discard queued work, but it may already start
-    # before cancellation reaches the executor. Snapshots isolate that work;
-    # _JobSocket suppresses its cancelled results and progress.
-    return await asyncio.get_running_loop().run_in_executor(
-        _WORKERS, contextvars.copy_context().run, partial(fn, *args, **kwargs))
 
 LIVE_RESOLUTION = (48, 48, 48)
 SOLVE_RESOLUTION = 8
@@ -91,6 +78,10 @@ async def handle_ws(websocket: WebSocket, project_id: str) -> None:
     # would edit a node the document does not have yet.
     job: dict = {"task": None, "kind": None}
     record.connections.add(websocket)
+    # Existing clients retain their established progress/result ordering.
+    # The current UI opts into cross-client coordination notifications.
+    if websocket.query_params.get("jobs") == "1":
+        record.job_connections.add(websocket)
 
     try:
         await _send_document(_ResponseSocket(websocket, record), record)
@@ -108,7 +99,8 @@ async def handle_ws(websocket: WebSocket, project_id: str) -> None:
                 continue
             mtype = msg.get("type")
             if mtype == "cancel":
-                await _cancel_job(_ResponseSocket(websocket, record, msg.get("request_id")), job)
+                await _cancel_job(_ResponseSocket(websocket, record, msg.get("request_id")),
+                                  job, msg.get("job_id"))
                 continue
 
             if mtype in LONG_RUNNING:
@@ -120,12 +112,12 @@ async def handle_ws(websocket: WebSocket, project_id: str) -> None:
         pass
     finally:
         record.connections.discard(websocket)
+        record.job_connections.discard(websocket)
         # A disconnected client cannot read the result, and the job holds a
         # reference to the record it was solving.
-        task = job.get("task")
-        if task is not None and not task.done():
-            job.get("execution", {})["cancelled"] = True
-            task.cancel()
+        execution = job.get("execution")
+        if execution is not None:
+            await jobs.cancel(record, execution)
 
 
 #: Message kinds run off the receive loop, so the socket keeps reading.
@@ -166,9 +158,7 @@ class _JobSocket(_ResponseSocket):
         self.source = source
 
     def current(self):
-        return (not self.execution["cancelled"]
-                and self.record.revision == self.working.revision
-                and self.record.document.to_json() == self.source)
+        return jobs.current(self.record, self.execution)
 
     async def send_json(self, payload):
         if not self.current():
@@ -180,21 +170,24 @@ class _JobSocket(_ResponseSocket):
             self.record.last_report = self.working.last_report
             self.record.reports = dict(self.working.reports)
             self.record.fitted_materials = dict(self.working.fitted_materials)
-        await super().send_json(payload)
+        await super().send_json({**payload, "job_id": self.execution["id"]})
 
 
 async def _broadcast_edit(websocket, record, msg):
     """Invalidate every viewer of a project, including jobs on other sockets."""
     execution = record.active_job
-    if execution and not execution["task"].done() and not execution["cancelled"]:
-        execution["cancelled"] = True
-        execution["task"].cancel()
+    if execution and not execution["cancelled"]:
+        await jobs.cancel(record, execution)
+        owner = execution.get("socket")
         try:
-            await _ResponseSocket(execution["socket"], record, execution["request_id"]).send_json({
-                "type": "cancelled", "kind": execution["kind"], "was_running": True,
-            })
+            if owner is not None:
+                await _ResponseSocket(owner, record, execution["request_id"]).send_json({
+                    "type": "cancelled", "kind": execution["kind"], "was_running": True,
+                    "job_id": execution["id"],
+                    **jobs.state(record),
+                })
         except (WebSocketDisconnect, RuntimeError):
-            record.connections.discard(execution["socket"])
+            record.connections.discard(owner)
     sender = websocket.websocket if isinstance(websocket, _ResponseSocket) else websocket
     targets = list(record.connections) or [sender]
     for target in targets:
@@ -211,21 +204,32 @@ async def _broadcast_edit(websocket, record, msg):
             record.connections.discard(target)
 
 
-async def _cancel_job(websocket: WebSocket, job: dict) -> None:
-    task = job.get("task")
+async def _cancel_job(websocket: WebSocket, job: dict, job_id=None) -> None:
+    record = websocket.record
     requested = getattr(websocket, "request_id", None)
-    execution = job.get("execution", {})
-    if requested is not None and requested != execution.get("request_id"):
-        await websocket.send_json({"type": "cancelled", "kind": None, "was_running": False})
+    execution = record.active_job
+    matches = execution is not None and (
+        execution["id"] == job_id if job_id is not None else
+        execution["request_id"] == requested if requested is not None else
+        execution is job.get("execution"))
+    if not matches:
+        if requested is not None and job_id is None:
+            jobs.remember_cancel(record, requested)
+        await websocket.send_json({"type": "cancelled", "kind": None,
+                                   "was_running": False, "job_id": job_id,
+                                   **jobs.state(record)})
         return
-    if task is None or task.done():
-        await websocket.send_json({"type": "cancelled", "kind": None, "was_running": False})
-        return
-    kind = job.get("kind")
-    execution["cancelled"] = True
-    task.cancel()
-    await websocket.send_json({"type": "cancelled", "kind": kind, "was_running": True,
-                               "request_id": execution.get("request_id")})
+    await jobs.cancel(record, execution)
+    payload = {"type": "cancelled", "kind": execution["kind"], "was_running": True,
+               "request_id": execution["request_id"], "job_id": execution["id"],
+               **jobs.state(record)}
+    await websocket.send_json(payload)
+    owner = execution.get("socket")
+    if owner is not None and owner is not websocket.websocket:
+        try:
+            await _ResponseSocket(owner, record).send_json({**payload, **jobs.state(record)})
+        except (WebSocketDisconnect, RuntimeError):
+            record.connections.discard(owner)
 
 
 async def _start_job(websocket: WebSocket, record: ProjectRecord, msg: dict, job: dict) -> None:
@@ -235,30 +239,21 @@ async def _start_job(websocket: WebSocket, record: ProjectRecord, msg: dict, job
     immutable document copy and is published only while its revision remains
     current; cancellation also suppresses any late worker progress messages.
     """
-    active = record.active_job
-    running = active.get("task") if active else None
     response = _ResponseSocket(websocket, record, msg.get("request_id"))
-    if running is not None and not running.done() and not active["cancelled"]:
-        await response.send_json({
-            "type": "error",
-            "message": f"a {active.get('kind')} is already running for this project; send "
-                       "{'type': 'cancel'} from its connection first, or wait for it to finish.",
-        })
+    try:
+        execution = jobs.admit(record, msg.get("type"), msg.get("request_id"), websocket)
+    except (jobs.JobBusy, jobs.JobCancelled) as exc:
+        await response.send_json({"type": "error", "message": str(exc)})
         return
-
-    source = record.document.to_json()
-    working = ProjectRecord(record.id, record.name, Document.from_json(source))
-    working.revision = record.revision
-    working.last_solve = record.last_solve
-    working.last_report = record.last_report
-    working.reports = dict(record.reports)
-    working.fitted_materials = dict(record.fitted_materials)
-    execution = {"request_id": msg.get("request_id"), "kind": msg.get("type"),
-                 "cancelled": False, "socket": websocket}
-    response = _JobSocket(websocket, record, working, execution, source)
+    working = execution["working"]
+    response = _JobSocket(websocket, record, working, execution, execution["source"])
 
     async def run() -> None:
+        execution["started"] = True
         try:
+            if execution["cancelled"]:
+                return
+            await jobs.broadcast(record)
             await _handle_message(response, working, msg)
         except asyncio.CancelledError:
             raise
@@ -273,14 +268,12 @@ async def _start_job(websocket: WebSocket, record: ProjectRecord, msg: dict, job
             _log.exception("job %s failed", msg.get("type"))
             await response.send_json({"type": "error", "message": str(exc)})
         finally:
-            if record.active_job is execution:
-                record.active_job = None
+            await jobs.finish(record, execution)
 
     job["kind"] = msg.get("type")
     job["task"] = asyncio.create_task(run())
     execution["task"] = job["task"]
     job["execution"] = execution
-    record.active_job = execution
 
 
 async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
@@ -377,6 +370,7 @@ async def _send_document(websocket: WebSocket, record: ProjectRecord) -> None:
         "name": record.name,
         **json.loads(record.document.to_json()),
         "notes": _node_notes(record),
+        **jobs.state(record),
     }
     await websocket.send_text(json.dumps(payload))
 

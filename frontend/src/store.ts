@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { pickFeature, wsUrl } from './api.ts'
 import type {
-  AnalysisMessage, FeatureNodeData, FrameSolve, ParamValue, ServerMessage } from './types'
+  AnalysisMessage, FeatureNodeData, FrameSolve, ParamValue, ProjectJob, ServerMessage } from './types'
 import { retainBaseline, type SolveData } from './tierDelta.ts'
 
 // Keep component imports stable while the numerical comparison helpers also
@@ -57,6 +57,24 @@ export type ViewMode = 'solid' | 'stiffness'
 export type Quality = 'preview' | 'accurate' | 'tier2' | 'tier2_p2'
 export type AnimateMode = 'dynamic' | 'ramp'
 
+interface PendingJob {
+  requestId: string
+  kind: string
+  state: 'running' | 'cancelling'
+}
+
+export interface HttpJob {
+  projectId: string
+  requestId: string
+  revision: number
+  signal: AbortSignal
+  headers: Record<string, string>
+  isCurrent: () => boolean
+  accept: (response: Response) => void
+  finish: () => void
+  cancel: () => void
+}
+
 interface DocState {
   projectId: string | null
   projectName: string
@@ -68,6 +86,14 @@ interface DocState {
   selectedNodeId: string | null
   mesh: MeshData | null
   status: Status
+  documentEpoch: number
+  documentRevision: number | null
+  pendingEdits: number
+  projectJob: ProjectJob | null
+  jobGeneration: number
+  pendingJob: PendingJob | null
+  beginHttpJob: (kind: string) => HttpJob
+  cancelProjectJob: () => void
   errorMessage: string | null
   viewMode: ViewMode
   solve: SolveData | null
@@ -177,6 +203,12 @@ let mutationSequence = 0
 const pendingMutations = new Map<string, number>()
 type JobKind = 'solve' | 'animate' | 'compare_materials' | 'run_analysis'
 let activeJob: { id: string; kind: JobKind } | null = null
+let activeHttp: { context: HttpJob; controller: AbortController;
+  serverId: string | null; cancelled: boolean } | null = null
+
+/** Includes local admission before the server's broadcast reaches this viewer. */
+export const projectBusy = (state: Pick<DocState, 'projectJob' | 'pendingJob' | 'solving' | 'animating' | 'analysisRunning'>) =>
+  !!(state.projectJob || state.pendingJob || state.solving || state.animating || state.analysisRunning)
 
 // A fresh id for every invocation, including repeated runs of the same kind.
 // Client-wide uniqueness also distinguishes our edit acknowledgements from
@@ -187,6 +219,7 @@ const clientId = Array.from(crypto.getRandomValues(new Uint32Array(4)),
   (value) => value.toString(16).padStart(8, '0')).join('')
 let requestSequence = 0
 const requestId = () => clientId + ':' + ++requestSequence
+export const isOwnRequest = (id: string | null) => id?.startsWith(clientId + ':') === true
 
 function send(msg: Record<string, unknown>): boolean {
   if (!socket || socket.readyState !== WebSocket.OPEN) return false
@@ -215,6 +248,12 @@ const derivedState = () => ({
 
 const projectState = () => ({
   ...derivedState(),
+  documentEpoch,
+  documentRevision: null,
+  pendingEdits: 0,
+  projectJob: null,
+  jobGeneration: -1,
+  pendingJob: null,
   projectId: null,
   projectName: '',
   nodes: {},
@@ -250,11 +289,70 @@ function analysisTotal(kind: string, params: Record<string, unknown>): number | 
 }
 
 export const useDocStore = create<DocState>((set, get) => {
+  const cancelOwnRequest = (id: string) => {
+    const { projectJob, pendingJob, jobGeneration } = get()
+    send({ type: 'cancel', request_id: id })
+    const ownActive = activeJob?.id === id
+    if (ownActive) activeJob = null
+    if (activeHttp?.context.requestId === id) {
+      activeHttp.cancelled = true
+      activeHttp.controller.abort()
+    }
+    set({
+      ...(ownActive ? idleJobs() : {}),
+      ...(projectJob?.request_id === id ? { projectJob: { ...projectJob, state: 'cancelling' as const } } : {}),
+      ...(pendingJob?.requestId === id ? { pendingJob: jobGeneration >= 0
+        ? { ...pendingJob, state: 'cancelling' as const } : null } : {}),
+    })
+  }
+
+  const cancelProjectJob = () => {
+    const { projectJob, pendingJob, jobGeneration } = get()
+    if (projectJob) send({ type: 'cancel', job_id: projectJob.id })
+    if (projectJob && pendingJob && projectJob.request_id !== pendingJob.requestId) send({ type: 'cancel', request_id: pendingJob.requestId })
+    else if (pendingJob) send({ type: 'cancel', request_id: pendingJob.requestId })
+    else if (activeJob) send({ type: 'cancel', request_id: activeJob.id })
+    if (activeHttp) {
+      activeHttp.cancelled = true
+      activeHttp.controller.abort()
+    }
+    activeJob = null
+    set({ ...idleJobs(),
+      projectJob: projectJob ? { ...projectJob, state: 'cancelling' } : null,
+      pendingJob: pendingJob && jobGeneration >= 0 ? { ...pendingJob, state: 'cancelling' } : null,
+    })
+  }
+
+  const receiveJobState = (job: ProjectJob | null, generation: number) => {
+    if (!Number.isInteger(generation) || generation <= get().jobGeneration) return
+    if (activeHttp && job?.request_id === activeHttp.context.requestId) activeHttp.serverId = job.id
+    let pending = get().pendingJob
+    if (job?.state === 'cancelling' && job.request_id === pending?.requestId) {
+      pending = { ...pending, state: 'cancelling' }
+      activeJob = null
+      if (activeHttp?.context.requestId === job.request_id) {
+        activeHttp.cancelled = true
+        activeHttp.controller.abort()
+      }
+      set({ ...idleJobs(), pendingJob: pending })
+    }
+    const completedCancellation = !job && pending?.state === 'cancelling'
+    set({ projectJob: job, jobGeneration: generation,
+      ...(completedCancellation ? { pendingJob: null } : {}),
+    })
+    if (completedCancellation && activeHttp?.cancelled) activeHttp = null
+  }
+
   const invalidate = (cancel = true) => {
-    if (cancel && activeJob) send({ type: 'cancel', request_id: activeJob.id })
+    // Receiving a changed document invalidates our old work, but must not
+    // cancel another viewer's job already admitted for that new revision.
+    if (cancel) {
+      const ownIds = new Set([activeJob?.id, activeHttp?.context.requestId, get().pendingJob?.requestId])
+      for (const id of ownIds) if (id) cancelOwnRequest(id)
+    }
     activeJob = null
     documentEpoch++
-    set(derivedState())
+    set({ ...derivedState(), documentEpoch })
   }
 
   const mutate = (msg: Record<string, unknown>) => {
@@ -264,6 +362,7 @@ export const useDocStore = create<DocState>((set, get) => {
       pendingMutations.delete(id)
       set({ errorMessage: 'Connect to a project before editing.' })
     }
+    set({ pendingEdits: pendingMutations.size })
   }
 
   const beginJob = (kind: JobKind, params: Record<string, unknown>): boolean => {
@@ -271,12 +370,13 @@ export const useDocStore = create<DocState>((set, get) => {
       set({ errorMessage: 'Connect to a project before running a calculation.' })
       return false
     }
-    if (activeJob) {
+    if (projectBusy(get())) {
       set({ errorMessage: 'A calculation is already running. Wait for it to finish or cancel it first.' })
       return false
     }
     const id = requestId()
     activeJob = { id, kind }
+    set({ pendingJob: { requestId: id, kind, state: 'running' } })
     send({ ...params, type: kind, request_id: id })
     set({ errorMessage: null })
     return true
@@ -286,6 +386,48 @@ export const useDocStore = create<DocState>((set, get) => {
     ...projectState(),
     status: 'disconnected',
     fitToken: 0,
+    cancelProjectJob,
+
+    beginHttpJob: (kind) => {
+      const state = get()
+      if (!socket || socket.readyState !== WebSocket.OPEN || state.status !== 'connected' || !state.projectId) {
+        throw new Error('Connect to a project before running a check or export.')
+      }
+      if (projectBusy(state)) throw new Error('A project calculation is already running. Wait for it to finish or cancel it first.')
+      if (pendingMutations.size || revision === null) throw new Error('Wait for the model update to finish before running a check or export.')
+      const pid = state.projectId
+      const ws = socket
+      const epoch = documentEpoch
+      const expectedRevision = revision
+      const id = requestId()
+      const controller = new AbortController()
+      const context: HttpJob = {
+        projectId: pid, requestId: id, revision: expectedRevision, signal: controller.signal,
+        headers: { 'X-Request-ID': id, 'X-Project-Revision': String(expectedRevision) },
+        isCurrent: () => activeHttp?.context === context && !controller.signal.aborted
+          && socket === ws && documentEpoch === epoch && revision === expectedRevision
+          && get().projectId === pid && get().status === 'connected',
+        accept: (response) => {
+          if (!context.isCurrent()) throw new DOMException('The design changed or the request was cancelled.', 'AbortError')
+          const receivedRevision = response.headers.get('X-Project-Revision')
+          const serverId = response.headers.get('X-Job-ID')
+          if (receivedRevision !== String(expectedRevision) || !serverId
+            || (activeHttp?.serverId && activeHttp.serverId !== serverId)) {
+            throw new Error('The response does not match this design and request. No result or file was accepted.')
+          }
+        },
+        finish: () => {
+          if (activeHttp?.context !== context) return
+          if (activeHttp.cancelled && get().pendingJob?.state === 'cancelling') return
+          activeHttp = null
+          if (get().pendingJob?.requestId === id) set({ pendingJob: null })
+        },
+        cancel: () => { if (activeHttp?.context === context) cancelOwnRequest(id) },
+      }
+      activeHttp = { context, controller, serverId: null, cancelled: false }
+      set({ pendingJob: { requestId: id, kind, state: 'running' }, errorMessage: null })
+      return context
+    },
 
     connect: (projectId) => {
       get().disconnect()
@@ -315,16 +457,23 @@ export const useDocStore = create<DocState>((set, get) => {
           msg = JSON.parse(event.data) as ServerMessage
         } catch {
           activeJob = null
-          set({ ...idleJobs(), errorMessage: 'The server sent an unreadable response. Please retry.' })
+          set({ ...idleJobs(), ...(activeHttp ? {} : { pendingJob: null }), errorMessage: 'The server sent an unreadable response. Please retry.' })
+          return
+        }
+
+        if (msg.type === 'job_state') {
+          receiveJobState(msg.job, msg.generation)
           return
         }
 
         if (msg.type === 'document' || msg.type === 'mesh') {
+          if (msg.type === 'document' && msg.generation !== undefined && msg.job !== undefined) receiveJobState(msg.job, msg.generation)
           const ownSequence = pendingMutations.get(msg.request_id ?? '')
           const ownMutation = ownSequence !== undefined
           // Old broadcasts must not roll a newer document backwards.
           if (msg.revision !== undefined && revision !== null && msg.revision < revision) {
             if (msg.type === 'mesh') pendingMutations.delete(msg.request_id ?? '')
+            set({ pendingEdits: pendingMutations.size })
             return
           }
           const nextSignature = msg.type === 'document'
@@ -338,6 +487,7 @@ export const useDocStore = create<DocState>((set, get) => {
           }
           if (msg.revision !== undefined) revision = msg.revision
           if (msg.type === 'mesh') pendingMutations.delete(msg.request_id ?? '')
+          set({ documentRevision: revision, pendingEdits: pendingMutations.size })
           // A slider can have several acknowledgements in flight. Do not
           // replace its newest optimistic edit with an older acknowledgement.
           if (ownSequence !== undefined && ownSequence < mutationSequence) return
@@ -370,25 +520,41 @@ export const useDocStore = create<DocState>((set, get) => {
           // An old failure must not stop a newer request's spinner.
           if (msg.request_id && msg.request_id !== activeJob?.id) {
             if (!pendingMutations.delete(msg.request_id)) return
-            set({ errorMessage: msg.message })
+            set({ errorMessage: msg.message, pendingEdits: pendingMutations.size })
             return
           }
           activeJob = null
-          set({ ...idleJobs(), errorMessage: msg.message })
+          set({ ...idleJobs(), ...(activeHttp ? {} : { pendingJob: null }), errorMessage: msg.message })
+          return
+        }
+
+        if (msg.type === 'cancelled') {
+          if (msg.generation !== undefined && msg.job !== undefined) receiveJobState(msg.job, msg.generation)
+          const pending = get().pendingJob
+          if (pending && msg.request_id === pending.requestId) {
+            // An idle broadcast can overtake cancellation while another viewer
+            // is being notified. The acknowledgement carries current state;
+            // only the still-active execution needs to keep admission locked.
+            const stillRunning = msg.was_running && get().jobGeneration >= 0 &&
+              (msg.generation === undefined || (get().projectJob !== null &&
+                (msg.job_id ? get().projectJob?.id === msg.job_id : get().projectJob?.request_id === pending.requestId)))
+            if (activeJob?.id === pending.requestId) activeJob = null
+            if (activeHttp?.context.requestId === pending.requestId) {
+              activeHttp.cancelled = true
+              activeHttp.controller.abort()
+              if (!stillRunning) activeHttp = null
+            }
+            set({ ...idleJobs(), pendingJob: stillRunning
+              ? { ...pending, state: 'cancelling' } : null })
+          }
           return
         }
 
         // Every job response is matched to its invocation, not just its kind.
         // That also excludes results delivered after cancel/edit/reconnect.
         if (!activeJob || msg.request_id !== activeJob.id) return
-        // A mutation cancels work before its new document is broadcast. Its
-        // cancellation therefore legitimately carries a newer revision.
-        if (msg.type === 'cancelled') {
-          activeJob = null
-          set(idleJobs())
-          return
-        }
         if (msg.revision !== undefined && revision !== null && msg.revision !== revision) return
+        if (['solve', 'animation', 'material_comparison', 'analysis'].includes(msg.type)) set({ pendingJob: null })
 
         if (msg.type === 'solve_started') {
           set({ solving: true, errorMessage: null })
@@ -490,6 +656,11 @@ export const useDocStore = create<DocState>((set, get) => {
 
     disconnect: () => {
       const previous = socket
+      if (activeHttp) {
+        send({ type: 'cancel', request_id: activeHttp.context.requestId })
+        activeHttp.controller.abort()
+        activeHttp = null
+      }
       socket = null
       previous?.close()
       activeJob = null
@@ -557,9 +728,7 @@ export const useDocStore = create<DocState>((set, get) => {
         })
     },
     cancelAnalysis: () => {
-      if (activeJob) send({ type: 'cancel', request_id: activeJob.id })
-      activeJob = null
-      set(idleJobs())
+      cancelProjectJob()
     },
     clearAnalysis: () => set({ analysis: null, analysisProgress: null }),
 

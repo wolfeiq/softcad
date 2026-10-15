@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import ts from 'typescript'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { useDocStore } from './src/store.ts'
+import { projectBusy, useDocStore } from './src/store.ts'
 import * as swimmerAnalysis from './src/swimmerAnalysis.ts'
 
 const require = createRequire(import.meta.url)
@@ -16,7 +16,7 @@ function render(analysis, code = source, view = 'results') {
     jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
   } }).outputText
   const exports = {}
-  const dependencies = id => id === '../store' ? { useDocStore: selector => selector({ ...state, analysis }) }
+  const dependencies = id => id === '../store' ? { projectBusy, useDocStore: selector => selector({ ...state, analysis }) }
     : id === '../swimmerAnalysis' ? swimmerAnalysis
       : id.endsWith('.css') ? {} : require(id)
   new Function('require', 'exports', compiled)(dependencies, exports)

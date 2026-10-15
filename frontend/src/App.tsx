@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import './App.css'
 import './workspace.css'
 import { createProject, listProjects } from './api'
-import { useDocStore } from './store'
+import { projectBusy, useDocStore } from './store'
 import type { ProjectSummary } from './types'
 import Toolbar from './components/Toolbar'
 import DescribePanel from './components/DescribePanel'
@@ -15,6 +15,7 @@ import Viewport from './components/Viewport'
 import StiffnessLegend from './components/StiffnessLegend'
 import Transport from './components/Transport'
 import GuidedModelPanel from './components/GuidedModelPanel'
+import ProjectJobStatus from './components/ProjectJobStatus'
 import { SWIMMER_ANALYSES } from './swimmerAnalysis'
 
 const PROJECT_KEY = 'softcad.lastProject'
@@ -68,7 +69,7 @@ export default function App() {
   const featureCount = useDocStore((s) => s.order.length)
   const mesh = useDocStore((s) => s.mesh)
   const analysis = useDocStore((s) => s.analysis)
-  const busy = useDocStore((s) => s.solving || s.animating || s.analysisRunning)
+  const busy = useDocStore(projectBusy)
   const errorMessage = useDocStore((s) => s.errorMessage)
   const undo = useDocStore((s) => s.undo)
   const redo = useDocStore((s) => s.redo)
@@ -176,6 +177,7 @@ export default function App() {
         {status === 'connecting' ? 'Connecting to your design…' : 'The design is disconnected. Reconnect to edit or run a check.'}
         {status !== 'connecting' && selectedProject && <button onClick={() => connect(selectedProject)}>Reconnect</button>}
       </div>}
+      <ProjectJobStatus />
       <div className="workspace-body" ref={bodyRef}>
         {help && <aside className="workspace-help" id="workspace-help">
           <div><strong>From a shape to a flotation estimate</strong><button onClick={() => setHelp(false)} aria-label="Close help">×</button></div>

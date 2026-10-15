@@ -9,13 +9,15 @@ the current tree.
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import io
 import zipfile
 from typing import Optional
 
 import numpy as np
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import Response, StreamingResponse
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from ..fab import (
@@ -35,10 +37,98 @@ from ..fab import (
 from ..mesh import repair
 from ..mesh.marching_cubes import marching_cubes
 from .store import store
+from . import jobs
 
 router = APIRouter(prefix="/export", tags=["export"])
 
 EXPORT_RESOLUTION = (96, 96, 96)
+_EXPORT_RECORD = contextvars.ContextVar("export_record", default=None)
+
+
+def _record(project_id):
+    snapshot = _EXPORT_RECORD.get()
+    if snapshot is not None and snapshot.id == project_id:
+        return snapshot
+    return store.get(project_id)
+
+
+async def _coordinated(request, project_id, kind, build, *args):
+    try:
+        record = store.get(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "project not found")
+    revision = request.headers.get("X-Project-Revision")
+    if revision is not None:
+        try:
+            expected = int(revision)
+        except ValueError:
+            raise HTTPException(400, "X-Project-Revision must be a nonnegative integer")
+        if expected < 0 or str(expected) != revision.strip():
+            raise HTTPException(400, "X-Project-Revision must be a nonnegative integer")
+        if expected != record.revision:
+            raise HTTPException(409, "the project changed; refresh before starting this export")
+    try:
+        execution = jobs.admit(record, kind, request.headers.get("X-Request-ID"))
+    except (jobs.JobBusy, jobs.JobCancelled) as exc:
+        raise HTTPException(409, str(exc))
+    headers = {"X-Job-ID": execution["id"],
+               "X-Project-Revision": str(execution["revision"])}
+
+    def compute():
+        token = _EXPORT_RECORD.set(execution["working"])
+        try:
+            result = build(project_id, *args)
+            return result if isinstance(result, Response) else JSONResponse(result)
+        finally:
+            _EXPORT_RECORD.reset(token)
+
+    async def run():
+        execution["started"] = True
+        try:
+            if execution["cancelled"]:
+                raise asyncio.CancelledError
+            await jobs.broadcast(record)
+            result = await jobs.run_in_worker(compute)
+            if not jobs.current(record, execution):
+                raise HTTPException(409, "export cancelled or project changed; discard this result",
+                                    headers=headers)
+            result.headers.update(headers)
+            return result
+        finally:
+            await jobs.finish(record, execution)
+
+    async def watch_disconnect():
+        while not execution["task"].done():
+            if await request.is_disconnected():
+                await jobs.cancel(record, execution)
+                return
+            await asyncio.sleep(0.05)
+
+    task = asyncio.create_task(run())
+    execution["task"] = task
+    watcher = asyncio.create_task(watch_disconnect())
+    try:
+        result = await asyncio.shield(task)
+        # finish broadcasts before returning, so edits can arrive during that
+        # await. Recheck the snapshot at the final HTTP publication boundary.
+        if (execution["cancelled"] or record.revision != execution["revision"]
+                or record.document.to_json() != execution["source"]):
+            raise HTTPException(409, "export cancelled or project changed; discard this result",
+                                headers=headers)
+        return result
+    except asyncio.CancelledError:
+        if task.done() and task.cancelled():
+            raise HTTPException(409, "export cancelled; no result was published", headers=headers)
+        # ASGI cancellation must not orphan a running native computation.
+        # The independently owned task keeps admission until its worker exits.
+        await jobs.cancel(record, execution)
+        raise
+    finally:
+        watcher.cancel()
+        try:
+            await watcher
+        except asyncio.CancelledError:
+            pass
 
 
 class MoldRequest(BaseModel):
@@ -82,7 +172,7 @@ SOLVE_TET_RESOLUTION = 8
 
 def _compile(project_id: str):
     try:
-        record = store.get(project_id)
+        record = _record(project_id)
     except FileNotFoundError:
         raise HTTPException(404, "project not found")
     if record.document.is_empty:
@@ -103,7 +193,7 @@ def _compile_with_document(project_id: str):
     not handed a document they might start guessing from.
     """
     try:
-        record = store.get(project_id)
+        record = _record(project_id)
     except FileNotFoundError:
         raise HTTPException(404, "project not found")
     if record.document.is_empty:
@@ -120,8 +210,7 @@ def _stl_bytes(field, resolution) -> bytes:
     return mesh.export(file_type="stl")
 
 
-@router.get("/{project_id}/stl")
-def export_stl(project_id: str):
+def _build_stl(project_id: str):
     field = _compile(project_id)
     data = _stl_bytes(field, EXPORT_RESOLUTION)
     return Response(
@@ -131,8 +220,7 @@ def export_stl(project_id: str):
     )
 
 
-@router.get("/{project_id}/usd")
-def export_usd(project_id: str):
+def _build_usd(project_id: str):
     """The part as a USD stage, for hand-off to a contact simulator.
 
     Mary's P5: author, materialize and validate here; hand off for
@@ -154,7 +242,7 @@ def export_usd(project_id: str):
     from ..fab.usd import usd_stage_text
 
     try:
-        record = store.get(project_id)
+        record = _record(project_id)
     except FileNotFoundError:
         raise HTTPException(404, "project not found")
     if record.document.is_empty:
@@ -279,8 +367,7 @@ def export_usd(project_id: str):
     )
 
 
-@router.post("/{project_id}/undercuts")
-def check_undercuts(project_id: str, body: MoldRequest):
+def _build_undercuts(project_id: str, body: MoldRequest):
     field = _compile(project_id)
     report = detect_undercuts(field, parting_plane(body.axis, body.value), resolution=48)
     return {
@@ -292,8 +379,7 @@ def check_undercuts(project_id: str, body: MoldRequest):
     }
 
 
-@router.post("/{project_id}/mold")
-def export_mold(project_id: str, body: MoldRequest):
+def _build_mold(project_id: str, body: MoldRequest):
     """Both mold halves as STLs in a zip, together with the undercut report —
     the report travels with the files because an unmoldable geometry still
     produces perfectly valid-looking STLs, and silently handing those over is
@@ -347,8 +433,7 @@ def export_mold(project_id: str, body: MoldRequest):
     )
 
 
-@router.post("/{project_id}/volume")
-def export_volume(project_id: str, body: VolumeRequest):
+def _build_volume(project_id: str, body: VolumeRequest):
     field = _compile(project_id)
     if field.material is None:
         raise HTTPException(400, "no material authored; add a Material or Gradient feature first")
@@ -484,8 +569,7 @@ class ShrinkageRequest(BaseModel):
     resolution: int = 96
 
 
-@router.post("/{project_id}/wall")
-def check_minimum_wall(project_id: str, body: WallRequest):
+def _build_minimum_wall(project_id: str, body: WallRequest):
     """The thinnest wall this sampling could find, and what that is worth.
 
     `fab/wall.py` has been reachable only from Python. It is the Stage 4
@@ -535,8 +619,7 @@ def check_minimum_wall(project_id: str, body: WallRequest):
     return payload
 
 
-@router.post("/{project_id}/shrinkage")
-def export_shrinkage_compensated(project_id: str, body: ShrinkageRequest):
+def _build_shrinkage_compensated(project_id: str, body: ShrinkageRequest):
     """The part enlarged so the cured casting lands on the drawn geometry.
 
     Stage 9. `fab/shrinkage.py` has been Python-only, which meant the mold
@@ -577,3 +660,39 @@ def export_shrinkage_compensated(project_id: str, body: ShrinkageRequest):
             "X-Scale-Factor": f"{factors.factor:.6f}",
         },
     )
+
+
+@router.get("/{project_id}/stl")
+async def export_stl(project_id: str, request: Request):
+    return await _coordinated(request, project_id, "export_stl", _build_stl)
+
+
+@router.get("/{project_id}/usd")
+async def export_usd(project_id: str, request: Request):
+    return await _coordinated(request, project_id, "export_usd", _build_usd)
+
+
+@router.post("/{project_id}/undercuts")
+async def check_undercuts(project_id: str, body: MoldRequest, request: Request):
+    return await _coordinated(request, project_id, "check_undercuts", _build_undercuts, body)
+
+
+@router.post("/{project_id}/mold")
+async def export_mold(project_id: str, body: MoldRequest, request: Request):
+    return await _coordinated(request, project_id, "export_mold", _build_mold, body)
+
+
+@router.post("/{project_id}/volume")
+async def export_volume(project_id: str, body: VolumeRequest, request: Request):
+    return await _coordinated(request, project_id, "export_volume", _build_volume, body)
+
+
+@router.post("/{project_id}/wall")
+async def check_minimum_wall(project_id: str, body: WallRequest, request: Request):
+    return await _coordinated(request, project_id, "minimum_wall", _build_minimum_wall, body)
+
+
+@router.post("/{project_id}/shrinkage")
+async def export_shrinkage_compensated(project_id: str, body: ShrinkageRequest, request: Request):
+    return await _coordinated(request, project_id, "export_shrinkage",
+                              _build_shrinkage_compensated, body)

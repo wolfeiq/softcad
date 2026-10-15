@@ -763,15 +763,19 @@ class TestItIsReachableByHand:
                 / "ExportPanel.tsx").read_text(encoding="utf-8")
 
     def test_the_panel_links_to_the_registered_route(self):
+        from pathlib import Path
         from softcad.api.app import app
 
         assert "/export/{project_id}/usd" in set(app.openapi()["paths"])
-        assert "/export/${projectId}/usd" in self._panel()
+        root = Path(__file__).resolve().parents[1]
+        requests = (root / "frontend" / "src" / "projectRequests.ts").read_text(encoding="utf-8")
+        assert "/export/${encodeURIComponent(job.projectId)}/${operation}" in requests
+        assert "projectResponse(job, 'usd')" in self._panel()
 
     def test_the_button_sits_with_the_other_exports(self):
         panel = self._panel()
-        assert panel.index("/export/${projectId}/stl") < panel.index(
-            "/export/${projectId}/usd"), "the USD button is outside the export panel"
+        assert panel.index("projectResponse(job, 'stl')") < panel.index(
+            "projectResponse(job, 'usd')"), "the USD button is outside the export panel"
 
     def test_the_panel_states_the_two_silent_failure_modes(self):
         """Units and configuration are the two things a consumer cannot see

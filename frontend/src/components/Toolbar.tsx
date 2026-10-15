@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { listEnvelopes, type TierEnvelope } from '../api'
-import { solveDelta, tierLabel, useDocStore, type AnimateMode, type Quality } from '../store'
+import { projectBusy, solveDelta, tierLabel, useDocStore, type AnimateMode, type Quality } from '../store'
 import type { ParamValue, ProjectSummary } from '../types'
 import './advancedToolbar.css'
 
@@ -89,7 +89,6 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject, embed
   const requestAnimation = useDocStore((s) => s.requestAnimation)
   const requestComparison = useDocStore((s) => s.requestComparison)
   const animating = useDocStore((s) => s.animating)
-  const analysisRunning = useDocStore((s) => s.analysisRunning)
   const animationProgress = useDocStore((s) => s.animationProgress)
   // Both of these used to default to the least trustworthy option.
   // `preview` cannot rank materials at all — `compare_materials` raises on it —
@@ -104,7 +103,7 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject, embed
   const lastId = order[order.length - 1]
   const canEdit = status === 'connected' && projectId !== null
   const canUseModel = canEdit && order.length > 0
-  const computing = solving || animating || analysisRunning
+  const computing = useDocStore(projectBusy)
 
   // Fetched once per session; the envelope is a property of the build, not of
   // the document. Keyed to the selected tier so the strip describes what the

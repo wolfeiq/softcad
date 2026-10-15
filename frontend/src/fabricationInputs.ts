@@ -83,15 +83,16 @@ export function wallVerdict(report: WallReport): { title: string; tone: 'neutral
 }
 
 export interface FabricationDocument {
+  epoch: number
   projectId: string | null
   nodes: object
   rootId: string | null
   status: string
 }
 
-/** Object identity also rejects edit-then-undo: an old request must stay old. */
+/** Epoch changes reject undo immediately, even before its new nodes arrive. */
 export function sameFabricationDocument(before: FabricationDocument, now: FabricationDocument): boolean {
-  return before.projectId !== null && before.projectId === now.projectId
+  return before.epoch === now.epoch && before.projectId !== null && before.projectId === now.projectId
     && before.nodes === now.nodes && before.rootId === now.rootId
     && before.status === 'connected' && now.status === 'connected'
 }

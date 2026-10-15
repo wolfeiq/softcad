@@ -1,6 +1,6 @@
-import { useState } from 'react'
-import { checkUndercuts, downloadUrl, postDownload } from '../api'
-import { useDocStore } from '../store'
+import { useEffect, useRef, useState } from 'react'
+import { projectBusy, useDocStore, type HttpJob } from '../store'
+import { downloadProjectBlob, projectResponse, requireCurrentJob } from '../projectRequests'
 import type { UndercutReport } from '../types'
 import FabricationChecks from './FabricationChecks'
 
@@ -9,6 +9,9 @@ const AXES = ['x', 'y', 'z'] as const
 export default function ExportPanel() {
   const projectId = useDocStore((s) => s.projectId)
   const hasMaterial = useDocStore((s) => !!s.mesh?.stiffness)
+  const computing = useDocStore(projectBusy)
+  const pendingEdits = useDocStore((s) => s.pendingEdits)
+  const ready = useDocStore((s) => s.status === 'connected' && s.documentRevision !== null && !!s.mesh)
 
   const [axis, setAxis] = useState<'x' | 'y' | 'z'>('z')
   const [value, setValue] = useState(0)
@@ -16,22 +19,39 @@ export default function ExportPanel() {
   const [shrink, setShrink] = useState(0.2)
   const [report, setReport] = useState<UndercutReport | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-  const [checksBusy, setChecksBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const active = useRef<HttpJob | null>(null)
+
+  useEffect(() => {
+    const unsubscribe = useDocStore.subscribe((next, previous) => {
+      if (next.documentEpoch !== previous.documentEpoch) {
+        active.current = null
+        setBusy(null)
+        setReport(null)
+        setError(null)
+      }
+    })
+    return () => { unsubscribe(); active.current?.cancel(); active.current = null }
+  }, [])
 
   if (!projectId) return null
 
   const moldBody = { axis, value, wall, shrink, resolution: 72 }
+  const unavailable = computing || !!pendingEdits || !ready
 
-  async function run(label: string, fn: () => Promise<void>) {
-    setBusy(label)
-    setError(null)
+  async function run(label: string, fn: (job: HttpJob) => Promise<void>) {
+    let job: HttpJob | null = null
     try {
-      await fn()
+      job = useDocStore.getState().beginHttpJob(label)
+      active.current = job
+      setBusy(label)
+      setError(null)
+      await fn(job)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      if (!job || job.isCurrent()) setError(e instanceof Error ? e.message : String(e))
     } finally {
-      setBusy(null)
+      if (!job || active.current === job) { active.current = null; setBusy(null) }
+      job?.finish()
     }
   }
 
@@ -41,10 +61,10 @@ export default function ExportPanel() {
 
       <button
         className="export-button"
-        disabled={busy !== null || checksBusy}
+        disabled={unavailable}
         onClick={() =>
-          run('stl', async () => {
-            window.open(downloadUrl(`/export/${projectId}/stl`), '_blank')
+          run('stl', async (job) => {
+            await downloadProjectBlob(job, await projectResponse(job, 'stl'), `${job.projectId}.stl`)
           })
         }
       >
@@ -59,10 +79,10 @@ export default function ExportPanel() {
           clicking this is the only one who can tell which they wanted. */}
       <button
         className="export-button"
-        disabled={busy !== null || checksBusy}
+        disabled={unavailable}
         onClick={() =>
-          run('usd', async () => {
-            window.open(downloadUrl(`/export/${projectId}/usd`), '_blank')
+          run('usd', async (job) => {
+            await downloadProjectBlob(job, await projectResponse(job, 'usd'), `${job.projectId}.usda`)
           })
         }
       >
@@ -103,9 +123,14 @@ export default function ExportPanel() {
 
       <button
         className="export-button"
-        disabled={busy !== null || checksBusy}
+        disabled={unavailable}
         onClick={() =>
-          run('undercuts', async () => setReport(await checkUndercuts(projectId, moldBody)))
+          run('undercuts', async (job) => {
+            const response = await projectResponse(job, 'undercuts', moldBody)
+            const result: UndercutReport = await response.json()
+            requireCurrentJob(job)
+            setReport(result)
+          })
         }
       >
         {busy === 'undercuts' ? 'Checking…' : 'Check undercuts'}
@@ -120,9 +145,9 @@ export default function ExportPanel() {
 
       <button
         className="export-button"
-        disabled={busy !== null || checksBusy}
+        disabled={unavailable}
         onClick={() =>
-          run('mold', () => postDownload(`/export/${projectId}/mold`, moldBody, `${projectId}_mold.zip`))
+          run('mold', async (job) => downloadProjectBlob(job, await projectResponse(job, 'mold', moldBody), `${job.projectId}_mold.zip`))
         }
       >
         {busy === 'mold' ? 'Building…' : 'Download mold halves (zip)'}
@@ -132,18 +157,13 @@ export default function ExportPanel() {
       {!hasMaterial && <p className="param-note">Needs a material — add a Material or Gradient feature.</p>}
       <button
         className="export-button"
-        disabled={busy !== null || checksBusy || !hasMaterial}
+        disabled={unavailable || !hasMaterial}
         onClick={() =>
-          run('labels', () =>
-            postDownload(
-              `/export/${projectId}/volume`,
-              { mode: 'labels', resolution: 48 },
-              `${projectId}_labels.zip`,
-            ),
-          )
+          run('volume', async (job) => downloadProjectBlob(job,
+            await projectResponse(job, 'volume', { mode: 'labels', resolution: 48 }), `${job.projectId}_labels.zip`))
         }
       >
-        {busy === 'labels' ? 'Sampling…' : 'Multi-material slices (zip)'}
+        {busy === 'volume' ? 'Sampling…' : 'Multi-material slices (zip)'}
       </button>
       <p className="param-note">
         Grayscale-DLP export needs your printer's measured dose calibration, so it is API-only rather than a button
@@ -151,7 +171,8 @@ export default function ExportPanel() {
       </p>
 
       {error && <p className="undercut-report warn">{error}</p>}
-      <FabricationChecks disabled={busy !== null} onBusyChange={setChecksBusy} />
+      {!!pendingEdits && <p className="param-note" role="status">Updating the model before export…</p>}
+      <FabricationChecks />
     </div>
   )
 }

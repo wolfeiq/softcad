@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useDocStore } from '../store'
+import { projectBusy, useDocStore } from '../store'
 import { buildSwimmerRequest, type SwimmerAnalysisKind, type SwimmerInputs } from '../swimmerAnalysis'
 import type { AnalysisMessage, AnalysisQuantity, WaterlineSampling, WaterlineStability } from '../types'
 import './swimmerPanel.css'
@@ -317,8 +317,7 @@ export default function SwimmerPanel({ onCreateSwimmer, creating, view = 'all', 
   const rootId = useDocStore((state) => state.rootId)
   const projectId = useDocStore((state) => state.projectId)
   const running = useDocStore((state) => state.analysisRunning)
-  const solving = useDocStore((state) => state.solving)
-  const animating = useDocStore((state) => state.animating)
+  const computing = useDocStore(projectBusy)
   const analysis = useDocStore((state) => state.analysis)
   const progress = useDocStore((state) => state.analysisProgress)
   const error = useDocStore((state) => state.errorMessage)
@@ -334,7 +333,7 @@ export default function SwimmerPanel({ onCreateSwimmer, creating, view = 'all', 
     setInput((previous) => ({ ...previous, [key]: value }))
   const request = buildSwimmerRequest(kind, input)
   const ready = status === 'connected' && !!rootId && order.length > 0
-  const busy = running || solving || animating || creating
+  const busy = computing || creating
   const isFlotation = kind !== 'mass_properties' && kind !== 'cavity_load'
   const check = CHECKS[kind]
   const swimmerResult = analysis && isSwimmerKind(analysis.kind) ? analysis : null
@@ -446,7 +445,7 @@ export default function SwimmerPanel({ onCreateSwimmer, creating, view = 'all', 
           <p>{status !== 'connected' ? 'Choose a project at the top of the app, then come back to this check.' : 'Create a swimmer model in the Model step, or add a body to this project.'}</p>
           {onEditModel && <button className="swimmer-flow-secondary" onClick={onEditModel}>Go to Model</button>}
         </div>}
-        {!running && (solving || animating || creating) && <p className="swimmer-flow-help" role="status">{creating ? 'Creating your model…' : 'Wait for the current calculation to finish.'}</p>}
+        {!running && busy && <p className="swimmer-flow-help" role="status">{creating ? 'Creating your model…' : 'Wait for the current project calculation to finish, or cancel it using the job status above.'}</p>}
       </>}
       {running && <div className="swimmer-flow-pending" role="status">
         <strong>Checking your model…</strong>

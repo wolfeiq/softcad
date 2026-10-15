@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import Slider from './Slider'
 import { listMaterials } from '../api'
-import { useDocStore } from '../store'
+import { projectBusy, useDocStore } from '../store'
 import type { AnalysisQuantity, MaterialPreset } from '../types'
 
 /**
@@ -165,6 +165,7 @@ export default function SweepPanel() {
   const selectedNodeId = useDocStore((s) => s.selectedNodeId)
   const analysis = useDocStore((s) => s.analysis)
   const running = useDocStore((s) => s.analysisRunning)
+  const busy = useDocStore(projectBusy)
   const progress = useDocStore((s) => s.analysisProgress)
   const runSweep = useDocStore((s) => s.runSweep)
   const cancelAnalysis = useDocStore((s) => s.cancelAnalysis)
@@ -301,7 +302,7 @@ export default function SweepPanel() {
               <Slider label="points" value={steps} min={2} max={8} step={1} onChange={(v) => setSteps(v)} />
 
               <button
-                disabled={running || !chosen || from === to}
+                disabled={busy || !chosen || from === to}
                 onClick={() =>
                   selectedNodeId &&
                   runSweep({
@@ -334,7 +335,7 @@ export default function SweepPanel() {
 
       <div className="param-group-label">materials</div>
       <button
-        disabled={running || !order.length}
+        disabled={busy || !order.length}
         onClick={() => runMaterialTable()}
         title="The same part in three silicones on one shared mesh, so the tier's systematic error cancels in the ratio"
       >
@@ -349,7 +350,7 @@ export default function SweepPanel() {
 
       <div className="param-group-label">load sensitivity</div>
       <button
-        disabled={running || !order.length}
+        disabled={busy || !order.length}
         onClick={() => runLoadSensitivity()}
         title="How much more it deflects per kPa, per newton, per m/s² — from the last Tier 2 solve, without solving again"
       >
@@ -377,14 +378,14 @@ export default function SweepPanel() {
 
       <div className="param-group-label">buoyancy</div>
       <button
-        disabled={running}
+        disabled={busy}
         onClick={() => runBuoyancy(false)}
         title="Held fully submerged: does it sink, and which way up does it hang"
       >
         {running ? 'Working…' : 'Buoyancy (sealed cavities)'}
       </button>
       <button
-        disabled={running}
+        disabled={busy}
         onClick={() => runBuoyancy(true)}
         title="The other bound: every enclosed cavity taken as flooded"
       >
@@ -426,14 +427,14 @@ export default function SweepPanel() {
                    onChange={(e) => setDepth(e.target.value)} />
           </label>
           <button
-            disabled={running || depth === ''}
+            disabled={busy || depth === ''}
             onClick={() => runDepthEnvelope(Number(depth), 'fresh')}
             title="Ambient, effective gauge and cancellation depth in fresh water"
           >
             {running ? 'Working…' : 'Depth envelope (fresh)'}
           </button>
           <button
-            disabled={running || depth === ''}
+            disabled={busy || depth === ''}
             onClick={() => runDepthEnvelope(Number(depth), 'sea')}
             title="The same, in sea water — 2.7% denser, so it cancels 2.6% shallower"
           >
@@ -469,7 +470,7 @@ export default function SweepPanel() {
 
       <div className="param-group-label">fraction sensitivity</div>
       <button
-        disabled={running || !order.length}
+        disabled={busy || !order.length}
         onClick={() => runFractionSensitivity()}
         title="Where material should go — per element, from the last Tier 2 solve, without solving again"
       >
@@ -501,7 +502,7 @@ export default function SweepPanel() {
 
       <div className="param-group-label">interface strain</div>
       <button
-        disabled={running || !order.length}
+        disabled={busy || !order.length}
         onClick={() => runInterfaceStrain()}
         title="Strain at the elements spanning a stiffness change, from the last solve plus one more"
       >
@@ -543,7 +544,7 @@ export default function SweepPanel() {
                    onChange={(e) => setInvHigh(e.target.value)} />
           </label>
           <button
-            disabled={running || !chosen || !invTarget}
+            disabled={busy || !chosen || !invTarget}
             onClick={() => runInverseDesign({
               node_id: selectedNodeId as string,
               parameter: chosen,
@@ -592,7 +593,7 @@ export default function SweepPanel() {
             </select>
           </label>
           <button
-            disabled={running || !order.length}
+            disabled={busy || !order.length}
             onClick={() => runCurlCurve(
               curlPressures.split(',').map((p) => Number(p.trim())).filter((p) => p > 0),
               curlAxis,
@@ -632,7 +633,7 @@ export default function SweepPanel() {
                onChange={(e) => setConvResolutions(e.target.value)} />
       </label>
       <button
-        disabled={running || !order.length}
+        disabled={busy || !order.length}
         onClick={() => runConvergence(
           convResolutions.split(',').map((r) => Number(r.trim())).filter((r) => r > 0),
           convResponse,
@@ -688,7 +689,7 @@ export default function SweepPanel() {
                    onChange={(e) => setSourceFlow(e.target.value)} />
           </label>
           <button
-            disabled={running || !order.length}
+            disabled={busy || !order.length}
             onClick={() =>
               runChamberFill({
                 target_pressure: Number(targetPressure),
@@ -742,7 +743,7 @@ export default function SweepPanel() {
         </p>
       )}
       <button
-        disabled={running || !order.length}
+        disabled={busy || !order.length}
         onClick={() => runStrainMargin(breakStrain ? Number(breakStrain) : undefined)}
         title="Peak strain and where it is, from the last solve plus one more at a second resolution"
       >

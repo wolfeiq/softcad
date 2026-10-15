@@ -1,6 +1,6 @@
 # softcad — a general-purpose CAD tool for soft robotics
 
-Status: **M0–M5 implemented; swimmer flotation workflow available.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js editor, material fields, solver tiers, rod mode, and fabrication tools are covered by 2050 tests (1855 fast, 195 marked `slow`/`solve`). Test counts describe coverage, not a guarantee of physical accuracy; use each result's qualification and measured fidelity envelope.
+Status: **M0–M5 implemented; swimmer flotation workflow available.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js editor, material fields, solver tiers, rod mode, and fabrication tools are covered by 2069 tests (1874 fast, 195 marked `slow`/`solve`). Test counts describe coverage, not a guarantee of physical accuracy; use each result's qualification and measured fidelity envelope.
 
 Two things named in the architecture below are **not built**, and are listed here so the status line above is not read as covering them:
 
@@ -63,7 +63,7 @@ The hull, sealed cavity, tail and silicone assignment remain ordinary editable f
 
 The flotation question selector runs mass/volume, submerged buoyancy, surface waterline, submerged ballast, surface trim, and sealed-cavity pressure at depth. Choose fresh or sea water and the sealed/flooded assumption explicitly. Depth is in metres; geometry and ballast placement are in millimetres. **Advanced settings** exposes orientation, sampling and ballast tuning. Standard and fine sampling each compare two grids.
 
-Results, qualification marks, interpretation and HTML/Markdown exports appear in the panel. Editing geometry clears outdated results; project switching clears the previous model's analysis and animation. Undo/redo persist to disk. Long calculations use a document snapshot; cancelled native work may finish in the background, but cannot publish stale results, and a single worker bounds resource use.
+Results, qualification marks, interpretation and HTML/Markdown exports appear in the panel. Editing geometry clears outdated results; project switching clears the previous model's analysis and animation. Undo/redo persist to disk. Calculations and computational exports share a document snapshot/job mechanism and a single numerical worker. The project status banner shows work from any open viewer and provides cancellation. Cancelled native work may finish in the background; the project stays busy until it stops, and its result is discarded. Downloads are checked against their original project and input revision before delivery. Revision headers are currently scoped to the server session; durable revision history remains planned work.
 
 These are **static checks of the undeformed shape**, not swimming predictions. Speed, thrust, drag, gait, collapse resistance and measured material-batch validation remain outside this workflow.
 

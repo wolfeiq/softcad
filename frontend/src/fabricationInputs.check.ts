@@ -31,9 +31,9 @@ assert.match(wallVerdict({ ...report, certifies: false }).title, /Inconclusive/)
 for (const bad of [{ ...report, minWall: Infinity }, { ...report, spacing: 0 }, { ...report, location: [0, NaN, 0] },
   { ...report, certifies: 'true' }, { ...report, processMinimum: -1 }]) assert.throws(() => readWallReport(bad))
 
-const original = { projectId: 'abc', rootId: 'root', nodes: {}, status: 'connected' }
+const original = { projectId: 'abc', rootId: 'root', nodes: {}, status: 'connected', epoch: 1 }
 assert.equal(sameFabricationDocument(original, { ...original }), true)
-for (const next of [{ ...original, projectId: 'other' }, { ...original, rootId: 'other' },
+for (const next of [{ ...original, epoch: 2 }, { ...original, projectId: 'other' }, { ...original, rootId: 'other' },
   { ...original, nodes: {} }, { ...original, status: 'disconnected' }, { ...original, status: 'connecting' }]) {
   assert.equal(sameFabricationDocument(original, next), false, 'discard response after project, geometry, root or connection changes')
 }
