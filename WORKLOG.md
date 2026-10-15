@@ -11141,3 +11141,11 @@ worker active; no second heavy worker was started. S2.1 remains Partial: pattern
 authoring, general edge fillets and wider P2 requirements remain open. Physical
 evidence is unchanged. This checkpoint does not claim release or whole-product
 completion. Nothing was pushed.
+
+Postcommit reconciliation for #317: independent claim check CLEAR; implementation
+commit `fd49847`; immediate independent postcommit audit returned `[]`. Queue
+#317 is done. Independently triaged #318 queues persistent linear/circular
+patterns with nested occurrence picking and source-wide/one-occurrence selectors.
+Patterning typed inclusion or boundary-condition metadata must be transformed
+explicitly or refused, rather than copied only as geometry. #310 retains the
+numerical release validation debt; the whole completion plan remains open.
