@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 316,
+  "next_id": 317,
   "tasks": [
     {
       "id": 1,
@@ -4353,8 +4353,10 @@
       "kind": "feature",
       "title": "Save named revisions with comparison and restoration",
       "why": "Completion plan P1 and readiness S2.5/X.1 follow #313 durable current identity. Add persisted named document snapshots, list/inspect revision metadata and geometry/brief differences, and restore a selected snapshot as a new current revision through core/API/UI. Retain original snapshots, current edits, existing session undo and all features. Check stale admission, restart persistence, schema recovery, cancellation/results invalidation and no silent parameter loss. Branching and material-batch lineage remain subsequent acceptance work; #310 full release validation debt still applies.",
-      "status": "in_progress",
-      "source": "plan"
+      "status": "done",
+      "source": "plan",
+      "commit": "912a12e",
+      "done_seq": 96
     },
     {
       "id": 315,
@@ -4369,6 +4371,16 @@
       "evidence": "softcad/api/export.py export_report: check_revision precedes retained report selection; publication guard compares only report provenance/current record.",
       "commit": "bad246b",
       "done_seq": 95
+    },
+    {
+      "id": 316,
+      "seq": 316,
+      "front": false,
+      "kind": "feature",
+      "title": "Create and switch persistent named design variants without losing edits",
+      "why": "Completion plan P1 and readiness S2.5/X.1 after #314. Create independent named variants from current inputs or a saved checkpoint, persist variant identity/name/source lineage, and expose selection in guided and advanced workspaces. Switching preserves actual outgoing inputs including preview edits, assigns fresh current-input identity, invalidates old results/jobs and rejects stale responses. Compare complete feature/brief differences and preserve checkpoints, downloads, restoration and Undo. Validate restart, two viewers, stale admission, invalid schema recovery and atomic failed writes without heavy numerics. Explicitly no automatic merge in this slice; batch lineage and merge acceptance remain open. Independent triage proceeds while external numerical work occupies the slot; resume #310 release validation when free, then prioritize P2 shell/pattern authoring with real geometry/provenance evidence.",
+      "status": "todo",
+      "source": "plan"
     }
   ]
 }

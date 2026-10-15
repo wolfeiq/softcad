@@ -10975,3 +10975,12 @@ Evidence: `.solve-tier/revisions-314-check.log`, `revisions-314-build.log` and
 `revisions-314-lint.log`. The existing bundle-size warning remains. Independent
 source review cleared the restore/result/barrier/finite-JSON corrections before
 the live panel-key finding; final claim check and postcommit audit follow.
+
+Postcommit reconciliation for #314: independent claim check CLEAR;
+implementation commit `912a12e`; immediate independent postcommit audit returned
+`[]`. Queue #314 is done. #316 queues independently triaged persistent named
+variants with explicit no-automatic-merge scope. P2 shell/pattern authoring follows
+with real geometry/material/provenance acceptance; wrappers alone would not
+establish correct selection on replicated geometry. #310 retains the full
+numerical release gate and gripper debt. The external native wave worker was
+confirmed still active by a read-only process-command inspection. No push.
