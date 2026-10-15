@@ -7,6 +7,7 @@ const labels: Record<string, string> = {
   shrinkage: 'Shrinkage-compensated export',
   draft: 'Nominal mold draft check', mold_draft: 'Nominal mold draft check',
   material_fit: 'Material curve fit',
+  material_evaluation: 'Frozen material-fit evaluation',
   export_stl: 'Part STL export', export_usd: 'USD export', check_undercuts: 'Undercut check',
   export_mold: 'Mold export', export_volume: 'Material volume export', minimum_wall: 'Wall thickness check',
   export_shrinkage: 'Shrinkage-compensated export',

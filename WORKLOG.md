@@ -11688,3 +11688,56 @@ browser interaction, the updated default/slow numerical baseline, real exports
 and earlier #321/#322 numerical gates remain pending under #310 while an
 unrelated heavy worker occupies the single numerical slot. No physical or
 whole-product completion is claimed by these software checks.
+
+## 2026-10-15 — #325 frozen-fit evaluation against a second saved curve
+
+Adds a material-panel step for evaluating unchanged saved coefficients against
+another saved dataset. Immutable records retain exact fit/training/evaluation
+identities and hashes, every source row, exclusions, failed predictions, signed
+residuals and overall/per-mode statistics. Training-range and unseen-mode flags,
+same-batch replay, equal source hashes, shared specimen IDs and matching normalized
+rows are visible evidence; none establishes experimental independence or physical
+validity. Imported/unreviewed fits can be inspected without promoting review,
+comparison eligibility or feature assignment. No optimizer or FEM runs during
+evaluation. Usage and numerical limits are in docs/MATERIAL_BATCHES.md.
+
+The existing shared job, input-revision and catalog guards cover evaluation.
+Disk publication remains atomic before live state changes. Catalog/bundle schema 2
+adds evaluations; historical schema 1 remains unchanged until explicit evaluation
+or schema-2 bundle import. Imports validate supplied dependencies, downgrade fit
+trust as before, then rebind evaluation to the imported fit hash while retaining
+the original evaluated fit hash. Evaluation JSON and bundles survive restart,
+checkpoint restoration and variant switching. Review found tolerance incorrectly
+applied to copied source numbers; exact canonical source comparison now precedes
+tolerances reserved for derived arithmetic, with two tampering regressions.
+
+Twenty-nine independent analytical tests plus 30 HTTP/storage/job tests passed
+together (59 in 6.46s). Models include neo-Hookean, Yeoh and Ogden in all three
+supported modes; fixtures use independent analytical laws rather than fitting.
+They cover signed/per-mode errors, null metrics, exclusions, range boundaries,
+overlap, huge finite predictions, overflow, resealed forged evidence, import
+rebindings, stale/cancel/disconnect refusal and failed-write recovery. The existing
+batch/catalog suite also passed (59 in 4.66s), using tiny neo-Hookean curves and
+mocked geometry. The recorded passing runs used task-local temporary paths.
+Logs: .solve-tier/evaluation325-workflow.log and evaluation325-legacy.log.
+
+Seven in-memory backend mutations produced 21 behavioral failures, no setup or
+collection errors: residual sign 9, pooled mode statistics 1, strict instead of
+inclusive range bounds 1, missing persistence 1, missing imported-fit hash
+rebinding 1, bypassed derived-evidence checks 6, and bypassed copied-source checks 2.
+No production files were mutated. Logs: .solve-tier/evaluation325-mutation-*.log
+and evaluation325-protocol-mutation-*.log.
+
+Frontend focused checks passed 47 cases including 11 detected mutations (32 prior
+checks and 15 new; seven prior mutations and four new). Full npm checks, build and
+lint passed; the existing bundle-size warning remains. Independent read-only
+backend/frontend review found no remaining concrete defect after the copied-source
+repair. Logs: .solve-tier/evaluation325-frontend-*.log. Live browser interaction,
+the full numerical baseline and prior real fabrication exports remain release debt.
+These software checks do not close physical material validation or the full plan.
+
+Additional #322 evidence: three actual explicit-bounds meshes (connected body and
+equal/unequal separated components) passed in 5.86s, with 13 other cases deselected;
+the fixtures use only 48–144 tetrahedra. The actual boundary-debris/adaptive-domain
+case remains deferred with the heavy numerical slot. Log:
+.solve-tier/scope322-explicit-tiny.log.

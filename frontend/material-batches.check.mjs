@@ -12,6 +12,7 @@ import * as material from './src/materialBatches.ts'
 const require = createRequire(import.meta.url)
 const source = readFileSync(new URL('./src/components/MaterialBatchPanel.tsx', import.meta.url), 'utf8')
 const dataSource = readFileSync(new URL('./src/components/MaterialBatchData.tsx', import.meta.url), 'utf8')
+const evaluationSource = readFileSync(new URL('./src/components/MaterialEvaluationData.tsx', import.meta.url), 'utf8')
 const csv = 'stretch,stress,mode,specimen_id,included,exclusion_reason\n1,0,uniaxial,S1,true,\n1.1,20,uniaxial,S1,true,\n1.2,99,uniaxial,S2,false,slipped'
 const rows = [
   { row_number: 2, original: { stretch:'1', stress:'0', mode:'uniaxial', specimen_id:'S1' }, stretch:1, stress_pa:0, mode:'uniaxial', specimen_id:'S1', included:true, exclusion_reason:'', errors:[] },
@@ -34,7 +35,7 @@ const state = patch => ({...store.useDocStore.getState(),projectId:'fixture',sta
 const compile = (text, deps) => {
   const exports={}; new Function('require','exports',ts.transpileModule(text,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(deps,exports);return exports
 }
-function harness({patch={},request,fitRequest,mutation}={}) {
+function harness({patch={},request,fitRequest,evaluationRequest,mutation}={}) {
   const slots=[],listeners=new Set(), calls=[];let index=0,effects=[],tree
   const host={state:state(patch),latest:null,calls,tree:()=>tree}
   const same=(a,b)=>a&&b&&a.length===b.length&&a.every((value,i)=>Object.is(value,b[i]))
@@ -50,8 +51,9 @@ function harness({patch={},request,fitRequest,mutation}={}) {
     path==='/bundle/import'?{...catalog,catalog_revision_id:'catalog-B'}:Promise.reject(new Error('Unexpected route '+path))
   const requestFn=async(pid,path='',body)=>{calls.push([pid,path,body]);return request?request(pid,path,body,defaultRequest):defaultRequest(pid,path,body)}
   const data=compile(dataSource,id=>id==='react'?React:id==='../materialBatches'?material:require(id))
+  const evaluationData=compile(evaluationSource,id=>id==='react'?React:id==='../materialBatches'?material:id==='./MaterialBatchData'?data:require(id))
   const deps=id=>id==='react'?hooks:id==='../store'?{...store,useDocStore}:id==='../api'?{listMaterials:async()=>[{key:'preset-A',name:'Preset A'}]}:
-    id==='../materialBatches'?{...material,materialRequest:requestFn,fitMaterialBatch:fitRequest??material.fitMaterialBatch}:id==='./MaterialBatchData'?data:require(id)
+    id==='../materialBatches'?{...material,materialRequest:requestFn,fitMaterialBatch:fitRequest??material.fitMaterialBatch,evaluateMaterialFit:evaluationRequest??material.evaluateMaterialFit}:id==='./MaterialBatchData'?data:id==='./MaterialEvaluationData'?evaluationData:require(id)
   const input=mutation?mutation(source):source;if(mutation)assert.notEqual(input,source,'mutation changes production code')
   const component=compile(input,deps).default
   host.render=()=>{index=0;effects=[];tree=component();for(const effect of effects)effect();return tree}
@@ -259,4 +261,125 @@ await check('using notification UUID as the catalog CAS identity fails reordered
 await check('subtracting unscaled signed stress extremes fails finite-coordinate regression',()=>{
   assert.throws(()=>extremeChart(value=>value.replace('(value / yScale - y0 / yScale) / ((y1 / yScale - y0 / yScale) || 1)','(value - y0) / (y1 - y0 || 1)')),/finite imported rows must have finite chart coordinates/)
 })
-console.log(`Material batches: ${checks} checks passed (including seven detected mutations)`)
+const emptyStatistics={count:0,rmse_pa:null,mae_pa:null,bias_pa:null,max_abs_error_pa:null,measured_rms_pa:null,relative_rmse:null,relative_rmse_reason:'no computed samples'}
+const evaluationRows=[
+  {row_number:2,mode:'uniaxial',specimen_id:'S1',included:true,exclusion_reason:'',stretch:1,measured_pa:0,predicted_pa:0,residual_pa:0,prediction_status:'computed',failure_reason:null,training_coverage:'in_range'},
+  {row_number:3,mode:'uniaxial',specimen_id:'S3',included:true,exclusion_reason:'',stretch:1.3,measured_pa:10,predicted_pa:8,residual_pa:-2,prediction_status:'computed',failure_reason:null,training_coverage:'outside_range'},
+  {row_number:4,mode:'uniaxial',specimen_id:'S4',included:false,exclusion_reason:'grip slipped',stretch:1.2,measured_pa:99,predicted_pa:null,residual_pa:null,prediction_status:'excluded',failure_reason:null,training_coverage:'excluded'},
+  {row_number:5,mode:'planar',specimen_id:'S5',included:true,exclusion_reason:'',stretch:1.2,measured_pa:12,predicted_pa:15,residual_pa:3,prediction_status:'computed',failure_reason:null,training_coverage:'unseen_mode'},
+  {row_number:6,mode:'uniaxial',specimen_id:'S6',included:true,exclusion_reason:'',stretch:21,measured_pa:5,predicted_pa:null,residual_pa:null,prediction_status:'out_of_operational_range',failure_reason:'Stretch exceeds interactive range',training_coverage:'outside_range'},
+  {row_number:7,mode:'equibiaxial',specimen_id:'S7',included:true,exclusion_reason:'',stretch:1.2,measured_pa:0,predicted_pa:null,residual_pa:null,prediction_status:'nonfinite',failure_reason:'Prediction is not finite',training_coverage:'unseen_mode'},
+]
+const evaluation={schema_version:1,id:'evaluation-A',name:'Second-dataset evaluation',created_at:'2026-10-15',software_version:'fixture',origin:'local',imported_from_hash:null,
+  fit_id:fit.id,fit_content_hash:fit.content_hash,source_fit_content_hash:fit.content_hash,training_batch_revision_id:batch.id,training_dataset_hash:batch.source_hash,
+  evaluation_batch_revision_id:'batch-B',evaluation_dataset_hash:'target-source',model:'yeoh',coefficients:fit.coefficients,training_provenance:'synthetic',evaluation_provenance:'literature',rows:evaluationRows,
+  counts:{total:6,included:5,excluded:1,predicted:3,failed:2,outside_training_range:2,unseen_mode:2},
+  statistics:{count:3,rmse_pa:Math.sqrt(13/3),mae_pa:5/3,bias_pa:1/3,max_abs_error_pa:3,measured_rms_pa:Math.sqrt(244/3),relative_rmse:Math.sqrt(13/244),relative_rmse_reason:null},
+  per_mode:{uniaxial:{count:2,rmse_pa:Math.sqrt(2),mae_pa:1,bias_pa:-1,max_abs_error_pa:2,measured_rms_pa:Math.sqrt(50),relative_rmse:.2,relative_rmse_reason:null},planar:{count:1,rmse_pa:3,mae_pa:3,bias_pa:3,max_abs_error_pa:3,measured_rms_pa:12,relative_rmse:.25,relative_rmse_reason:null},equibiaxial:emptyStatistics},
+  overlap:{same_batch_revision:false,same_source_hash:false,shared_specimen_ids:['S1'],matching_included_rows:1},physical_validation:'unknown',experimental_independence:'unknown',notes:['Coefficients remain frozen.'],content_hash:'evaluation-hash'}
+const targetBatch={...batch,id:'batch-B',batch_id:'family-B',name:'Second dataset',source_hash:'target-source',content_hash:'target-content'}
+const evaluationCatalog={...catalog,batches:[batch,targetBatch],evaluations:[evaluation]}
+function evaluationHarness({request,...options}={}){return harness({...options,request:async(pid,path,body,next)=>{
+  const route=()=>path===''?evaluationCatalog:path==='/evaluations/evaluation-A'?evaluation:path==='/batches/batch-B'?targetBatch:next(pid,path,body)
+  return request?request(pid,path,body,route):route()
+}})}
+async function prepareEvaluation(host,target='batch-B'){await host.settle();change(host,'select','Saved material fit','fit-A');await host.settle();change(host,'select','Evaluation batch revision',target);change(host,'input','Evaluation name','Check frozen law')}
+function evaluationHtml(value=evaluation,mutation){const data=compile(dataSource,id=>id==='react'?React:id==='../materialBatches'?material:require(id))
+  const input=mutation?mutation(evaluationSource):evaluationSource;if(mutation)assert.notEqual(input,evaluationSource)
+  const component=compile(input,id=>id==='react'?React:id==='../materialBatches'?material:id==='./MaterialBatchData'?data:require(id)).default
+  return renderToStaticMarkup(React.createElement(component,{evaluation:value,fit}))}
+await check('evaluation report retains errors, skipped/excluded rows, provenance, ranges and unknown qualification',()=>{
+  const html=evaluationHtml();for(const word of ['Experimental independence: unknown','Physical validation: unknown','2 included predictions unavailable','computed subset','Training stretch range:',material.materialNumber(1)+'–'+material.materialNumber(1.1),'Previously unseen mode','grip slipped','Prediction is not finite','Stretch exceeds interactive range','S1','Literature supplied data','predicted minus supplied','No automatic pass threshold'])assert.ok(html.includes(word),word)
+  assert.match(html,/Same batch revision: No/);assert.match(html,/does not change fit qualification/);assert.match(html,/Original CSV order/)
+  assert.equal((html.match(/<circle /g)??[]).length,5,'all included finite observations, including unavailable predictions, appear in plots')
+  assert.doesNotMatch(html,/cy="(?:NaN|Infinity)"/)
+})
+await check('empty computed subsets and zero denominators remain unknown; replay and imported evidence never certify',()=>{
+  const zero={...evaluation,origin:'imported',statistics:{...emptyStatistics,count:1,rmse_pa:0,mae_pa:0,bias_pa:0,max_abs_error_pa:0,measured_rms_pa:0,relative_rmse_reason:'measured RMS is zero'},overlap:{...evaluation.overlap,same_batch_revision:true,same_source_hash:true}}
+  const html=evaluationHtml(zero);assert.match(html,/Relative RMSE<\/dt><dd>Unknown.*measured RMS is zero/);assert.match(html,/training-data replay/);assert.match(html,/Imported evaluation/);assert.match(html,/No training observations in this mode/)
+  assert.doesNotMatch(html,/Physical validation: (?:passed|verified)/);assert.match(html,/different IDs|Different IDs/)
+})
+await check('actual evaluation dispatch uses frozen identities, no fitting options, shared job and immutable downloads',async()=>{
+  const calls=[],job={isCurrent:()=>true,finish(){calls.push('finish')},cancel(){calls.push('cancel')}}
+  const host=evaluationHarness({patch:{beginHttpJob:kind=>(calls.push(kind),job)},evaluationRequest:async(sent,body)=>(assert.equal(sent,job),calls.push(body),{catalog_revision_id:'catalog-B',evaluation})})
+  await prepareEvaluation(host);button(host,'Evaluate frozen fit and save record').props.onClick();await host.settle()
+  assert.equal(calls[0],'material_evaluation');assert.deepEqual(calls[1],{name:'Check frozen law',fit_id:'fit-A',evaluation_batch_revision_id:'batch-B',expected_catalog_revision_id:'catalog-A'})
+  assert.equal(host.state.revisionId,'input-A');assert.ok(calls.includes('finish'));assert.match(host.html(),/Immutable evaluation saved with unchanged coefficients/)
+  assert.equal(find(host,'a','Download this evaluation JSON').props.href,'/projects/fixture/materials/evaluations/evaluation-A')
+  assert.equal(find(host,'a','Download evaluation source batch JSON').props.href,'/projects/fixture/materials/batches/batch-B')
+  assert.ok(button(host,'Fit selected batch revision'),'existing fit controls remain reachable')
+  host.update({projectId:'different',revisionId:'other',documentEpoch:2});assert.doesNotMatch(host.html(),/Download this evaluation JSON/);host.close()
+})
+await check('same training data stays selectable as explicit replay, including imported or unreviewed fits',async()=>{
+  const calls=[],job={isCurrent:()=>true,finish(){},cancel(){}}
+  const imported={...fit,origin:'imported'},host=evaluationHarness({patch:{beginHttpJob:()=>job},request:(pid,path,body,next)=>path===''?{...evaluationCatalog,reviewed_fit_ids:[],fits:[{...imported,comparison_available:false}]}:path==='/fits/fit-A'?imported:next(),evaluationRequest:async(sent,body)=>(calls.push(body),{catalog_revision_id:'catalog-B',evaluation:{...evaluation,evaluation_batch_revision_id:'batch-A'}})})
+  await prepareEvaluation(host,'batch-A');assert.match(host.html(),/This is a replay of the training dataset/);assert.equal(button(host,'Evaluate frozen fit and save record').props.disabled,false)
+  button(host,'Evaluate frozen fit and save record').props.onClick();await host.settle();assert.equal(calls[0].evaluation_batch_revision_id,'batch-A')
+  const eligible=find(host,'select','Reviewed comparison fit');assert.equal(elements(eligible).filter(item=>item.type==='option').length,1,'evaluation cannot promote comparison eligibility');host.close()
+})
+async function staleEvaluation(mutation){let calls=0;const job={isCurrent:()=>true,finish(){},cancel(){}};const host=evaluationHarness({mutation,patch:{beginHttpJob:()=>job},evaluationRequest:async()=>{calls++;return{catalog_revision_id:'catalog-B',evaluation}}});await prepareEvaluation(host)
+  host.latest={...host.state,materialCatalogRevisionId:'foreign'};button(host,'Evaluate frozen fit and save record').props.onClick();await host.settle();assert.equal(calls,0,'stale evaluation catalog must not dispatch');host.close()}
+await check('evaluation start rejects render-to-click stale catalog, disconnection, pending edits and foreign jobs',async()=>{
+  await staleEvaluation();for(const patch of [{status:'disconnected'},{pendingEdits:1},{projectJob:{id:'foreign',state:'running'}}]){
+    let calls=0;const host=evaluationHarness({evaluationRequest:async()=>{calls++}});await prepareEvaluation(host);host.update(patch);button(host,'Evaluate frozen fit and save record').props.onClick();assert.equal(calls,0);host.close()
+  }
+})
+async function lateEvaluation(mutation){
+  const pending=deferred(),events=[],job={isCurrent:()=>false,finish(){events.push('finish')},cancel(){events.push('cancel')}}
+  const host=evaluationHarness({mutation,patch:{beginHttpJob:()=>job},evaluationRequest:()=>pending.promise});await prepareEvaluation(host)
+  button(host,'Evaluate frozen fit and save record').props.onClick();host.render();pending.resolve({catalog_revision_id:'catalog-B',evaluation});await host.settle()
+  assert.doesNotMatch(host.html(),/Immutable evaluation saved/,'cancelled evaluation must not appear');assert.ok(events.includes('finish'));host.close()
+}
+await check('cancelled evaluations never publish late bodies and project/connection changes cancel only owned work',async()=>{
+  await lateEvaluation()
+  for(const patch of [{projectId:'other',documentEpoch:2},{status:'disconnected',documentEpoch:2},{revisionId:'input-B',documentEpoch:2}]){
+    const pending=deferred(),events=[],job={isCurrent:()=>true,finish(){events.push('finish')},cancel(){events.push('cancel')}}
+    const host=evaluationHarness({patch:{beginHttpJob:()=>job},evaluationRequest:()=>pending.promise});await prepareEvaluation(host);button(host,'Evaluate frozen fit and save record').props.onClick();host.render();host.update(patch)
+    pending.resolve({catalog_revision_id:'catalog-B',evaluation});await host.settle();assert.ok(events.includes('cancel'));assert.doesNotMatch(host.html(),/Immutable evaluation saved/);host.close()
+  }
+})
+await check('own catalog notice before evaluation response retains the new immutable report',async()=>{
+  const events=[],job={isCurrent:()=>true,finish(){events.push('finish')},cancel(){events.push('cancel')}};let host
+  host=evaluationHarness({patch:{beginHttpJob:()=>job},request:(pid,path,body,next)=>path===''?{...evaluationCatalog,catalog_revision_id:host?.state.materialCatalogRevisionId??'catalog-A'}:next(),evaluationRequest:async()=>{host.update({materialCatalogRevisionId:'catalog-B'});return{catalog_revision_id:'catalog-B',evaluation}}})
+  await prepareEvaluation(host);button(host,'Evaluate frozen fit and save record').props.onClick();await host.settle();assert.match(host.html(),/Immutable evaluation saved/);assert.deepEqual(events,['finish']);host.close()
+})
+await check('evaluation failure is visible and mismatched fit hash cannot install a completed report',async()=>{
+  for(const outcome of [new Error('Evaluation worker refused'),{...evaluation,fit_content_hash:'wrong'}]){
+    const job={isCurrent:()=>true,finish(){},cancel(){}},host=evaluationHarness({patch:{beginHttpJob:()=>job},evaluationRequest:async()=>{if(outcome instanceof Error)throw outcome;return{catalog_revision_id:'catalog-B',evaluation:outcome}}})
+    await prepareEvaluation(host);button(host,'Evaluate frozen fit and save record').props.onClick();await host.settle();assert.doesNotMatch(host.html(),/Immutable evaluation saved/);if(outcome instanceof Error)assert.match(host.html(),/Evaluation worker refused/);host.close()
+  }
+})
+async function switchedEvaluation(mutation){const pending=deferred(),host=evaluationHarness({mutation,request:(pid,path,body,next)=>path==='/evaluations/evaluation-A'?pending.promise:next()})
+  await host.settle();change(host,'select','Saved fit evaluation','evaluation-A');await tick();change(host,'select','Saved fit evaluation','')
+  pending.resolve(evaluation);await host.settle();assert.doesNotMatch(host.html(),/Frozen-fit evaluation report/,'late deselected evaluation must stay hidden');host.close()}
+await check('late selected evaluation response cannot cross selection or project context; fit linkage is checked',async()=>{
+  await switchedEvaluation();const host=evaluationHarness({request:(pid,path,body,next)=>path==='/evaluations/evaluation-A'?{...evaluation,fit_content_hash:'wrong'}:next()})
+  await host.settle();change(host,'select','Saved fit evaluation','evaluation-A');await host.settle();assert.match(host.html(),/identities do not match/);assert.doesNotMatch(host.html(),/Download this evaluation JSON/);host.close()
+})
+await check('evaluation records reload by immutable identity and bundle preview reports evaluation count',async()=>{
+  const host=evaluationHarness({request:(pid,path,body,next)=>path==='/bundle/preview'?{valid:true,errors:[],warnings:['Imported evaluations preserve evidence only.'],batch_count:2,fit_count:1,evaluation_count:1}:next()})
+  await host.settle();change(host,'select','Saved fit evaluation','evaluation-A');await host.settle();assert.match(host.html(),/Frozen-fit evaluation report/)
+  change(host,'textarea','Material bundle JSON','{"schema_version":2}');button(host,'Preview material bundle').props.onClick();await host.settle();assert.match(host.html(),/2 batch revisions, 1 fits and 1 evaluations/)
+  assert.equal(find(host,'a','Download this catalog bundle').props.href,'/projects/fixture/materials/bundle?expected_catalog_revision_id=catalog-A');host.close()
+})
+async function evaluationHttp(helper=material.evaluateMaterialFit){
+  const socket=connect(),job=store.useDocStore.getState().beginHttpJob('material_evaluation');let captured
+  globalThis.fetch=async(url,options)=>(captured={url,options},new Response(JSON.stringify({catalog_revision_id:'catalog-B',evaluation}),{headers:{'X-Job-ID':'evaluation-job','X-Project-Revision':'0','X-Design-Revision':'input-A'}}))
+  const request={name:'Evaluation',fit_id:'fit-A',evaluation_batch_revision_id:'batch-B',expected_catalog_revision_id:'catalog-A'}
+  const result=await helper(job,request);assert.equal(result.evaluation.id,'evaluation-A');assert.equal(captured.url,'/projects/fixture/materials/evaluations')
+  assert.equal(captured.options.headers['X-Design-Revision'],'input-A');assert.equal(captured.options.headers['X-Project-Revision'],'0');assert.ok(captured.options.headers['X-Request-ID']);assert.deepEqual(JSON.parse(captured.options.body),request);job.finish()
+  const second=store.useDocStore.getState().beginHttpJob('material_evaluation'),body=deferred();globalThis.fetch=async()=>({ok:true,headers:new Headers({'X-Job-ID':'evaluation-job-2','X-Project-Revision':'0','X-Design-Revision':'input-A'}),json:()=>body.promise})
+  const pending=helper(second,request);await tick();socket.receive({type:'document',revision:1,revision_id:'input-B',name:'Changed',nodes:[],order:[],root:null});body.resolve({catalog_revision_id:'catalog-B',evaluation})
+  await assert.rejects(pending,/changed|cancelled/,'evaluation body must recheck identity');second.finish();store.useDocStore.getState().disconnect()
+}
+await check('real evaluation HTTP helper pins design admission and catalog separately, including late JSON bodies',()=>evaluationHttp())
+await check('removing evaluation catalog guard is detected before dispatch',()=>assert.rejects(()=>staleEvaluation(value=>value.replace("useDocStore.getState().materialCatalogRevisionId === captured.notice",'true')),/stale evaluation catalog must not dispatch/))
+await check('removing evaluation job freshness guard is detected after cancellation',()=>assert.rejects(()=>lateEvaluation(value=>value.replace('job.isCurrent() && result.evaluation.fit_id','result.evaluation.fit_id')),/cancelled evaluation must not appear/))
+await check('removing HTTP post-body freshness guard is detected by a design change',async()=>{
+  const original=readFileSync(new URL('./src/materialBatches.ts',import.meta.url),'utf8'),mutated=original.replace("if (!job.isCurrent()) throw new DOMException('The design changed or the evaluation was cancelled.', 'AbortError')",'')
+  assert.notEqual(mutated,original);const unsafe=compile(mutated,id=>require(id));await assert.rejects(()=>evaluationHttp(unsafe.evaluateMaterialFit),/evaluation body must recheck identity/);store.useDocStore.getState().disconnect()
+})
+await check('removing explicit experimental-independence qualification is detected in actual rendering',()=>{
+  assert.throws(()=>assert.match(evaluationHtml(evaluation,value=>value.replace('Experimental independence: unknown.','')),/Experimental independence: unknown/))
+})
+console.log(`Material batches and evaluations: ${checks} checks passed (including eleven detected mutations)`)

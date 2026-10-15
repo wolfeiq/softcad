@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { listMaterials } from '../api'
 import { projectBusy, useDocStore, type HttpJob } from '../store'
 import type { MaterialPreset } from '../types'
-import { fitMaterialBatch, fitOptions, materialBundleUrl, materialPath, materialRequest, metadataLabels, materialNumber,
-  type BatchInput, type BatchPreview, type BundlePreview, type FitOptions, type MaterialBatch, type MaterialCatalog, type MaterialFit, type MaterialProvenance, type StressUnit } from '../materialBatches'
+import { evaluateMaterialFit, fitMaterialBatch, fitOptions, materialBundleUrl, materialPath, materialRequest, metadataLabels, materialNumber,
+  type BatchInput, type BatchPreview, type BundlePreview, type FitOptions, type MaterialBatch, type MaterialCatalog, type MaterialEvaluation, type MaterialFit, type MaterialProvenance, type StressUnit } from '../materialBatches'
 import { BatchDetails, BatchPreviewView, FitDetails } from './MaterialBatchData'
+import MaterialEvaluationData from './MaterialEvaluationData'
 
 interface Context { projectId: string; revisionId: string | null; epoch: number; notice: string | null }
 interface CsvDraft { name: string; csv: string; unit: string; provenance: MaterialProvenance; metadata: Record<string, string>; parent: string | null }
@@ -34,8 +35,12 @@ export default function MaterialBatchPanel() {
   const [presets, setPresets] = useState<MaterialPreset[]>([])
   const [preset, setPreset] = useState('')
   const [comparisonFit, setComparisonFit] = useState('')
+  const [evaluationBatchId, setEvaluationBatchId] = useState('')
+  const [evaluationName, setEvaluationName] = useState('')
+  const [evaluationId, setEvaluationId] = useState('')
+  const [evaluation, setEvaluation] = useState<{ context: Context; value: MaterialEvaluation; fit: MaterialFit } | null>(null)
   const alive = useRef(true)
-  const requests = useRef({ list: 0, batch: 0, fit: 0, csv: 0, bundle: 0 })
+  const requests = useRef({ list: 0, batch: 0, fit: 0, csv: 0, bundle: 0, evaluation: 0 })
   const action = useRef<symbol | null>(null)
   const activeFit = useRef<HttpJob | null>(null)
   const acceptedCatalog = useRef<string | null>(null)
@@ -50,6 +55,8 @@ export default function MaterialBatchPanel() {
   const catalogValue = catalog && matching(catalog.context) && catalog.context.notice === notice ? catalog.value : null
   const selectedBatch = batch && matching(batch.context) && batch.value.id === batchId ? batch.value : null
   const selectedFit = fit && matching(fit.context) && fit.value.id === fitId ? fit : null
+  const selectedEvaluation = evaluation && matching(evaluation.context) && evaluation.value.id === evaluationId ? evaluation : null
+  const evaluationBatch = catalogValue?.batches.find(item => item.id === evaluationBatchId)
   const disabled = status !== 'connected' || !projectId || !revisionId || pendingEdits > 0 || projectBusy(state) || !!operation
   const catalogCurrent = (captured: Context, expected: string) => current(captured) &&
     useDocStore.getState().materialCatalogRevisionId === captured.notice && acceptedCatalog.current === expected
@@ -76,7 +83,7 @@ export default function MaterialBatchPanel() {
         action.current = null; setOperation(null)
       }
     })
-    return () => { alive.current = false; counters.list++; counters.batch++; counters.fit++; counters.csv++; counters.bundle++; unsubscribe(); activeFit.current?.cancel(); activeFit.current = null }
+    return () => { alive.current = false; counters.list++; counters.batch++; counters.fit++; counters.csv++; counters.bundle++; counters.evaluation++; unsubscribe(); activeFit.current?.cancel(); activeFit.current = null }
   }, [])
   useEffect(() => {
     let cancelled = false
@@ -112,6 +119,16 @@ export default function MaterialBatchPanel() {
     }).catch(caught => { if (ticket === requests.current.fit && current(captured)) setError(message(caught)) })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, revisionId, epoch, status, pendingEdits, fitId])
+  useEffect(() => {
+    const ticket = ++requests.current.evaluation, captured = context()
+    if (!captured || !evaluationId || status !== 'connected' || pendingEdits) return
+    materialRequest<MaterialEvaluation>(captured.projectId, `/evaluations/${encodeURIComponent(evaluationId)}`).then(async value => {
+      const frozen = await materialRequest<MaterialFit>(captured.projectId, `/fits/${encodeURIComponent(value.fit_id)}`)
+      if (frozen.id !== value.fit_id || frozen.content_hash !== value.fit_content_hash) throw new Error('The evaluation and frozen fit identities do not match. Refresh the catalog before reopening this record.')
+      if (ticket === requests.current.evaluation && current(captured) && value.id === evaluationId) setEvaluation({ context: captured, value, fit: frozen })
+    }).catch(caught => { if (ticket === requests.current.evaluation && current(captured)) setError(message(caught)) })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, revisionId, epoch, status, pendingEdits, evaluationId])
 
   const edit = (patch: Partial<CsvDraft>) => { requests.current.csv++; setDraft({ ...draft, ...patch }); setPreview(null); setError(null); setSuccess(null) }
   const editBundle = (text: string) => { requests.current.bundle++; setBundleText(text); setBundlePreview(null); setError(null) }
@@ -194,6 +211,21 @@ export default function MaterialBatchPanel() {
       if (current(captured)) { acceptCatalog(captured, value, true); setSuccess('Review acknowledged. Numerical and physical validation statuses are unchanged.'); setRefresh(value => value + 1) }
     } catch (caught) { if (current(captured)) setError(message(caught)) } finally { finish(token) }
   }
+  const runEvaluation = async () => {
+    const captured = context(), expected = catalogValue?.catalog_revision_id
+    if (disabled || !captured || !expected || !selectedFit || !evaluationBatch || !evaluationName.trim() || !canWrite(captured, expected)) return
+    const frozenFit = selectedFit.value, target = evaluationBatch.id, token = begin('Evaluating unchanged fit')
+    let job: HttpJob | null = null
+    try {
+      job = useDocStore.getState().beginHttpJob('material_evaluation'); activeFit.current = job
+      const result = await evaluateMaterialFit(job, { name: evaluationName.trim(), fit_id: frozenFit.id, evaluation_batch_revision_id: target, expected_catalog_revision_id: expected })
+      if (current(captured) && job.isCurrent() && result.evaluation.fit_id === frozenFit.id && result.evaluation.evaluation_batch_revision_id === target && result.evaluation.fit_content_hash === frozenFit.content_hash) {
+        setRefresh(value => value + 1); setEvaluationId(result.evaluation.id); setEvaluation({ context: captured, value: result.evaluation, fit: frozenFit })
+        setSuccess('Immutable evaluation saved with unchanged coefficients. Fit qualification and comparison eligibility are unchanged; independence and physical validation remain unknown.')
+      }
+    } catch (caught) { if (current(captured)) setError(message(caught)) }
+    finally { if (activeFit.current === job) activeFit.current = null; job?.finish(); finish(token) }
+  }
   const checkBundle = async () => {
     const captured = context(), expected = catalogValue?.catalog_revision_id, version = requests.current.bundle
     if (disabled || !captured || !expected || !canWrite(captured, expected)) return
@@ -253,7 +285,7 @@ export default function MaterialBatchPanel() {
       {preview && <BatchPreviewView preview={preview.value} />}
       {csvStale && <p className="material-warning">The catalog, design or connection changed. Your CSV is retained; preview it again before saving.</p>}
       <button type="button" disabled={disabled || !previewCurrent || !preview?.value.valid} onClick={() => void saveBatch()}>Save reviewed batch revision</button>
-      <p className="material-small">Operational limits: 256 KiB UTF-8 CSV, 2,048 rows, 128 batch revisions, 128 fits and 8 MiB total catalog. Fitting accepts included stretches from 0.05 to 20 and absolute engineering stress up to 10¹² Pa; intake can preserve other finite rows. These are storage and interactive-work limits, not physical validity limits or accuracy guarantees.</p>
+      <p className="material-small">Operational limits: 256 KiB UTF-8 CSV, 2,048 rows, 128 batch revisions, 128 fits, 128 evaluations and 8 MiB total catalog. Fitting and evaluation accept included stretches from 0.05 to 20 and absolute engineering stress up to 10¹² Pa; intake can preserve other finite rows. Evaluations retain skipped rows and their reasons. These are storage and interactive-work limits, not physical validity limits or accuracy guarantees.</p>
     </section>
     <section><h3>2. Fit a saved batch revision</h3>
       <label><span>Saved batch revision</span><select aria-label="Saved batch revision" value={batchId} disabled={!!operation} onChange={event => setBatchId(event.target.value)}>
@@ -293,16 +325,32 @@ export default function MaterialBatchPanel() {
         {comparison.revision_id && <p><a href={comparisonReport('html')}>Download comparison HTML report</a> · <a href={comparisonReport('md')}>Download comparison Markdown report</a></p>}
       </section>}
     </section>
+    <section><h3>4. Evaluate an unchanged fit against saved data</h3>
+      <p>Select a saved fit in step 3, then choose an evaluation dataset here. Coefficients stay frozen: this predicts engineering stress without refitting or running a structural solve. Any saved fit can be evaluated, including imported or unreviewed fits; evaluation does not make a fit eligible for comparison.</p>
+      <p className="material-identity">Frozen fit: {selectedFit ? `${selectedFit.value.name} · ${selectedFit.value.id}` : 'Choose a saved fit in step 3.'}</p>
+      <fieldset disabled={disabled}>
+        <label><span>Evaluation name</span><input aria-label="Evaluation name" value={evaluationName} onChange={event => setEvaluationName(event.target.value)} /></label>
+        <label><span>Evaluation batch revision</span><select aria-label="Evaluation batch revision" value={evaluationBatchId} onChange={event => setEvaluationBatchId(event.target.value)}>
+          <option value="">Choose a saved dataset</option>{catalogValue?.batches.map(item => <option key={item.id} value={item.id}>{item.name} · {item.created_at} · {item.id}{item.id === selectedFit?.value.batch_revision_id ? ' · training-data replay' : ''}</option>)}</select></label>
+      </fieldset>
+      {evaluationBatch && selectedFit && <p className="material-warning">{evaluationBatch.id === selectedFit.value.batch_revision_id ? 'This is a replay of the training dataset.' : evaluationBatch.source_hash === selectedFit.batch.source_hash ? 'This dataset has the same source hash as the training data.' : 'A different dataset identity does not establish experimental independence.'} Known specimen and row overlap will be reported. Physical validation remains unknown.</p>}
+      <button type="button" disabled={disabled || !catalogValue || !selectedFit || !evaluationBatch || !evaluationName.trim()} onClick={() => void runEvaluation()}>Evaluate frozen fit and save record</button>
+      <label><span>Saved evaluation</span><select aria-label="Saved fit evaluation" value={evaluationId} disabled={!!operation} onChange={event => setEvaluationId(event.target.value)}>
+        <option value="">Choose an evaluation</option>{catalogValue?.evaluations?.map(item => <option key={item.id} value={item.id}>{item.name} · {item.origin} · {item.id}</option>)}</select></label>
+      {selectedEvaluation && <><MaterialEvaluationData key={selectedEvaluation.value.id} evaluation={selectedEvaluation.value} fit={selectedEvaluation.fit} />
+        <p><a href={materialPath(projectId!, `/evaluations/${encodeURIComponent(selectedEvaluation.value.id)}`)} download>Download this evaluation JSON</a> · <a href={materialPath(projectId!, `/batches/${encodeURIComponent(selectedEvaluation.value.evaluation_batch_revision_id)}`)} download>Download evaluation source batch JSON</a></p>
+      </>}
+    </section>
     <details><summary>Transfer material data between projects</summary>
-      <p>Export the current catalog with original rows, immutable batch revisions and fit records. Import previews are explicit; ID or name collisions are refused, so an existing record is never overwritten. To revise an existing batch, use “Start a new revision” above.</p>
+      <p>Export the current catalog with original rows, immutable batch revisions, fit records and saved evaluations. Import previews are explicit; ID or name collisions are refused, so an existing record is never overwritten. To revise an existing batch, use “Start a new revision” above.</p>
       {projectId && catalogValue && <a href={materialBundleUrl(projectId, catalogValue.catalog_revision_id)} download>Download this catalog bundle</a>}
       <label><span>Material bundle JSON file</span><input aria-label="Material bundle file" type="file" accept=".json,application/json" disabled={!!operation} onChange={event => void readFile(event.target.files?.[0], 'bundle')} /></label>
       <label><span>Or paste bundle JSON</span><textarea aria-label="Material bundle JSON" rows={5} value={bundleText} disabled={!!operation} onChange={event => editBundle(event.target.value)} /></label>
       <button type="button" disabled={disabled || !catalogValue || !bundleText.trim()} onClick={() => void checkBundle()}>Preview material bundle</button>
-      {bundlePreview && <div><p>{bundlePreview.value.batch_count} batch revisions and {bundlePreview.value.fit_count} fits. {bundlePreview.value.valid ? 'Bundle ready for review.' : 'Bundle cannot be imported.'}</p>
+      {bundlePreview && <div><p>{bundlePreview.value.batch_count} batch revisions, {bundlePreview.value.fit_count} fits and {bundlePreview.value.evaluation_count ?? 0} evaluations. {bundlePreview.value.valid ? 'Bundle ready for review.' : 'Bundle cannot be imported.'}</p>
         {[...bundlePreview.value.errors, ...bundlePreview.value.warnings].map((item, index) => <p key={index}>{item}</p>)}
         {!bundleCurrent && <p className="material-warning">The catalog or connection changed. Preview the bundle again before importing.</p>}</div>}
-      <p>Hashes check integrity only. Imported fits are numerically unverified and physically unvalidated, including after review acknowledgement; fit locally to regenerate diagnostics.</p>
+      <p>Hashes check integrity only. Imported fits are numerically unverified and physically unvalidated, including after review acknowledgement; fit locally to regenerate diagnostics. Imported evaluation records preserve their source evidence but do not verify experimental independence or physical validity.</p>
       <button type="button" disabled={disabled || !bundleCurrent || !bundlePreview?.value.valid} onClick={() => void importBundle()}>Import reviewed bundle without overwriting</button>
     </details>
   </details>

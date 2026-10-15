@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 
 from ..materials import batches as data
 from ..materials.batches import compute_fit
+from ..materials.evaluation import compute_evaluation
 from ..revisions import RevisionConflict
 from .store import ProjectLoadError, store
 from .export import _coordinated
@@ -108,6 +109,18 @@ async def fit_detail(project_id: str, fit_id: str):
     return _call(lambda: copy.deepcopy(data.find(_catalog(project_id), "fits", fit_id)))
 
 
+@router.get("/evaluations/{evaluation_id}")
+async def evaluation_detail(project_id: str, evaluation_id: str):
+    def retrieve():
+        catalog = _catalog(project_id)
+        # Preserve version-1 catalogs until an explicit evaluation/import;
+        # an unavailable record is a 404, not an implicit migration.
+        return copy.deepcopy(data.find({"evaluations": catalog.get("evaluations", [])},
+                                       "evaluations", evaluation_id))
+    return JSONResponse(_call(retrieve), headers={
+        "Content-Disposition": f'attachment; filename="material-evaluation-{evaluation_id}.json"'})
+
+
 def _build_fit(project_id, batch, name, options):
     try:
         return compute_fit(batch, name, options)
@@ -147,6 +160,53 @@ async def fit_batch(project_id: str, request: Request):
     return result
 
 
+def _build_evaluation(project_id, fit, training, evaluation, name):
+    try:
+        return compute_evaluation(fit, training, evaluation, name)
+    except (ValueError, TypeError, ArithmeticError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/evaluations")
+async def evaluate_batch(project_id: str, request: Request):
+    body = await _body(request)
+    if request.headers.get("X-Design-Revision") is None:
+        raise HTTPException(400, "evaluation requires X-Design-Revision to bind the job to the current project inputs")
+
+    def prepare():
+        fields = {"fit_id", "evaluation_batch_revision_id", "name", "expected_catalog_revision_id"}
+        data.keys(body, fields, fields)
+        expected = data.identity(body["expected_catalog_revision_id"])
+        catalog = _catalog(project_id, expected)
+        data.text(body["name"], "evaluation name", 120)
+        if any(item["name"] == body["name"].strip() for item in catalog.get("evaluations", [])):
+            raise ValueError("evaluation name already exists; choose a new name for this immutable record")
+        if len(catalog.get("evaluations", [])) >= data.MAX_RECORDS:
+            raise ValueError("material catalog has reached its 128-evaluation interactive limit")
+        fit = data.find(catalog, "fits", body["fit_id"])
+        training = data.find(catalog, "batches", fit["batch_revision_id"])
+        evaluation = data.find(catalog, "batches", body["evaluation_batch_revision_id"])
+        return copy.deepcopy(fit), copy.deepcopy(training), copy.deepcopy(evaluation)
+
+    fit, training, evaluation = _call(prepare)
+    expected = body["expected_catalog_revision_id"]
+
+    def publish(record, response):
+        def save():
+            catalog = copy.deepcopy(_catalog(project_id, expected))
+            artifact = json.loads(response.body)
+            catalog["schema_version"] = 2
+            catalog.setdefault("evaluations", []).append(artifact)
+            updated = store.publish_material_catalog(project_id, catalog, expected)
+            return JSONResponse({"catalog_revision_id": updated["revision_id"], "evaluation": artifact})
+        return _call(save)
+
+    result = await _coordinated(request, project_id, "material_evaluation", _build_evaluation,
+                                fit, training, evaluation, body["name"], publish=publish)
+    await _notify(project_id)
+    return result
+
+
 @router.post("/fits/{fit_id}/review")
 async def review_fit(project_id: str, fit_id: str, request: Request):
     body = await _body(request)
@@ -179,10 +239,11 @@ async def preview_bundle(project_id: str, request: Request):
     try:
         data.import_bundle(catalog, body["bundle"])
     except (ValueError, KeyError, TypeError, OverflowError) as exc:
-        return {"valid": False, "errors": [str(exc)], "batch_count": 0, "fit_count": 0, "warnings": []}
+        return {"valid": False, "errors": [str(exc)], "batch_count": 0, "fit_count": 0, "evaluation_count": 0, "warnings": []}
     return {"valid": True, "errors": [], "batch_count": len(body["bundle"]["batches"]),
-            "fit_count": len(body["bundle"]["fits"]),
-            "warnings": ["Imported fits are externally supplied and cannot be used in comparisons until refitted locally. Review acknowledges data; it does not validate it."]}
+            "fit_count": len(body["bundle"]["fits"]), "evaluation_count": len(body["bundle"].get("evaluations", [])),
+            "warnings": ["Imported fits are externally supplied and cannot be used in comparisons until refitted locally. Review acknowledges data; it does not validate it.",
+                         "Imported evaluations retain external provenance; recomputed consistency does not establish independent experiments or physical validity."]}
 
 
 @router.post("/bundle/import")

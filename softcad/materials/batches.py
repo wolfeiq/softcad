@@ -384,14 +384,17 @@ def validate_fit(value, batch):
 
 
 def validate_catalog(value):
-    keys(value, {"schema_version", "revision_id", "batches", "fits", "reviewed_fit_ids"},
-         {"schema_version", "revision_id", "batches", "fits", "reviewed_fit_ids"})
-    if type(value["schema_version"]) is not int or value["schema_version"] != 1:
+    if (not isinstance(value, dict) or type(value.get("schema_version")) is not int or
+            value["schema_version"] not in (1, 2)):
         raise ValueError("unsupported material catalog schema")
+    fields = {"schema_version", "revision_id", "batches", "fits", "reviewed_fit_ids"}
+    if value["schema_version"] == 2:
+        fields.add("evaluations")
+    keys(value, fields, fields)
     identity(value["revision_id"])
     if len(canonical(value).encode("utf-8")) > MAX_CATALOG_BYTES:
         raise ValueError("material catalog exceeds the 8 MiB interactive storage limit")
-    for key in ("batches", "fits", "reviewed_fit_ids"):
+    for key in ("batches", "fits", "reviewed_fit_ids", *(["evaluations"] if value["schema_version"] == 2 else [])):
         if not isinstance(value[key], list) or len(value[key]) > MAX_RECORDS:
             raise ValueError(f"{key} exceeds the {MAX_RECORDS}-record interactive limit")
     batches, names, batch_names, ids = {}, {}, {}, set()
@@ -423,6 +426,22 @@ def validate_catalog(value):
     reviews = value["reviewed_fit_ids"]
     if len(set(reviews)) != len(reviews) or any(item not in fit_ids for item in reviews):
         raise ValueError("reviewed fit identity is missing or duplicated")
+    if value["schema_version"] == 2:
+        from .evaluation import validate_evaluation
+        fits = {fit["id"]: fit for fit in value["fits"]}
+        names = set()
+        for evaluation in value["evaluations"]:
+            if (not isinstance(evaluation, dict) or not isinstance(evaluation.get("fit_id"), str) or
+                    evaluation["fit_id"] not in fits or
+                    not isinstance(evaluation.get("evaluation_batch_revision_id"), str) or
+                    evaluation["evaluation_batch_revision_id"] not in batches):
+                raise ValueError("evaluation fit or dataset is missing")
+            fit = fits[evaluation["fit_id"]]
+            validate_evaluation(evaluation, fit, batches[fit["batch_revision_id"]],
+                                batches[evaluation["evaluation_batch_revision_id"]])
+            if evaluation["id"] in ids or evaluation["name"] in names:
+                raise ValueError("duplicate evaluation name or identity")
+            ids.add(evaluation["id"]); names.add(evaluation["name"])
     return copy.deepcopy(value)
 
 
@@ -435,27 +454,59 @@ def summary(catalog):
                       "comparison_available": item["origin"] == "local" and item["id"] in catalog["reviewed_fit_ids"] and
                         item["options"]["nu"] is not None and item["options"]["rho_kg_m3"] is not None and item["youngs_modulus_pa"] > 0}
                      for item in reversed(catalog["fits"])],
-            "reviewed_fit_ids": list(catalog["reviewed_fit_ids"])}
+            "reviewed_fit_ids": list(catalog["reviewed_fit_ids"]),
+            "evaluations": [{key: copy.deepcopy(value) for key, value in item.items() if key != "rows"}
+                            for item in reversed(catalog.get("evaluations", []))]}
 
 
 def bundle(catalog):
-    return {"schema_version": 1, "kind": "softcad-material-bundle",
-            "batches": copy.deepcopy(catalog["batches"]), "fits": copy.deepcopy(catalog["fits"])}
+    result = {"schema_version": catalog["schema_version"], "kind": "softcad-material-bundle",
+              "batches": copy.deepcopy(catalog["batches"]), "fits": copy.deepcopy(catalog["fits"])}
+    if catalog["schema_version"] == 2:
+        result["evaluations"] = copy.deepcopy(catalog["evaluations"])
+    return result
 
 
 def import_bundle(catalog, value):
-    keys(value, {"schema_version", "kind", "batches", "fits"}, {"schema_version", "kind", "batches", "fits"})
-    if type(value["schema_version"]) is not int or value["schema_version"] != 1 or value["kind"] != "softcad-material-bundle":
+    if (not isinstance(value, dict) or type(value.get("schema_version")) is not int or
+            value["schema_version"] not in (1, 2) or value.get("kind") != "softcad-material-bundle"):
         raise ValueError("unsupported material bundle")
-    incoming = empty_catalog() | {"batches": value["batches"], "fits": value["fits"]}
+    fields = {"schema_version", "kind", "batches", "fits"}
+    if value["schema_version"] == 2:
+        fields.add("evaluations")
+    keys(value, fields, fields)
+    incoming = empty_catalog() | {"schema_version": value["schema_version"],
+                                   "batches": value["batches"], "fits": value["fits"]}
+    if value["schema_version"] == 2:
+        incoming["evaluations"] = value["evaluations"]
+    # Validate supplied relationships and cheap prediction consistency before
+    # changing trust metadata; a resealed fabricated score is still refused.
     validate_catalog(incoming)
     result = copy.deepcopy(catalog)
     result["batches"].extend(copy.deepcopy(value["batches"]))
+    imported_fits = {}
     for record in value["fits"]:
         imported = copy.deepcopy(record)
         imported["origin"] = "imported"
         imported["imported_from_hash"] = record["content_hash"]
         imported["diagnostics"]["numerical_checks_passed"] = False
         imported["notes"].append("Externally supplied fit: hashes check data integrity, not numerical or physical validity; refit locally for local diagnostics.")
-        result["fits"].append(seal(imported))
+        imported = seal(imported)
+        result["fits"].append(imported)
+        imported_fits[imported["id"]] = imported
+    if value["schema_version"] == 2:
+        result["schema_version"] = 2
+        result.setdefault("evaluations", [])
+        for record in value["evaluations"]:
+            imported = copy.deepcopy(record)
+            imported["origin"] = "imported"
+            imported["imported_from_hash"] = record["content_hash"]
+            # The fit's import trust downgrade changes its content hash but
+            # not its law/data. Rebind explicitly; preserve the original
+            # evaluated fit hash separately through subsequent imports.
+            imported["fit_content_hash"] = imported_fits[record["fit_id"]]["content_hash"]
+            note = "Externally supplied evaluation: prediction consistency is checked, not experimental independence or physical validity. The fit binding was updated only for imported provenance."
+            if note not in imported["notes"]:
+                imported["notes"].append(note)
+            result["evaluations"].append(seal(imported))
     return validate_catalog(result)

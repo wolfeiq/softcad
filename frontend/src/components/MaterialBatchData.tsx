@@ -1,8 +1,6 @@
 import { useState } from 'react'
-import type { BatchPreview, BatchRow, MaterialBatch, MaterialFit, MaterialProvenance } from '../materialBatches'
-import { materialNumber } from '../materialBatches'
-
-const sourceLabel = (value: MaterialProvenance) => ({ measured: 'User-declared measurements', synthetic: 'Synthetic supplied data', literature: 'Literature supplied data', unknown: 'Supplied data (source unknown)' })[value]
+import type { BatchPreview, BatchRow, FitPrediction, MaterialBatch, MaterialFit, MaterialProvenance } from '../materialBatches'
+import { materialNumber, sourceLabel } from '../materialBatches'
 
 export function BatchRows({ rows }: { rows: BatchRow[] }) {
   const [page, setPage] = useState(0)
@@ -44,8 +42,8 @@ export function BatchDetails({ batch }: { batch: MaterialBatch }) {
   </section>
 }
 
-function FitCurve({ fit, mode, provenance }: { fit: MaterialFit; mode: string; provenance: MaterialProvenance }) {
-  const points = fit.predictions.filter(row => row.mode === mode)
+export function PredictionCurve({ predictions, mode, provenance, evaluation = false }: { predictions: FitPrediction[]; mode: string; provenance: MaterialProvenance; evaluation?: boolean }) {
+  const points = predictions.filter(row => row.mode === mode)
   const valid = points.filter(row => Number.isFinite(row.stretch) && Number.isFinite(row.measured_pa))
   if (!valid.length) return <p>{mode}: no plottable supplied data.</p>
   const xs = valid.map(row => row.stretch), ys = valid.flatMap(row => [row.measured_pa, ...(typeof row.predicted_pa === 'number' && Number.isFinite(row.predicted_pa) ? [row.predicted_pa] : [])])
@@ -56,8 +54,8 @@ function FitCurve({ fit, mode, provenance }: { fit: MaterialFit; mode: string; p
   const px = (value: number) => 48 + (value / xScale - x0 / xScale) / ((x1 / xScale - x0 / xScale) || 1) * 284
   const py = (value: number) => 170 - (value / yScale - y0 / yScale) / ((y1 / yScale - y0 / yScale) || 1) * 140
   const curve = [...valid].filter(row => typeof row.predicted_pa === 'number' && Number.isFinite(row.predicted_pa)).sort((a, b) => a.stretch - b.stretch)
-  return <figure><figcaption>{mode}: {sourceLabel(provenance)} (dots), fitted engineering stress (line)</figcaption>
-    <svg viewBox="0 0 360 220" role="img" aria-label={`${mode} supplied and fitted stress in Pa versus stretch ratio, shared linear axes`}>
+  return <figure><figcaption>{mode}: {sourceLabel(provenance)} (dots), {evaluation ? 'unchanged-fit prediction' : 'fitted engineering stress'} (line)</figcaption>
+    <svg viewBox="0 0 360 220" role="img" aria-label={`${mode} supplied and ${evaluation ? 'unchanged-fit predicted' : 'fitted'} stress in Pa versus stretch ratio, shared linear axes`}>
       <line x1="48" x2="332" y1={py(0)} y2={py(0)} stroke="#8291a6" /><line x1="48" x2="48" y1="30" y2="170" stroke="#8291a6" />
       <polyline points={curve.map(row => `${px(row.stretch)},${py(row.predicted_pa!)}`).join(' ')} fill="none" stroke="#f5b45b" strokeWidth="2" />
       {valid.map((row, index) => <circle key={index} cx={px(row.stretch)} cy={py(row.measured_pa)} r="3" fill="#6cc8ef"><title>{`CSV row ${row.row_number}, specimen ${row.specimen_id}: ${row.measured_pa} Pa at ${row.stretch}`}</title></circle>)}
@@ -65,14 +63,14 @@ function FitCurve({ fit, mode, provenance }: { fit: MaterialFit; mode: string; p
       <text x="190" y="212" textAnchor="middle">Stretch ratio</text><text x="48" y="16">{materialNumber(y1)} Pa</text>
       <text x="48" y="166">{materialNumber(y0)} Pa</text>
     </svg>
-    <p>Every included row is plotted on shared linear axes. Lines join predictions at supplied stretches; they are not a validation outside the supplied range.</p>
+    <p>{evaluation ? 'Included finite observations are plotted, including observations with failed predictions. Excluded rows remain in the table. The line joins only computed predictions at supplied stretches; gaps and extrapolation are not validated.' : 'Every included row is plotted on shared linear axes. Lines join predictions at supplied stretches; they are not a validation outside the supplied range.'}</p>
   </figure>
 }
 
 export function FitDetails({ fit, batch }: { fit: MaterialFit; batch: MaterialBatch | null }) {
   const verified = fit.origin === 'local' && fit.diagnostics.numerical_checks_passed === true
   return <section aria-label="Fit report"><h4>{fit.name}</h4>
-    <p className="material-warning"><strong>{fit.diagnostics.failure_reason ? 'Fit failed' : verified ? 'Curve-fit numerical checks passed' : 'Curve-fit numerical qualification unverified'}.</strong> Physical validation: unknown. Held-out validation: not performed.</p>
+    <p className="material-warning"><strong>{fit.diagnostics.failure_reason ? 'Fit failed' : verified ? 'Curve-fit numerical checks passed' : 'Curve-fit numerical qualification unverified'}.</strong> Physical validation: unknown. Held-out validation: not performed at fit creation. Later evaluations are separate records and do not alter this fit’s qualification.</p>
     {fit.origin === 'imported' && <p className="material-warning">Imported fit: a valid content hash checks integrity only. Refit its source batch locally to regenerate numerical diagnostics. Marking it reviewed does not verify it.</p>}
     {fit.diagnostics.failure_reason && <p role="alert">{fit.diagnostics.failure_reason}</p>}
     <dl><div><dt>Immutable fit ID</dt><dd className="material-identity">{fit.id}</dd></div>
@@ -87,7 +85,7 @@ export function FitDetails({ fit, batch }: { fit: MaterialFit; batch: MaterialBa
     </dl>
     <p>Coverage is limited to these included modes and stretch ratios. This does not establish validity at other strains, loading rates, temperatures, or test modes.</p>
     <ul>{fit.modes.map(mode => <li key={mode}>{mode}: {fit.stretch_ranges[mode]?.map(materialNumber).join('–') ?? 'Unknown range'}; {fit.predictions.filter(row => row.mode === mode).length} included rows</li>)}</ul>
-    <div className="material-curves">{fit.modes.map(mode => <FitCurve key={mode} fit={fit} mode={mode} provenance={batch?.source.provenance ?? 'unknown'} />)}</div>
+    <div className="material-curves">{fit.modes.map(mode => <PredictionCurve key={mode} predictions={fit.predictions} mode={mode} provenance={batch?.source.provenance ?? 'unknown'} />)}</div>
     <details><summary>Coefficients, uncertainty and fitting options</summary>
       <p>Coefficient uncertainty is a conditional local covariance estimate for this model and supplied rows. It is not a batch distribution, measurement error budget, or physical validation. Poor coefficient identifiability can remain despite a close curve fit.</p>
       <table><thead><tr><th>Coefficient</th><th>Value</th><th>Conditional uncertainty</th><th>Well determined</th></tr></thead><tbody>

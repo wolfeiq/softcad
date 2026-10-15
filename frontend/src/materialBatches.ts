@@ -4,6 +4,7 @@ export const materialNumber = (value: number | null | undefined) => typeof value
   ? (Math.abs(value) >= 1e8 || (value !== 0 && Math.abs(value) < 1e-4) ? value.toExponential(5) : value.toLocaleString(undefined, { maximumSignificantDigits: 6 })) : 'Unknown'
 
 export type MaterialProvenance = 'unknown' | 'measured' | 'synthetic' | 'literature'
+export const sourceLabel = (value: MaterialProvenance) => ({ measured: 'User-declared measurements', synthetic: 'Synthetic supplied data', literature: 'Literature supplied data', unknown: 'Supplied data (source unknown)' })[value]
 export type StressUnit = 'Pa' | 'kPa' | 'MPa'
 export const metadataLabels = {
   specimen_geometry: 'Specimen geometry and dimensions', equipment: 'Test equipment', calibration: 'Calibration',
@@ -44,8 +45,30 @@ export interface MaterialFit {
   predictions: FitPrediction[]; physical_validation: 'unknown'; held_out_validation: 'not_performed'; notes: string[]; content_hash: string
 }
 export interface FitSummary extends Omit<MaterialFit, 'predictions' | 'notes'> { comparison_key: string; comparison_available: boolean }
-export interface MaterialCatalog { catalog_revision_id: string; batches: BatchSummary[]; fits: FitSummary[]; reviewed_fit_ids: string[] }
-export interface BundlePreview { valid: boolean; errors: string[]; batch_count: number; fit_count: number; warnings: string[] }
+export interface EvaluationRow {
+  row_number: number; mode: string; specimen_id: string; included: boolean; exclusion_reason: string
+  stretch: number | null; measured_pa: number | null; predicted_pa: number | null; residual_pa: number | null
+  prediction_status: 'computed' | 'excluded' | 'out_of_operational_range' | 'nonfinite'; failure_reason: string | null
+  training_coverage: 'in_range' | 'outside_range' | 'unseen_mode' | 'excluded'
+}
+export interface EvaluationStatistics {
+  count: number; rmse_pa: number | null; mae_pa: number | null; bias_pa: number | null; max_abs_error_pa: number | null
+  measured_rms_pa: number | null; relative_rmse: number | null; relative_rmse_reason: string | null
+}
+export interface MaterialEvaluation {
+  schema_version: 1; id: string; name: string; created_at: string; software_version: string
+  origin: 'local' | 'imported'; imported_from_hash: string | null; fit_id: string; fit_content_hash: string; source_fit_content_hash: string
+  training_batch_revision_id: string; training_dataset_hash: string; evaluation_batch_revision_id: string; evaluation_dataset_hash: string
+  model: FitOptions['model']; coefficients: Record<string, number>; training_provenance: MaterialProvenance; evaluation_provenance: MaterialProvenance
+  rows: EvaluationRow[]
+  counts: { total: number; included: number; excluded: number; predicted: number; failed: number; outside_training_range: number; unseen_mode: number }
+  statistics: EvaluationStatistics; per_mode: Record<string, EvaluationStatistics>
+  overlap: { same_batch_revision: boolean; same_source_hash: boolean; shared_specimen_ids: string[]; matching_included_rows: number }
+  physical_validation: 'unknown'; experimental_independence: 'unknown'; notes: string[]; content_hash: string
+}
+export type EvaluationSummary = Omit<MaterialEvaluation, 'rows'>
+export interface MaterialCatalog { catalog_revision_id: string; batches: BatchSummary[]; fits: FitSummary[]; reviewed_fit_ids: string[]; evaluations?: EvaluationSummary[] }
+export interface BundlePreview { valid: boolean; errors: string[]; batch_count: number; fit_count: number; evaluation_count?: number; warnings: string[] }
 
 export const materialPath = (projectId: string, path = '') => `/projects/${encodeURIComponent(projectId)}/materials${path}`
 async function response<T>(value: Response): Promise<T> {
@@ -68,6 +91,16 @@ export async function fitMaterialBatch(job: HttpJob, body: { name: string; batch
   job.accept(reply)
   const value = await reply.json() as { catalog_revision_id: string; fit: MaterialFit }
   if (!job.isCurrent()) throw new DOMException('The design changed or the fit was cancelled.', 'AbortError')
+  return value
+}
+export async function evaluateMaterialFit(job: HttpJob, body: { name: string; fit_id: string; evaluation_batch_revision_id: string; expected_catalog_revision_id: string }) {
+  const reply = await fetch(materialPath(job.projectId, '/evaluations'), {
+    method: 'POST', headers: { ...job.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: job.signal,
+  })
+  if (!reply.ok) return response<{ catalog_revision_id: string; evaluation: MaterialEvaluation }>(reply)
+  job.accept(reply)
+  const value = await reply.json() as { catalog_revision_id: string; evaluation: MaterialEvaluation }
+  if (!job.isCurrent()) throw new DOMException('The design changed or the evaluation was cancelled.', 'AbortError')
   return value
 }
 export function materialBundleUrl(projectId: string, catalogRevision: string) {
