@@ -521,14 +521,17 @@ def _effective_request_mold(body: MoldRequest) -> dict:
                      "clearance_mm": body.pin_clearance}}
 
 
-def _effective_saved_mold(recipe: dict) -> dict:
+def _effective_saved_mold(recipe: dict, *, schema_version=2) -> dict:
     from ..fabrication_settings import mold_pin_positions, validate_mold_recipe
 
-    recipe = validate_mold_recipe(recipe)
-    return {key: recipe[key] for key in ("axis", "position_mm", "wall_mm",
+    recipe = validate_mold_recipe(recipe, schema_version=schema_version)
+    effective = {key: recipe[key] for key in ("axis", "position_mm", "wall_mm",
             "cavity_offset_mm", "resolution", "seat_clearance_mm")} | {
         "pins": {"centres_xyz_mm": mold_pin_positions(recipe),
                  **{key: recipe["pins"][key] for key in ("radius_mm", "height_mm", "clearance_mm")}}}
+    if schema_version == 3:
+        effective["channels"] = recipe["channels"]
+    return effective
 
 
 def _build_mold(project_id: str, body: MoldRequest):
@@ -545,7 +548,21 @@ def _build_saved_mold(project_id: str):
     settings = _record(project_id).document.fabrication_settings
     if settings is None or "mold" not in settings:
         raise HTTPException(409, "save a mold recipe before downloading its mold halves")
-    return _build_mold_package(project_id, _effective_saved_mold(settings["mold"]), "saved")
+    return _build_mold_package(project_id, _effective_saved_mold(
+        settings["mold"], schema_version=settings["schema_version"]), "saved")
+
+
+def _mold_channel_field(channels):
+    """Union centered straight bores; sprue/vent roles do not alter geometry."""
+    from ..fields.ops import union
+    from ..fields.primitives import cylinder
+
+    combined = None
+    for channel in channels:
+        bore = cylinder(channel["radius_mm"], channel["total_length_mm"],
+                        center=channel["center_xyz_mm"], axis=channel["axis"])
+        combined = bore if combined is None else union(combined, bore)
+    return combined
 
 
 def _build_mold_package(project_id: str, effective: dict, recipe_source: str):
@@ -571,8 +588,11 @@ def _build_mold_package(project_id: str, effective: dict, recipe_source: str):
     # rather than a void to fill. Read off the DOCUMENT, because the
     # compiled field cannot say which volume was declared rigid.
     inclusions = document.inclusions()
+    channels = effective.get("channels", [])
+    bores = _mold_channel_field(channels)
     halves = two_part_mold(field, parting, wall=effective["wall_mm"], shrink=effective["cavity_offset_mm"],
                            pins=pins, inclusions=inclusions,
+                           sprues=bores,
                            pin_clearance=pin_settings["clearance_mm"],
                            seat_clearance=effective["seat_clearance_mm"])
     report = detect_undercuts(field, parting, resolution=48)
@@ -590,6 +610,15 @@ def _build_mold_package(project_id: str, effective: dict, recipe_source: str):
         "Seat reachability is a sampled nominal diagnostic and may miss thin enclosing skins.",
         "The manifest identifies inputs and member bytes; it is not a manufacturing or reproducibility certificate.",
     ]
+    channel_recipe = recipe_source == "saved" and "channels" in effective
+    if channel_recipe:
+        limitations.extend([
+            "Channels are manually placed centered cylinders, subtracted from both mold halves after "
+            "pin construction. Sprue and vent roles record intent only; no size, flow or placement rule is applied.",
+            "Channel connectivity from cavity to exterior, high-point venting, fill/vent flow and structural "
+            "effects on pins or seats are unverified. Bores outside the mold may have no effect; thin bores may be unresolved.",
+            "The undercut and seat diagnostics above inspect nominal part/seat geometry, not channel connectivity.",
+        ])
     members = {
         f"{project_id}_core.stl": _stl_bytes(halves.core, resolution),
         f"{project_id}_cavity.stl": _stl_bytes(halves.cavity, resolution),
@@ -604,7 +633,7 @@ def _build_mold_package(project_id: str, effective: dict, recipe_source: str):
     except PackageNotFoundError:
         software_version = "unknown"
     manifest = {
-        "schema_version": 1, "kind": "nominal_two_part_mold",
+        "schema_version": 2 if channel_recipe else 1, "kind": "nominal_two_part_mold",
         "project_id": record.id, "revision_id": record.revision_id,
         "project_revision": record.revision, "active_variant_id": record.active_variant_id,
         "software": {"name": "softcad", "version": software_version}, "units": "mm",
@@ -628,6 +657,10 @@ def _build_mold_package(project_id: str, effective: dict, recipe_source: str):
         "qualification": {"certifiable": False, "physical_release": "unknown", "physical_fit": "unknown"},
         "limitations": limitations,
     }
+    if channel_recipe:
+        manifest["channel_operation"] = "subtract_union_from_both_halves_after_pins"
+        manifest["qualification"].update(channel_connectivity="unknown", channel_flow="unknown",
+                                          channel_sizing="unknown")
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:

@@ -12,6 +12,7 @@ import SweepPanel from './components/SweepPanel'
 import RodPanel from './components/RodPanel'
 import SwimmerPanel from './components/SwimmerPanel'
 import Viewport from './components/Viewport'
+import { MoldGuideControls } from './components/MoldConstructionGuides'
 import StiffnessLegend from './components/StiffnessLegend'
 import Transport from './components/Transport'
 import GuidedModelPanel from './components/GuidedModelPanel'
@@ -212,6 +213,7 @@ export default function App() {
           <main className={`workspace-layout workspace-step-${step}`}>
             <section className="workspace-preview" aria-label="3D model preview">
               <div className="workspace-preview-heading"><div><strong>Your model</strong><span>Undeformed geometry · mm</span></div><button onClick={fitView} disabled={!mesh}>Fit model</button></div>
+              <MoldGuideControls nominal />
               <div className="viewport-wrap"><Viewport key="guided" nominal />{!mesh && <div className="workspace-empty"><div><p>{status === 'connected' ? 'Your model will appear here.' : 'Waiting for your design…'}</p>{status === 'connected' && <button className="workspace-new-swimmer" disabled={creating || busy} onClick={handleNewSwimmer}>Start a new swimmer</button>}</div></div>}</div>
               <p className="workspace-view-hint">Drag to rotate <span>·</span> Scroll to zoom <span>·</span> Right-drag to pan</p>
             </section>
@@ -225,7 +227,7 @@ export default function App() {
           <div className="workspace-advanced-heading"><div><h1>All tools / Advanced CAD</h1><p>Custom shapes, materials, loads, solves, animations and exports.</p></div><button onClick={handleNewProject} disabled={creating}>New blank design</button></div>
           <Toolbar embedded projects={projects} onNewProject={handleNewProject} onSwitchProject={handleSwitchProject} />
           <main className="workspace-layout workspace-advanced-layout">
-            <section className="workspace-preview" aria-label="CAD viewport"><div className="workspace-preview-heading"><div><strong>Design & simulation</strong><span>{featureCount} features · {status}</span></div><button onClick={fitView} disabled={!mesh}>Fit model</button></div><div className="viewport-wrap">{workspace === 'advanced' && <Viewport key="advanced" />}<StiffnessLegend /><Transport /></div><p className="workspace-view-hint">Drag to rotate · Scroll to zoom · Right-drag to pan</p></section>
+            <section className="workspace-preview" aria-label="CAD viewport"><div className="workspace-preview-heading"><div><strong>Design & simulation</strong><span>{featureCount} features · {status}</span></div><button onClick={fitView} disabled={!mesh}>Fit model</button></div><MoldGuideControls /><div className="viewport-wrap">{workspace === 'advanced' && <Viewport key="advanced" />}<StiffnessLegend /><Transport /></div><p className="workspace-view-hint">Drag to rotate · Scroll to zoom · Right-drag to pan</p></section>
             <section className="workspace-controls workspace-advanced-controls">
               <nav className="workspace-panel-tabs" aria-label="CAD panels">{(['features', 'parameters', 'flotation', 'sweep', 'rod', 'describe'] as const).map((tab) => <button key={tab} aria-pressed={advancedTab === tab} onClick={() => setAdvancedTab(tab)}>{{ features: 'Features', parameters: 'Edit & export', flotation: 'Flotation', sweep: 'Analyses & sweeps', rod: 'Rod analysis', describe: 'Describe a design' }[tab]}</button>)}</nav>
               <div hidden={advancedTab !== 'features'}><p className="workspace-panel-hint">Select a feature to edit it. Shape tools above add new features to the design.</p><FeatureTreePanel /><button className="workspace-secondary" onClick={() => setAdvancedTab('parameters')}>Edit selected feature →</button></div>

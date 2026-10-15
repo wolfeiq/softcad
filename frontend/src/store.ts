@@ -115,6 +115,8 @@ interface DocState {
   cancelProjectJob: () => void
   errorMessage: string | null
   viewMode: ViewMode
+  showMoldGuides: boolean
+  setShowMoldGuides: (show: boolean) => void
   solve: SolveData | null
   /** The last solve of a *different* QUALITY on this same geometry, kept so
    *  the accurate one can be read against the approximate one it replaced.
@@ -294,6 +296,7 @@ const projectState = () => ({
   mesh: null,
   errorMessage: null,
   viewMode: 'solid' as ViewMode,
+  showMoldGuides: false,
   showSolved: true,
 })
 
@@ -833,6 +836,7 @@ export const useDocStore = create<DocState>((set, get) => {
     },
 
     setViewMode: (mode) => set({ viewMode: mode }),
+    setShowMoldGuides: (show) => set({ showMoldGuides: show }),
     fitView: () => set((state) => ({ fitToken: state.fitToken + 1 })),
 
     requestAnimation: (mode, frames) => {

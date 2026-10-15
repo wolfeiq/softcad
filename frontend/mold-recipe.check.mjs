@@ -63,7 +63,7 @@ async function check(name,fn){await fn();checks++;console.log('ok   ',name)}
 await check('merges preserve legacy version, explicit subsection absence and detached sibling inputs',()=>{
   const old={schema_version:1,draft:structuredClone(draft)}
   const first=settingsInputs.withDraftSettings(null,draft);assert.equal(first.schema_version,1)
-  const merged=settingsInputs.withMoldRecipe(old,mold());assert.equal(merged.schema_version,2);assert.deepEqual(merged.draft,draft)
+  const merged=settingsInputs.withMoldRecipe(old,mold());assert.equal(merged.schema_version,3);assert.deepEqual(merged.draft,draft)
   merged.draft.bounds_mm[0][0]=-999;assert.equal(old.draft.bounds_mm[0][0],-20)
   assert.deepEqual(Object.keys(settingsInputs.withMoldRecipe(null,mold())).sort(),['mold','schema_version'])
   assert.equal(settingsInputs.withDraftSettings({schema_version:2,mold:mold()},draft).schema_version,2)
@@ -83,7 +83,7 @@ await check('legacy defaults are unsaved and a mold-only design cannot run an un
   const writes=[];let host=harness(snapshot({fabricationSettings:null,setFabricationSettings:(...args)=>{writes.push(args);return true}}))
   assert.match(text(host.tree()),/No mold recipe has been saved/);assert.equal(button(host,'Download mold halves (zip)').props.disabled,true)
   assert.equal(find(host,'input','Cavity offset (mm)').props.value,'0.2');button(host,'Save mold recipe').props.onClick()
-  assert.equal(writes[0][0].schema_version,2);assert.equal('draft' in writes[0][0],false);assert.deepEqual(writes[0][0].mold.pins.centres_uv_mm,[])
+  assert.equal(writes[0][0].schema_version,3);assert.equal('draft' in writes[0][0],false);assert.deepEqual(writes[0][0].mold.pins.centres_uv_mm,[])
   host.render();assert.equal(button(host,'Download mold halves (zip)').props.disabled,true);host.close()
   host=harness(snapshot({fabricationSettings:{schema_version:2,mold:mold()}}),{component:'MoldDraftCheck'})
   assert.match(text(host.tree()),/No draft settings have been saved/);assert.equal(button(host,'Save draft settings').props.disabled,false)

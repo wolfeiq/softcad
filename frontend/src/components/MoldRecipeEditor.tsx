@@ -3,7 +3,7 @@ import { projectBusy, useDocStore, type HttpJob } from '../store'
 import { downloadProjectBlob, projectResponse } from '../projectRequests'
 import { sameFabricationDocument, type FabricationDocument } from '../fabricationInputs'
 import { withMoldRecipe } from '../fabricationSettings'
-import { buildMoldRecipe, moldFields, moldUndercutRequest, planeAxes, sameMoldRecipe, type MoldFields } from '../moldRecipe'
+import { buildMoldRecipe, moldFields, moldUndercutRequest, newChannelFields, planeAxes, sameMoldRecipe, type ChannelFields, type MoldFields } from '../moldRecipe'
 import type { FabricationSettings, MoldRecipe, UndercutReport } from '../types'
 import './fabricationChecks.css'
 
@@ -96,12 +96,13 @@ export default function MoldRecipeEditor() {
     }
   }
   const axes = planeAxes(fields.axis)
-  const numberInput = (key: keyof Omit<MoldFields, 'pins' | 'axis'>, label: string) => <label>
+  const updateChannel = (index: number, patch: Partial<ChannelFields>) => update({ channels: fields.channels.map((channel, at) => at === index ? { ...channel, ...patch } : channel) })
+  const numberInput = (key: keyof Omit<MoldFields, 'pins' | 'channels' | 'axis'>, label: string) => <label>
     <span>{label}</span><input aria-label={label} type="number" step={key === 'resolution' ? '1' : 'any'} value={fields[key]} onChange={event => update({ [key]: event.target.value })} />
   </label>
   return <div className="fabrication-checks mold-recipe"><section aria-labelledby="mold-recipe-title">
     <h3 id="mold-recipe-title">Saved nominal mold recipe</h3>
-    <p>Save the parting plane, block size and pin positions, then check or export this recipe. Saving preserves your separate draft-check settings and is included in Undo, checkpoints and variants.</p>
+    <p>Save the parting plane, block size, pin positions and optional straight channels, then check or export this recipe. Saving preserves your separate draft-check settings and is included in Undo, checkpoints and variants.</p>
     {!recipe && <p>No mold recipe has been saved. The proposed defaults below must be saved before checking or exporting.</p>}
     {recipe && <p className="fabrication-checks-hint">Saved input revision: <code>{revisionId}</code>. {editing ? 'You have unsaved recipe edits.' : 'Checks and exports use the saved recipe.'}</p>}
     <fieldset disabled={unavailable || stale}>
@@ -125,9 +126,28 @@ export default function MoldRecipeEditor() {
         <button type="button" disabled={unavailable || stale || fields.pins.length >= 32} onClick={() => update({ pins: [...fields.pins, ['', '']] })}>Add registration pin</button>
         <p>No pin locations are chosen automatically. Place pins in the mold wall, away from the part cavity, and inspect the exported halves. Placement, printed fit and assembly are not validated; positive clearance is not proof of a fit.</p>
       </details>
+      <details><summary>Manual sprues and vents ({fields.channels.length} / 32)</summary>
+        <p>Each channel cuts a straight cylinder from both mold halves. Enter its centre in world x, y, z coordinates in mm, independent of the parting plane. The total length extends equally in both directions along the channel axis. Sprue or vent records your intended purpose; neither flow nor connection to the cavity or outside is checked.</p>
+        {fields.channels.map((channel, index) => <fieldset className="mold-pin" key={channel.id}><legend>Channel {index + 1}</legend>
+          <label><span>Label (optional, 80 characters)</span><input aria-label={`Channel ${index + 1} label`} value={channel.label} onChange={event => updateChannel(index, { label: event.target.value })} /></label>
+          <label><span>Purpose</span><select aria-label={`Channel ${index + 1} purpose`} value={channel.role} onChange={event => updateChannel(index, { role: event.target.value as ChannelFields['role'] })}>
+            <option value="sprue">Sprue</option><option value="vent">Vent</option>
+          </select></label>
+          <label><span>Cylinder axis</span><select aria-label={`Channel ${index + 1} axis`} value={channel.axis} onChange={event => updateChannel(index, { axis: event.target.value as ChannelFields['axis'] })}>
+            {['x', 'y', 'z'].map(axis => <option key={axis} value={axis}>{axis}</option>)}
+          </select></label>
+          {['x', 'y', 'z'].map((axis, coordinate) => <label key={axis}><span>Centre {axis} (mm)</span>
+            <input aria-label={`Channel ${index + 1} centre ${axis} (mm)`} type="number" step="any" value={channel.center[coordinate]} onChange={event => updateChannel(index, { center: channel.center.map((value, at) => at === coordinate ? event.target.value : value) as [string, string, string] })} /></label>)}
+          <label><span>Radius (mm)</span><input aria-label={`Channel ${index + 1} radius (mm)`} type="number" step="any" value={channel.radius} onChange={event => updateChannel(index, { radius: event.target.value })} /></label>
+          <label><span>Total cylinder length (mm)</span><input aria-label={`Channel ${index + 1} total length (mm)`} type="number" step="any" value={channel.length} onChange={event => updateChannel(index, { length: event.target.value })} /></label>
+          <button type="button" disabled={unavailable || stale} onClick={() => update({ channels: fields.channels.filter((_, at) => at !== index) })}>Remove channel {index + 1}</button>
+        </fieldset>)}
+        <button type="button" disabled={unavailable || stale || fields.channels.length >= 32} onClick={() => update({ channels: [...fields.channels, newChannelFields()] })}>Add manual channel</button>
+        <p>No channel geometry is chosen automatically. Save explicit coordinates and dimensions, then turn on <strong>Mold construction guides</strong> beside the viewport. Guides show saved inputs only. Inspect the exported halves: channel sizing, connectivity, casting flow, trapped air and release remain unvalidated.</p>
+      </details>
       <details><summary>Mold export settings</summary>
         {numberInput('resolution', 'Mold samples per axis (8–96)')}{numberInput('seatClearance', 'Insert seat clearance (mm)')}
-        <p>Resolution 8–96 and at most 32 pins limit interactive work. Small pins, sockets or walls can be missed by the mesh. Insert seat clearance is an unmeasured fit allowance, separate from the cavity offset.</p>
+        <p>Resolution 8–96, at most 32 pins and 32 channels limit interactive work. Small pins, sockets, channels or walls can be missed by the mesh. Insert seat clearance is an unmeasured fit allowance, separate from the cavity offset.</p>
       </details>
     </fieldset>
     {issue && <p className="fabrication-checks-error" role="alert">{issue} Saved settings have not changed.</p>}

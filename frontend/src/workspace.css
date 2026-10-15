@@ -197,3 +197,8 @@
 .material-curves figure { margin: 0; padding: 12px; background: #1b2230; border-radius: 6px; }
 .material-curves svg { width: 100%; height: auto; }
 .material-curves text { fill: #d9e4f1; font-size: 11px; }
+.mold-guide-controls { padding: 8px 14px; background: #202933; font-size: 12px; color: #c3d0db; overflow-wrap: anywhere; }
+.mold-guide-controls label { display: flex; align-items: center; gap: 8px; color: #e4edf3; }
+.mold-guide-controls p { margin: 6px 0; }
+.mold-guide-controls details { margin-top: 6px; }
+.mold-guide-controls summary { cursor: pointer; }

@@ -9,6 +9,16 @@ export interface DraftSettings {
 }
 
 /** User-supplied nominal mold inputs; no measured fit or release qualification. */
+export interface MoldChannel {
+  id: string
+  label: string
+  role: 'sprue' | 'vent'
+  axis: 'x' | 'y' | 'z'
+  center_xyz_mm: [number, number, number]
+  radius_mm: number
+  total_length_mm: number
+}
+
 export interface MoldRecipe {
   axis: 'x' | 'y' | 'z'
   position_mm: number
@@ -22,12 +32,16 @@ export interface MoldRecipe {
     height_mm: number
     clearance_mm: number
   }
+  /** Absent in the preserved version-2 recipe. Explicit mold saves use version 3. */
+  channels?: MoldChannel[]
 }
+export type ChannelMoldRecipe = MoldRecipe & { channels: MoldChannel[] }
 
 /** Legacy absence stays absent; version 2 requires at least one explicit subsection. */
 export type FabricationSettings =
   | { schema_version: 1; draft: DraftSettings; mold?: never }
   | ({ schema_version: 2 } & ({ draft: DraftSettings; mold?: MoldRecipe } | { draft?: DraftSettings; mold: MoldRecipe }))
+  | ({ schema_version: 3 } & ({ draft: DraftSettings; mold?: ChannelMoldRecipe } | { draft?: DraftSettings; mold: ChannelMoldRecipe }))
 export type FabricationSettingsWithDraft = FabricationSettings & { draft: DraftSettings }
 
 export type ParamValue =

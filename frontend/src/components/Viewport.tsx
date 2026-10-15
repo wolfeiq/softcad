@@ -3,6 +3,8 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls, GizmoHelper, GizmoViewport, Grid, Html } from '@react-three/drei'
 import * as THREE from 'three'
 import { tierLabel, useDocStore } from '../store'
+import MoldConstructionGuides from './MoldConstructionGuides'
+import { isNominalMoldView, moldGuides } from '../moldGuides'
 import {
   diffLayout, labelAnchor, laidOutBounds, rescaleToSharedPeak, shouldDrawDiff,
 } from '../tierDiff'
@@ -290,6 +292,10 @@ function FitCamera({ nominal = false }: { nominal?: boolean }) {
   const showSolved = useDocStore((s) => s.showSolved)
   const fitToken = useDocStore((s) => s.fitToken)
   const projectId = useDocStore((s) => s.projectId)
+  const showMoldGuides = useDocStore((s) => s.showMoldGuides)
+  const fabricationSettings = useDocStore((s) => s.fabricationSettings)
+  const pendingEdits = useDocStore((s) => s.pendingEdits)
+  const status = useDocStore((s) => s.status)
   const { camera, controls } = useThree()
   const fittedFor = useRef<string | null>(null)
   // `fitToken` is a monotonic counter that is never reset — not by `connect`,
@@ -376,6 +382,11 @@ function FitCamera({ nominal = false }: { nominal?: boolean }) {
       box.expandByPoint(point.set(...bounds.max))
     } else {
       expand(mesh.vertices)
+    }
+    if (showMoldGuides && fabricationSettings?.mold && status === 'connected' && !pendingEdits &&
+      isNominalMoldView(nominal, { comparison, animation, showSolved, solve })) {
+      const bounds = moldGuides(fabricationSettings.mold, mesh.vertices).bounds
+      if (bounds) for (const corner of bounds) box.expandByPoint(point.set(...corner))
     }
     const centre = box.getCenter(new THREE.Vector3())
     const radius = box.getSize(new THREE.Vector3()).length() / 2 || 1
@@ -731,7 +742,7 @@ function Scene() {
   // answer twice, and drawing it side by side invites the reader to find a
   // difference that is not there.
   if (showSolved && shouldDrawDiff(baselineSolve, solve)) return <TierDiffView />
-  return showSolved && solve ? <SolvedView /> : <MeshView />
+  return isNominalMoldView(false, { comparison, animation, showSolved, solve }) ? <MeshView /> : <SolvedView />
 }
 
 export default function Viewport({ nominal = false }: { nominal?: boolean }) {
@@ -764,6 +775,7 @@ export default function Viewport({ nominal = false }: { nominal?: boolean }) {
         position={[0, 0, -0.01]}
       />
       {nominal ? <MeshView nominal /> : <Scene />}
+      <MoldConstructionGuides nominal={nominal} />
       {/* Outside `Scene` on purpose: an obstacle is world geometry, not one
           of the mutually exclusive part views, so it stays visible whether
           the rest pose, the solved pose or an animation is showing. */}

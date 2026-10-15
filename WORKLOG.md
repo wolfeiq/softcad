@@ -11640,3 +11640,51 @@ Independent read-only review found no concrete backend/frontend defects.
 The separate slow real HTTP ZIP test, broader numerical release suite,
 browser interaction and #321/#322 numerical debt remain pending under #310.
 No full manufacturing-package completion or physical fit/release is claimed.
+
+## 2026-10-15 — #324 manual mold channels and nominal construction guides
+
+Adds editable straight cylindrical sprue/vent channels to saved mold recipes,
+using the existing both-half subtraction kernel. Users enter a stable labelled
+channel's role, world axis, XYZ center, radius and total length; roles record
+intent only. The union of all bores cuts both halves after pins are added.
+The UI now offers saved nominal parting-plane, pin and channel guides in both
+workspaces. Guides do not receive picking rays and are suppressed over solved,
+animated and comparison geometry. The existing Fit model control can include
+shown guides; changing a guide toggle does not itself move the camera.
+
+Nested schema 3 requires an explicit channel list in its mold subsection.
+Absent/v1/v2 documents load and restore unchanged; explicit mold saves promote,
+and draft-only saves preserve existing siblings/version. Validators check
+stable IDs, labels, finite dimensions and representable extents, with a limit
+of 32 channels. Schema-2 manifests are emitted only for saved v3 recipes and
+record normalized channels plus the subtraction operation. Existing legacy
+and v2 exports keep manifest schema 1. All formats retain admitted design and
+variant identities and exact member hashes. Connectivity, sizing and flow are
+explicitly unknown; automatic high-point placement and physical casting remain
+open. Usage is in docs/MOLD_RECIPES.md.
+
+The combined new/existing mocked workflow suite passed 122 checks in 6.19s
+(65 new and 57 existing), exercising storage, HTTP/WS, snapshots, cancellation,
+schema compatibility and ZIP metadata without numerical kernels. Eleven new
+scalar geometry checks passed in 9.60s with extraction/sampling mocked and
+the real ZIP case deselected. They cover both halves, all three axes, independent
+channel coordinates/finite lengths, multiple bores and pin-cut order. The checked
+source hashes were unchanged during the scalar run. Logs:
+.solve-tier/mold324-workflow.log and mold324-scalar.log.
+
+Nine in-memory backend mutations produced 32 behavioral failures and no
+setup/collection errors: dropped bores 11, wrong axis 6, first bore only 1,
+one-half-only subtraction 7, omitted effective channels 1, omitted subtraction
+argument 1, forced manifest schema 1 (2 failures), removed duplicate-ID guard 1 and
+live-record snapshot binding 2. Snapshot mutation checks input isolation while
+final stale/cancel guards remain enabled. No production file was mutated.
+Logs: .solve-tier/mold324-mutation-*.log and mold324-protocol-mutation-*.log.
+
+The new frontend suite passed 16 checks including five detected mutations;
+the previous recipe suite passed 20 including five mutations. Full npm checks,
+build and lint passed, with the existing bundle-size warning. Logs:
+.solve-tier/channels324-frontend-*.log. Real channel/pin ZIP extraction, live
+browser interaction, the updated default/slow numerical baseline, real exports
+and earlier #321/#322 numerical gates remain pending under #310 while an
+unrelated heavy worker occupies the single numerical slot. No physical or
+whole-product completion is claimed by these software checks.

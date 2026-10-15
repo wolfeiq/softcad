@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import math
+import re
+import unicodedata
 
 import numpy as np
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 DRAFT_RESOLUTION_MIN = 8
 DRAFT_RESOLUTION_MAX = 64
 MOLD_RESOLUTION_MIN = 8
 MOLD_RESOLUTION_MAX = 96
 MOLD_MAX_PINS = 32
+MOLD_MAX_CHANNELS = 32
 
 
 def default_fabrication_settings() -> dict:
@@ -94,17 +97,70 @@ def mold_pin_positions(recipe) -> list:
     return positions
 
 
-def validate_mold_recipe(value) -> dict:
+def validate_mold_channels(channels) -> list:
+    """Validate manually placed cylinders; roles are intent, not flow models."""
+    if not isinstance(channels, (list, tuple)) or len(channels) > MOLD_MAX_CHANNELS:
+        raise ValueError(f"mold channels must be a list of at most {MOLD_MAX_CHANNELS}; "
+                         "this is an interactive work limit")
+    checked, identities = [], set()
+    for item in channels:
+        if not isinstance(item, dict) or set(item) != {
+                "id", "label", "role", "axis", "center_xyz_mm", "radius_mm", "total_length_mm"}:
+            raise ValueError("each mold channel requires id, label, role, axis, center_xyz_mm, "
+                             "radius_mm and total_length_mm")
+        identity = item["id"]
+        if not isinstance(identity, str) or re.fullmatch(r"[0-9a-f]{32}", identity) is None:
+            raise ValueError("channel id must be 32 lowercase hexadecimal characters")
+        if identity in identities:
+            raise ValueError("mold channel ids must be unique within the recipe")
+        identities.add(identity)
+        label = item["label"]
+        if (not isinstance(label, str) or len(label) > 80
+                or any(unicodedata.category(char) in {"Cc", "Cf", "Cs"} for char in label)):
+            raise ValueError("channel label must be at most 80 Unicode characters without control characters")
+        if item["role"] not in ("sprue", "vent"):
+            raise ValueError("channel role must be sprue or vent; this records intent only")
+        if item["axis"] not in ("x", "y", "z"):
+            raise ValueError("channel axis must be x, y or z")
+        center = item["center_xyz_mm"]
+        if not isinstance(center, (list, tuple)) or len(center) != 3:
+            raise ValueError("channel center_xyz_mm must contain three world coordinates in mm")
+        center = [_coordinate(v, "channel center coordinate") for v in center]
+        radius = _coordinate(item["radius_mm"], "channel radius")
+        length = _coordinate(item["total_length_mm"], "channel total length")
+        if radius <= 0 or length <= 0:
+            raise ValueError("channel radius and total length must be positive")
+        half = _coordinate(length / 2, "channel half-length")
+        normal = ("x", "y", "z").index(item["axis"])
+        for dimension, value in enumerate(center):
+            extent = half if dimension == normal else radius
+            lower = _coordinate(value - extent, "derived channel lower extent")
+            upper = _coordinate(value + extent, "derived channel upper extent")
+            if not np.float32(lower) < np.float32(value) < np.float32(upper):
+                raise ValueError("channel extents collapse at float32 coordinates; reduce coordinate "
+                                 "magnitudes or increase channel dimensions")
+        checked.append({"id": identity, "label": label, "role": item["role"], "axis": item["axis"],
+                        "center_xyz_mm": center, "radius_mm": radius, "total_length_mm": length})
+    return checked
+
+
+def validate_mold_recipe(value, *, schema_version=2) -> dict:
     """Strict saved inputs and an explicit interactive work budget.
 
     Representable pin extents prevent immediate overflow/collapse in field
     coordinates. They do not establish adequate sampling, placement or fit.
     """
-    if not isinstance(value, dict) or set(value) != {
+    if type(schema_version) is not int or schema_version not in (2, 3):
+        raise ValueError("mold recipe validation requires fabrication schema 2 or 3")
+    required = {
             "axis", "position_mm", "wall_mm", "cavity_offset_mm", "resolution",
-            "seat_clearance_mm", "pins"}:
+            "seat_clearance_mm", "pins"}
+    if schema_version == 3:
+        required.add("channels")
+    if not isinstance(value, dict) or set(value) != required:
         raise ValueError("mold recipe requires axis, position_mm, wall_mm, cavity_offset_mm, "
-                         "resolution, seat_clearance_mm and pins")
+                         "resolution, seat_clearance_mm and pins"
+                         + (" plus channels for schema 3" if schema_version == 3 else ""))
     if value["axis"] not in ("x", "y", "z"):
         raise ValueError("mold parting axis must be x, y or z")
     recipe = {key: _coordinate(value[key], key) for key in
@@ -149,24 +205,26 @@ def validate_mold_recipe(value) -> dict:
                 if not np.float32(lower) < np.float32(centre) < np.float32(upper):
                     raise ValueError("pin extents collapse at float32 coordinates; reduce the coordinate "
                                      "magnitudes or increase the pin dimensions")
+    if schema_version == 3:
+        recipe["channels"] = validate_mold_channels(value["channels"])
     return recipe
 
 
 def validate_fabrication_settings(value) -> dict:
-    """Preserve v1 exactly; accept explicit v2 siblings without inferred defaults."""
+    """Preserve older versions; never infer new siblings or channel inputs."""
     if not isinstance(value, dict) or "schema_version" not in value:
         raise ValueError("fabrication settings require schema_version")
     version = value["schema_version"]
-    if type(version) is not int or version not in (1, SCHEMA_VERSION):
-        raise ValueError("unsupported fabrication settings schema; this version supports 1 and 2")
+    if type(version) is not int or version not in (1, 2, SCHEMA_VERSION):
+        raise ValueError("unsupported fabrication settings schema; this version supports 1, 2 and 3")
     if version == 1:
         if set(value) != {"schema_version", "draft"}:
             raise ValueError("version 1 fabrication settings require only schema_version and draft")
     elif not set(value) <= {"schema_version", "draft", "mold"} or not ({"draft", "mold"} & set(value)):
-        raise ValueError("version 2 fabrication settings require at least one of draft or mold, without unknown keys")
+        raise ValueError("fabrication settings require at least one of draft or mold, without unknown keys")
     result = {"schema_version": version}
     if "draft" in value:
         result["draft"] = validate_draft_settings(value["draft"])
     if "mold" in value:
-        result["mold"] = validate_mold_recipe(value["mold"])
+        result["mold"] = validate_mold_recipe(value["mold"], schema_version=version)
     return result
