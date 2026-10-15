@@ -39,13 +39,16 @@ MEASURED = (
     (6.67, 0.210),
 )
 
-#: `(box size, resolution, elongation)` — the meshes those came from.
+# Current authored-domain grids, independently specified by exact spacings.
+# Four cells span each short dimension. These are geometry checks only; they
+# do not remeasure or replace the historical solver ratios in MEASURED above.
+# (box size, resolution, expected XYZ spacing)
 MESHES = (
-    ((30.0, 10.0, 8.0), 9, 1.63),
-    ((60.0, 10.0, 8.0), 14, 2.15),
-    ((60.0, 10.0, 8.0), 9, 3.34),
-    ((60.0, 10.0, 8.0), 5, 6.01),
-    ((120.0, 10.0, 8.0), 9, 6.67),
+    ((30.0, 10.0, 8.0), 9, (10 / 3, 2.5, 2)),
+    ((60.0, 10.0, 8.0), 14, (30 / 7, 2.5, 2)),
+    ((60.0, 10.0, 8.0), 9, (20 / 3, 2.5, 2)),
+    ((60.0, 10.0, 8.0), 5, (12, 2.5, 2)),
+    ((120.0, 10.0, 8.0), 9, (40 / 3, 2.5, 2)),
 )
 
 
@@ -122,7 +125,12 @@ class TestCellElongation:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             mesh = tetrahedralize(prim.box(size), resolution=resolution)
-        assert cell_elongation(mesh.vertices) == pytest.approx(expected, abs=0.02)
+        # Check the actual lattice against authored dimensions, independently
+        # of cell_elongation's spacing estimator and historical solve results.
+        for axis, spacing in enumerate(expected):
+            levels = np.unique(mesh.vertices[:, axis])
+            np.testing.assert_allclose(np.diff(levels), spacing, rtol=1e-5, atol=1e-5)
+        assert cell_elongation(mesh.vertices) == pytest.approx(max(expected) / min(expected), abs=1e-5)
 
     def test_a_cube_is_unity(self):
         with warnings.catch_warnings():

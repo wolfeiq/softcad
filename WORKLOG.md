@@ -11870,3 +11870,36 @@ branches were exercised by actual component handlers with controlled responses,
 not by disrupting the live backend. No numerical code changed. The independent
 postcommit audit of buoyancy checkpoint b961b85 returned no findings; full
 numerical release validation remains pending under #310/#329.
+
+## 2026-10-15 — #329 continue authored-bounds release validation
+
+This cycle continues the existing authored-bounds release gate rather than adding
+a user-facing feature. After two fixes (#327/#328), LOOP's usual cadence would
+select a feature; continuing this bounded validation is an explicit exception
+under the user's instruction to audit the necessary shipped features. It does
+not close a new product-readiness row or count as new physics.
+
+The rotated-cube draft counterexample now supplies its historical sampling
+domain explicitly, retaining the existing minimum-below-minus-33 and three-degree
+minimum/percentile separation assertions. Diagnostic measurements found minimum
+-34.239688 and critical -29.999914 on that domain, versus -32.535156 and -29.999965
+on current automatic bounds. This changes the regression input, not production
+sampling or thresholds. The mesh-cell test now independently checks each axis's
+spacing from the authored box dimensions, then the ratio of largest to smallest
+spacing. Historical session-154 solver ratios remain unchanged and are not
+represented as newly measured accuracy on these different grids.
+
+The focused suite passed 28 tests with one deselected in 7.16s. Two in-memory
+mutations were detected by six behavioral failures with no setup/collection
+errors: using minimum for the draft percentile (one), and returning unity for
+mesh elongation (five). The attempt to resume group 4 was refused by the
+single-worker guard: another application's wave-mission worker (PID 11884,
+launcher 26520, wrapper 50512) had started. It was left untouched. No new default
+group ran, and completion is pending. Logs: .solve-tier/probe-draft329.log,
+sampling329-focused.log and sampling329-mutation-*.log.
+
+The independent postcommit audit of ef9cb15 returned no findings. Live advanced
+OBJ dispatch on a newly authored box reached GET /export/7bb27d0564c2/obj with
+HTTP 200 and the UI returned to idle. The browser automation's download-event
+wait timed out, so delivery to the browser's download destination is not counted
+as verified. Serialization/HTTP geometry tests remain separate passing evidence.

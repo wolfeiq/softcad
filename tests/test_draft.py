@@ -58,12 +58,16 @@ def test_the_minimum_overshoots_where_the_percentile_is_exact():
     """Why `passes` decides on `critical`.
 
     A cube rotated 30 degrees has a worst true draft of exactly -30. The
-    5th percentile reports -30.000; the **minimum reports -34.24**, a 14%
-    overshoot from grazing-angle samples whose numeric normal is ambiguous.
+    On this frozen historical domain the 5th percentile reports -30.000,
+    while the minimum is about -34.24. The overshoot depends on lattice phase:
+    authored automatic bounds give a different minimum for the same part.
     `detect_undercuts` already documents that those points always exist on a
     discretely sampled surface.
     """
-    report = draft_angles(T.rotate(sc.box((20, 20, 20)), "y", 30.0), resolution=48)
+    bounds = ((-13.821681864235055, -10.364741641337385, -13.821681864235055),
+              (13.821681864235055, 10.364741641337384, 13.821681864235055))
+    report = draft_angles(T.rotate(sc.box((20, 20, 20)), "y", 30.0),
+                          resolution=48, bounds=bounds)
 
     assert report.critical == pytest.approx(-30.0, abs=0.05)
     assert report.minimum < -33.0

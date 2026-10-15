@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 330,
+  "next_id": 331,
   "tasks": [
     {
       "id": 1,
@@ -4316,7 +4316,7 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "frontend/src/components/FabricationChecks.tsx uses local busy/setBusy and onBusyChange; RodPanel and Toolbar consult only useDocStore solving/animating/analysisRunning; export.py wall/shrinkage handlers do not acquire the WebSocket worker guard.",
-      "blocked_why": "Shared coordinator is implemented. Current focused real gates pass: 18 mass/wire tests, four actual component cases, 106 fabrication/recipe/channel/export tests and six real export checks. Synthetic frozen-evaluation browser creation/report/reload and JSON retrieval verified. Default gate: original group1 187pass; corrected group2 146pass and group3 221pass; group4 stopped with two failures/177pass in draft and cell-shape fixtures, tracked in #329. Remaining: those failures, remaining default groups, gripper and broader slow/solve baseline, live saved mold/channel and OBJ browser acceptance. No external numerical worker currently blocks these gates. Physical validation remains separate."
+      "blocked_why": "Shared coordinator implemented; focused current real mass/components/fabrication/exports gates pass. Default coverage: group1 187pass, correctedgroup2 146pass, group3 221pass. Group4 two historical sampling fixtures repaired under #329: focused28pass1deselected, mutations6behaviorfailures. Full group4+ rerun refused by slotguard because unrelated wave-mission worker PID11884 started; leave it untouched. Still pending defaultgroups4-17, gripper/broader slow-solve baseline, live saved mold/channel acceptance and browser destination verification for OBJ (dispatch200 verified). Physical validation separate."
     },
     {
       "id": 311,
@@ -4545,8 +4545,10 @@
       "kind": "fix",
       "title": "Make blank-project creation usable without native browser prompts",
       "why": "Live in-app browser acceptance found New blank design focused but created no project: App.tsx uses window.prompt, and the embedded surface exposed no usable dialog. Replace this with an accessible inline named-project form shared by existing entry points, retain cancel and visible errors, preserve swimmer creation and all existing tools, prevent duplicate requests while pending, and keep a successfully created project accessible if refreshing the project list fails. Validate actual UI submit/cancel/failure/retry behavior and live browser creation/reload. This is a concrete P1 usability repair, independent of numerical validation.",
-      "status": "in_progress",
-      "source": "plan"
+      "status": "done",
+      "source": "plan",
+      "commit": "ef9cb15",
+      "done_seq": 109
     },
     {
       "id": 329,
@@ -4555,6 +4557,16 @@
       "kind": "fix",
       "title": "Reconcile draft and mesh cell-shape regression premises with authored bounds",
       "why": "Resumed default gate after #327 passes groups 2 and 3 but group 4 fails two historical numerical fixtures: tests/test_draft.py::test_the_minimum_overshoots_where_the_percentile_is_exact and test_envelope_cell_shape.py expected elongation1.63 now1.666667. Reproduce actual geometry/lattice premises, preserve independent geometry checks and mutation-sensitive behavior, and repair genuine production defects if present. Authored bounds must remain complete; do not restore sampled clipping to match old numbers. Resume remaining default groups and record exact source coverage.",
+      "status": "in_progress",
+      "source": "plan"
+    },
+    {
+      "id": 330,
+      "seq": 330,
+      "front": false,
+      "kind": "feature",
+      "title": "Apply explicit percentage cure compensation to saved mold packages",
+      "why": "Completion plan P4 and readiness manufacturing export coverage retain a specific gap: percentage cure compensation is available for the part STL but saved two-part mold recipes expose only a distance cavity offset. Add optional explicit linear or volumetric percentage compensation to saved mold recipes, preserving historical recipe versions, offset semantics, pins/channels/draft siblings, Undo/revisions/variants and legacy exports. Define the transform and registration/insert implications explicitly, preserve nominal geometry, include exact compensation basis and unknown physical calibration in manifests/UI, and validate both core/cavity exports plus shared-job and stale-input guards. Do not invent material shrinkage data or claim physical fit/release. Protocol/fixed-mesh work can proceed while the numerical slot is occupied; actual geometry validation remains a release gate.",
       "status": "todo",
       "source": "plan"
     }
