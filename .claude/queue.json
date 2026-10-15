@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 314,
+  "next_id": 316,
   "tasks": [
     {
       "id": 1,
@@ -4341,8 +4341,32 @@
       "kind": "feature",
       "title": "Persist editable design briefs and durable input revision identity",
       "why": "Completion plan P1 and readiness S1.1-S1.6/S2.5/X.1: Describe discards intent; documents omit requirements/environment; revision counters reset at restart. Persist a typed editable brief through Describe/create/save/reload/undo, expose guided and advanced editors, feed saved fluid/depth into existing static checks with explicit overrides, attach durable revision IDs to jobs/results/exports, and reject invalid/newer schemas without data loss. Named branches/diffs and batch provenance remain subsequent work. Independent triage proceeded; current user directed continued non-numerical building while #310 validation waits.",
-      "status": "in_progress",
+      "status": "done",
+      "source": "plan",
+      "commit": "d7f1eb3",
+      "done_seq": 94
+    },
+    {
+      "id": 314,
+      "seq": 314,
+      "front": false,
+      "kind": "feature",
+      "title": "Save named revisions with comparison and restoration",
+      "why": "Completion plan P1 and readiness S2.5/X.1 follow #313 durable current identity. Add persisted named document snapshots, list/inspect revision metadata and geometry/brief differences, and restore a selected snapshot as a new current revision through core/API/UI. Retain original snapshots, current edits, existing session undo and all features. Check stale admission, restart persistence, schema recovery, cancellation/results invalidation and no silent parameter loss. Branching and material-batch lineage remain subsequent acceptance work; #310 full release validation debt still applies.",
+      "status": "todo",
       "source": "plan"
+    },
+    {
+      "id": 315,
+      "seq": 315,
+      "front": false,
+      "kind": "fix",
+      "title": "Capture report selection and revision validation atomically",
+      "why": "Postcommit audit d7f1eb3: synchronous report export checks requested identity A, then can select a newer retained report B after concurrent WebSocket edit and analysis. Final guard compares selected B only with current B and permits wrong-input download. Capture identity/report coherently or validate selected report against requested identity; add a deterministic wire regression.",
+      "status": "in_progress",
+      "source": "auditor",
+      "severity": "medium",
+      "evidence": "softcad/api/export.py export_report: check_revision precedes retained report selection; publication guard compares only report provenance/current record."
     }
   ]
 }

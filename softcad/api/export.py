@@ -491,7 +491,7 @@ def _build_volume(project_id: str, body: VolumeRequest):
 
 
 @router.get("/{project_id}/report.{fmt}")
-def export_report(project_id: str, fmt: str, kind: str = None, request: Request = None):
+async def export_report(project_id: str, fmt: str, kind: str = None, request: Request = None):
     """A retained analysis as a self-contained document.
 
     `kind` names which one — `parameter_sweep`, `material_table` or
@@ -515,6 +515,9 @@ def export_report(project_id: str, fmt: str, kind: str = None, request: Request 
     export, and every `Quantity` in it went through the validation that
     refuses a missing basis.
     """
+    # No await between revision validation, retained-report selection and
+    # rendering. WebSocket edits/results publish on this same event loop;
+    # a worker-thread route could check revision A and then select report B.
     if fmt not in ("html", "md"):
         raise HTTPException(400, f"unknown report format {fmt!r}; expected html or md")
 

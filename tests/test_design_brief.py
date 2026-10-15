@@ -491,3 +491,97 @@ def test_report_identity_prevents_retained_result_from_being_relabelled_after_ed
     response = client.get(f"/export/{record.id}/report.md")
     assert response.status_code == 409
     assert "earlier design revision" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("fmt", ["html", "md"])
+@pytest.mark.parametrize("selected_kind", [None, "waterline"])
+def test_report_export_keeps_requested_revision_when_ws_replaces_retained_report(project, monkeypatch, fmt, selected_kind):
+    _, record, _ = project
+    original_identity = record.revision_id
+    ws._retain_report(record, "Report for original inputs", "geometry",
+                      [Quantity("probe", 2, "mm", "controlled fixture", trustworthy=False)],
+                      [], kind="waterline")
+    original_check = jobs.check_revision
+    replaced = threading.Event()
+    edit_messages = []
+
+    class Socket:
+        async def send_json(self, payload):
+            edit_messages.append(payload)
+
+        async def send_text(self, text):
+            await self.send_json(json.loads(text))
+
+    async def controlled_analysis(socket, working, message):
+        ws._retain_report(working, "Report for replacement inputs", "geometry",
+                          [Quantity("probe", 7, "mm", "controlled fixture", trustworthy=False)],
+                          [], kind="waterline")
+        await socket.send_json({"type": "analysis", "kind": "waterline", "notes": []})
+
+    monkeypatch.setattr(ws, "_run_analysis", controlled_analysis)
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        loop_thread = threading.get_ident()
+        scheduled = False
+        edit_task = None
+
+        async def edit_and_replace_report():
+            try:
+                response = ws._ResponseSocket(Socket(), record, "replace-report")
+                await ws._handle_message(response, record,
+                                         {"type": "set_brief", "expected_revision_id": original_identity,
+                                          "brief": authored_brief(), "request_id": "replace-report"})
+                await ws._handle_message(response, record,
+                                         {"type": "run_analysis", "kind": "waterline", "params": {}})
+            finally:
+                replaced.set()
+
+        def begin_edit():
+            nonlocal edit_task
+            edit_task = asyncio.create_task(edit_and_replace_report())
+
+        def check_then_schedule_replacement(current_record, expected):
+            nonlocal scheduled
+            original_check(current_record, expected)
+            if not scheduled:
+                scheduled = True
+                loop.call_soon_threadsafe(begin_edit)
+                if threading.get_ident() != loop_thread:
+                    # Historical sync export runs in a worker: force the edit
+                    # and next result to land after validating A, before the
+                    # route selects the retained report. Async cannot interleave.
+                    assert replaced.wait(3), "replacement report did not publish"
+
+        monkeypatch.setattr(jobs, "check_revision", check_then_schedule_replacement)
+        responses = []
+
+        async def incoming():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def outgoing(message):
+            responses.append(message)
+
+        path = f"/export/{record.id}/report.{fmt}"
+        query = b"" if selected_kind is None else f"kind={selected_kind}".encode()
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+                 "method": "GET", "scheme": "http", "path": path, "raw_path": path.encode(),
+                 "query_string": query, "headers": [(b"x-design-revision", original_identity.encode())],
+                 "server": ("test", 80), "client": ("test", 1234), "root_path": ""}
+        await asyncio.wait_for(app(scope, incoming, outgoing), timeout=5)
+        async with asyncio.timeout(3):
+            while edit_task is None:
+                await asyncio.sleep(0)
+            await edit_task
+        assert responses[0]["status"] == 200
+        return dict(responses[0]["headers"]), b"".join(message.get("body", b"") for message in responses).decode()
+
+    headers, body = asyncio.run(scenario())
+    assert replaced.is_set()
+    assert record.revision_id != original_identity
+    assert record.last_report.title == "Report for replacement inputs"
+    assert not any(message["type"] == "error" for message in edit_messages)
+    assert headers[b"x-design-revision"].decode() == original_identity
+    assert "Report for original inputs" in body
+    assert "Report for replacement inputs" not in body
+    assert original_identity in body

@@ -10869,3 +10869,32 @@ remain open. P1 and whole-product completion are not claimed. Next software
 foundation: named persisted revisions with comparison/restoration, preserving
 all existing authoring and solver paths. Final claim check and postcommit audit
 will be recorded in the reconciliation entry after this implementation commit.
+
+Postcommit reconciliation for #313: independent claim check was CLEAR after two
+scope corrections to this log. Commit `d7f1eb3` is the software checkpoint; the
+queue records its feature delivery while #310 retains outstanding release tests.
+Independent postcommit audit found #315: synchronous report export could validate
+requested revision A and then select a newly published report for B. That repair
+is being handled immediately. Named history/comparison/restoration is queued as
+#314 and independently triaged to proceed; its implementation has not started.
+
+## 2026-10-15 — #315: coherent report download admission
+
+The postcommit #313 report race is repaired. Report export now validates the
+requested identity, selects the retained report and renders it on the event loop
+without an intervening await. A competing WebSocket edit/new analysis cannot
+replace A with B between these operations. Both HTML and Markdown, latest and
+named report selection, existing qualification content and legacy untagged
+clients remain supported. This is a correctness repair, not a new feature.
+
+Validation: 94 brief/report tests passed in 4.18s; four new actual-ASGI cases
+schedule a WebSocket brief edit and controlled replacement analysis during
+report admission. An in-memory restoration of the old synchronous route makes
+all four fail at the requested-revision/header assertion (0.74s), reproducing
+A being replaced by B. Initial mutation harness attempts did not target the
+included router/live fixture namespace correctly; only the final assertion
+failures are counted as reproduction. Evidence: `.solve-tier/report-315-test.log`
+and `report-315-mutation.log`. Collection is 2,128 total, 1,933 default and 195
+marked slow/solve (`report-315-collection.log`); full release validation remains
+pending under #310. No frontend code changed after its passing #313 gates.
+Independent source review of this repair found no remaining actionable issue.
