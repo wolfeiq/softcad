@@ -4,15 +4,7 @@ import {
   type DescribeOptions, type DescribeSummary,
 } from '../api'
 
-/** Stage 1 — say what you are building, and find out what this tool can tell
- *  you about it.
- *
- *  The form is the cheap half. The half worth having is the verdict list: every
- *  target checked against what this project has *measured*, so a designer finds
- *  out in the first ten seconds rather than after a week. A swimmer asking for
- *  thrust gets `unmodelled` — there is no fluid physics here at all — and that
- *  is the most useful sentence the tool can say to them.
- */
+/** Check the tool's coverage of stated requirements before creating a design. */
 
 const VERDICT_STYLE: Record<string, { label: string; className: string }> = {
   reachable: { label: 'reachable', className: 'verdict-ok' },
@@ -30,6 +22,7 @@ export default function DescribePanel({ onCreated }: Props) {
   const [morphology, setMorphology] = useState('finger')
   const [environment, setEnvironment] = useState('air')
   const [fabrication, setFabrication] = useState('undecided')
+  const [tether, setTether] = useState(true)
   const [targets, setTargets] = useState<Record<string, string>>({})
   const [result, setResult] = useState<DescribeSummary | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -41,34 +34,29 @@ export default function DescribePanel({ onCreated }: Props) {
 
   if (!options) return null
 
-  const body = () => ({
-    morphology,
-    environment,
-    fabrication,
-    // Blank fields are omitted rather than sent as 0. A stated target of zero
-    // is a real statement — "no deflection" — and would be judged as one.
-    targets: Object.fromEntries(
-      Object.entries(targets)
-        .filter(([, v]) => v !== '' && !Number.isNaN(Number(v)))
-        .map(([k, v]) => [k, Number(v)]),
-    ),
-  })
-
-  const run = () => {
-    setBusy(true)
-    setError(null)
-    describe(body())
-      .then(setResult)
-      .catch((e) => setError(String(e.message ?? e)))
-      .finally(() => setBusy(false))
+  const body = () => {
+    const values = Object.entries(targets).filter(([, value]) => value.trim() !== '')
+    if (values.some(([, value]) => !Number.isFinite(Number(value)))) {
+      throw new Error('Targets must be finite numbers, or left blank.')
+    }
+    return { morphology, environment, fabrication, tether,
+      targets: Object.fromEntries(values.map(([key, value]) => [key, Number(value)])) }
   }
 
-  const start = () => {
+  const run = async () => {
     setBusy(true)
-    createFromIntent({ ...body(), name: `${morphology} design` })
-      .then((p) => onCreated(p.id))
-      .catch((e) => setError(String(e.message ?? e)))
-      .finally(() => setBusy(false))
+    setError(null)
+    try { setResult(await describe(body())) }
+    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)) }
+    finally { setBusy(false) }
+  }
+
+  const start = async () => {
+    setBusy(true)
+    setError(null)
+    try { onCreated((await createFromIntent({ ...body(), name: `${morphology} design` })).id) }
+    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)) }
+    finally { setBusy(false) }
   }
 
   const environmentSpec = options.environments.find((e) => e.key === environment)
@@ -76,10 +64,11 @@ export default function DescribePanel({ onCreated }: Props) {
   return (
     <details className="describe">
       <summary>Describe what you are building</summary>
-
+      <p className="param-note">This starts a new project with a saved, editable design brief. Target requirements are not achieved results. Edit the current project's brief above to keep its geometry.</p>
+      <fieldset disabled={busy} className="describe-fields">
       <label className="select-row">
         <span>morphology</span>
-        <select value={morphology} onChange={(e) => setMorphology(e.target.value)}>
+        <select value={morphology} onChange={(e) => { setMorphology(e.target.value); setResult(null) }}>
           {options.morphologies.map((m) => (
             <option key={m.key} value={m.key}>{m.key} — {m.summary}</option>
           ))}
@@ -88,7 +77,7 @@ export default function DescribePanel({ onCreated }: Props) {
 
       <label className="select-row">
         <span>environment</span>
-        <select value={environment} onChange={(e) => setEnvironment(e.target.value)}>
+        <select value={environment} onChange={(e) => { setEnvironment(e.target.value); setResult(null) }}>
           {options.environments.map((e) => (
             <option key={e.key} value={e.key}>
               {e.key}{e.modelled ? '' : ' — not modelled'}
@@ -103,25 +92,35 @@ export default function DescribePanel({ onCreated }: Props) {
 
       <label className="select-row">
         <span>fabrication</span>
-        <select value={fabrication} onChange={(e) => setFabrication(e.target.value)}>
+        <select value={fabrication} onChange={(e) => { setFabrication(e.target.value); setResult(null) }}>
           {options.fabrication.map((f) => (
             <option key={f.key} value={f.key}>{f.key}</option>
           ))}
         </select>
       </label>
 
+      <label className="select-row">
+        <span>tether</span>
+        <select value={tether ? 'true' : 'false'} onChange={(event) => { setTether(event.target.value === 'true'); setResult(null) }}>
+          <option value="true">Tethered</option>
+          <option value="false">Untethered</option>
+        </select>
+      </label>
+
       <div className="param-group-label">targets — leave blank to skip</div>
       {options.targets.map((t) => (
         <label className="select-row" key={t.key}>
-          <span>{t.key.replace(/_/g, ' ')}</span>
+          <span>{t.key.replace(/_/g, ' ')} ({t.unit})</span>
           <input
             type="number"
+            step="any"
             value={targets[t.key] ?? ''}
             placeholder={t.unit}
-            onChange={(e) => setTargets({ ...targets, [t.key]: e.target.value })}
+            onChange={(e) => { setTargets({ ...targets, [t.key]: e.target.value }); setResult(null) }}
           />
         </label>
       ))}
+      </fieldset>
 
       <button disabled={busy} onClick={run}>
         {busy ? 'Checking…' : 'What can this tool tell me?'}

@@ -14,6 +14,7 @@
  */
 
 export interface SolveData {
+  revisionId?: string
   vertices: Float32Array
   faces: Uint32Array
   displacementNormalized: Float32Array

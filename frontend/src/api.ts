@@ -144,6 +144,9 @@ export async function createFromIntent(body: unknown): Promise<ProjectSummary> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
-  if (!resp.ok) throw new Error(`POST /describe/project: ${resp.status}`)
+  if (!resp.ok) {
+    const error = await resp.json().catch(() => null)
+    throw new Error(typeof error?.detail === 'string' ? error.detail : `POST /describe/project: ${resp.status}`)
+  }
   return resp.json()
 }

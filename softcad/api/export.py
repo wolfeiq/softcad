@@ -57,6 +57,13 @@ async def _coordinated(request, project_id, kind, build, *args):
         record = store.get(project_id)
     except FileNotFoundError:
         raise HTTPException(404, "project not found")
+    design_revision = request.headers.get("X-Design-Revision")
+    try:
+        jobs.check_revision(record, design_revision)
+    except jobs.RevisionMismatch as exc:
+        raise HTTPException(409, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
     revision = request.headers.get("X-Project-Revision")
     if revision is not None:
         try:
@@ -72,7 +79,8 @@ async def _coordinated(request, project_id, kind, build, *args):
     except (jobs.JobBusy, jobs.JobCancelled) as exc:
         raise HTTPException(409, str(exc))
     headers = {"X-Job-ID": execution["id"],
-               "X-Project-Revision": str(execution["revision"])}
+               "X-Project-Revision": str(execution["revision"]),
+               "X-Design-Revision": execution["revision_id"]}
 
     def compute():
         token = _EXPORT_RECORD.set(execution["working"])
@@ -112,6 +120,7 @@ async def _coordinated(request, project_id, kind, build, *args):
         # finish broadcasts before returning, so edits can arrive during that
         # await. Recheck the snapshot at the final HTTP publication boundary.
         if (execution["cancelled"] or record.revision != execution["revision"]
+                or record.revision_id != execution["revision_id"]
                 or record.document.to_json() != execution["source"]):
             raise HTTPException(409, "export cancelled or project changed; discard this result",
                                 headers=headers)
@@ -482,7 +491,7 @@ def _build_volume(project_id: str, body: VolumeRequest):
 
 
 @router.get("/{project_id}/report.{fmt}")
-def export_report(project_id: str, fmt: str, kind: str = None):
+def export_report(project_id: str, fmt: str, kind: str = None, request: Request = None):
     """A retained analysis as a self-contained document.
 
     `kind` names which one — `parameter_sweep`, `material_table` or
@@ -509,7 +518,14 @@ def export_report(project_id: str, fmt: str, kind: str = None):
     if fmt not in ("html", "md"):
         raise HTTPException(400, f"unknown report format {fmt!r}; expected html or md")
 
-    record = store.get(project_id)
+    try:
+        record = store.get(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "project not found")
+    try:
+        jobs.check_revision(record, request.headers.get("X-Design-Revision") if request else None)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
     retained = getattr(record, "reports", {})
 
     if kind is None:
@@ -541,13 +557,18 @@ def export_report(project_id: str, fmt: str, kind: str = None):
     # exportable, and both landing in the downloads folder as
     # `<project>-report.html` would silently overwrite each other.
     stem = f"{project_id}-{kind}-report" if kind else f"{project_id}-report"
+    provenance = getattr(report, "provenance", {})
+    identity = provenance.get("revision_id")
+    if identity is not None and (identity != record.revision_id or provenance.get("project_id") != record.id):
+        raise HTTPException(409, "retained report belongs to an earlier design revision; run the analysis again")
+    headers = {"X-Design-Revision": identity} if identity is not None else {}
 
     if fmt == "html":
         return Response(content=report.to_html(), media_type="text/html",
-                        headers={"Content-Disposition":
+                        headers={**headers, "Content-Disposition":
                                  f'attachment; filename="{stem}.html"'})
     return Response(content=report.to_markdown(), media_type="text/markdown",
-                    headers={"Content-Disposition":
+                    headers={**headers, "Content-Disposition":
                              f'attachment; filename="{stem}.md"'})
 
 

@@ -8,6 +8,7 @@ from typing import Dict, List
 
 import numpy as np
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 from ..describe import (ENVIRONMENTS, FABRICATION, MORPHOLOGIES, TARGET_UNITS,
@@ -16,6 +17,8 @@ from ..materials.model import PRESETS
 from .schemas import ProjectCreate, ProjectSummary
 from .store import store
 from .seeds import SEEDS
+from ..design_brief import validate_brief
+from ..tree.document import Document
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 materials_router = APIRouter(prefix="/materials", tags=["materials"])
@@ -58,7 +61,7 @@ def list_envelopes():
     ]
 
 
-@router.get("", response_model=list[ProjectSummary])
+@router.get("", response_model=list[ProjectSummary], response_model_exclude_none=True)
 def list_projects():
     return store.list()
 
@@ -109,7 +112,7 @@ def pick_feature(project_id: str, body: PickRequest):
     return {"node_id": node_id, "name": node.name or node.node_type, "inside": inside}
 
 
-@router.post("", response_model=ProjectSummary)
+@router.post("", response_model=ProjectSummary, response_model_exclude_none=True)
 def create_project(body: ProjectCreate):
     if body.seed and body.seed not in SEEDS:
         raise HTTPException(400, f"unknown seed {body.seed!r}; choices: {list(SEEDS)}")
@@ -119,12 +122,27 @@ def create_project(body: ProjectCreate):
 
 
 @router.get("/{project_id}")
-def get_project(project_id: str):
+async def get_project(project_id: str):
+    # No await between reading the identity and serializing the document:
+    # WebSocket mutations run on this same event loop. A sync route would
+    # run in a worker and could combine an old identity with new inputs.
     try:
         record = store.get(project_id)
     except FileNotFoundError:
         raise HTTPException(404, "project not found")
-    return {"id": record.id, "name": record.name, **json.loads(record.document.to_json())}
+    return {"id": record.id, "name": record.name, "revision_id": record.revision_id,
+            **json.loads(record.document.to_json())}
+
+
+@router.get("/{project_id}/source")
+def project_source(project_id: str):
+    """Download the stored source without interpreting or overwriting it."""
+    try:
+        source = store.source(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "project not found")
+    return Response(source, media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="{project_id}-source.json"'})
 
 
 @router.delete("/{project_id}")
@@ -145,7 +163,25 @@ class IntentBody(BaseModel):
     fabrication: str = "undecided"
     targets: Dict[str, float] = {}
     tether: bool = True
+    tether_length_m: float | None = None
+    water: str | None = None
+    depth_m: float | None = None
+    current_m_s: list[float] | None = None
+    mission_duration_s: float | None = None
+    notes: str = ""
     name: str = "new design"
+
+
+def _intent_brief(body: IntentBody) -> dict:
+    return validate_brief({
+        "schema_version": 1, "morphology": body.morphology,
+        "environment": body.environment, "fabrication": body.fabrication,
+        "targets": {key: {"value": value, "unit": TARGET_UNITS.get(key)}
+                    for key, value in body.targets.items()},
+        "tether": body.tether, "tether_length_m": body.tether_length_m,
+        "water": body.water, "depth_m": body.depth_m, "current_m_s": body.current_m_s,
+        "mission_duration_s": body.mission_duration_s, "notes": body.notes,
+    })
 
 
 @describe_router.get("/options")
@@ -184,6 +220,7 @@ def describe(body: IntentBody):
     of what you want is unmodelled here" still left a project behind.
     """
     try:
+        _intent_brief(body)
         intent = Intent(morphology=body.morphology, environment=body.environment,
                         fabrication=body.fabrication, targets=dict(body.targets),
                         tether=body.tether)
@@ -192,7 +229,7 @@ def describe(body: IntentBody):
     return summary(intent)
 
 
-@describe_router.post("/project", response_model=ProjectSummary)
+@describe_router.post("/project", response_model=ProjectSummary, response_model_exclude_none=True)
 def create_from_intent(body: IntentBody):
     """Create a project from an intent, seeded where a seed fits.
 
@@ -202,6 +239,7 @@ def create_from_intent(body: IntentBody):
     provenance that never matched the intent.
     """
     try:
+        brief = _intent_brief(body)
         intent = Intent(morphology=body.morphology, environment=body.environment,
                         fabrication=body.fabrication, targets=dict(body.targets),
                         tether=body.tether)
@@ -209,6 +247,7 @@ def create_from_intent(body: IntentBody):
         raise HTTPException(400, str(exc))
 
     seed, _ = starting_point(intent)
-    document = SEEDS[seed]() if seed else None
+    document = SEEDS[seed]() if seed else Document()
+    document.set_brief(brief)
     record = store.create(body.name, document)
     return {"id": record.id, "name": record.name}

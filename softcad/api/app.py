@@ -7,12 +7,19 @@ from __future__ import annotations
 
 from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from .export import router as export_router
 from .routes import describe_router, envelopes_router, materials_router, router
 from .ws import handle_ws
+from .store import ProjectLoadError
 
 app = FastAPI(title="softcad API")
+
+
+@app.exception_handler(ProjectLoadError)
+async def unavailable_project(request, exc):
+    return JSONResponse(status_code=409, content={"detail": str(exc), "recovery_url": exc.recovery_url})
 
 # M1 dev convenience: the Vite dev server runs on a different port. Tighten
 # this before any real deployment.
@@ -21,7 +28,7 @@ app.add_middleware(
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition", "X-Job-ID", "X-Project-Revision", "X-Undercut-Fraction",
+    expose_headers=["Content-Disposition", "X-Job-ID", "X-Project-Revision", "X-Design-Revision", "X-Undercut-Fraction",
                     "X-Moldable", "X-Inserts-Seated", "X-Seats-Reachable",
                     "X-Shrinkage-Kind", "X-Linear-Shrinkage", "X-Scale-Factor"],
 )

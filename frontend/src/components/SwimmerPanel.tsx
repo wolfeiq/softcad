@@ -241,6 +241,7 @@ function FlotationResult({ analysis, projectId, onEditModel }: {
       <p className="swimmer-flow-eyebrow">Your result</p>
       <h2>{check.title}</h2>
       <p className="swimmer-flow-help">For the body as drawn, before it bends or moves.</p>
+      <p className="design-brief-revision">Result input revision: <code>{analysis.revision_id ?? 'Unavailable in this older result'}</code></p>
       {waterline && <div className="swimmer-flow-warning" role="status">
         <strong>{nonPositiveClearance ? 'No verified clearance above water' : 'Above-water clearance remains unverified'}</strong>
         <p>{nonPositiveClearance
@@ -316,6 +317,8 @@ export default function SwimmerPanel({ onCreateSwimmer, creating, view = 'all', 
   const order = useDocStore((state) => state.order)
   const rootId = useDocStore((state) => state.rootId)
   const projectId = useDocStore((state) => state.projectId)
+  const brief = useDocStore((state) => state.brief)
+  const pendingEdits = useDocStore((state) => state.pendingEdits)
   const running = useDocStore((state) => state.analysisRunning)
   const computing = useDocStore(projectBusy)
   const analysis = useDocStore((state) => state.analysis)
@@ -324,16 +327,24 @@ export default function SwimmerPanel({ onCreateSwimmer, creating, view = 'all', 
   const runAnalysis = useDocStore((state) => state.runAnalysis)
   const cancel = useDocStore((state) => state.cancelAnalysis)
   const [kind, setKind] = useState<SwimmerAnalysisKind>('waterline')
-  const [input, setInput] = useState<SwimmerInputs>({
+  const [settings, setSettings] = useState<SwimmerInputs>({
     water: 'fresh', flooded: false, up: 'z', resolution: 'standard',
     depth: '', separation: '1', station: '',
   })
+  const [overrides, setOverrides] = useState<{ water?: SwimmerInputs['water']; depth?: string }>({})
+  const input: SwimmerInputs = {
+    ...settings, water: overrides.water ?? brief?.water ?? 'fresh',
+    depth: overrides.depth ?? (brief?.depth_m != null ? String(brief.depth_m) : ''),
+  }
   const pending = useRef<{ projectId: string; kind: SwimmerAnalysisKind; previous: AnalysisMessage | null; started: boolean } | null>(null)
-  const setField = <K extends keyof SwimmerInputs>(key: K, value: SwimmerInputs[K]) =>
-    setInput((previous) => ({ ...previous, [key]: value }))
+  const setField = <K extends keyof SwimmerInputs>(key: K, value: SwimmerInputs[K]) => {
+    if (key === 'water' || key === 'depth') setOverrides((previous) => ({ ...previous, [key]: value }))
+    else setSettings((previous) => ({ ...previous, [key]: value }))
+  }
   const request = buildSwimmerRequest(kind, input)
   const ready = status === 'connected' && !!rootId && order.length > 0
-  const busy = computing || creating
+  const saving = (pendingEdits ?? 0) > 0
+  const busy = computing || creating || saving
   const isFlotation = kind !== 'mass_properties' && kind !== 'cavity_load'
   const check = CHECKS[kind]
   const swimmerResult = analysis && isSwimmerKind(analysis.kind) ? analysis : null
@@ -385,6 +396,16 @@ export default function SwimmerPanel({ onCreateSwimmer, creating, view = 'all', 
             </select>
           </label>
           <p className="swimmer-flow-help">{check.help}</p>
+          {kind !== 'mass_properties' && <div className="swimmer-brief-defaults">
+            <strong>Conditions for this run</strong>
+            <p>{brief?.water ? `Saved water: ${brief.water === 'sea' ? 'sea water' : 'fresh water'}.` : 'No water type is saved in the brief. This run starts with fresh water; choose the intended water below.'}
+              {kind === 'cavity_load' && (brief?.depth_m != null ? ` Saved depth: ${brief.depth_m} m.` : ' No operating depth is saved; enter a depth below.')}</p>
+            <p>{overrides.water !== undefined || overrides.depth !== undefined
+              ? 'Per-run overrides are active. They do not change the saved design brief.'
+              : 'Saved water and depth are used when specified. Changing either field below overrides this run only.'}</p>
+            <button type="button" className="swimmer-flow-secondary" disabled={overrides.water === undefined && overrides.depth === undefined} onClick={() => setOverrides({})}>Reset water and depth to brief</button>
+            {(brief?.current_m_s != null || brief?.mission_duration_s != null || brief?.tether != null) && <p>Saved current, mission and tether requirements do not add motion, endurance or tether physics to these static checks.</p>}
+          </div>}
           {kind !== 'mass_properties' && <label className="swimmer-flow-field">
             <span>Water</span>
             <select value={input.water} onChange={(event) => setField('water', event.target.value as SwimmerInputs['water'])}>
@@ -445,7 +466,7 @@ export default function SwimmerPanel({ onCreateSwimmer, creating, view = 'all', 
           <p>{status !== 'connected' ? 'Choose a project at the top of the app, then come back to this check.' : 'Create a swimmer model in the Model step, or add a body to this project.'}</p>
           {onEditModel && <button className="swimmer-flow-secondary" onClick={onEditModel}>Go to Model</button>}
         </div>}
-        {!running && busy && <p className="swimmer-flow-help" role="status">{creating ? 'Creating your model…' : 'Wait for the current project calculation to finish, or cancel it using the job status above.'}</p>}
+        {!running && busy && <p className="swimmer-flow-help" role="status">{creating ? 'Creating your model…' : saving ? 'Saving your design. Wait before running a check.' : 'Wait for the current project calculation to finish, or cancel it using the job status above.'}</p>}
       </>}
       {running && <div className="swimmer-flow-pending" role="status">
         <strong>Checking your model…</strong>

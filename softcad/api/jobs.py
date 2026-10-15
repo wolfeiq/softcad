@@ -12,6 +12,7 @@ import contextvars
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 import uuid
+import re
 
 from fastapi import WebSocketDisconnect
 
@@ -52,6 +53,20 @@ class JobCancelled(ValueError):
     pass
 
 
+class RevisionMismatch(ValueError):
+    pass
+
+
+def check_revision(record, expected):
+    """Optional for old clients; supplied opaque identities must match."""
+    if expected is None:
+        return
+    if not isinstance(expected, str) or re.fullmatch(r"[0-9a-f]{32}", expected) is None:
+        raise ValueError("design revision must be a 32-character lowercase hexadecimal identity")
+    if expected != record.revision_id:
+        raise RevisionMismatch("the design revision changed; refresh the project before retrying")
+
+
 def remember_cancel(record, request_id):
     # A cancel command can beat its HTTP request to this event loop. Keep the
     # request identity so a subsequently arriving request cannot revive it.
@@ -70,13 +85,15 @@ def admit(record, kind, request_id=None, socket=None):
     source = record.document.to_json()
     working = ProjectRecord(record.id, record.name, Document.from_json(source))
     working.revision = record.revision
+    working.revision_id = record.revision_id
     working.last_solve = record.last_solve
     working.last_report = record.last_report
     working.reports = dict(record.reports)
     working.fitted_materials = dict(record.fitted_materials)
     execution = {
         "id": uuid.uuid4().hex, "request_id": request_id, "kind": kind,
-        "revision": record.revision, "state": "running", "cancelled": False,
+        "revision": record.revision, "revision_id": record.revision_id,
+        "state": "running", "cancelled": False,
         "socket": socket, "source": source, "working": working,
         "task": None, "started": False,
     }
@@ -88,6 +105,7 @@ def admit(record, kind, request_id=None, socket=None):
 def current(record, execution):
     return (record.active_job is execution and not execution["cancelled"]
             and record.revision == execution["revision"]
+            and record.revision_id == execution["revision_id"]
             and record.document.to_json() == execution["source"])
 
 
@@ -95,10 +113,10 @@ def state(record):
     execution = record.active_job
     job = None if execution is None else {
         key: execution[key] for key in
-        ("id", "request_id", "kind", "state", "revision")
+        ("id", "request_id", "kind", "state", "revision", "revision_id")
     }
     return {"job": job, "generation": record.job_generation,
-            "revision": record.revision}
+            "revision": record.revision, "revision_id": record.revision_id}
 
 
 async def broadcast(record):

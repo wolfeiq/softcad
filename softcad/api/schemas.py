@@ -10,6 +10,8 @@ from pydantic import BaseModel
 class ProjectSummary(BaseModel):
     id: str
     name: str
+    load_error: Optional[str] = None
+    recovery_url: Optional[str] = None
 
 
 class ProjectCreate(BaseModel):

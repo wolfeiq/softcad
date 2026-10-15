@@ -127,15 +127,17 @@ def test_a_report_cannot_be_built_without_naming_an_envelope():
         Report(title="x", tier="whatever", quantities=[])
 
 
-def test_the_export_renders_the_servers_report_not_the_clients_payload():
+def test_the_export_renders_the_servers_report_not_the_clients_payload(project):
     """A client-supplied payload could carry a number that never passed
     `Quantity.__post_init__`, which is the check that refuses a missing basis."""
-    import inspect
-
-    from softcad.api import export as export_module
-
-    source = inspect.getsource(export_module.export_report)
-    assert "last_report" in source
-    assert "to_html" in source and "to_markdown" in source
-    # nothing is parsed back out of a request body
-    assert "body" not in source and "request" not in source
+    client, pid, store = project
+    retained = _report()
+    store.get(pid).last_report = retained
+    forged = {"title": "CLIENT FORGERY", "tier": "geometry",
+              "quantities": [{"name": "false claim", "value": 999, "unit": "mm"}]}
+    for fmt, expected in (("html", retained.to_html()), ("md", retained.to_markdown())):
+        response = client.request("GET", f"/export/{pid}/report.{fmt}", json=forged,
+                                  headers={"X-Design-Revision": store.get(pid).revision_id})
+        assert response.status_code == 200
+        assert response.text == expected
+        assert "CLIENT FORGERY" not in response.text

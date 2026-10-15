@@ -10,13 +10,36 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
+from functools import wraps
 from pathlib import Path
+from threading import RLock
 from typing import Any, Dict, List, Optional
 
 from ..tree.document import Document
+from ..design_brief import SCHEMA_VERSION, check_schema
 
 PROJECTS_DIR = Path(__file__).resolve().parents[2] / "projects"
 _MAX_HISTORY = 100
+
+
+class ProjectLoadError(ValueError):
+    """A saved project cannot be safely interpreted; leave its bytes intact."""
+
+    def __init__(self, project_id, cause):
+        self.project_id = project_id
+        self.recovery_url = f"/projects/{project_id}/source"
+        super().__init__(f"Cannot open this project: {cause}. The saved file was not changed. "
+                         "Download its original source for recovery; use a compatible softcad version "
+                         "for a newer schema, or repair a copy of an invalid file.")
+
+
+def _locked(method):
+    """Serialize cache admission and file replacement within one store."""
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return call
 
 
 @dataclass(frozen=True)
@@ -92,6 +115,7 @@ class SolveSnapshot:
     #: The document that produced it, so a consumer can assert freshness
     #: rather than trusting that invalidation fired.
     document_json: str
+    revision_id: Optional[str] = None
 
 
 class ProjectRecord:
@@ -102,6 +126,9 @@ class ProjectRecord:
         # Monotonic even across undo/redo: returning to the same geometry
         # must not revive a computation started before an intervening edit.
         self.revision = 0
+        # A durable identity for these authored inputs, independent of the
+        # session counter. Undo creates a new identity rather than reviving work.
+        self.revision_id = uuid.uuid4().hex
         self.connections: set = set()
         self.job_connections: set = set()
         self.active_job: Optional[dict] = None
@@ -163,6 +190,7 @@ class ProjectRecord:
         scheme can.
         """
         self.revision += 1
+        self.revision_id = uuid.uuid4().hex
         self.last_solve = None
         self.last_report = None
         # Every kind, not just the most recent one. A per-kind store makes it
@@ -196,6 +224,7 @@ class ProjectRecord:
 
 class ProjectStore:
     def __init__(self, directory: Path = PROJECTS_DIR):
+        self._lock = RLock()
         self.directory = directory
         self.directory.mkdir(parents=True, exist_ok=True)
         self._records: Dict[str, ProjectRecord] = {}
@@ -211,6 +240,7 @@ class ProjectStore:
             raise FileNotFoundError(project_id)
         return path
 
+    @_locked
     def create(self, name: str, document: Optional[Document] = None) -> ProjectRecord:
         pid = uuid.uuid4().hex[:12]
         record = ProjectRecord(pid, name, document or Document())
@@ -218,12 +248,14 @@ class ProjectStore:
         self.save(pid)
         return record
 
+    @_locked
     def get(self, project_id: str) -> ProjectRecord:
         self._path(project_id)
         if project_id not in self._records:
             self._load(project_id)
         return self._records[project_id]
 
+    @_locked
     def list(self) -> List[Dict[str, str]]:
         ids = set(self._records.keys())
         for path in self.directory.glob("*.json"):
@@ -234,13 +266,20 @@ class ProjectStore:
                 record = self.get(pid)
             except FileNotFoundError:
                 continue
+            except ProjectLoadError as exc:
+                out.append({"id": pid, "name": f"Unavailable project {pid}",
+                            "load_error": str(exc), "recovery_url": exc.recovery_url})
+                continue
             out.append({"id": pid, "name": record.name})
         return out
 
+    @_locked
     def save(self, project_id: str) -> None:
         path = self._path(project_id)
         record = self._records[project_id]
-        payload = {"name": record.name, "document": json.loads(record.document.to_json())}
+        payload = {"schema_version": SCHEMA_VERSION, "name": record.name,
+                   "revision_id": record.revision_id,
+                   "document": json.loads(record.document.to_json())}
         temporary = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
         try:
             temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
@@ -248,19 +287,50 @@ class ProjectStore:
         finally:
             temporary.unlink(missing_ok=True)
 
+    @_locked
     def delete(self, project_id: str) -> None:
         path = self._path(project_id)
         self._records.pop(project_id, None)
         if path.exists():
             path.unlink()
 
+    @_locked
     def _load(self, project_id: str) -> None:
         path = self._path(project_id)
         if not path.exists():
             raise FileNotFoundError(project_id)
-        data = json.loads(path.read_text(encoding="utf-8"))
-        document = Document.from_json(json.dumps(data["document"]))
-        self._records[project_id] = ProjectRecord(project_id, data["name"], document)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("project must be an object")
+            check_schema(data.get("schema_version", SCHEMA_VERSION), "project")
+            if set(data) - {"schema_version", "name", "document", "revision_id"}:
+                raise ValueError("project contains unsupported fields")
+            if not isinstance(data.get("name"), str):
+                raise ValueError("project name must be text")
+            document = Document.from_json(json.dumps(data["document"]))
+            record = ProjectRecord(project_id, data["name"], document)
+            revision_id = data.get("revision_id")
+            if "revision_id" in data:
+                if not isinstance(revision_id, str) or re.fullmatch(r"[0-9a-f]{32}", revision_id) is None:
+                    raise ValueError("invalid design revision identity")
+                record.revision_id = revision_id
+        except (ValueError, KeyError, TypeError, RecursionError, OSError) as exc:
+            raise ProjectLoadError(project_id, exc) from exc
+        self._records[project_id] = record
+        if revision_id is None:
+            # Legacy files have no identity. Persist it on first successful
+            # load so reading the same project after restart cannot mint another.
+            try:
+                self.save(project_id)
+            except OSError as exc:
+                self._records.pop(project_id, None)
+                raise ProjectLoadError(project_id, exc) from exc
+
+    @_locked
+    def source(self, project_id: str) -> bytes:
+        """Original persisted bytes, including files that cannot be loaded."""
+        return self._path(project_id).read_bytes()
 
 
 store = ProjectStore()

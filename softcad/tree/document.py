@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import json
 import warnings
+import copy
 
 from .. import warncapture
+from ..design_brief import SCHEMA_VERSION, check_schema, empty_brief, validate_brief
 from typing import Dict, List, Optional, Set
 
 from ..fields.core import Field
@@ -28,6 +30,14 @@ class Document:
         #: by `_compile`, cleared per node when it recompiles cleanly.
         self._notes: Dict[str, List[str]] = {}
         self._root_id: Optional[str] = None
+        self._brief = empty_brief()
+
+    @property
+    def brief(self) -> dict:
+        return copy.deepcopy(self._brief)
+
+    def set_brief(self, brief: dict) -> None:
+        self._brief = validate_brief(brief)
 
     @property
     def root_id(self) -> Optional[str]:
@@ -196,6 +206,8 @@ class Document:
     def to_json(self) -> str:
         return json.dumps(
             {
+                "schema_version": SCHEMA_VERSION,
+                "brief": self.brief,
                 "root": self._root_id,
                 "order": self._order,
                 "nodes": [self._nodes[nid].to_dict() for nid in self._order],
@@ -206,13 +218,45 @@ class Document:
     @classmethod
     def from_json(cls, text: str) -> "Document":
         data = json.loads(text)
+        if not isinstance(data, dict):
+            raise ValueError("document must be an object")
+        check_schema(data.get("schema_version", SCHEMA_VERSION), "document")
+        unknown = set(data) - {"schema_version", "brief", "root", "order", "nodes"}
+        if unknown:
+            raise ValueError(f"unknown document fields: {sorted(unknown)}")
+        if not isinstance(data.get("nodes"), list) or not isinstance(data.get("order"), list):
+            raise ValueError("document needs nodes and order lists")
         doc = cls()
+        doc.set_brief(data.get("brief", empty_brief()))
         by_id: Dict[str, FeatureNode] = {}
         for raw in data["nodes"]:
+            if (not isinstance(raw, dict) or set(raw) != {"id", "type", "name", "params", "inputs"}
+                    or not isinstance(raw["id"], str) or not raw["id"]
+                    or raw["id"] in by_id or not isinstance(raw["name"], str)
+                    or not isinstance(raw["type"], str) or raw["type"] not in NODE_TYPES
+                    or not isinstance(raw["params"], dict) or not isinstance(raw["inputs"], list)):
+                raise ValueError("invalid or unsupported feature node; source file was not changed")
             node_cls = NODE_TYPES[raw["type"]]
             by_id[raw["id"]] = node_cls(name=raw["name"], params=raw["params"], id=raw["id"])
+        order = data["order"]
+        if (any(not isinstance(nid, str) for nid in order) or len(set(order)) != len(order)
+                or set(order) != set(by_id) or data.get("root") not in {None, *by_id}):
+            raise ValueError("document order/root does not match its features")
+        visited = set()
         for raw in data["nodes"]:
+            if any(not isinstance(iid, str) or iid not in by_id for iid in raw["inputs"]):
+                raise ValueError("feature input refers to a missing node")
             by_id[raw["id"]].inputs = [by_id[iid] for iid in raw["inputs"]]
+        def visit(nid, active):
+            if nid in active:
+                raise ValueError("feature inputs contain a cycle")
+            if nid in visited:
+                return
+            for node in by_id[nid].inputs:
+                visit(node.id, active | {nid})
+            visited.add(nid)
+        for nid in order:
+            visit(nid, set())
         for nid in data["order"]:
             doc.add(by_id[nid], set_root=False)
         doc._root_id = data["root"]

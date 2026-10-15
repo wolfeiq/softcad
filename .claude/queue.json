@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 313,
+  "next_id": 314,
   "tasks": [
     {
       "id": 1,
@@ -4308,10 +4308,11 @@
       "kind": "fix",
       "title": "Coordinate HTTP fabrication jobs with WebSocket calculations",
       "why": "FabricationChecks maintains busy state locally and disables export siblings, but a rod or structural solve started afterward sees no store analysisRunning flag and can overlap HTTP wall/shrinkage work. The opposite start order is guarded. Share backend job coordination and expose the state to all panels; test both launch orders, cancellation and multiple clients. Included in completion plan P0.",
-      "status": "in_progress",
+      "status": "blocked",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "frontend/src/components/FabricationChecks.tsx uses local busy/setBusy and onBusyChange; RodPanel and Toolbar consult only useDocStore solving/animating/analysisRunning; export.py wall/shrinkage handlers do not acquire the WebSocket worker guard."
+      "evidence": "frontend/src/components/FabricationChecks.tsx uses local busy/setBusy and onBusyChange; RodPanel and Toolbar consult only useDocStore solving/animating/analysisRunning; export.py wall/shrinkage handlers do not acquire the WebSocket worker guard.",
+      "blocked_why": "Implementation saved in 8b46fe9; full default gate and gripper example still pending while external numerical jobs occupy the machine. User directed continued software building on 2026-10-15; retain validation debt, do not mark complete. Resume validation on latest source when numerical slot is free."
     },
     {
       "id": 311,
@@ -4331,6 +4332,16 @@
       "title": "Extend qualified hydrostatic models to curved and cavity-bearing swimmer hulls",
       "why": "Follow-up to #262 / commit 233ba43, linked to COMPLETION_PLAN P0/P6 and ledger I.03. The coherent qualified model currently covers supported convex solids with uniform authored density. The hollow box-based starter with its unioned tail, curved and nonconvex hulls, and sealed/flooded cavities still use unqualified sampled GM. Extend explicitly supported geometry/cavity contracts with coherent mass, displaced volume, buoyancy centroid, equilibrium waterline and waterplane principal inertia at the requested fluid density. Validate stable/unstable cases and section transitions against independent references, then carry applicability, terms and signed qualification through API, UI and retained exports. Preserve generic-field access and every existing control. Keep numerical magnitude, equilibrium attitude and physical capsize validation separate. Coordinate with #311 geometric clearance, #250 fraction-denominator qualification and #184 shared result contract without duplicating those tasks; material authoring remains in P2/P3. A two-grid gap or stable sign alone is not magnitude validation.",
       "status": "todo",
+      "source": "plan"
+    },
+    {
+      "id": 313,
+      "seq": 313,
+      "front": false,
+      "kind": "feature",
+      "title": "Persist editable design briefs and durable input revision identity",
+      "why": "Completion plan P1 and readiness S1.1-S1.6/S2.5/X.1: Describe discards intent; documents omit requirements/environment; revision counters reset at restart. Persist a typed editable brief through Describe/create/save/reload/undo, expose guided and advanced editors, feed saved fluid/depth into existing static checks with explicit overrides, attach durable revision IDs to jobs/results/exports, and reject invalid/newer schemas without data loss. Named branches/diffs and batch provenance remain subsequent work. Independent triage proceeded; current user directed continued non-numerical building while #310 validation waits.",
+      "status": "in_progress",
       "source": "plan"
     }
   ]

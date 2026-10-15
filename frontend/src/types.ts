@@ -20,8 +20,25 @@ export interface FeatureNodeData {
  * response belongs to. Initial connection messages have no request id. */
 export interface ResponseContext {
   revision?: number
+  revision_id?: string
   request_id?: string | null
   job_id?: string | null
+}
+
+/** Authored requirements, not measured or achieved properties. Null is unknown. */
+export interface DesignBrief {
+  schema_version: 1
+  morphology: string | null
+  environment: string | null
+  fabrication: string | null
+  targets: Record<string, { value: number; unit: string }>
+  tether: boolean | null
+  tether_length_m: number | null
+  water: 'fresh' | 'sea' | null
+  depth_m: number | null
+  current_m_s: [number, number, number] | null
+  mission_duration_s: number | null
+  notes: string
 }
 
 export interface ProjectJob {
@@ -30,6 +47,7 @@ export interface ProjectJob {
   kind: string
   state: 'running' | 'cancelling'
   revision: number
+  revision_id?: string
 }
 
 export interface JobStateMessage extends ResponseContext {
@@ -41,6 +59,8 @@ export interface JobStateMessage extends ResponseContext {
 
 export interface DocumentMessage extends ResponseContext {
   type: 'document'
+  schema_version?: number
+  brief?: DesignBrief
   name: string
   root: string | null
   order: string[]
@@ -207,6 +227,8 @@ export type ServerMessage =
 export interface ProjectSummary {
   id: string
   name: string
+  load_error?: string
+  recovery_url?: string
 }
 
 

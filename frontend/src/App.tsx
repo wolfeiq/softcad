@@ -16,6 +16,7 @@ import StiffnessLegend from './components/StiffnessLegend'
 import Transport from './components/Transport'
 import GuidedModelPanel from './components/GuidedModelPanel'
 import ProjectJobStatus from './components/ProjectJobStatus'
+import DesignBriefPanel from './components/DesignBriefPanel'
 import { SWIMMER_ANALYSES } from './swimmerAnalysis'
 
 const PROJECT_KEY = 'softcad.lastProject'
@@ -77,6 +78,7 @@ export default function App() {
   const hasResult = analysis && SWIMMER_ANALYSES.some((item) => item.kind === analysis.kind)
   const connect = useDocStore((s) => s.connect)
   const disconnect = useDocStore((s) => s.disconnect)
+  const unavailableProject = projects.find((project) => project.id === selectedProject && project.load_error)
 
   useEffect(() => { bodyRef.current?.scrollTo({ top: 0 }) }, [step, workspace, projectId])
 
@@ -87,10 +89,12 @@ export default function App() {
       setProjectError(null)
       setProjects(list)
       const saved = rememberedProject()
-      const id = list.some((project) => project.id === saved) ? saved! : list[0].id
+      const project = list.find((project) => project.id === saved) ?? list.find((project) => !project.load_error) ?? list[0]
+      const id = project.id
       rememberProject(id)
       setSelectedProject(id)
-      connect(id)
+      if (project.load_error) disconnect()
+      else connect(id)
     }).catch((error) => {
       if (!cancelled) setProjectError(String(error.message ?? error))
     })
@@ -138,7 +142,8 @@ export default function App() {
       rememberProject(id)
       setSelectedProject(id)
       setStep('model')
-      connect(id)
+      if (projects.find((project) => project.id === id)?.load_error) disconnect()
+      else connect(id)
     }
   }
 
@@ -159,7 +164,7 @@ export default function App() {
         <label className="workspace-project"><span className="sr-only">Project</span>
           <select aria-label="Project" value={projectId ?? selectedProject ?? ''} disabled={creating || !projects.length} onChange={(event) => handleSwitchProject(event.target.value)}>
             {!projects.length && <option value="">Loading projects…</option>}
-            {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+            {projects.map((project) => <option key={project.id} value={project.id}>{project.name}{project.load_error ? ' — unavailable' : ''}</option>)}
           </select>
         </label>
         <div className="workspace-history">
@@ -173,7 +178,13 @@ export default function App() {
         Could not load or create the project: {projectError}
         {!projects.length && <button onClick={() => setBootAttempt((attempt) => attempt + 1)}>Retry</button>}
       </div>}
-      {status !== 'connected' && <div className="workspace-connection" role="status">
+      {unavailableProject && <div className="workspace-recovery" role="alert">
+        <strong>This saved project could not be opened: {unavailableProject.name}</strong>
+        <p>{unavailableProject.load_error}</p>
+        <p>The saved source has been preserved. Choose another project above, or download the original source for recovery.</p>
+        {unavailableProject.recovery_url && <a href={unavailableProject.recovery_url} download>Download original project source</a>}
+      </div>}
+      {status !== 'connected' && !unavailableProject && <div className="workspace-connection" role="status">
         {status === 'connecting' ? 'Connecting to your design…' : 'The design is disconnected. Reconnect to edit or run a check.'}
         {status !== 'connecting' && selectedProject && <button onClick={() => connect(selectedProject)}>Reconnect</button>}
       </div>}
@@ -184,6 +195,7 @@ export default function App() {
           <ol><li><strong>Model:</strong> start a swimmer and adjust its hull, cavity and material. Dimensions are in millimetres.</li><li><strong>Check flotation:</strong> choose a question and water conditions, then run the check.</li><li><strong>Results:</strong> read the estimate and its limits. Edit the model and run again to compare your design choices.</li></ol>
           <p>The guided checks cover static flotation. They do not simulate swimming or predict speed. Use Advanced CAD for custom geometry, loads and structural solves.</p>
         </aside>}
+        {!unavailableProject && <DesignBriefPanel key={projectId ?? selectedProject} />}
         {workspace === 'guided' && <>
           <section className="workspace-intro"><div><p className="workspace-eyebrow">SWIMMER DESIGN</p><h1>Build a body. See how it floats.</h1><p>Start with a hollow hull and tail, then check it in water.</p></div><button className="workspace-new-swimmer" disabled={creating || busy || status !== 'connected'} title="Create a separate swimmer project; keep this design saved" onClick={handleNewSwimmer}>{creating ? 'Creating…' : '+ New swimmer'}</button></section>
           <nav className="workspace-steps" aria-label="Design steps">

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { pickFeature, wsUrl } from './api.ts'
 import type {
-  AnalysisMessage, FeatureNodeData, FrameSolve, ParamValue, ProjectJob, ServerMessage } from './types'
+  AnalysisMessage, DesignBrief, FeatureNodeData, FrameSolve, ParamValue, ProjectJob, ServerMessage } from './types'
 import { retainBaseline, type SolveData } from './tierDelta.ts'
 
 // Keep component imports stable while the numerical comparison helpers also
@@ -17,6 +17,7 @@ interface MeshData {
 }
 
 interface AnimationData {
+  revisionId?: string
   mode: string
   faces: Uint32Array
   frames: Float32Array[]
@@ -40,6 +41,7 @@ interface ComparedMaterialData {
 }
 
 interface ComparisonData {
+  revisionId?: string
   /** shared across every material: one mesh, one surface, one ramp */
   faces: Uint32Array
   labels: string[]
@@ -67,6 +69,7 @@ export interface HttpJob {
   projectId: string
   requestId: string
   revision: number
+  revisionId: string | null
   signal: AbortSignal
   headers: Record<string, string>
   isCurrent: () => boolean
@@ -88,6 +91,9 @@ interface DocState {
   status: Status
   documentEpoch: number
   documentRevision: number | null
+  revisionId: string | null
+  brief: DesignBrief | null
+  setBrief: (brief: DesignBrief) => void
   pendingEdits: number
   projectJob: ProjectJob | null
   jobGeneration: number
@@ -250,6 +256,8 @@ const projectState = () => ({
   ...derivedState(),
   documentEpoch,
   documentRevision: null,
+  revisionId: null,
+  brief: null,
   pendingEdits: 0,
   projectJob: null,
   jobGeneration: -1,
@@ -374,10 +382,15 @@ export const useDocStore = create<DocState>((set, get) => {
       set({ errorMessage: 'A calculation is already running. Wait for it to finish or cancel it first.' })
       return false
     }
+    if (pendingMutations.size && get().revisionId !== null) {
+      set({ errorMessage: 'Wait for the design update to finish before running a calculation.' })
+      return false
+    }
     const id = requestId()
     activeJob = { id, kind }
     set({ pendingJob: { requestId: id, kind, state: 'running' } })
-    send({ ...params, type: kind, request_id: id })
+    send({ ...params, type: kind, request_id: id,
+      ...(get().revisionId ? { expected_revision_id: get().revisionId } : {}) })
     set({ errorMessage: null })
     return true
   }
@@ -387,6 +400,19 @@ export const useDocStore = create<DocState>((set, get) => {
     status: 'disconnected',
     fitToken: 0,
     cancelProjectJob,
+
+    setBrief: (brief) => {
+      if (get().status !== 'connected' || !get().revisionId) {
+        set({ errorMessage: 'Reconnect to a current server before saving a design brief.' })
+        return
+      }
+      if (pendingMutations.size) {
+        set({ errorMessage: 'Wait for the current design update before saving the brief.' })
+        return
+      }
+      invalidate()
+      mutate({ type: 'set_brief', brief, expected_revision_id: get().revisionId })
+    },
 
     beginHttpJob: (kind) => {
       const state = get()
@@ -399,19 +425,22 @@ export const useDocStore = create<DocState>((set, get) => {
       const ws = socket
       const epoch = documentEpoch
       const expectedRevision = revision
+      const expectedRevisionId = state.revisionId
       const id = requestId()
       const controller = new AbortController()
       const context: HttpJob = {
-        projectId: pid, requestId: id, revision: expectedRevision, signal: controller.signal,
-        headers: { 'X-Request-ID': id, 'X-Project-Revision': String(expectedRevision) },
+        projectId: pid, requestId: id, revision: expectedRevision, revisionId: expectedRevisionId, signal: controller.signal,
+        headers: { 'X-Request-ID': id, 'X-Project-Revision': String(expectedRevision),
+          ...(expectedRevisionId ? { 'X-Design-Revision': expectedRevisionId } : {}) },
         isCurrent: () => activeHttp?.context === context && !controller.signal.aborted
           && socket === ws && documentEpoch === epoch && revision === expectedRevision
-          && get().projectId === pid && get().status === 'connected',
+          && get().projectId === pid && get().status === 'connected' && get().revisionId === expectedRevisionId,
         accept: (response) => {
           if (!context.isCurrent()) throw new DOMException('The design changed or the request was cancelled.', 'AbortError')
           const receivedRevision = response.headers.get('X-Project-Revision')
           const serverId = response.headers.get('X-Job-ID')
           if (receivedRevision !== String(expectedRevision) || !serverId
+            || (expectedRevisionId !== null && response.headers.get('X-Design-Revision') !== expectedRevisionId)
             || (activeHttp?.serverId && activeHttp.serverId !== serverId)) {
             throw new Error('The response does not match this design and request. No result or file was accepted.')
           }
@@ -476,16 +505,20 @@ export const useDocStore = create<DocState>((set, get) => {
             set({ pendingEdits: pendingMutations.size })
             return
           }
+          if (msg.type === 'mesh' && get().revisionId !== null && msg.revision_id !== get().revisionId) return
           const nextSignature = msg.type === 'document'
-            ? JSON.stringify([msg.name, msg.root, msg.order, msg.nodes]) : null
-          const changed = msg.revision !== undefined
+            ? JSON.stringify([msg.name, msg.root, msg.order, msg.nodes, msg.brief]) : null
+          const identityChanged = msg.type === 'document' && msg.revision_id !== undefined
+            && get().revisionId !== null && msg.revision_id !== get().revisionId
+          const changed = identityChanged || (msg.revision !== undefined
             ? revision !== null && msg.revision !== revision
-            : nextSignature !== null && documentSignature !== null && nextSignature !== documentSignature
+            : nextSignature !== null && documentSignature !== null && nextSignature !== documentSignature)
           if (changed && !ownMutation) {
             invalidate()
             set({ mesh: null })
           }
           if (msg.revision !== undefined) revision = msg.revision
+          if (msg.type === 'document') set({ revisionId: msg.revision_id ?? null })
           if (msg.type === 'mesh') pendingMutations.delete(msg.request_id ?? '')
           set({ documentRevision: revision, pendingEdits: pendingMutations.size })
           // A slider can have several acknowledgements in flight. Do not
@@ -498,6 +531,7 @@ export const useDocStore = create<DocState>((set, get) => {
             for (const n of msg.nodes) nodes[n.id] = n
             set((state) => ({
               projectName: msg.name,
+              brief: msg.brief ?? null,
               nodes,
               order: msg.order,
               rootId: msg.root,
@@ -554,6 +588,7 @@ export const useDocStore = create<DocState>((set, get) => {
         // That also excludes results delivered after cancel/edit/reconnect.
         if (!activeJob || msg.request_id !== activeJob.id) return
         if (msg.revision !== undefined && revision !== null && msg.revision !== revision) return
+        if (get().revisionId !== null && msg.revision_id !== get().revisionId) return
         if (['solve', 'animation', 'material_comparison', 'analysis'].includes(msg.type)) set({ pendingJob: null })
 
         if (msg.type === 'solve_started') {
@@ -561,6 +596,7 @@ export const useDocStore = create<DocState>((set, get) => {
         } else if (msg.type === 'solve') {
           activeJob = null
           const next: SolveData = {
+            revisionId: msg.revision_id,
             vertices: Float32Array.from(msg.vertices),
             faces: Uint32Array.from(msg.faces),
             displacementNormalized: Float32Array.from(msg.displacementNormalized),
@@ -595,6 +631,7 @@ export const useDocStore = create<DocState>((set, get) => {
             baselineSolve: null,
             comparison: null,
             animation: {
+              revisionId: msg.revision_id,
               mode: msg.mode,
               faces: Uint32Array.from(msg.faces),
               frames: msg.frames.map((f) => Float32Array.from(f)),
@@ -626,6 +663,7 @@ export const useDocStore = create<DocState>((set, get) => {
             baselineSolve: null,
             animation: null,
             comparison: {
+              revisionId: msg.revision_id,
               faces: Uint32Array.from(msg.faces),
               labels: msg.labels,
               peakDisplacement: msg.peakDisplacement,

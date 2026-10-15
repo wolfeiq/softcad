@@ -105,3 +105,36 @@
 .workspace-job span { font-size: 13px; }
 .workspace-job button { flex-shrink: 0; }
 @media (max-width: 600px) { .workspace-job { align-items: flex-start; flex-direction: column; padding: 12px 16px; } }
+.design-brief { max-width: 1600px; margin: 0 auto 20px; border: 1px solid #3e5562; border-radius: 10px; background: #182832; color: #d3e2e9; }
+.design-brief > summary { cursor: pointer; padding: 13px 18px; font-weight: 600; }
+.design-brief > summary small { font-weight: 400; color: #a9c0cc; margin-left: 10px; }
+.design-brief-summary-status { float: right; font-size: 12px; color: #a9d9c6; }
+.design-brief-content { padding: 0 20px 20px; font-size: 13px; line-height: 1.5; }
+.design-brief fieldset, .describe-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.design-brief-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 20px; margin: 18px 0; }
+.design-brief label { display: grid; gap: 6px; min-width: 0; }
+.design-brief label > span { font-weight: 500; }
+.design-brief input, .design-brief select, .design-brief textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: 9px 10px; border-radius: 6px; border: 1px solid #47606e; background: #10212c; color: #e2edf1; font: inherit; }
+.design-brief textarea { resize: vertical; }
+.design-brief input:disabled, .design-brief select:disabled, .design-brief textarea:disabled { opacity: .65; }
+.design-brief-revision { font-size: 12px; color: #abc1ce; overflow-wrap: anywhere; }
+.design-brief-revision code { font-size: 11px; }
+.design-brief-note { color: #b5cbd6; }
+.design-brief-warning { padding: 10px 12px; border: 1px solid #a77f44; border-radius: 6px; background: #3a3021; color: #ffe0a1; }
+.design-brief-targets { margin: 16px 0; border-top: 1px solid #3e5562; border-bottom: 1px solid #3e5562; padding: 12px 0; }
+.design-brief-targets > summary { cursor: pointer; font-weight: 600; }
+.design-brief-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; }
+.design-brief-actions button, .design-brief-content > p button { padding: 8px 12px; border: 1px solid #638774; border-radius: 6px; background: #254437; color: #d2f1e4; }
+.workspace-recovery { padding: 14px 24px; background: #3a3021; border-bottom: 1px solid #a77f44; color: #ffe0a1; }
+.workspace-recovery p { margin: 7px 0; }
+.workspace-recovery a { color: #c7eaff; text-decoration: underline; }
+.swimmer-brief-defaults { padding: 12px; border: 1px solid #405d6a; border-radius: 7px; background: #1b303a; color: #c6dbe4; font-size: 12px; line-height: 1.5; margin: 12px 0; }
+.swimmer-brief-defaults p { margin: 8px 0; }
+.swimmer-brief-defaults button { margin: 6px 0; }
+@media (max-width: 850px) { .design-brief-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) {
+  .design-brief-grid { grid-template-columns: minmax(0, 1fr); }
+  .design-brief > summary small { display: block; margin-left: 16px; }
+  .design-brief-summary-status { float: none; display: block; margin: 6px 0 0 16px; }
+  .design-brief-content { padding: 0 14px 16px; }
+}

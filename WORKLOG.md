@@ -10809,3 +10809,63 @@ full-gate-before-commit sequencing; it does not waive the remaining tests or mar
 #310 complete. Only lightweight, non-numerical checks may run while the competing
 simulation is active. The full default gate must be refreshed for subsequent
 source changes; the saved first batch describes the #310 checkpoint only.
+
+## 2026-10-15 — #313: editable design briefs and durable input identity
+
+User-facing capability: requirements can now be edited in a shared Design brief
+panel in both guided and advanced workspaces. Describe retains typed targets,
+explicit tether choice, environment and fabrication intent. Water, operating
+depth, current vector, mission duration, tether length and notes persist with the
+feature tree. Blank legacy fields remain unknown. Applying a brief preserves
+geometry and invalidates prior results; undo/redo includes brief changes.
+
+Saved water and depth supply defaults to the existing applicable static checks;
+explicit per-run values override them. When the backend fills omitted conditions
+from the brief, result/report notes identify those defaults.
+Current, mission duration and tether details are requirements only: this does not
+implement fluid-motion, endurance or tether physics, or prove targets achieved.
+
+Projects now persist an opaque current-input revision ID across server restarts.
+Edits and undo/redo rotate it. Job snapshots, response contexts, retained reports
+and export headers carry that identity; modern clients reject stale identities
+and results. Named revision history, branches, diffs, batch provenance and an
+embedded manifest for every standalone fabrication artifact remain open P1/P4
+work. Existing session-local undo stacks remain session-local.
+
+Invalid or newer saved schemas stay intact and visible as unavailable projects,
+with a download of the original JSON for recovery. Healthy projects remain
+accessible. Legacy files migrate once under serialized cache admission. Review
+found and repaired oversized-integer validation and a REST identity/document
+snapshot race; regressions cover both. Frontend review also checked pending
+saves, stale drafts, saved defaults, overrides and recovery links without findings.
+
+Validation (single-thread environment; numerical calculation mocked in wire
+regressions while another project's heavy simulation occupies the machine):
+- 142 passed, 1 Windows symlink-permission skip in 5.60s across design brief,
+  project lifecycle, HTTP/WS jobs, report export/figures and Describe tests.
+  Evidence: `.solve-tier/brief-313-light-final.log`. Earlier sandbox runs failed
+  to access pytest temporary directories; the approved outside-sandbox rerun
+  above completed. The new brief module contributes 55 cases.
+- Four in-memory mutations were detected by assertion failures: discard the
+  brief, omit persisted identity, bypass stale admission, and bypass first-read
+  locking. Evidence: `.solve-tier/brief-313-mutation-{brief,identity,admission,lock}.log`.
+- Frontend `npm run check`, build and lint pass. Brief transport has eight checks
+  plus two detected mutations; the component harness has nine checks including
+  three mutations. Logs: `.solve-tier/brief-313-check.log`,
+  `brief-313-build.log`, `brief-313-lint.log`. Existing bundle-size warning remains.
+- Live UI on a separate empty test project: edited swimmer/submerged intent,
+  explicit untethered, sea water, 2.5 m depth and notes in Advanced CAD; saved,
+  reloaded into the guided workspace, and confirmed the same values and revision
+  ID. Screenshot: `.solve-tier/ui/brief-313.png`. No solve was launched.
+- Collection: 2,124 total; 1,929 default and 195 marked slow/solve. Collection is
+  not a full-suite pass. Logs: `.solve-tier/brief-313-collection.log` and
+  `brief-313-default-collection.log`.
+
+This is another software checkpoint under the user's continued-build direction.
+The full default gate and gripper example must still run on the latest source;
+#310 retains that release-validation debt. The earlier #310 first batch does not
+validate this tree. Broader solve/slow qualification and physical evidence also
+remain open. P1 and whole-product completion are not claimed. Next software
+foundation: named persisted revisions with comparison/restoration, preserving
+all existing authoring and solver paths. Final claim check and postcommit audit
+will be recorded in the reconciliation entry after this implementation commit.

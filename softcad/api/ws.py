@@ -25,7 +25,7 @@ from ..sim.boundary import AppliedLoad, AppliedPressure, FixedSupport, Gravity
 from ..sim.tetmesh import outer_surface_faces, tetrahedralize
 from ..sim.xpbd import DEFAULT_QUALITY, XPBDSolver
 from ..tree.nodes import NODE_TYPES
-from .store import FittedMaterial, ProjectRecord, SolveSnapshot, store
+from .store import FittedMaterial, ProjectLoadError, ProjectRecord, SolveSnapshot, store
 from . import jobs
 from .jobs import run_in_worker as _run_in_worker
 
@@ -71,6 +71,11 @@ async def handle_ws(websocket: WebSocket, project_id: str) -> None:
         await websocket.send_json({"type": "error", "message": f"unknown project {project_id!r}"})
         await websocket.close()
         return
+    except ProjectLoadError as exc:
+        await websocket.send_json({"type": "error", "message": str(exc),
+                                   "recovery_url": exc.recovery_url})
+        await websocket.close()
+        return
 
     # One long job at a time, dispatched off the receive loop. Everything
     # else is still handled inline: those are milliseconds and ordering
@@ -91,11 +96,11 @@ async def handle_ws(websocket: WebSocket, project_id: str) -> None:
             try:
                 msg = json.loads(raw)
             except json.JSONDecodeError:
-                await websocket.send_json({"type": "error", "message": "invalid JSON"})
+                await _ResponseSocket(websocket, record).send_json({"type": "error", "message": "invalid JSON"})
                 continue
 
             if not isinstance(msg, dict):
-                await websocket.send_json({"type": "error", "message": "a message must be a JSON object"})
+                await _ResponseSocket(websocket, record).send_json({"type": "error", "message": "a message must be a JSON object"})
                 continue
             mtype = msg.get("type")
             if mtype == "cancel":
@@ -139,7 +144,8 @@ class _ResponseSocket:
         self.request_id = request_id
 
     async def send_json(self, payload):
-        payload = {**payload, "revision": self.record.revision}
+        payload = {**payload, "revision": self.record.revision,
+                   "revision_id": self.record.revision_id}
         if self.request_id is not None:
             payload.setdefault("request_id", self.request_id)
         await self.websocket.send_json(payload)
@@ -197,7 +203,7 @@ async def _broadcast_edit(websocket, record, msg):
             # Current clients request full acknowledgements with request_id;
             # other viewers always need the updated tree as well as the mesh.
             if (msg.get("request_id") is not None or target is not sender
-                    or msg.get("type") in {"add_node", "undo", "redo"}):
+                    or msg.get("type") in {"add_node", "set_brief", "undo", "redo"}):
                 await _send_document(response, record)
             await _send_mesh(response, record)
         except (WebSocketDisconnect, RuntimeError):
@@ -241,8 +247,9 @@ async def _start_job(websocket: WebSocket, record: ProjectRecord, msg: dict, job
     """
     response = _ResponseSocket(websocket, record, msg.get("request_id"))
     try:
+        jobs.check_revision(record, msg.get("expected_revision_id"))
         execution = jobs.admit(record, msg.get("type"), msg.get("request_id"), websocket)
-    except (jobs.JobBusy, jobs.JobCancelled) as exc:
+    except ValueError as exc:
         await response.send_json({"type": "error", "message": str(exc)})
         return
     working = execution["working"]
@@ -279,7 +286,17 @@ async def _start_job(websocket: WebSocket, record: ProjectRecord, msg: dict, job
 async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
     mtype = msg.get("type")
     try:
-        if mtype == "add_node":
+        if mtype == "set_brief":
+            if msg.get("expected_revision_id") is None:
+                raise ValueError("set_brief requires expected_revision_id; refresh the project before editing")
+            jobs.check_revision(record, msg["expected_revision_id"])
+            record.document.set_brief(msg["brief"])
+            record.invalidate_solve()
+            record.snapshot()
+            store.save(record.id)
+            await _broadcast_edit(websocket, record, msg)
+
+        elif mtype == "add_node":
             node_cls = NODE_TYPES[msg["node_type"]]
             inputs = [record.document.get_node(i) for i in msg.get("input_ids", [])]
             node = node_cls(name=msg.get("name"), params=msg.get("params", {}), inputs=inputs)
@@ -335,7 +352,7 @@ async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict
             await _send_material_comparison(websocket, record, msg)
 
         elif mtype == "run_analysis":
-            await _run_analysis(websocket, record, msg)
+            await _analysis_with_defaults(websocket, record, msg)
 
         else:
             await websocket.send_json({"type": "error", "message": f"unknown message type {mtype!r}"})
@@ -944,7 +961,7 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
     # that invalidation fired.
     record.last_solve = SolveSnapshot(
         mesh=mesh, result=result, quality=quality,
-        document_json=source_json,
+        document_json=source_json, revision_id=record.revision_id,
     )
 
     magnitude = np.linalg.norm(result.displacement, axis=1)
@@ -1078,6 +1095,35 @@ MASS_RESOLUTIONS = (64, 96)
 #: whether a number has converged use one threshold. The measured gaps on a
 #: uniform bar sit an order of magnitude inside it.
 MASS_CONVERGED_CHANGE = 0.02
+
+
+async def _analysis_with_defaults(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
+    """Apply saved environmental defaults without replacing explicit overrides."""
+    params = dict(msg.get("params") or {})
+    defaults = {}
+    kind = msg.get("kind")
+    if kind in {"buoyancy", "ballast_trim", "depth_envelope", "waterline", "level_trim", "cavity_load"}:
+        brief = record.document.brief
+        if "water" not in params and "water_density_kg_m3" not in params and brief["water"] is not None:
+            defaults["water"] = params["water"] = brief["water"]
+        if kind in {"depth_envelope", "cavity_load"} and "depth_m" not in params and brief["depth_m"] is not None:
+            defaults["depth_m"] = params["depth_m"] = brief["depth_m"]
+    note = ("Saved design brief supplied analysis defaults: "
+            + ", ".join(f"{key}={value!r}" for key, value in defaults.items()) + ".") if defaults else ""
+
+    class AnalysisSocket:
+        async def send_json(self, payload):
+            if payload.get("type") == "analysis" and defaults:
+                payload = {**payload, "input_defaults": defaults,
+                           "notes": [*payload.get("notes", []), note]}
+            await websocket.send_json(payload)
+
+    previous = getattr(record, "_brief_defaults_note", "")
+    record._brief_defaults_note = note
+    try:
+        await _run_analysis(AnalysisSocket(), record, {**msg, "params": params})
+    finally:
+        record._brief_defaults_note = previous
 
 
 async def _run_analysis(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
@@ -1351,7 +1397,10 @@ def _retain_report(record: ProjectRecord, title: str, tier: str, quantities, not
 
     report = Report(title=title, tier=tier,
                     quantities=list(quantities), notes=list(notes),
-                    figures=list(figures or []))
+                    figures=list(figures or []),
+                    provenance={"project_id": record.id, "revision_id": record.revision_id})
+    if getattr(record, "_brief_defaults_note", ""):
+        report.notes.append(record._brief_defaults_note)
     # Re-insert so dict order is recency, which is what `last_report` means.
     record.reports.pop(kind, None)
     record.reports[kind] = report

@@ -492,6 +492,8 @@ class Report:
     #: emitted verbatim — see `line_chart`, which is the only supported
     #: producer. Markdown output ignores them.
     figures: List[tuple] = field(default_factory=list)
+    #: Authored input identity, not calibration/batch history or qualification.
+    provenance: Dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
         if self.tier not in TIER_ENVELOPES:
@@ -579,7 +581,8 @@ class Report:
         rows += [f"<li>{esc(c)}</li>" for c in envelope.caveats]
         rows.append("</ul>")
 
-        for heading, mapping in (("Geometry", self.geometry),
+        for heading, mapping in (("Input revision", self.provenance),
+                                 ("Geometry", self.geometry),
                                  ("Material", self.material)):
             if mapping:
                 rows.append(f"<h2>{heading}</h2><ul>")
@@ -656,6 +659,11 @@ class Report:
         ]
         lines += [f"* {c}" for c in self.envelope.caveats]
         lines.append("")
+
+        if self.provenance:
+            lines += ["## Input revision", ""]
+            lines += [f"* **{k}**: {v}" for k, v in self.provenance.items()]
+            lines.append("")
 
         if self.geometry:
             lines += ["## Geometry", ""]
