@@ -11990,3 +11990,42 @@ repair was handled; no solver algorithm or qualification was changed.
 Restoring the old explicit-center composition in memory produced nine behavioral
 failures with one passing ordinary-center check and no setup/collection errors.
 The mutation is detected; log: .solve-tier/compensation331-mutation.log.
+
+## 2026-10-15 — #68 show material limitations before simulation
+
+The active-root authored material palette now produces a revision-bound advisory
+in document messages before a solve starts. It reports candidate constituents
+above the existing 1 MPa Tier 1 threshold and declared-insert count without
+sampling geometry, weights or stiffness. Invalid, unavailable and unassigned
+metadata remain unknown. No empty candidate list becomes an accuracy pass.
+The advisory is derived, not saved as an achieved result in the design.
+
+The app accepts only matching revision data and clears or hides it for edits,
+disconnects, old payloads and mismatched inputs. The notice before Solve/Animate
+preserves all four static tier choices and both animation modes. It explains
+that animation always uses Tier 1, independent of the static tier selector,
+and currently lacks the inclusion mask passed to the static Tier 1 stiffness
+diagnostic. Masking does not implement rigid-body physics. Tier 2 is not given
+an applicability guarantee by this advisory; result diagnostics remain.
+
+The nonnumerical backend/protocol selection passed 50 tests in 4.40s, including
+real WS edits, Undo/Redo, active-root changes, declared inserts, two viewers,
+variants and persisted restart. Metadata checks pin Pa units, the threshold,
+unknown failures and no spatial sampling. Three in-memory mutations caused four
+behavioral failures with no setup/collection errors: wrong threshold units,
+missing insert count, and missing document transport. Logs:
+.solve-tier/preflight68-protocol.log and preflight68-mutation-*.log.
+
+The independent postcommit audit of a8a8e14 returned no findings. The numerical
+release gate is still pending under #310; this change neither runs nor improves
+a solver and does not close physical applicability or readiness requirements.
+
+Final #68 frontend validation: 15 focused checks, including four detected
+mutations, and full npm check/build/lint passed after the compact notice and
+all-inclusion fallback wording were corrected. Existing chunk-size advisory
+remains. The notice keeps status, candidates and route differences visible,
+with longer explanations in a disclosure. A live control-only browser check
+verified the disconnected/unknown state and preserved Solve/Animate selectors;
+it did not reconnect, launch a calculation or exercise a live high-stiffness
+payload. Screenshot: .solve-tier/ui/preflight68-disconnected.png. Full connected
+browser and numerical acceptance remain pending.

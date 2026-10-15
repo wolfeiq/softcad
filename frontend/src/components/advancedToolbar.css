@@ -114,6 +114,20 @@
   color: #bdd0da;
 }
 
+.advanced-toolbar .simulation-preflight {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid #526878;
+  border-radius: 6px;
+  background: #1a2b37;
+  color: #d3e0e8;
+  overflow-wrap: anywhere;
+}
+.advanced-toolbar .simulation-preflight.warning { border-color: #ad8749; background: #302a20; }
+.advanced-toolbar .simulation-preflight p, .advanced-toolbar .simulation-preflight ul { margin: 6px 0; }
+.advanced-toolbar .simulation-preflight ul { padding-left: 22px; }
+.advanced-toolbar .simulation-preflight summary { cursor: pointer; }
+
 .toolbar.advanced-toolbar button,
 .toolbar.advanced-toolbar select {
   min-height: 36px;

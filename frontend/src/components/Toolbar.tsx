@@ -5,6 +5,7 @@ import type { ParamValue, ProjectSummary } from '../types'
 import { ShellCreate } from './ShellAuthoring'
 import { PatternCreate } from './PatternAuthoring'
 import MeshScopeNotice from './MeshScopeNotice'
+import SimulationPreflightNotice from './SimulationPreflightNotice'
 import './advancedToolbar.css'
 
 interface ToolbarProps {
@@ -363,6 +364,7 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject, embed
           <fieldset className="advanced-command-content" disabled={!canUseModel}>
             <legend className="advanced-visually-hidden">Solve and compare</legend>
             {!order.length && <p className="advanced-group-help">Add a shape and define its material, supports and loads before solving.</p>}
+            <SimulationPreflightNotice quality={quality} />
             <div className="advanced-command-row">
               <label className="advanced-control-label advanced-solve-tier">
                 Solve tier

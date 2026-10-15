@@ -112,6 +112,8 @@ Exit: fabricate one documented reference part from the generated package, captur
 
 ## P5 — physical actuation, dynamics and structural safety analyses
 
+The #68 repair exposes revision-bound authored-material advisories before Solve and Animate. It identifies constituent candidates above Tier 1's existing stiffness threshold without sampling their occupied region or claiming physical applicability. The UI distinguishes the selected static tier from Tier-1 animation and describes the current inclusion-mask difference; it preserves every launch choice and the existing result diagnostics. Unknown inputs and stale information remain unknown. This usability repair does not change solver physics, validate stiff materials, or resolve animation's missing inclusion handling (#76).
+
 The #322 increment makes the existing structured mesher's largest-component selection explicit. Observed component/tetrahedron counts and rest-state geometric volumes reach live results, retained reports, baselines and USD exports. Known removal withholds whole-design qualification while preserving numerical convergence and values. Animation uses the retained tetrahedral shell when bodies were removed; the full source remains in the editor. Unknown selection and finite-grid coverage remain unknown. This does not add multi-body mechanics or complete P5; see `docs/SIMULATION_SCOPE.md` and WORKLOG.md for evidence and pending numerical gates.
 
 - Add independently addressed chambers, manifolds, supply/valve topology and actuation schedules. Implement the planned nozzle-flow and tube-loss laws with regime checks and conservation tests. The current laminar RC fill estimate remains available; it does not satisfy the complete valve/network requirement.

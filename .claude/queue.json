@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 332,
+  "next_id": 333,
   "tasks": [
     {
       "id": 1,
@@ -971,8 +971,8 @@
       "front": false,
       "kind": "fix",
       "title": "Show route-aware material applicability warnings before simulation starts",
-      "why": "Preserve #68's unresolved ordering problem: users should see known material applicability limitations before launching a calculation. Add an advisory tied to the current input revision and active-root authored material palette, identifying candidate materials above Tier 1's existing stiffness threshold and declared-insert presence. Treat authored palette membership as advisory evidence, not a sampled soft-region maximum or physical accuracy assessment; report unknown applicability when inputs cannot be determined. Explain route differences explicitly: static Tier 1 receives declared inclusion masks, while the current animation path does not. Preserve all solver choices and launch controls, existing post-solve diagnostics and convergence checks. Do not extrapolate historical error factors or imply Tier 2 is universally qualified. Hide stale advisory data during pending edits. This bounded metadata/API/UI work can proceed with nonnumerical protocol and component checks while heavy numerical validation remains separately tracked.",
-      "status": "blocked",
+      "why": "DECIDED 2026-10-15: High-priority distant-center repair committed as a8a8e14; independent postcommit audit returned no findings. Resume preserved advisory implementation.\n\nTHE QUESTION AS PARKED, kept because it is half the record: Implementation is preserved in working tree; temporarily defer to high-severity postcommit compensation occupancy finding #331. Resume after that repair is independently audited.\n\nPreserve #68's unresolved ordering problem: users should see known material applicability limitations before launching a calculation. Add an advisory tied to the current input revision and active-root authored material palette, identifying candidate materials above Tier 1's existing stiffness threshold and declared-insert presence. Treat authored palette membership as advisory evidence, not a sampled soft-region maximum or physical accuracy assessment; report unknown applicability when inputs cannot be determined. Explain route differences explicitly: static Tier 1 receives declared inclusion masks, while the current animation path does not. Preserve all solver choices and launch controls, existing post-solve diagnostics and convergence checks. Do not extrapolate historical error factors or imply Tier 2 is universally qualified. Hide stale advisory data during pending edits. This bounded metadata/API/UI work can proceed with nonnumerical protocol and component checks while heavy numerical validation remains separately tracked.",
+      "status": "in_progress",
       "source": "auditor",
       "severity": "medium",
       "evidence": "Measured over the wire on a fresh project seeded loaded_finger, mode=ramp, frames=2, resolution=5: notes[0] is the ceiling warning quoting 3500.0 MPa, notes[1] the coherence warning. Source: softcad/sim/xpbd.py:1144 `peak = float(np.max(E))` -- the check is on the MAXIMUM modulus anywhere in the field, so one rigid node trips it for the whole part. TIER1_STIFFNESS_CEILING = 1.0e6 at xpbd.py:132. The 5x figure the warning quotes was measured at 26 MPa, not at 3500 MPa, so the quantitative claim is extrapolated well past where it was taken.",
@@ -983,7 +983,8 @@
           "reason": "Independent triage: original default seed and whole-field ceiling premises are stale; pre-launch advisory still missing. Static inclusion scoping landed in 7f5fd76 and all-inclusion fallback in 997cc10; animation has no inclusion mask."
         }
       ],
-      "blocked_why": "Implementation is preserved in working tree; temporarily defer to high-severity postcommit compensation occupancy finding #331. Resume after that repair is independently audited."
+      "decision": "High-priority distant-center repair committed as a8a8e14; independent postcommit audit returned no findings. Resume preserved advisory implementation.",
+      "decided_on": "2026-10-15"
     },
     {
       "id": 69,
@@ -4589,10 +4590,29 @@
       "kind": "fix",
       "title": "Preserve cavity occupancy when compensation uses a distant center",
       "why": "The explicit saved compensation center is individually representable but the existing translate-scale-translate field evaluates through large float32 intermediates. This can change the sign of the cavity field even when final world coordinates resolve the part adequately. Reproduce the audited center1e8/linear0.01 sphere counterexample, use stable affine evaluation or actionable refusal, retain material and authored-bound transforms and ordinary/legacy behavior, and validate explicit-center core and saved-export paths.",
-      "status": "in_progress",
+      "status": "done",
       "source": "auditor",
       "severity": "high",
-      "evidence": "Independent postcommit audit of 5be7198: a=1e8 mm, shrinkage .01, world x=-1010087 maps to q=8 with nested float32 operations, versus q=8.9824195653 using the same stored scale in a stable affine inverse. For radius8 and offset.2 this reverses occupancy; world ULP is only .0625mm."
+      "evidence": "Independent postcommit audit of 5be7198: a=1e8 mm, shrinkage .01, world x=-1010087 maps to q=8 with nested float32 operations, versus q=8.9824195653 using the same stored scale in a stable affine inverse. For radius8 and offset.2 this reverses occupancy; world ULP is only .0625mm.",
+      "commit": "a8a8e14",
+      "done_seq": 112
+    },
+    {
+      "id": 332,
+      "seq": 332,
+      "front": false,
+      "kind": "feature",
+      "title": "Save measured printer calibration and export revision-pinned grayscale-DLP slices",
+      "why": "P4 and the readiness fabrication reachability inventory require a usable printer calibration workflow; S9.13 needs durable regeneration provenance. Current grayscale volume export is API-only with raw arrays and no durable calibration provenance. Add explicit printer, resin, process and source identity, raw paired modulus/grayscale CSV with declared Pa/kPa/MPa, strict positive finite unique modulus and integer 0..255 validation, and saved document inputs participating in Undo, revisions and variants. Extend fabrication schema explicitly while preserving historical versions and draft/mold siblings. Add import/review/save UI and shared-job saved export with exact calibration inputs, content hash and admitted revision manifest. Never invent a curve or promote user-declared measured data to physical validation. Refuse sampled moduli outside the saved calibration range and keep legacy label/volume paths available. Use tiny controlled-grid and protocol checks while the unrelated numerical worker occupies the slot; real sampling, printer compatibility and physical measurements remain separate acceptance gates. This is the next executable feature after #331 and #68 fixes; #6, #311 and #312 require the unavailable heavy numerical slot.",
+      "status": "todo",
+      "source": "completion-plan-P4",
+      "revisions": [
+        {
+          "title": "Save measured printer calibration and export revision-pinned grayscale-DLP slices",
+          "why": "P4 and readiness S9.6 require a usable printer calibration workflow; current grayscale volume export is API-only with raw arrays and no durable provenance. Add explicit printer, resin, process and source identity, raw paired modulus/grayscale CSV with declared Pa/kPa/MPa, strict positive finite unique modulus and integer 0..255 validation, and saved document inputs participating in Undo, revisions and variants. Extend fabrication schema explicitly while preserving historical versions and draft/mold siblings. Add import/review/save UI and shared-job saved export with exact calibration inputs, content hash and admitted revision manifest. Never invent a curve or promote user-declared measured data to physical validation. Refuse sampled moduli outside the saved calibration range and keep legacy label/volume paths available. Use tiny controlled-grid and protocol checks while the unrelated numerical worker occupies the slot; real sampling, printer compatibility and physical measurements remain separate acceptance gates. This is the next executable feature after #331 and #68 fixes; #6, #311 and #312 require the unavailable heavy numerical slot.",
+          "reason": "Correct ledger reference: S9.6 is insert fixturing; printer workflow is in P4 and the fabrication reachability inventory, with regeneration tracked in S9.13."
+        }
+      ]
     }
   ]
 }

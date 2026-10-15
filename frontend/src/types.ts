@@ -160,6 +160,18 @@ export interface JobStateMessage extends ResponseContext {
   revision: number
 }
 
+/** Authored constituent candidates; no sampled maximum or accuracy qualification. */
+export interface SimulationPreflight {
+  schema_version: 1
+  revision_id: string
+  status: 'available' | 'unknown'
+  tier1_ceiling_pa: number
+  high_stiffness_materials: { name: string; youngs_modulus_pa: number }[]
+  declared_insert_count: number | null
+  basis: string
+  reason: string | null
+}
+
 export interface DocumentMessage extends ResponseContext {
   type: 'document'
   active_variant_id?: string
@@ -167,6 +179,7 @@ export interface DocumentMessage extends ResponseContext {
   schema_version?: number
   brief?: DesignBrief
   fabrication_settings?: FabricationSettings
+  simulation_preflight?: SimulationPreflight
   material_catalog_revision_id?: string
   name: string
   root: string | null

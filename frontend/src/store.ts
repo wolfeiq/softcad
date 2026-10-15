@@ -1,10 +1,11 @@
 import { create } from 'zustand'
 import { pickFeature, wsUrl } from './api.ts'
 import type {
-  AnalysisMessage, DesignBrief, FabricationSettings, FeatureNodeData, FrameSolve, MeshDiagnostics, ParamValue, ProjectJob, ServerMessage } from './types'
+  AnalysisMessage, DesignBrief, FabricationSettings, FeatureNodeData, FrameSolve, MeshDiagnostics, ParamValue, ProjectJob, ServerMessage, SimulationPreflight } from './types'
 import { retainBaseline, type SolveData } from './tierDelta.ts'
 import { occurrencePathIssue } from './patternInputs.ts'
 import { componentsRemoved, readMeshDiagnostics } from './meshScope.ts'
+import { readSimulationPreflight } from './simulationPreflight.ts'
 
 // Keep component imports stable while the numerical comparison helpers also
 // remain independently testable. Explicit .ts imports let the real store run
@@ -101,6 +102,7 @@ interface DocState {
   brief: DesignBrief | null
   setBrief: (brief: DesignBrief) => void
   fabricationSettings: FabricationSettings | null
+  simulationPreflight: SimulationPreflight | null
   /** Independently versioned material data; never a geometry edit. */
   materialCatalogRevisionId: string | null
   setFabricationSettings: (settings: FabricationSettings, expectedRevisionId: string) => boolean
@@ -262,6 +264,7 @@ const idleJobs = () => ({
 
 const derivedState = () => ({
   ...idleJobs(),
+  simulationPreflight: null,
   solve: null,
   baselineSolve: null,
   animation: null,
@@ -652,6 +655,7 @@ export const useDocStore = create<DocState>((set, get) => {
               variantActivationId: msg.variant_activation_id ?? null,
               brief: msg.brief ?? null,
               fabricationSettings: msg.fabrication_settings ?? null,
+              simulationPreflight: readSimulationPreflight(msg.simulation_preflight, msg.revision_id),
               materialCatalogRevisionId: msg.material_catalog_revision_id ?? state.materialCatalogRevisionId,
               nodes,
               order: msg.order,

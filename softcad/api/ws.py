@@ -449,6 +449,8 @@ def _node_notes(record: ProjectRecord) -> dict:
 
 
 async def _send_document(websocket: WebSocket, record: ProjectRecord) -> None:
+    from ..simulation_preflight import simulation_preflight
+
     payload = {
         "type": "document",
         "name": record.name,
@@ -457,6 +459,7 @@ async def _send_document(websocket: WebSocket, record: ProjectRecord) -> None:
         "material_catalog_revision_id": record.material_catalog["revision_id"],
         **json.loads(record.document.to_json()),
         "notes": _node_notes(record),
+        "simulation_preflight": simulation_preflight(record.document, record.revision_id),
         **jobs.state(record),
     }
     await websocket.send_text(json.dumps(payload))
