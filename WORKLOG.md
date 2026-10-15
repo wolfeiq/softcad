@@ -11539,3 +11539,15 @@ rendering pass with invalid coordinates.
 Final stdlib-only AST parsing passed for all 19 changed/new Python files;
 .solve-tier/bounds321-ast.json records the exact paths. This is syntax evidence
 only and executes no imported numerical code.
+
+## #322 — disclose retained simulation components (in progress)
+
+#321 is committed locally as f2bce29. Independent claim check was CLEAR and
+immediate postcommit audit returned no findings. The numerical release debt
+above remains open under #310; no whole-product readiness change is implied.
+#322 was independently triaged proceed before claim; churn found one recent
+repair each in tetmesh.py and animate.py, below the redesign threshold.
+Preserve the existing largest-face-connected-component filter, disclose its
+observed mesh counts/volumes, and keep animated geometry and exported provenance
+consistent with the retained simulation domain. The next product vertical is
+saved nominal mold recipes (#323), already independently triaged.

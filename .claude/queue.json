@@ -4450,10 +4450,12 @@
       "kind": "fix",
       "title": "Preserve all authored pattern copies in automatic geometry bounds",
       "why": "Real HTTP STL release check after #318 authored three disjoint 6x8x10 mm boxes at x=0,14,28 but reloaded one component. marching_cubes._auto_bounds stops once any observed island fits inside its current search cube, so distant copies are never examined. Propagate an explicit conservative authored geometry domain through supported primitives, composition, transforms, shells and nested patterns, preserving a clearly unqualified generic-Field fallback. Use it consistently for preview, STL and tight-bounds consumers; do not replace evidence with larger guessed search radii. Validate positive/negative spacing, circular/nested off-origin patterns, hollow geometry, serialization and actual HTTP exports against independently calculated extents/component counts. Keep generic missed-feature limits explicit. Linked P0/P2/P9 and S2.1/S9.13/X.5; precedes saved mold recipe work.",
-      "status": "in_progress",
+      "status": "done",
       "source": "auditor",
       "severity": "high",
-      "evidence": ".solve-tier/real-exports-320/20261015T154836Z-21215456/results.json: linear pattern should have three separate parts, found 1. softcad/mesh/marching_cubes.py:_auto_bounds exits when observed occupied samples stop touching search shell."
+      "evidence": ".solve-tier/real-exports-320/20261015T154836Z-21215456/results.json: linear pattern should have three separate parts, found 1. softcad/mesh/marching_cubes.py:_auto_bounds exits when observed occupied samples stop touching search shell.",
+      "commit": "f2bce29",
+      "done_seq": 102
     },
     {
       "id": 322,
@@ -4462,7 +4464,7 @@
       "kind": "fix",
       "title": "Expose discarded tetrahedral components in structural results and simulation exports",
       "why": "The authored-domain repair preserves the full meshing region, but tetrahedralize still retains only largest_face_connected_component before material and boundary processing. This existing debris filter can silently omit intended separated pattern bodies. Preserve single-body/debris behavior, report original component and retained/discarded tetrahedron counts and geometric volumes, carry body-selection disclosure through solve/API/UI/USD metadata, and prevent a result from implying whole-design analysis when components were removed without explicit selection. Do not infer debris versus intended bodies from an arbitrary size threshold or promise multi-body physics. Verify equal/unequal separated patterns, a connected body and the boundary-debris fixture. Independent read-only review of #321 identified this separate limitation; P0 qualification/P2 patterns/P5 structural scope. Animation must also respect known body removal: sim/animate.py::_display_surface currently meshes the whole authored field and interpolates all display vertices from retained solver nodes, making omitted copies appear simulated. Use the existing retained-tet-shell display fallback when components were removed, while preserving the separately visible source design.",
-      "status": "todo",
+      "status": "in_progress",
       "source": "auditor",
       "severity": "high",
       "evidence": "softcad/sim/tetmesh.py: tetrahedralize invokes largest_face_connected_component(tets), then filters tets and centroids by keep before downstream processing. No component-selection report is returned. Distinct from the authored-domain coverage in #321.",
