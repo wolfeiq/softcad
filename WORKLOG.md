@@ -11741,3 +11741,64 @@ equal/unequal separated components) passed in 5.86s, with 13 other cases deselec
 the fixtures use only 48–144 tetrahedra. The actual boundary-debris/adaptive-domain
 case remains deferred with the heavy numerical slot. Log:
 .solve-tier/scope322-explicit-tiny.log.
+
+## 2026-10-15 — #326 nominal OBJ export and real validation follow-through
+
+Adds Download nominal OBJ to guided and advanced workspaces, preserving existing
+exports. The shared-job route extracts and repairs current undeformed geometry,
+then emits only vertices and triangular faces with explicit mm/Z-up comments.
+Escaped JSON records admitted project/design/variant/source identity, software
+and resolution. Names, colors, texture references, material fields, feature trees,
+loads and solver motion are not encoded. The serializer uses 17 significant
+digits; this does not improve sampling or repair accuracy. STEP is explicitly
+unsupported. See docs/MESH_EXPORTS.md. An independent review corrected the UI's
+initial wording from saved to current input identity: acknowledged uncommitted
+edits can be exported before their persistence commit.
+
+Sixteen fixed-mesh serialization and real HTTP/job checks passed in 3.12s, with
+the real geometry case deselected. They check independent vertex/face parsing,
+two disconnected shells, tiny coordinates, escaped metadata, invalid geometry
+before/after repair, nominal-versus-solved behavior, source identity and
+edit/cancel/variant-switch refusal. The separate real HTTP 96-cubed extraction
+of two authored boxes passed in 3.40s, with 16 protocol cases deselected; the
+reloaded OBJ retains two closed consistently oriented shells and expected bounds.
+Logs: .solve-tier/obj326-protocol.log and obj326-real.log.
+
+Three in-memory mutations were detected by four behavioral failures with no
+setup/collection errors: zero-based OBJ indices (1), fixed-eight-decimal rounding
+of tiny coordinates (1), and live instead of admitted input binding (2).
+Logs: .solve-tier/obj326-mutation-*.log. Frontend tests exercise the actual new
+button handler through existing guarded request/download helpers and retain all
+prior controls. Full npm checks, build and lint passed, with the existing bundle
+warning; logs are .solve-tier/obj326-frontend-*.log. First-run frontend fixtures
+exposed a missing nested optional guard for absent vertex arrays; that was repaired.
+The default numerical suite is running separately and is not yet counted as passed.
+
+The external heavy worker finished, allowing deferred real validation to resume
+serially with OMP/BLAS/MKL threads set to one. Mass qualification/wire/measure
+checks passed 18 tests in 22.87s (.solve-tier/pending323-mass.log). All four actual
+small component-selection cases passed in 8.07s, with 12 other cases deselected
+(.solve-tier/pending323-components.log), including the boundary-debris case.
+Fabrication/recipe/channel/export checks passed 106 tests in 28.38s, with three
+solve cases deselected (.solve-tier/pending323-mold.log). This includes actual
+saved recipe/channel ZIP geometry and independent void/solid probes. An obsolete
+test expected the now-repaired primitive-plate bounds failure; it now checks the
+authored extent and separately exercises the unknown-field error fallback. The
+associated old comment was corrected; production fallback behavior is unchanged.
+
+The real export smoke helper passed six checks: stale-input refusal, centered
+shell STL, separated-pattern STL, mold ZIP halves, decoded material-label PNGs
+and USD including material/tets/units. The helper was updated to expect the new
+manifest and to sample material and empty gaps inside a patterned volume; its old
+solid-box fixture assumed exterior grid padding that authored bounds no longer
+provide. Artifacts and results: .solve-tier/real-exports-320/20261015T193419Z-9ada7244/.
+This checks file geometry and data flow, not physical manufacturing or simulation
+accuracy. Broader default/slow/solve validation remains separate.
+
+Live #325 browser verification in an empty test design imported two synthetic
+datasets, fitted a tiny neo-Hookean training curve and saved a frozen evaluation.
+The UI showed four retained rows, one exclusion, three predictions, one extrapolated
+stretch and one unseen mode; independence and physical validity stayed unknown.
+The JSON endpoint returned the same counts and signed-error metrics. Screenshot:
+.solve-tier/ui/evaluation325-rows.png; downloaded record: evaluation325-result.json
+in the same directory. No mechanical computation or physical experiment occurred.

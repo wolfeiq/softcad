@@ -245,6 +245,46 @@ def _build_stl(project_id: str):
     )
 
 
+def _build_obj(project_id: str):
+    """Nominal geometry only, with the admitted document's identity."""
+    from importlib.metadata import PackageNotFoundError, version
+    from ..mesh.obj import geometry_obj, validate_mesh
+
+    field, document = _compile_with_document(project_id)
+    record = _record(project_id)
+    try:
+        mesh = marching_cubes(field, resolution=EXPORT_RESOLUTION)
+        validate_mesh(mesh)
+        mesh = repair.clean(mesh)
+        validate_mesh(mesh)
+    except ValueError as exc:
+        raise HTTPException(400, f"cannot export OBJ geometry: {exc}") from exc
+    source = json.dumps(json.loads(document.to_json()), sort_keys=True,
+                        separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+    try:
+        software = version("softcad")
+    except PackageNotFoundError:
+        software = "unknown"
+    provenance = {
+        "schema_version": 1, "project_id": project_id,
+        "design_revision_id": record.revision_id, "variant_id": record.active_variant_id,
+        "source_sha256": hashlib.sha256(source).hexdigest(),
+        "source_canonicalization": "UTF-8 JSON; sorted keys; compact separators; ensure_ascii=False; allow_nan=False",
+        "software": {"name": "softcad", "version": software},
+        "configuration": "nominal", "units": "mm", "up_axis": "Z",
+        "resolution": list(EXPORT_RESOLUTION),
+        "vertices": len(mesh.vertices), "triangles": len(mesh.faces),
+        "physical_validation": "unknown",
+        "limitations": [
+            "Geometry only: no material field, textures, feature tree, boundary conditions or solver motion.",
+            "Supported authored domains bound extraction; generic fields retain heuristic bounds. Finite grids can miss thin features.",
+            "Mesh serialization does not qualify manufacturing or physical behavior.",
+        ],
+    }
+    return Response(geometry_obj(mesh, provenance), media_type="model/obj",
+                    headers={"Content-Disposition": f'attachment; filename="{project_id}.obj"'})
+
+
 def _build_usd(project_id: str):
     """The part as a USD stage, for hand-off to a contact simulator.
 
@@ -945,6 +985,11 @@ async def export_stl(project_id: str, request: Request):
 @router.get("/{project_id}/usd")
 async def export_usd(project_id: str, request: Request):
     return await _coordinated(request, project_id, "export_usd", _build_usd)
+
+
+@router.get("/{project_id}/obj")
+async def export_obj(project_id: str, request: Request):
+    return await _coordinated(request, project_id, "export_obj", _build_obj)
 
 
 @router.post("/{project_id}/undercuts")

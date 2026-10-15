@@ -398,11 +398,9 @@ def seat_reachability(halves: "MoldHalves", parting: Optional[Field] = None,
             try:
                 lo, hi = _part_bounds(field)
             except ValueError:
-                # `_auto_bounds` grows a cubical probe grid, and a high aspect
-                # ratio slab slips between its samples: box((40, 40, 1.0))
-                # raises here while box((30, 30, 0.8)) does not, so it is a
-                # geometry-dependent cliff rather than a size limit — and a
-                # flat plate is the embedded-PCB case this feature exists for.
+                # Generic fields without authored domain metadata still use
+                # heuristic bounds, whose samples can miss a thin insert.
+                # Supported primitive plates now carry authored bounds.
                 # Unguarded, the exception left `export_mold` as an unhandled
                 # 500 on a document that exported fine without the insert.
                 #

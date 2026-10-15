@@ -21,6 +21,7 @@ import DesignBriefPanel from './components/DesignBriefPanel'
 import RevisionHistoryPanel from './components/RevisionHistoryPanel'
 import VariantPanel from './components/VariantPanel'
 import MaterialBatchPanel from './components/MaterialBatchPanel'
+import NominalObjExport from './components/NominalObjExport'
 import { SWIMMER_ANALYSES } from './swimmerAnalysis'
 
 const PROJECT_KEY = 'softcad.lastProject'
@@ -220,6 +221,7 @@ export default function App() {
             <section className="workspace-controls" aria-label="Current design step">
               {step === 'model' ? <GuidedModelPanel key={projectId} creating={creating} onCreateSwimmer={handleNewSwimmer} onContinue={() => setStep('setup')} onAdvanced={() => setWorkspace('advanced')} /> : <SwimmerPanel key={projectId} view={step} creating={creating} onCreateSwimmer={handleNewSwimmer} onResults={() => setStep('results')} onEditModel={() => setStep('model')} />}
               {step === 'results' && <button className="workspace-secondary" onClick={() => setStep('setup')}>Run another check</button>}
+              <NominalObjExport />
             </section>
           </main>
         </>}

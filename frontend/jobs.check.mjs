@@ -247,11 +247,11 @@ URL.createObjectURL = () => 'blob:fixture'
 URL.revokeObjectURL = () => {}
 globalThis.setTimeout = callback => { callback(); return 0 }
 try {
-  await check('all seven export operations send identity headers and preserve GET/POST and downloads', async () => {
-    for (const operation of ['stl', 'usd', 'undercuts', 'mold', 'volume', 'wall', 'shrinkage']) {
+  await check('eight export operations send identity headers and preserve GET/POST and downloads', async () => {
+    for (const operation of ['stl', 'obj', 'usd', 'undercuts', 'mold', 'volume', 'wall', 'shrinkage']) {
       const ws = connect()
       const job = state().beginHttpJob(operation)
-      const body = ['stl', 'usd'].includes(operation) ? undefined : { resolution: 8 }
+      const body = ['stl', 'obj', 'usd'].includes(operation) ? undefined : { resolution: 8 }
       globalThis.fetch = async (path, options) => {
         assert.equal(path, `/export/fixture/${operation}`)
         assert.equal(options.method, body ? 'POST' : 'GET')
@@ -280,7 +280,7 @@ try {
         : id === '../store' ? { ...store, useDocStore: Object.assign(selector => selector(state()), { getState: state }) }
           : id === '../projectRequests' ? requests : id === '../fabricationInputs' ? fabricationInputs
             : id === '../moldRecipe' ? moldRecipe : id === '../fabricationSettings' ? fabricationSettings
-              : ['./FabricationChecks', './MoldDraftCheck', './MoldRecipeEditor'].includes(id) ? { default: () => null } : id.endsWith('.css') ? {} : require(id)
+              : ['./FabricationChecks', './MoldDraftCheck', './MoldRecipeEditor', './NominalObjExport'].includes(id) ? { default: () => null } : id.endsWith('.css') ? {} : require(id)
       new Function('require', 'exports', ts.transpileModule(source, { compilerOptions: {
         jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
       } }).outputText)(dependencies, exports)
@@ -299,6 +299,7 @@ try {
     }
     for (const [operation, component, element, label] of [
       ['stl', 'ExportPanel', 'button', 'Download part STL'],
+      ['obj', 'NominalObjExport', 'button', 'Download nominal OBJ'],
       ['usd', 'ExportPanel', 'button', 'Download USD'],
       ['undercuts', 'MoldRecipeEditor', 'button', 'Check undercuts'],
       ['mold-recipe', 'MoldRecipeEditor', 'button', 'Download mold halves'],
@@ -427,7 +428,7 @@ await check('all job controls remain visible and disable for another viewer; the
   assert.match(cancelling, /Cancelling; waiting for calculation to stop/)
   assert.match(cancelling, /button[^>]*disabled/)
   const exports = render('ExportPanel', snapshot)
-  for (const label of ['Download part STL', 'Download USD', 'Check undercuts', 'Download mold halves',
+  for (const label of ['Download part STL', 'Download nominal OBJ', 'Download USD', 'Check undercuts', 'Download mold halves',
     'Multi-material slices', 'Check wall thickness', 'Download shrinkage-compensated part STL']) assert.ok(exports.includes(label), label)
   for (const button of exports.matchAll(/<button([^>]*)>/g)) assert.match(button[1], /disabled/)
   const swimmerProps = { view: 'setup', creating: false, onCreateSwimmer() {} }

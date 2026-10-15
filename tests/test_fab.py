@@ -204,29 +204,28 @@ def test_an_insert_is_judged_per_half_not_across_the_parting_surface():
         "a half that holds no part of the insert has no seat to lose")
 
 
-def test_an_insert_whose_bounds_cannot_be_found_is_reported_not_raised():
-    """`_part_bounds` has a geometry-dependent cliff, and a flat plate is on
-    the wrong side of it.
-
-    `_auto_bounds` grows a cubical probe grid, and a high-aspect-ratio slab
-    slips between its samples: `box((40, 40, 1.0))` raises "could not
-    auto-detect bounds" while `box((30, 30, 0.8))` does not. Unguarded that
-    escaped `export_mold` as a 500 on a document that exported fine without the
-    insert — and a flat plate is the embedded-PCB case the feature exists for.
-
-    Reported enclosed, which is the conservative answer: place the insert
-    during the pour. `bounds` is there for a caller who needs the real one.
-    """
+def test_authored_plate_bounds_cover_the_previously_missed_thin_insert():
+    """Authored bounds remove the old box sampling cliff (#321)."""
     from softcad.fab.mold import _part_bounds
-
     plate = sc.box((40.0, 40.0, 1.0))
-    with pytest.raises(ValueError):
-        _part_bounds(plate)  # the cliff this test exists for; if it is ever
-        # fixed, this test should be deleted rather than loosened
+    lo, hi = _part_bounds(plate)
+    assert np.all(np.asarray(lo) <= [-20., -20., -.5])
+    assert np.all(np.asarray(hi) >= [20., 20., .5])
 
+
+def test_an_insert_whose_bounds_cannot_be_found_is_reported_not_raised(monkeypatch):
+    """Generic fields may still lack bounds; preserve the guarded fallback."""
+    from softcad.fab import mold
+    plate = sc.box((40.0, 40.0, 1.0))
     part = sc.box((60.0, 60.0, 20.0))
     halves = two_part_mold(part, parting_plane("z", 0.0), wall=6.0,
                            inclusions=[_declared(plate, kind="pcb")])
+    original = mold._part_bounds
+    def missing_insert_bounds(field, *args, **kwargs):
+        if field is plate:
+            raise ValueError("controlled unknown-field bounds failure")
+        return original(field, *args, **kwargs)
+    monkeypatch.setattr(mold, "_part_bounds", missing_insert_bounds)
     report = seat_reachability(halves, parting_plane("z", 0.0))
     assert not report.all_reachable
     assert "pcb" in report.summary()

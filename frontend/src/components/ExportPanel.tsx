@@ -3,6 +3,7 @@ import { projectBusy, useDocStore, type HttpJob } from '../store'
 import { downloadProjectBlob, projectResponse } from '../projectRequests'
 import FabricationChecks from './FabricationChecks'
 import MoldRecipeEditor from './MoldRecipeEditor'
+import NominalObjExport from './NominalObjExport'
 
 export default function ExportPanel() {
   const projectId = useDocStore((s) => s.projectId)
@@ -49,6 +50,8 @@ export default function ExportPanel() {
   return (
     <div className="export-panel">
       <h2>Fabrication</h2>
+
+      <NominalObjExport />
 
       <button
         className="export-button"
