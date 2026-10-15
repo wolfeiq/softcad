@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 327,
+  "next_id": 328,
   "tasks": [
     {
       "id": 1,
@@ -4521,8 +4521,20 @@
       "kind": "feature",
       "title": "Export nominal design geometry as revision-pinned OBJ",
       "why": "Completion plan P2/P4 and readiness X.5 explicitly require usable OBJ export. Reuse existing complete authored bounds, marching-cubes mesh and repair, add a shared-job guarded HTTP route and reachable download controls in both workspaces. Export nominal geometry only in millimetre coordinates, include admitted design/variant/source identity and software/resolution provenance in safe OBJ comments, and state that solver motion, materials, textures and manufacturing validation are not encoded. Preserve STL, USD, labels, mold and compensated exports unchanged. Independently check OBJ round-trip vertices/faces/components, exact snapshot identity, finite/empty/error handling, stale/cancel/disconnect behavior and frontend dispatch. Use tiny fixed meshes for protocol/serialization while external heavy slot is occupied, then real authored geometry/export when available; do not claim real numerical release validation from mocked meshes. STEP remains an explicit unsupported format.",
-      "status": "in_progress",
-      "source": "completion-plan-P2-P4"
+      "status": "done",
+      "source": "completion-plan-P2-P4",
+      "commit": "dfe42ca",
+      "done_seq": 107
+    },
+    {
+      "id": 327,
+      "seq": 327,
+      "front": false,
+      "kind": "fix",
+      "title": "Reproduce and repair four buoyancy regressions in the current default gate",
+      "why": "Current dfe42ca default gate passed group 1 (187 tests) and failed group 2 with four failures in tests/test_buoyancy.py after authored bounds changed sampling domains. Re-establish the branch, volume-sign and cavity-leak fixture premises using measured real geometry; preserve behavioral assertions and repair production qualification if a genuine defect reproduces. Do not blindly change numeric literals or infer physical validity from grid agreement. Resume the serial default gate and keep its validation debt explicit.",
+      "status": "todo",
+      "source": "plan"
     }
   ]
 }
