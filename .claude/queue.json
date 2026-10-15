@@ -423,10 +423,12 @@
       "kind": "fix",
       "title": "A material_fit report is dropped by invalidate_solve, contradicting why the material is kept",
       "why": "store.py justifies keeping fitted_materials across edits because a fit describes a material and editing geometry does not change what the silicone did on the test machine. But the same fit is retained as a report, and invalidate_solve clears every report unconditionally -- so one parameter nudge makes the fit unexportable while the material survives. The frontend caption compounds it: it tells the user retained reports are 'on the current geometry' and that an edit drops them because 'a report of a shape that has since changed is worse than no report'. A tensile curve is not a shape.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "low",
-      "evidence": "store.py:104 reports.clear() vs store.py:82 'Not cleared by invalidate_solve'"
+      "evidence": "store.py:104 reports.clear() vs store.py:82 'Not cleared by invalidate_solve'",
+      "obsolete_why": "Resolved by #320: raw material-fit reports remain data-scoped across geometry edits and export over HTTP; retention mutation and wire regression cover it.",
+      "superseded_by": "bee490e"
     },
     {
       "id": 32,
@@ -586,10 +588,12 @@
       "kind": "fix",
       "title": "FittedMaterial's trust fields default open instead of closed",
       "why": "trustworthy: bool = True and relative_residual: float = 0.0 means a FittedMaterial built without the marks reads as verified with a perfect residual. That inverts the rule this repo states for the same concept in report.py: 'Only an explicit True passes. None means nobody checked, and an unchecked number is not a verified one.' One construction site today always passes both, so nothing is wrong yet -- the defect is that the next one, a fixture or the measurement-ingest path, silently gets a trust mark nothing verified, which is the precise failure this commit exists to close.",
-      "status": "todo",
+      "status": "obsolete",
       "source": "auditor",
       "severity": "low",
-      "evidence": "store.py trustworthy: bool = True against report.py 'return self.trustworthy is True'"
+      "evidence": "store.py trustworthy: bool = True against report.py 'return self.trustworthy is True'",
+      "obsolete_why": "Resolved by #320: FittedMaterial defaults physically untrusted with unknown residual; explicit regression verifies fail-closed construction.",
+      "superseded_by": "bee490e"
     },
     {
       "id": 44,
@@ -4312,7 +4316,7 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "frontend/src/components/FabricationChecks.tsx uses local busy/setBusy and onBusyChange; RodPanel and Toolbar consult only useDocStore solving/animating/analysisRunning; export.py wall/shrinkage handlers do not acquire the WebSocket worker guard.",
-      "blocked_why": "Implementation saved in 8b46fe9; full default gate and gripper example still pending while external numerical jobs occupy the machine. User directed continued software building on 2026-10-15; retain validation debt, do not mark complete. Resume validation on latest source when numerical slot is free."
+      "blocked_why": "Coordinator implemented in 8b46fe9. Current-source default coverage reconciled 2272 passed/1 platform skip and gripper passed during #320. Real Shell/mold/volume/USD checks passed, but separated pattern STL lost two of three copies; #321 records the next blocking export repair. Keep release debt until corrected real exports and the separately planned broader numerical baseline; no physical completion claim."
     },
     {
       "id": 311,
@@ -4434,8 +4438,10 @@
       "kind": "feature",
       "title": "Import, version, fit and review named material batches",
       "why": "Completion plan P3 and readiness S2.M9/S2.M10/X.2/X.3: add an end-to-end material-batch workflow using existing fit kernels. Import CSV curves with explicit stretch and engineering-stress units, test mode and specimen identity; preview original values, unit conversion, included/excluded samples and errors before saving. Persist immutable named batch revisions with source hash and optional specimen/equipment/calibration/temperature/cure/uncertainty metadata; unknown metadata stays unknown and synthetic/literature/user-measured provenance stays explicit. Fit a selected immutable revision through shared jobs, retaining separate immutable fit records with exact dataset identity, model/options/seed, diagnostics and software version. Display measured-versus-fit curves, residual and coefficient identifiability, mode/range limits and explicit absence of held-out validation. Export/reimport coherent batch/fit bundles and preserve them after restart. Offer reviewed fits to the existing material-comparison consumer by stable identity without pretending MaterialAssign already supports project fits. Preserve raw-array fitting and preset paths. Validate invalid data, write failures, stale responses, name collisions, cancellation and input identities using bounded synthetic fixtures. Reconcile old #31/#43 within affected persistence scope. New physics, general fitted-material assignment, population distributions and physical validation remain open.",
-      "status": "in_progress",
-      "source": "completion-plan-P3"
+      "status": "done",
+      "source": "completion-plan-P3",
+      "commit": "bee490e",
+      "done_seq": 101
     },
     {
       "id": 321,
@@ -4444,7 +4450,7 @@
       "kind": "fix",
       "title": "Preserve all authored pattern copies in automatic geometry bounds",
       "why": "Real HTTP STL release check after #318 authored three disjoint 6x8x10 mm boxes at x=0,14,28 but reloaded one component. marching_cubes._auto_bounds stops once any observed island fits inside its current search cube, so distant copies are never examined. Propagate an explicit conservative authored geometry domain through supported primitives, composition, transforms, shells and nested patterns, preserving a clearly unqualified generic-Field fallback. Use it consistently for preview, STL and tight-bounds consumers; do not replace evidence with larger guessed search radii. Validate positive/negative spacing, circular/nested off-origin patterns, hollow geometry, serialization and actual HTTP exports against independently calculated extents/component counts. Keep generic missed-feature limits explicit. Linked P0/P2/P9 and S2.1/S9.13/X.5; precedes saved mold recipe work.",
-      "status": "todo",
+      "status": "in_progress",
       "source": "auditor",
       "severity": "high",
       "evidence": ".solve-tier/real-exports-320/20261015T154836Z-21215456/results.json: linear pattern should have three separate parts, found 1. softcad/mesh/marching_cubes.py:_auto_bounds exits when observed occupied samples stop touching search shell."

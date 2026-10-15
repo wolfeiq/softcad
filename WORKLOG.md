@@ -11414,3 +11414,14 @@ actual files are retained under `.solve-tier/real-exports-320/20261015T154836Z-2
 and `.solve-tier/batch320-real-exports.log`. #310 remains open for this export debt
 and the broader numerical release baseline; the material-batch increment itself
 has its focused checks, default-suite reconciliation and gripper validation.
+
+Postcommit reconciliation for #320: claim check CLEAR; implementation commit
+`bee490e`; immediate independent audit returned `[]`. Queue #320 is done, and
+old #31/#43 are superseded by the report-retention and fail-closed fit changes.
+#321 records and claims the confirmed separated-pattern export bounds defect,
+after independent triage returned proceed and churn reported zero repairs to
+marching_cubes.py in seven days. The repair will propagate explicit supported
+geometry domains instead of treating an empty sampled search boundary as proof
+that no distant component exists. Generic-field coverage and finite-resolution
+feature detection remain separate limitations. #310 keeps the remaining export
+and broader numerical release debt. Nothing was pushed.
