@@ -16,8 +16,8 @@ def tag(field: Field, node_id: str) -> Field:
     return field.with_provenance(node_id)
 
 
-def geometry_nodes(document) -> Dict[str, "Field"]:
-    """The **leaf** geometry nodes, by id — the ones a surface comes *from*.
+def geometry_nodes(document, *, root_id=None) -> Dict[str, "Field"]:
+    """Requested-root **leaf** geometry nodes, defaulting to the active shape.
 
     Only nodes with no geometry inputs qualify, and that restriction is the
     whole correctness of `nearest_source`. A composite such as `SmoothUnion`
@@ -30,9 +30,24 @@ def geometry_nodes(document) -> Dict[str, "Field"]:
     The same argument excludes pass-through nodes — a `MaterialAssign`
     forwards its input's geometry untouched, so it restates a shape rather
     than contributing one — and boundary conditions, which do the same.
+
+    Leaves outside the active root's ancestry do not contribute to the
+    displayed shape. Including one can steal a pick merely because its
+    unused field overlaps the active shape. Original document order is kept
+    among the reachable leaves, preserving the existing tie policy.
     """
+    root = document.root_id if root_id is None else root_id
+    reachable, stack = set(), [root] if root is not None else []
+    while stack:
+        node_id = stack.pop()
+        if node_id in reachable:
+            continue
+        reachable.add(node_id)
+        stack.extend(inp.id for inp in document.get_node(node_id).inputs)
     out: Dict[str, Field] = {}
     for node_id in document.node_ids:
+        if node_id not in reachable:
+            continue
         node = document.get_node(node_id)
         if any(inp.id in document.node_ids for inp in node.inputs):
             continue
@@ -40,7 +55,7 @@ def geometry_nodes(document) -> Dict[str, "Field"]:
     return out
 
 
-def nearest_source(document, points) -> np.ndarray:
+def nearest_source(document, points, *, root_id=None) -> np.ndarray:
     """For each point, the id of the leaf feature node it belongs to.
 
     **Containment first, nearest surface only as a fallback.** The obvious
@@ -72,7 +87,7 @@ def nearest_source(document, points) -> np.ndarray:
     point part of" has no crisp answer inside a smooth join — rather than a
     defect here.
     """
-    fields = geometry_nodes(document)
+    fields = geometry_nodes(document, root_id=root_id)
     points = np.asarray(points, dtype=np.float64)
     if not fields:
         return np.empty(len(points), dtype=object)
@@ -90,7 +105,7 @@ def nearest_source(document, points) -> np.ndarray:
     return np.asarray([ids[i] for i in winners], dtype=object)
 
 
-def provenance_mask(document, node_id: str, points) -> np.ndarray:
+def provenance_mask(document, node_id: str, points, *, root_id=None) -> np.ndarray:
     """Boolean mask of the points whose nearest surface is `node_id`'s.
 
     Raises for an unknown id rather than returning an all-False mask: an
@@ -98,12 +113,12 @@ def provenance_mask(document, node_id: str, points) -> np.ndarray:
     boundary condition that silently selects nothing produces an
     unconstrained solve rather than an error.
     """
-    known = geometry_nodes(document)
+    known = geometry_nodes(document, root_id=root_id)
     if node_id not in known:
         raise ValueError(
-            f"no geometry node {node_id!r} in this document; known ids are "
+            f"no geometry node {node_id!r} in the active shape or requested branch; known ids are "
             f"{sorted(known)}. An unknown id would select nothing, and a "
             "boundary condition that selects nothing leaves the body "
             "unconstrained rather than failing."
         )
-    return nearest_source(document, points) == node_id
+    return nearest_source(document, points, root_id=root_id) == node_id

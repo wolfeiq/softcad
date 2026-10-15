@@ -160,8 +160,18 @@ def offset(field: Field, distance: float) -> Field:
 
 
 def shell(field: Field, thickness: float) -> Field:
-    """Hollow out `field` into a shell of the given wall `thickness`
-    (mold walls, membrane thickness)."""
+    """Create the centered band ``abs(field(p)) - thickness / 2``.
+
+    For a true signed-distance field, the two level surfaces are offset by
+    half the nominal thickness on either side of the source surface, where
+    those offsets exist. General implicit fields need not measure distance,
+    so this operation cannot promise a metric wall thickness. Large values
+    can erase an interior cavity entirely. Material stays in source world
+    coordinates; convex-solid hydrostatic metadata is deliberately dropped.
+
+    The kernel keeps thickness traceable for differentiable Python use.
+    Shell feature nodes separately validate their concrete authored values.
+    """
     return Field(lambda p: jnp.abs(field(p)) - thickness / 2.0, material=field.material)
 
 

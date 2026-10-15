@@ -1,6 +1,6 @@
 # softcad — a general-purpose CAD tool for soft robotics
 
-Status: **M0–M5 implemented; swimmer flotation workflow available.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js editor, material fields, solver tiers, rod mode, and fabrication tools are covered by 2236 tests (2041 default, 195 marked `slow`/`solve`). Test counts describe coverage, not a guarantee of physical accuracy; use each result's qualification and measured fidelity envelope.
+Status: **M0–M5 implemented; swimmer flotation workflow available.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js editor, material fields, solver tiers, rod mode, and fabrication tools are covered by 2279 tests (2084 default, 195 marked `slow`/`solve`). Test counts describe coverage, not a guarantee of physical accuracy; use each result's qualification and measured fidelity envelope.
 
 Two things named in the architecture below are **not built**, and are listed here so the status line above is not read as covering them:
 
@@ -60,6 +60,8 @@ The app opens in a guided workspace:
 **All tools / Advanced CAD** keeps the full editor available. Its groups contain shapes, soft-robot primitives, materials, loads, structural solves, animation, comparisons and view controls. Select a feature under **Features**, then use **Edit selected feature** to reach its parameters and fabrication exports, including sampled wall checks and percentage-shrinkage STL export. The other tabs expose flotation, analyses and sweeps, rod analysis and Describe. Rod mode is for straight slender bodies with a support and force/gravity; it does not support twist, pressure or contact. Advanced panel settings survive tab and workspace changes. **How to use** explains the guided workflow and viewport controls appear below the model.
 
 The hull, sealed cavity, tail and silicone assignment remain ordinary editable features; selecting **swimmer** in Describe creates the same starter. Guided dimension editing applies only to the recognised starter layout; custom feature graphs remain editable through Advanced CAD.
+
+**Make a centered shell:** In **All tools / Advanced CAD → Shape tools**, choose a **Shell input feature**, enter its nominal thickness in millimetres and press **+ Add centered shell**. Select the new Shell in the feature tree to edit it with **Apply shell thickness**. The source remains editable and its material is retained. The band extends half the thickness inward and half outward from a signed-distance surface, where those offsets exist. General fields can give a different wall width; a large thickness can remove the cavity, and the sampled preview/export can miss a thin wall. Shell is saved with the document, checkpoints and variants. Pattern authoring and general edge fillets remain planned work.
 
 The flotation question selector runs mass/volume, submerged buoyancy, surface waterline, submerged ballast, surface trim, and sealed-cavity pressure at depth. Choose fresh or sea water and the sealed/flooded assumption explicitly. Depth is in metres; geometry and ballast placement are in millimetres. **Advanced settings** exposes orientation, sampling and ballast tuning. Standard and fine sampling each compare two grids.
 

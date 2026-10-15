@@ -64,6 +64,9 @@ class Selector:
     #: attached afterwards, at the moment the boundary condition is built,
     #: and is deliberately not part of the serialised form.
     context: Any = None
+    #: Runtime-only branch requested by Document.boundary_conditions. Pinning
+    #: it preserves explicit-branch evaluation even if the visible root changes.
+    context_root_id: Optional[str] = None
 
     def mask(self, points: np.ndarray) -> np.ndarray:
         points = np.asarray(points, dtype=np.float64)
@@ -94,7 +97,8 @@ class Selector:
                 )
             from ..tree.provenance import provenance_mask
 
-            return provenance_mask(self.context, self.params["node_id"], points)
+            return provenance_mask(self.context, self.params["node_id"], points,
+                                   root_id=self.context_root_id)
         if self.kind == "sphere":
             center = np.asarray(self.params["center"], dtype=np.float64)
             radius = float(self.params["radius"])

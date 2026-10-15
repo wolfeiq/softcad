@@ -4391,7 +4391,7 @@
       "kind": "feature",
       "title": "Expose centered shell authoring as an editable persistent feature",
       "why": "Completion plan P2 and readiness S2.1: expose the existing abs(phi)-thickness/2 kernel through a single-input Shell node with finite positive thickness validation, actionable errors, reachable creation/parameter controls and downstream recompilation. Preserve all existing tools. Check document/save/reload/checkpoint/variant/Undo round-trips, source material, leaf-feature provenance and real API picking on inner/outer surfaces. Verify centered box/sphere boundaries with small independent analytical samples; demonstrate that rescaled generic fields do not guarantee metric wall thickness and that large thickness may erase the cavity. Trace export compilation and current input identity; retain real meshing/export/full release validation debt under #310 when the heavy slot is unavailable. Independently triaged proceed. Keep Linear/CircularPattern as a subsequent complete vertical because replicated/nested instances need a source-provenance contract and selector tests.",
-      "status": "todo",
+      "status": "in_progress",
       "source": "plan"
     }
   ]

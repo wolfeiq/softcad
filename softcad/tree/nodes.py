@@ -11,13 +11,18 @@ or constant-section runs.
 Both compile to the same `Field`, so a part can mix them freely and the
 solver never learns which is which.
 
-Still missing: `Pattern`, edge `Fillet`, and `Shell` as tree nodes — the
-ops layer has them, the tree does not expose them yet.
+Shell adds a centered band around an input field's surface. Patterns remain
+available in the ops layer; pattern and general edge-fillet tree nodes are
+not implemented here.
 """
 
 from __future__ import annotations
 
+import math
+from numbers import Real
 from typing import Any, Dict, List
+
+import numpy as np
 
 from .. import library
 from ..fields import ops, primitives, sweep
@@ -270,6 +275,45 @@ class SmoothUnionNode(FeatureNode):
     def compile(self, input_fields: List[Field]) -> Field:
         a, b = input_fields
         return tag(ops.smooth_union(a, b, self.params["k"]), self.id)
+
+
+class ShellNode(FeatureNode):
+    """Centered field band, with nominal thickness in the model's length units.
+
+    This preserves the source material field. It does not certify metric wall
+    thickness for a general implicit field, or preserve convex-solid
+    hydrostatic qualification after introducing a cavity.
+    """
+
+    node_type = "Shell"
+
+    def validate(self, params=None) -> None:
+        if len(self.inputs) != 1:
+            raise ValueError("Shell requires exactly one geometry input; select the source feature")
+        params = self.params if params is None else params
+        thickness = params.get("thickness")
+        if isinstance(thickness, bool) or not isinstance(thickness, Real):
+            raise ValueError("Shell thickness must be a finite positive number in mm")
+        try:
+            valid = math.isfinite(float(thickness)) and thickness > 0
+        except (OverflowError, ValueError, TypeError):
+            valid = False
+        if not valid:
+            raise ValueError("Shell thickness must be a finite positive number in mm")
+        # The Field evaluates in float32. Require a normal half-thickness:
+        # overflow produces an unbounded negative field; subnormal constants
+        # may flush to zero on JAX backends and erase the authored band.
+        half = float(thickness) / 2.0
+        limits = np.finfo(np.float32)
+        if not float(limits.tiny) <= half <= float(limits.max):
+            raise ValueError("Shell half-thickness is outside the normal float32 range; "
+                             "use representable model dimensions in mm")
+
+    def compile(self, input_fields: List[Field]) -> Field:
+        self.validate()
+        if len(input_fields) != 1:
+            raise ValueError("Shell requires exactly one compiled geometry input")
+        return tag(ops.shell(input_fields[0], self.params["thickness"]), self.id)
 
 
 class MaterialAssignNode(FeatureNode):
@@ -559,6 +603,7 @@ NODE_TYPES = {
     "Sweep": SweepNode,
     "Boolean": BooleanNode,
     "SmoothUnion": SmoothUnionNode,
+    "Shell": ShellNode,
     "MaterialAssign": MaterialAssignNode,
     "MaterialGradient": MaterialGradientNode,
     "RigidInclusion": RigidInclusionNode,

@@ -28,6 +28,14 @@ class FeatureNode:
     def compile(self, input_fields: List[Field]) -> Field:
         raise NotImplementedError
 
+    def validate(self, params: Optional[Dict[str, Any]] = None) -> None:
+        """Validate authored data without compiling geometry, when a node needs it.
+
+        `params` is a proposed replacement during an edit. Existing node types
+        keep their established validation; new types may reject invalid edits
+        before the document, undo history or persisted inputs are changed.
+        """
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "id": self.id,

@@ -94,8 +94,9 @@ def test_the_edit_via_the_api_fallback_is_gone():
 def test_the_panels_leaf_rule_matches_the_kernels():
     """The feature picker must offer what `geometry_nodes` would accept.
 
-    The kernel's rule is "no inputs that are nodes in this document"; the
-    panel's is "no inputs, and not a boundary condition". Those agree because
+    Within the active root's ancestry, the kernel's leaf rule is "no inputs
+    that are nodes in this document"; the panel's is "no inputs, and not a
+    boundary condition". Those agree because
     a boundary condition always has an input — it is chained onto the shape it
     applies to — so excluding BC types is the same set, and the panel needs
     the explicit list because it cannot call `isinstance`.
@@ -125,4 +126,4 @@ def test_the_provenance_editor_explains_what_it_buys():
     block = body.split("kind === 'provenance'")[1].split("if (kind ===")[0]
     assert "re-resolved" in block or "follows it" in block
     # and it refuses gracefully when there is no leaf to select
-    assert "No leaf feature" in block
+    assert "No active leaf feature" in block

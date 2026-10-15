@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import Slider from './Slider'
 import SketchCanvas from './SketchCanvas'
 import ExportPanel from './ExportPanel'
+import { ShellParams } from './ShellAuthoring'
 import { listMaterials } from '../api'
 import { useDocStore } from '../store'
 import type { FeatureNodeData, MaterialPreset, ParamValue } from '../types'
@@ -486,6 +487,7 @@ const PneumaticCavityParams = numericForm([
 function SelectorFields({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
   const nodes = useDocStore((s) => s.nodes)
   const order = useDocStore((s) => s.order)
+  const rootId = useDocStore((s) => s.rootId)
   const kind = (node.params.selector_kind as string) ?? 'half_space'
   const sel = (node.params.selector_params as Record<string, ParamValue>) ?? {}
 
@@ -510,16 +512,23 @@ function SelectorFields({ node, setParam }: { node: FeatureNodeData; setParam: S
     // and the solve died on a KeyError. The editor below still renders one
     // that arrives from the API, read-only, because a document may hold it.
   ]
-  // Leaf geometry nodes, matching `tree.provenance.geometry_nodes`: no inputs
-  // that are themselves nodes, and not a boundary condition. A composite
-  // restates the whole shape and would be meaningless to select.
+  // Match tree.provenance.geometry_nodes: only leaf geometry reachable from
+  // the active output. An unrelated overlapping branch must not steal picks.
   const bcTypes = new Set([
     'FixedSupport', 'AppliedLoad', 'AppliedPressure', 'Gravity',
     'ObstacleContact', 'SelfContact',
   ])
+  const reachable = new Set<string>()
+  const pending = rootId ? [rootId] : []
+  while (pending.length) {
+    const id = pending.pop()!
+    if (reachable.has(id)) continue
+    reachable.add(id)
+    pending.push(...(nodes[id]?.inputs ?? []))
+  }
   const leaves = order
     .map((id) => nodes[id])
-    .filter((n) => n && !bcTypes.has(n.type) && n.inputs.length === 0)
+    .filter((n) => n && reachable.has(n.id) && !bcTypes.has(n.type) && n.inputs.length === 0)
 
   const vector = (key: string, fallback: number[]) =>
     ((sel[key] as number[]) ?? fallback)
@@ -559,23 +568,27 @@ function SelectorFields({ node, setParam }: { node: FeatureNodeData; setParam: S
   }
 
   if (kind === 'provenance') {
+    const sourceId = (sel.node_id as string) ?? ''
+    const missingSource = !leaves.some(leaf => leaf.id === sourceId)
     return (
       <>
         {kindSelect}
         <label className="select-row">
           <span>feature</span>
           <select
-            value={(sel.node_id as string) ?? ''}
+            value={sourceId}
             onChange={(e) => setSel('node_id', e.target.value, true)}
           >
+            {missingSource && <option value={sourceId}>{sourceId ? `Unavailable source (${sourceId})` : 'Choose a source feature'}</option>}
             {leaves.map((n) => (
               <option key={n.id} value={n.id}>{n.name || n.type}</option>
             ))}
           </select>
         </label>
+        {sourceId && missingSource && <p className="param-note warn">This source is not a leaf feature in the current output. Choose an active source feature; the saved selector has not been replaced.</p>}
         {!leaves.length && (
           <p className="param-note warn">
-            No leaf feature to select. Only nodes that contribute geometry qualify — a boolean or blend
+            No active leaf feature to select. Only nodes that contribute geometry qualify — a boolean or blend
             restates the whole shape, so selecting it would select everything.
           </p>
         )}
@@ -1454,6 +1467,7 @@ const FORMS: Record<string, (props: { node: FeatureNodeData; setParam: SetParamF
   Sweep: SweepParams,
   SketchExtrude: SketchExtrudeParams,
   SmoothUnion: SmoothUnionParams,
+  Shell: ShellParams,
   Boolean: BooleanParams,
   MaterialAssign: MaterialAssignParams,
   MaterialGradient: MaterialGradientParams,

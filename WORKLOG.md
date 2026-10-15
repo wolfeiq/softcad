@@ -11064,3 +11064,80 @@ existing kernels, with explicit field-band limitations and source provenance
 acceptance. Pattern authoring remains separate because repeated geometry needs
 occurrence-aware source picking. #310 still carries the latest-source numerical
 release gate and gripper example; the whole completion plan remains open.
+
+## 2026-10-15 — #317 centered Shell authoring (software checkpoint)
+
+Added a user-facing centered Shell feature through the existing field kernel,
+document tree and normal WebSocket edit transport. Shape tools now provide an
+explicit source chooser and nominal thickness; the selected Shell has a guarded
+thickness editor. All previous tools and parameter forms remain. Shell inputs,
+parameters and source material survive normal document persistence, named
+checkpoints, variants and session Undo/Redo. Invalid arity, nonnumeric/nonpositive
+values and half-thickness outside the normal float32 range are refused before
+document/cache/history/result/disk mutation. The core Python operation remains
+traceable in thickness. App drafts reject invalid values before optimistic edits
+and require reloading after the design or variant changes.
+
+The operation is a centered field band, not an inward-only hollowing tool. Its
+metric interpretation requires a signed-distance source where the offsets exist;
+rescaling a generic field changes physical wall width, large thickness can erase
+a cavity, and sampling can miss thin walls. Source material remains in its world
+coordinates. Shell does not inherit the source solid's qualified hydrostatic
+model. These limitations are visible in the app and documented in the plan.
+
+Independent review found that unused overlapping leaves could steal picks from
+the active shell. Picking and source selectors now use the active root's leaf
+ancestry, retaining leaf order for ties. The UI retains an unavailable saved
+selector with repair guidance. Review then caught the explicit-branch selector
+regression this could introduce: boundary_conditions(node_id) now pins a
+runtime-only root context, so both an explicitly requested branch and a captured
+default selector keep resolving their source after the visible root changes.
+The persisted selector schema stays unchanged.
+
+Validation:
+
+- Focused backend suite: 331 passed, 1 skip, 1
+  intentionally deselected meshing test, in 15.23s; log
+  `.solve-tier/shell-317-light.log`. The 43 new Shell cases use independent
+  sphere/box boundary samples, material gradients, cavity disappearance and
+  rescaled-field oracles; they exercise real HTTP/WS, persistence, restoration,
+  variants, invalid-input recovery, picking and export input identity. Surface
+  extraction and solve work are mocked in wire tests. Existing persistence,
+  report, job, field and selector regressions also pass.
+- That run exposed an overflow warning when comparing a huge Python float to a
+  NumPy float32 bound. Converting the bounds to Python floats removed it. All 43
+  Shell cases then passed with RuntimeWarning treated as an error in 5.28s:
+  `.solve-tier/shell-317-range.log`. The existing FastAPI/httpx deprecation warning
+  remains. The broad focused run preceded only this numeric comparison change.
+- Four in-memory backend mutations fail the intended regressions: replacing
+  shell geometry by its solid source (2 failures), omitting pre-edit validation
+  (1), including inactive source leaves (2), and dropping explicit branch scope
+  (1). Source files were not modified by the harness. Evidence:
+  `.solve-tier/mutate_317.py` and `shell-317-mutation-*.log`.
+- Frontend check/build/lint pass; the Shell harness has 14 checks including four
+  detected mutations. It renders the creation/parameter controls and active
+  provenance choices, exercises stale/invalid drafts and real store transport.
+  Logs: `.solve-tier/shell-317-{frontend-focused,check,build,lint}.log`. Build/check
+  required escalation after sandbox subprocess EPERM; the production bundle
+  retains its existing size warning. A final source-name label improvement was
+  followed by the 14 Shell checks, build and lint again; the full frontend chain
+  preceded only that label change and its added rendered assertion.
+- Collection: 2,279 total, 2,084 default, 195 marked slow/solve in 3.76s;
+  `.solve-tier/shell-317-collection.log`. This is not a full-suite pass.
+- Live isolated project `19746f1cb4ec`: created Box, added Shell at 2 mm, refused
+  a local zero draft while HTTP still showed saved 2 mm, applied 3 mm, and used
+  Undo/Redo to return 2/3 mm. An actual backend restart retained both feature IDs,
+  source linkage, 3 mm thickness and current input identity
+  `107a2d0b767148468b1bd70cfeda3b32`. The browser reloaded the saved editor and
+  preview. Screenshot `.solve-tier/ui/shell-317.png`; before/after restart JSON
+  is alongside it. Only bounded preview meshing ran; no structural solve or
+  actual fabrication export was launched. Browser logs showed the existing
+  THREE.Clock deprecation warning and no errors in the inspected output.
+
+Independent source review cleared the branch repair. #310 still carries the
+latest-source full default gate, gripper example and real export/mesh validation.
+Read-only process inspection showed an external wave_mission_runner_v11 numerical
+worker active; no second heavy worker was started. S2.1 remains Partial: pattern
+authoring, general edge fillets and wider P2 requirements remain open. Physical
+evidence is unchanged. This checkpoint does not claim release or whole-product
+completion. Nothing was pushed.

@@ -64,6 +64,8 @@ Exit: a swimmer's brief survives create → save → restart → edit → export
 
 ## P2 — complete geometry, materials authoring and internals
 
+The #317 increment exposes a centered Shell feature in the tree and app. It retains the source material and uses the existing field-band operation. Thickness is a metric wall distance only where the source is a signed-distance field; a large thickness can eliminate the cavity, and sampled meshes can miss thin bands. Pattern nodes and general edge fillets remain open. Validation and release-gate limits are recorded in `WORKLOG.md`.
+
 - Finish sketch arcs and fillets as editable entities, constraints and dimensions with under/over-constraint reporting. Select a suitable constraint-solver dependency only after checking licence/distribution compatibility. Preserve arbitrary sketch planes, historical axis conventions, polygon editing, provenance picking and predicate selectors. For mesh-index selection, require mesh identity rather than making an unsafe raw list editable.
 - Expose missing shell/pattern/fillet operations as persistent feature nodes and UI tools. Add mesh import with units, placement, validity diagnostics and an explicit imported-mesh feature. Imported CAD is allowed to remain nonparametric. Add agreed mesh export formats; STEP remains an explicit optional exception until there is a suitable boundary representation.
 - Complete graded/multi-durometer/lattice material authoring; give live mass/volume/density/cost feedback appropriate to the available material and price data. Build the fixed-grid density representation separately from conforming validation meshes.

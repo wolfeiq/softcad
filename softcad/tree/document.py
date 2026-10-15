@@ -55,6 +55,7 @@ class Document:
         return self._nodes[node_id]
 
     def add(self, node: FeatureNode, set_root: bool = True) -> str:
+        node.validate()
         self._nodes[node.id] = node
         self._order.append(node.id)
         self._dirty.add(node.id)
@@ -68,7 +69,9 @@ class Document:
         self._root_id = node_id
 
     def set_param(self, node_id: str, key: str, value) -> None:
-        self._nodes[node_id].params[key] = value
+        node = self._nodes[node_id]
+        node.validate({**node.params, key: value})
+        node.params[key] = value
         self._mark_dirty(node_id)
 
     def _mark_dirty(self, node_id: str) -> None:
@@ -168,7 +171,11 @@ class Document:
             if isinstance(node, _BoundaryConditionNode):
                 # `self` so a provenance selector can resolve the feature it
                 # names; every other selector kind ignores it.
-                collected.append(node.boundary_condition(self))
+                condition = node.boundary_condition(self)
+                selector = getattr(condition, "selector", None)
+                if selector is not None:
+                    selector.context_root_id = node_id
+                collected.append(condition)
             stack.extend(inp.id for inp in node.inputs)
         return collected
 
