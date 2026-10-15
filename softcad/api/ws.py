@@ -426,6 +426,7 @@ async def _send_document(websocket: WebSocket, record: ProjectRecord) -> None:
         "name": record.name,
         "active_variant_id": record.active_variant_id,
         "variant_activation_id": record.variant_activation_id,
+        "material_catalog_revision_id": record.material_catalog["revision_id"],
         **json.loads(record.document.to_json()),
         "notes": _node_notes(record),
         **jobs.state(record),
@@ -1440,6 +1441,10 @@ def _retain_report(record: ProjectRecord, title: str, tier: str, quantities, not
                     quantities=list(quantities), notes=list(notes),
                     figures=list(figures or []),
                     provenance={"project_id": record.id, "revision_id": record.revision_id})
+    if kind == "material_fit":
+        # The raw-array legacy fit describes data, not the current geometry.
+        # Durable batch fits use their separate immutable catalog records.
+        report.provenance = {"project_id": record.id, "scope": "material_data"}
     if getattr(record, "_brief_defaults_note", ""):
         report.notes.append(record._brief_defaults_note)
     # Re-insert so dict order is recency, which is what `last_report` means.
@@ -1449,7 +1454,7 @@ def _retain_report(record: ProjectRecord, title: str, tier: str, quantities, not
 
 
 def _resolve_materials(record, names):
-    """`(materials, notes)` with any fitted material on this record substituted.
+    """Resolve presets, legacy names and reviewed immutable fit identities.
 
     Returns `(materials, notes, untrusted)`, where `untrusted` maps a failing
     fitted material's name to the reason it failed.
@@ -1458,17 +1463,11 @@ def _resolve_materials(record, names):
     objects alongside preset keys -- `preset(m) if isinstance(m, str) else m` --
     so this is a lookup, not a new resolution mechanism.
 
-    **It is the only path on which a fitted material reaches a solve.** A
-    `MaterialAssign` node resolves through `materials.model.preset` inside
-    `Document.compile`, which has no project context, so making a fit reachable
-    there means threading a per-record resolver through the compile chain or
-    serialising a fitted `Material` into the document JSON. `store.py` refuses
-    the second on purpose -- a fitted material is a claim about one physical
-    batch, and a project file that carries it can be copied onto another batch --
-    and the first is a material-registry redesign that is not the loop's to make.
-
-    So the honest scope is: a fit changes a comparison, and the note says so
-    rather than implying it changed everything.
+    This comparison path is currently the only fitted-material consumer.
+    `MaterialAssign` still resolves presets. Durable catalog references use
+    fit:<UUID>, retain dataset/options identity, require explicit density and
+    Poisson ratio, and remain physically unverified after acknowledgement.
+    Imported laws require a local refit before use here.
     """
     # `untrusted` maps name -> why, not just the names. The reason is computed
     # here anyway for the note below, and the consumer that marks a ratio
@@ -1476,6 +1475,28 @@ def _resolve_materials(record, names):
     # row under a basis arguing the number is sound.
     resolved, notes, used, untrusted = [], [], [], {}
     for name in names:
+        if isinstance(name, str) and name.startswith("fit:"):
+            from ..materials.batches import find
+            from ..materials.model import Material
+            fit = find(record.material_catalog, "fits", name[4:])
+            if fit["origin"] != "local":
+                raise ValueError("imported fits must be refitted locally before material comparison")
+            if fit["id"] not in record.material_catalog["reviewed_fit_ids"]:
+                raise ValueError("review and acknowledge the material fit before comparison")
+            options = fit["options"]
+            if options["nu"] is None or options["rho_kg_m3"] is None or fit["youngs_modulus_pa"] <= 0:
+                raise ValueError("comparison needs explicit Poisson ratio, density and a positive fitted modulus")
+            batch = find(record.material_catalog, "batches", fit["batch_revision_id"])
+            resolved.append(Material(name=name, E=fit["youngs_modulus_pa"], nu=options["nu"],
+                                     rho=options["rho_kg_m3"], model=options["model"],
+                                     coeffs=dict(fit["coefficients"])))
+            untrusted[name] = "has no held-out or physical validation; acknowledgement does not establish material validity"
+            notes.append(f"Fit {fit['name']} ({fit['id']}) uses batch revision {batch['id']} "
+                         f"(declared source: {batch['source']['provenance']}; data hash {fit['dataset_hash']}). "
+                         f"Fitted modes/ranges: {fit['stretch_ranges']}. Density and Poisson ratio are explicit user inputs. "
+                         "Training residuals and conditional coefficient covariance are diagnostics, not physical validation. "
+                         f"Numerical fit checks passed: {fit['diagnostics']['numerical_checks_passed']}.")
+            continue
         fitted = record.fitted_materials.get(name)
         if fitted is None:
             resolved.append(name)
@@ -1488,7 +1509,8 @@ def _resolve_materials(record, names):
             # range or restart consensus was told its residual was too high --
             # quoting a number plainly inside the limit it was said to exceed.
             because = (fitted.failure_reason
-                       or f"relative residual {fitted.relative_residual:.4g}")
+                       or (f"relative residual {fitted.relative_residual:.4g}" if fitted.relative_residual is not None
+                           else "no fit qualification was supplied"))
             untrusted[name] = f"was persisted despite failing its own fit checks: {because}"
             notes.append(
                 f"`{name}` was persisted despite failing its own fit checks: "
@@ -4239,13 +4261,7 @@ async def _run_interface_strain(websocket, record, params: dict, request_id) -> 
 
 
 async def _run_material_fit(websocket, record, params: dict, request_id) -> None:
-    """Fit a hyperelastic law to measured test data -- Stage 2, the moat.
-
-    `materials/fit.py` is 819 lines, tested, and has never been reachable from
-    the app. It is the step that makes every other number in this project mean
-    something: without it each preset carries a datasheet Young's modulus, which
-    describes silicone at *small* strain, and these parts run past 100% where
-    the shape of the curve dominates and a single modulus says almost nothing.
+    """Legacy raw-array fitting, preserving its session-only material names.
 
     **The trust gating is the product here, not the coefficients.** This module
     measured its own failure modes and they are not subtle: with 2% measurement
@@ -4257,14 +4273,9 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
     covered modes all travel with the numbers. A caller handed coefficients
     alone would quote them.
 
-    **No upload path, deliberately.** A uniaxial curve is two float arrays and
-    the existing JSON `params` transport already carries them; `softcad/api/`
-    has no multipart or CSV handling, and adding some to ship this would be a
-    larger change than the thing being shipped.
-
-    **No frontend panel, deliberately.** PROBLEMS.md section E says `fit.py` is
-    correct to stay a Python API until someone has tensile data to fit, and
-    there is none. This is the route for the day there is.
+    The material-batch API/UI provides CSV preview, immutable source revisions,
+    durable fit records and explicit review. This existing JSON-array entry
+    remains available for callers that do not use that catalog workflow.
     """
     from ..materials.fit import (DEFORMATION_MODES, MAX_RELATIVE_RESIDUAL,
                                  MIN_USEFUL_STRETCH, fit_modes,
@@ -4474,12 +4485,9 @@ async def _run_material_fit(websocket, record, params: dict, request_id) -> None
             notes.append(
                 f"Persisted as `{name}`. **Name it in a material comparison** to "
                 "solve the part in this law -- that is where a fitted material "
-                "reaches a solve. A `MaterialAssign` node still resolves presets "
-                "only: making a fit reachable there needs a project-scoped "
-                "resolver through `Document.compile`, or a fitted material "
-                "serialised into the project file, and the second is refused on "
-                "purpose because a project file carrying one batch's law can be "
-                "copied onto another batch.")
+                "reaches a solve. This raw-array name lasts for the current server "
+                "session. Use the material-batch workflow for durable datasets "
+                "and fit records. A `MaterialAssign` node still resolves presets only.")
             notes.append(
                 f"Poisson's ratio is {params.get('nu', 0.499)} -- a real "
                 "silicone's, not the solver's working cap of 0.45. The material "

@@ -124,6 +124,7 @@ export interface DocumentMessage extends ResponseContext {
   schema_version?: number
   brief?: DesignBrief
   fabrication_settings?: FabricationSettings
+  material_catalog_revision_id?: string
   name: string
   root: string | null
   order: string[]
@@ -273,6 +274,7 @@ export interface SolveStartedMessage extends ResponseContext {
 
 export type ServerMessage =
   | DocumentMessage
+  | { type: 'material_catalog'; catalog_revision_id: string }
   | JobStateMessage
   | AnalysisMessage
   | CancelledMessage
@@ -397,7 +399,7 @@ export interface AnalysisMessage extends ResponseContext {
   notes: string[]
   /** Which analyses the server still holds for this document, newest last —
    *  one slot per kind. Sent by the server rather than tracked here, because
-   *  any document edit drops all of them and a client-side list would go on
+   *  document edits drop geometry-dependent reports and a client-side list would go on
    *  offering links to reports that no longer exist. */
   retained: string[]
   /** Optional for older servers and analyses other than waterline. */

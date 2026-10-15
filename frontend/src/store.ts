@@ -98,6 +98,8 @@ interface DocState {
   brief: DesignBrief | null
   setBrief: (brief: DesignBrief) => void
   fabricationSettings: FabricationSettings | null
+  /** Independently versioned material data; never a geometry edit. */
+  materialCatalogRevisionId: string | null
   setFabricationSettings: (settings: FabricationSettings, expectedRevisionId: string) => boolean
   restoreRevision: (savedRevisionId: string, expectedRevisionId: string) => boolean
   createVariant: (name: string, source: string, expectedRevisionId: string) => boolean
@@ -274,6 +276,7 @@ const projectState = () => ({
   variantActivationId: null,
   brief: null,
   fabricationSettings: null,
+  materialCatalogRevisionId: null,
   pendingEdits: 0,
   projectJob: null,
   jobGeneration: -1,
@@ -593,6 +596,11 @@ export const useDocStore = create<DocState>((set, get) => {
           return
         }
 
+        if (msg.type === 'material_catalog') {
+          set({ materialCatalogRevisionId: msg.catalog_revision_id })
+          return
+        }
+
         if (msg.type === 'job_state') {
           receiveJobState(msg.job, msg.generation)
           return
@@ -638,6 +646,7 @@ export const useDocStore = create<DocState>((set, get) => {
               variantActivationId: msg.variant_activation_id ?? null,
               brief: msg.brief ?? null,
               fabricationSettings: msg.fabrication_settings ?? null,
+              materialCatalogRevisionId: msg.material_catalog_revision_id ?? state.materialCatalogRevisionId,
               nodes,
               order: msg.order,
               rootId: msg.root,

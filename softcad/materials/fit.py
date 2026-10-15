@@ -775,8 +775,13 @@ def fit_modes(data: Dict[str, tuple], model: str = "yeoh",
     scale = float(np.sqrt(np.mean(actual ** 2)))
 
     dof = max(points - len(keys), 1)
-    variance = float(np.sum((predicted - actual) ** 2)) / dof
     stacked = np.vstack(rows)
+    # The objective uses stress-normalized rows. Its residual variance must
+    # use those same units; Pa² residuals here would make sigma scale as Pa².
+    # This covariance assumes common independent normalized residual noise
+    # and fixed weights. It is not calibrated measurement uncertainty.
+    weighted_residual = stacked @ solution - np.concatenate(targets)
+    variance = float(np.sum(weighted_residual ** 2)) / dof
     try:
         covariance = variance * np.linalg.inv(stacked.T @ stacked)
         sigma = np.sqrt(np.abs(np.diag(covariance)))

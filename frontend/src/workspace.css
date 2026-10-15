@@ -172,3 +172,28 @@
   .design-brief-summary-status { float: none; display: block; margin: 6px 0 0 16px; }
   .design-brief-content { padding: 0 14px 16px; }
 }
+.material-batches section { margin: 18px 0; padding-top: 10px; border-top: 1px solid #394353; }
+.material-batches h3 { margin: 4px 0 10px; font-size: 15px; }
+.material-batches h4 { font-size: 14px; }
+.material-batches fieldset { border: 0; padding: 0; min-width: 0; }
+.material-batches label { display: flex; flex-direction: column; gap: 5px; margin: 9px 0; }
+.material-batches input, .material-batches select, .material-batches textarea { width: 100%; box-sizing: border-box; min-width: 0; }
+.material-batches textarea { resize: vertical; font: inherit; }
+.material-batches button, .material-batches a { margin: 5px 8px 5px 0; }
+.material-batches p { line-height: 1.5; }
+.material-batches details details { margin: 12px 0; }
+.material-batches dl { display: grid; gap: 8px; }
+.material-batches dl > div { display: grid; grid-template-columns: minmax(130px, 1fr) 2fr; gap: 12px; }
+.material-batches dd { margin: 0; overflow-wrap: anywhere; }
+.material-batches pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.material-batches table { border-collapse: collapse; width: 100%; font-size: 12px; }
+.material-batches th, .material-batches td { padding: 8px; border: 1px solid #394353; text-align: left; vertical-align: top; }
+.material-table-scroll { overflow-x: auto; max-height: 520px; overflow-y: auto; }
+.material-identity { overflow-wrap: anywhere; font-size: 12px; color: #bdc9dc; }
+.material-error { color: #ffb4ab; }
+.material-warning { color: #f3cb89; }
+.material-small { font-size: 12px; color: #acbad0; }
+.material-curves { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.material-curves figure { margin: 0; padding: 12px; background: #1b2230; border-radius: 6px; }
+.material-curves svg { width: 100%; height: auto; }
+.material-curves text { fill: #d9e4f1; font-size: 11px; }

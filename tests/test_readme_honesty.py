@@ -43,7 +43,7 @@ def test_the_readme_quotes_the_real_test_count():
     assert match, f"could not read a collection count from pytest:\n{out[-500:]}"
     total = int(match.group(1))
 
-    claimed = re.search(r"(\d[\d,]*) tests \((\d[\d,]*) fast, (\d+) marked", _readme())
+    claimed = re.search(r"(\d[\d,]*) collected tests \((\d[\d,]*) default, (\d+) marked", _readme())
     assert claimed, "README no longer states a test count in the expected form"
     claimed_total = int(claimed.group(1).replace(",", ""))
     claimed_fast = int(claimed.group(2).replace(",", ""))

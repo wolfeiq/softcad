@@ -21,7 +21,7 @@ from ..variants import DesignVariant
 
 PROJECTS_DIR = Path(__file__).resolve().parents[2] / "projects"
 _MAX_HISTORY = 100
-PROJECT_SCHEMA_VERSION = 3
+PROJECT_SCHEMA_VERSION = 4
 
 
 def _reject_nonfinite_json(value):
@@ -81,9 +81,9 @@ class FittedMaterial:
     #:
     #: So the mark rides alongside instead. Anything that substitutes this
     #: material has to look at it.
-    trustworthy: bool = True
+    trustworthy: bool = False
     #: `MaterialFit.relative_residual`, so a caller can say how badly.
-    relative_residual: float = 0.0
+    relative_residual: Optional[float] = None
     #: `MaterialFit.failure_reason` -- WHICH check failed, in a sentence.
     #:
     #: Without it a consumer can only assume, and the assumption it reached for
@@ -181,18 +181,16 @@ class ProjectRecord:
         self.fabrication_reports: Dict[str, dict] = {}
         #: Materials fitted to measured test data on this project, by name.
         #:
-        #: In memory only, and deliberately not in `document.to_json()`. A
-        #: fitted `Material` is a claim about a physical batch of silicone
-        #: somebody pulled, and the moment it is serialised into a project file
-        #: it can be copied into another project describing a different batch —
-        #: which is precisely the confusion `materials/fit.py` exists to end.
-        #: Persisting them properly means the measurement-ingest loop
-        #: (PROBLEMS.md D3), which does not exist yet.
+        #: The legacy raw-array path remains session-only. The separate
+        #: material_catalog below persists immutable source data and fit
+        #: evidence with explicit batch identity and declared provenance.
         #:
         #: Not cleared by `invalidate_solve`: a fit describes a material, and
         #: editing the geometry does not change what the silicone did on the
         #: test machine.
         self.fitted_materials: Dict[str, "FittedMaterial"] = {}
+        from ..materials.batches import empty_catalog
+        self.material_catalog = empty_catalog()
 
     def invalidate_solve(self, *, restored_revision_id: Optional[str] = None) -> None:
         """Drop the retained solve because the document no longer matches it.
@@ -211,11 +209,10 @@ class ProjectRecord:
         self.revision += 1
         self.revision_id = restored_revision_id or uuid.uuid4().hex
         self.last_solve = None
-        self.last_report = None
-        # Every kind, not just the most recent one. A per-kind store makes it
-        # possible to drop one and keep another, which would be exactly the
-        # stale-report bug this method exists to prevent.
-        self.reports.clear()
+        self.last_report = self.reports.get("material_fit")
+        # Material fits concern their dataset; geometry-dependent analyses
+        # must be discarded even when the document returns through Undo.
+        self.reports = {kind: report for kind, report in self.reports.items() if kind == "material_fit"}
         self.fabrication_reports.clear()
 
     def snapshot(self) -> None:
@@ -335,7 +332,7 @@ class ProjectStore:
 
     @classmethod
     def _payload(cls, record, *, document=None, identity=None, revisions=None,
-                 variants=None, active_id=None):
+                 variants=None, active_id=None, material_catalog=None):
         heads = cls._variant_heads(record, document=document, identity=identity,
                                    variants=variants, active_id=active_id)
         return {"schema_version": PROJECT_SCHEMA_VERSION, "name": record.name,
@@ -344,7 +341,22 @@ class ProjectStore:
                    "revisions": [item.to_dict() for item in
                                  (revisions if revisions is not None else record.named_revisions)],
                    "active_variant_id": active_id if active_id is not None else record.active_variant_id,
-                   "variants": [item.to_dict() for item in heads]}
+                   "variants": [item.to_dict() for item in heads],
+                   "material_catalog": material_catalog if material_catalog is not None else record.material_catalog}
+
+    @_locked
+    def publish_material_catalog(self, project_id, catalog, expected):
+        """Atomically publish independent material evidence without changing design inputs."""
+        from ..materials.batches import identity, validate_catalog
+        record = self.get(project_id)
+        identity(expected)
+        if expected != record.material_catalog["revision_id"]:
+            raise RevisionConflict("material catalog changed; refresh before saving")
+        updated = validate_catalog(catalog)
+        updated["revision_id"] = uuid.uuid4().hex
+        self._write(project_id, self._payload(record, material_catalog=updated))
+        record.material_catalog = updated
+        return updated
 
     def _write(self, project_id, payload):
         """Replace the envelope before publishing any staged in-memory changes."""
@@ -550,17 +562,21 @@ class ProjectStore:
             if not isinstance(data, dict):
                 raise ValueError("project must be an object")
             version = data.get("schema_version", 1)
-            if type(version) is not int or version not in (1, 2, PROJECT_SCHEMA_VERSION):
-                raise ValueError(f"unsupported project schema version {version!r}; supported versions are 1, 2 and 3")
+            if type(version) is not int or version not in (1, 2, 3, PROJECT_SCHEMA_VERSION):
+                raise ValueError(f"unsupported project schema version {version!r}; supported versions are 1, 2, 3 and 4")
             allowed = {"schema_version", "name", "document", "revision_id"}
             if version >= 2:
                 allowed.add("revisions")
                 if "revision_id" not in data or "revisions" not in data:
                     raise ValueError("project needs revision identity and saved revisions")
-            if version == PROJECT_SCHEMA_VERSION:
+            if version >= 3:
                 allowed.update({"variants", "active_variant_id"})
                 if "variants" not in data or "active_variant_id" not in data:
                     raise ValueError("version 3 project needs variants and active variant identity")
+            if version >= 4:
+                allowed.add("material_catalog")
+                if "material_catalog" not in data:
+                    raise ValueError("version 4 project needs a material catalog")
             if set(data) - allowed:
                 raise ValueError("project contains unsupported fields")
             if not isinstance(data.get("name"), str):
@@ -579,7 +595,7 @@ class ProjectStore:
             identities = [item.id for item in record.named_revisions]
             if len(set(identities)) != len(identities):
                 raise ValueError("duplicate saved revision identity")
-            if version == PROJECT_SCHEMA_VERSION:
+            if version >= 3:
                 if not isinstance(data["variants"], list) or not data["variants"]:
                     raise ValueError("variants must be a nonempty list")
                 record.variants = tuple(DesignVariant.from_dict(item) for item in data["variants"])
@@ -612,8 +628,12 @@ class ProjectStore:
                 # Legacy current inputs and immutable checkpoints survive.
                 # Persist the new Main ID before cache admission so a second
                 # restart cannot invent a different supposedly durable variant.
+            if version >= 4:
+                from ..materials.batches import validate_catalog
+                record.material_catalog = validate_catalog(data["material_catalog"])
+            if version < PROJECT_SCHEMA_VERSION:
                 self._write(project_id, self._payload(record))
-        except (ValueError, KeyError, TypeError, RecursionError, OSError) as exc:
+        except (ValueError, KeyError, TypeError, RecursionError, OverflowError, OSError) as exc:
             raise ProjectLoadError(project_id, exc) from exc
         self._records[project_id] = record
 

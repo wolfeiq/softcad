@@ -472,7 +472,7 @@ function appPanels(mutate) {
   const inspect = () => {
     const body = find(host.tree(), 'div', item => item.props.className === 'workspace-body')
     const siblings = body.props.children.filter(item => item && typeof item === 'object')
-    const panels = ['DesignBriefPanel', 'RevisionHistoryPanel', 'VariantPanel'].map(name => {
+    const panels = ['DesignBriefPanel', 'RevisionHistoryPanel', 'VariantPanel', 'MaterialBatchPanel'].map(name => {
       const matches = siblings.filter(item => item.type === host.components[name])
       assert.equal(matches.length, 1, `App must retain one shared ${name}`)
       return matches[0]
@@ -491,7 +491,7 @@ function appPanels(mutate) {
     assert.ok(inspect().every((key, at) => key !== initial[at]), 'project switches must remount each project-bound panel')
   } finally { host.close() }
 }
-await check('actual App exposes all three project panels with distinct stable keys in both workspaces', () => appPanels())
+await check('actual App exposes all four project panels with distinct stable keys in both workspaces', () => appPanels())
 
 function mutation(from, to) {
   assert.ok(source.includes(from), 'component mutation anchor must exist')

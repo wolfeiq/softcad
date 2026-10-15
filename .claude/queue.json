@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 321,
+  "next_id": 322,
   "tasks": [
     {
       "id": 1,
@@ -4434,8 +4434,20 @@
       "kind": "feature",
       "title": "Import, version, fit and review named material batches",
       "why": "Completion plan P3 and readiness S2.M9/S2.M10/X.2/X.3: add an end-to-end material-batch workflow using existing fit kernels. Import CSV curves with explicit stretch and engineering-stress units, test mode and specimen identity; preview original values, unit conversion, included/excluded samples and errors before saving. Persist immutable named batch revisions with source hash and optional specimen/equipment/calibration/temperature/cure/uncertainty metadata; unknown metadata stays unknown and synthetic/literature/user-measured provenance stays explicit. Fit a selected immutable revision through shared jobs, retaining separate immutable fit records with exact dataset identity, model/options/seed, diagnostics and software version. Display measured-versus-fit curves, residual and coefficient identifiability, mode/range limits and explicit absence of held-out validation. Export/reimport coherent batch/fit bundles and preserve them after restart. Offer reviewed fits to the existing material-comparison consumer by stable identity without pretending MaterialAssign already supports project fits. Preserve raw-array fitting and preset paths. Validate invalid data, write failures, stale responses, name collisions, cancellation and input identities using bounded synthetic fixtures. Reconcile old #31/#43 within affected persistence scope. New physics, general fitted-material assignment, population distributions and physical validation remain open.",
-      "status": "todo",
+      "status": "in_progress",
       "source": "completion-plan-P3"
+    },
+    {
+      "id": 321,
+      "seq": 321,
+      "front": false,
+      "kind": "fix",
+      "title": "Preserve all authored pattern copies in automatic geometry bounds",
+      "why": "Real HTTP STL release check after #318 authored three disjoint 6x8x10 mm boxes at x=0,14,28 but reloaded one component. marching_cubes._auto_bounds stops once any observed island fits inside its current search cube, so distant copies are never examined. Propagate an explicit conservative authored geometry domain through supported primitives, composition, transforms, shells and nested patterns, preserving a clearly unqualified generic-Field fallback. Use it consistently for preview, STL and tight-bounds consumers; do not replace evidence with larger guessed search radii. Validate positive/negative spacing, circular/nested off-origin patterns, hollow geometry, serialization and actual HTTP exports against independently calculated extents/component counts. Keep generic missed-feature limits explicit. Linked P0/P2/P9 and S2.1/S9.13/X.5; precedes saved mold recipe work.",
+      "status": "todo",
+      "source": "auditor",
+      "severity": "high",
+      "evidence": ".solve-tier/real-exports-320/20261015T154836Z-21215456/results.json: linear pattern should have three separate parts, found 1. softcad/mesh/marching_cubes.py:_auto_bounds exits when observed occupied samples stop touching search shell."
     }
   ]
 }

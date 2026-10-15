@@ -437,7 +437,7 @@ all four stages that do not contain them.
 |---|---|---|
 | `sim/pneumatic.py` | Stage 4 chamber fluid dynamics (`PRODUCT.md:138`) — though `:372` also lists it as absent from the stage list | **now yes** |
 | `sim/curvature.py` | *not in the stage list* — see `PRODUCT.md:372` | **now yes** |
-| `materials/fit.py` | Stage 2 material fitting, "the moat" | **yes**, as the `material_fit` analysis — no panel, deliberately, see E |
+| `materials/fit.py` | Stage 2 material fitting, "the moat" | **yes**, as the legacy `material_fit` analysis and the #320 named-batch import/fit/review panel |
 | `sim/inverse.py` | Stage 7 inverse design | **now yes** |
 | `sim/rod.py` | *not in the stage list* — see `PRODUCT.md:372` | **registered**, as the `rod` analysis — no UI control, see below |
 | `fab/wall.py` | Stage 4 minimum wall in the deformed state | **HTTP route only** — no UI control calls it, see below |
@@ -477,13 +477,10 @@ yeses as "nothing left":
   `api/export.py` for the `/shrinkage` route alone (imported at `:23`, called at `:556`;
   `:555` is the neighbouring `compensation`). The word appears in the UI; the module
   is still unreached.
-- **Two registered analyses still have no dedicated UI control**: `material_fit` and
-  `rod`. The swimmer flotation panel now exposes `mass_properties`, `buoyancy`,
-  `ballast_trim`, `waterline`, `level_trim`, and `cavity_load`, alongside the existing
-  general analyses: 17 of 19 backend kinds have controls. Requests share a generic
-  store action, so a display label alone is no longer the evidence for reachability.
-  The material-fit panel remains deliberately deferred for want of tensile data;
-  a rod-mode control remains a separate integration task.
+- **The former material-fit/rod UI gap has been addressed.** #309 added the rod
+  control; #320 adds named CSV batches and shared-job fitting with saved evidence,
+  review and comparison access. The raw-array `material_fit` API remains available.
+  This is software access, not evidence of measured materials or validated rod use.
 
 The shrinkage one closed a gap that was worse than unreachable: `fab/__init__` says to pass
 the *compensated* part to `two_part_mold` rather than the drawn one, and the mold route was
@@ -564,10 +561,11 @@ shipped -- so the first fix re-asserted half of what it was fixing.)
 
 ### D3 · The compounding moat does not exist
 
-`PRODUCT.md` closes by arguing the measurement-ingest loop is the only thing that compounds
-and the only defence against a competitor with the same stack. There is no ingest, no
-predicted-versus-actual, no batch tracking, and no batch variance carried anywhere. Every
-other gap is catch-up-able; this one is a clock that has not started.
+`PRODUCT.md` closes by arguing that the measurement-ingest loop compounds. #320 now
+provides versioned CSV material batches, original samples/provenance, immutable fits,
+training-data plots and export/reimport. Build observations, held-out predictions,
+population variance and propagation into general design analyses remain absent.
+Synthetic fixtures verify the data flow; they do not establish measured accuracy.
 
 ### D4 · The backend is single-tenant by construction
 
@@ -589,10 +587,10 @@ Not defects. Listed so they are not re-opened as bugs.
   ship an absolute payload figure.
 - **Curl as an absolute number.** See C1. If it ships at all it should be a ratio between
   two of the user's own designs, gated on `curvature.designs_are_distinguishable`.
-- **A material-fitting UI.** `materials/fit.py` is reachable as the `material_fit` analysis,
-  and correct to stay without a panel until someone has tensile data to fit. (It was described
-  here as "a Python API" until D1b was corrected; it has been reachable over the wire for
-  longer than that.)
+- **Material fitting UI deferral superseded.** The approved completion plan and the
+  user's instruction to continue independent software work authorize the #320 batch
+  workflow before physical data arrives. Unknown/synthetic/literature/measured sources
+  stay explicit, and no review action supplies physical validation.
 - **STEP export.** No permissive library exists; everything routes through OpenCASCADE.
 
 ---

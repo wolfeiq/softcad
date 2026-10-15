@@ -97,10 +97,8 @@ class TestOneSlotPerKind:
         assert list(record.reports) == ["parameter_sweep", "strain_margin"]
 
 
-class TestAnEditStillDropsEverything:
-    """The reason retention is risky at all. A report held past an edit
-    describes a shape that no longer exists — and now there are three of them
-    to leave behind instead of one."""
+class TestAnEditDropsGeometryReports:
+    """Geometry reports expire; independent material-data evidence survives."""
 
     def test_invalidate_clears_every_kind(self):
         record = _record()
@@ -113,14 +111,14 @@ class TestAnEditStillDropsEverything:
         assert record.reports == {}
         assert record.last_report is None
 
-    def test_it_does_not_leave_one_behind(self):
-        """A per-kind store makes a partial drop possible, which would be the
-        stale-report bug this method exists to prevent."""
+    def test_only_the_material_data_report_survives(self):
+        """A material curve is independent of the edited shape (#31)."""
         record = _record()
         for kind in ws.ANALYSIS_KINDS:
             _retain(record, kind, kind)
         record.invalidate_solve()
-        assert not record.reports
+        assert set(record.reports) == {"material_fit"}
+        assert record.last_report is record.reports["material_fit"]
 
 
 @pytest.fixture
@@ -308,10 +306,12 @@ process.stdout.write(JSON.stringify(run(input.projectId, input.analysis, input.r
         acceptable; losing the results on screen is not."""
         assert "analysis?.retained ?? []" in self._source()
 
-    def test_it_says_an_edit_drops_them(self):
+    def test_it_explains_geometry_and_material_retention(self):
         """The retention rule is the risky part and must be visible where the
         links are, not only in the 409 a user gets after clicking."""
-        assert "drops all of them" in self._source()
+        assert "Geometry-dependent reports" in self._source()
+        assert "cleared when it changes" in self._source()
+        assert "Material-fit reports depend on their supplied" in self._source()
 
 
 class TestTheKindMustBeOneTheExportCanAskFor:

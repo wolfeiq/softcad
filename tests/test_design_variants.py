@@ -119,7 +119,7 @@ def test_create_from_current_preserves_preview_and_stable_lineage_across_restart
     assert reopened.document.to_json() == preview
     assert reopened.variant_activation_id != record.variant_activation_id
     source = json.loads(fresh.source(record.id))
-    assert source["schema_version"] == 3
+    assert source["schema_version"] == storage.PROJECT_SCHEMA_VERSION
     assert source["document"]["schema_version"] == source["document"]["brief"]["schema_version"] == 1
     assert all("reports" not in head and "fitted_materials" not in head for head in source["variants"])
 
@@ -518,6 +518,7 @@ def test_legacy_migration_persists_main_once_and_retains_checkpoint_data(project
         fresh.save_revision(record.id, "Saved before upgrade", record.revision_id)
     envelope = json.loads(fresh.source(record.id))
     envelope["schema_version"] = version
+    envelope.pop("material_catalog")
     envelope.pop("variants")
     envelope.pop("active_variant_id")
     if version == 1:
@@ -529,13 +530,14 @@ def test_legacy_migration_persists_main_once_and_retains_checkpoint_data(project
     assert first.revision_id == second.revision_id == envelope["revision_id"]
     assert first.document.to_json() == second.document.to_json() == record.document.to_json()
     assert len(first.named_revisions) == (1 if version == 2 else 0)
-    assert json.loads(fresh.source(record.id))["schema_version"] == 3
+    assert json.loads(fresh.source(record.id))["schema_version"] == storage.PROJECT_SCHEMA_VERSION
 
 
 def test_failed_legacy_migration_does_not_cache_or_rewrite_source(project, monkeypatch):
     client, record, fresh = project
     envelope = json.loads(fresh.source(record.id))
     envelope["schema_version"] = 2
+    envelope.pop("material_catalog")
     envelope.pop("variants")
     envelope.pop("active_variant_id")
     original = json.dumps(envelope).encode()
@@ -568,7 +570,7 @@ def test_invalid_variant_envelopes_keep_original_source_and_other_projects_avail
     envelope = json.loads(fresh.source(record.id))
     active, main = envelope["variants"][-1], envelope["variants"][0]
     if damage == "future":
-        envelope["schema_version"] = 4
+        envelope["schema_version"] = storage.PROJECT_SCHEMA_VERSION + 1
     elif damage == "empty":
         envelope["variants"] = []
     elif damage == "duplicate":

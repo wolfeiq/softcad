@@ -388,6 +388,7 @@ def test_v1_project_migrates_on_save_without_replacing_current_identity_or_featu
     client, record, fresh = project
     envelope = json.loads(fresh.source(record.id))
     envelope["schema_version"] = 1
+    envelope.pop("material_catalog")
     envelope.pop("revisions")
     envelope.pop("variants")
     envelope.pop("active_variant_id")

@@ -53,7 +53,7 @@ def _record(project_id):
     return store.get(project_id)
 
 
-async def _coordinated(request, project_id, kind, build, *args, retain_kind=None):
+async def _coordinated(request, project_id, kind, build, *args, retain_kind=None, publish=None):
     try:
         record = store.get(project_id)
     except FileNotFoundError:
@@ -118,6 +118,10 @@ async def _coordinated(request, project_id, kind, build, *args, retain_kind=None
     watcher = asyncio.create_task(watch_disconnect())
     try:
         result = await asyncio.shield(task)
+        if publish is not None and await request.is_disconnected():
+            # The watcher can miss a disconnect queued during the final idle
+            # broadcast. Durable publication must also check this boundary.
+            execution["cancelled"] = True
         # finish broadcasts before returning, so edits can arrive during that
         # await. Recheck the snapshot at the final HTTP publication boundary.
         if (execution["cancelled"] or record.revision != execution["revision"]
@@ -129,6 +133,11 @@ async def _coordinated(request, project_id, kind, build, *args, retain_kind=None
             # Publish only on the event loop after the final snapshot check.
             # Workers cannot install stale evidence into the live project.
             record.fabrication_reports[retain_kind] = json.loads(result.body)
+        if publish is not None:
+            # Synchronous publication runs after final identity/cancellation
+            # checks, with no await between checking and atomic persistence.
+            result = publish(record, result)
+            result.headers.update(headers)
         return result
     except asyncio.CancelledError:
         if task.done() and task.cancelled():
@@ -658,18 +667,16 @@ async def export_report(project_id: str, fmt: str, kind: str = None, request: Re
             raise HTTPException(
                 409,
                 f"no retained {kind!r} analysis. Available now: "
-                f"{', '.join(retained)}. Any document edit drops all of them, "
-                "because a report of a shape that has since changed is worse "
-                "than no report.",
+                f"{', '.join(retained)}. Document edits drop geometry-dependent reports; "
+                "material-fit evidence is retained independently.",
             )
 
     if report is None:
         raise HTTPException(
             409,
             "no analysis to export. Run a sweep, a material comparison or a "
-            "strain margin first — and note that any document edit drops the "
-            "retained result, because a report of a shape that has since "
-            "changed is worse than no report.",
+            "strain margin first. Document edits drop geometry-dependent results; "
+            "material-fit evidence is retained independently.",
         )
 
     # The kind is in the filename because two analyses of one project are now

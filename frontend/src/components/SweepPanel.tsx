@@ -853,15 +853,15 @@ export default function SweepPanel() {
               overwrote the first, and the only symptom was a downloaded file
               describing a different analysis than the one meant. `retained`
               comes from the server rather than from what this component
-              remembers running, so a document edit (which drops all of them)
-              empties this list instead of leaving dead links. */}
+              remembers running. Geometry-dependent reports are dropped after
+              edits; independent material-fit reports may remain. */}
           {projectId && canExportReport && others.length > 0 && (
             <>
               <div className="param-group-label">also still exportable</div>
               <p className="param-note">
-                Kept from earlier this session, on the current geometry. Each answers a different
-                question, so none replaces another. Any edit to the document drops all of them —
-                a report of a shape that has since changed is worse than no report.
+                Kept from earlier this session. Geometry-dependent reports describe the current
+                design and are cleared when it changes. Material-fit reports depend on their supplied
+                data and can remain available after geometry edits.
               </p>
               <ul className="retained-list">
                 {others.map((kind) => (

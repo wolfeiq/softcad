@@ -19,6 +19,7 @@ import ProjectJobStatus from './components/ProjectJobStatus'
 import DesignBriefPanel from './components/DesignBriefPanel'
 import RevisionHistoryPanel from './components/RevisionHistoryPanel'
 import VariantPanel from './components/VariantPanel'
+import MaterialBatchPanel from './components/MaterialBatchPanel'
 import { SWIMMER_ANALYSES } from './swimmerAnalysis'
 
 const PROJECT_KEY = 'softcad.lastProject'
@@ -200,6 +201,7 @@ export default function App() {
         {!unavailableProject && <DesignBriefPanel key={`brief:${projectId ?? selectedProject ?? 'none'}`} />}
         {!unavailableProject && <RevisionHistoryPanel key={`revisions:${projectId ?? selectedProject ?? 'none'}`} />}
         {!unavailableProject && <VariantPanel key={`variants:${projectId ?? selectedProject ?? 'none'}`} />}
+        {!unavailableProject && <MaterialBatchPanel key={`materials:${projectId ?? selectedProject ?? 'none'}`} />}
         {workspace === 'guided' && <>
           <section className="workspace-intro"><div><p className="workspace-eyebrow">SWIMMER DESIGN</p><h1>Build a body. See how it floats.</h1><p>Start with a hollow hull and tail, then check it in water.</p></div><button className="workspace-new-swimmer" disabled={creating || busy || status !== 'connected'} title="Create a separate swimmer project; keep this design saved" onClick={handleNewSwimmer}>{creating ? 'Creating…' : '+ New swimmer'}</button></section>
           <nav className="workspace-steps" aria-label="Design steps">

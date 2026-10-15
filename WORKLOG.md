@@ -11311,3 +11311,106 @@ Postcommit reconciliation for #319: claim check CLEAR; implementation commit
 #320 proposes the next P3 material-batch import/version/fit/review workflow,
 with existing kernels and explicit measurement provenance. It does not claim
 that physical measurements exist. #310 release validation remains pending.
+
+### 2026-10-15 — #320 named material batches, fitting and review
+
+Adds a usable three-step material workflow in both workspaces: import/paste CSV,
+review explicit units and exclusions, save an immutable named batch revision,
+then fit and review neo-Hookean, Yeoh or Ogden curves. Original text, converted
+rows, specimen identity, metadata and source declarations remain available.
+Fits retain exact batch/hash/options/seed/software identity, training predictions,
+residuals and conditional coefficient diagnostics. Bundles transfer these records
+without silently replacing names or identities. Imported fits require a local
+refit before comparison; acknowledging review does not validate physical behavior.
+Local reviewed fits with positive modulus and supplied Poisson ratio/density can
+be selected explicitly for the existing comparison using stable fit IDs. General
+MaterialAssign still uses presets; no previous fitting or comparison path is removed.
+
+Project schema 4 stores the catalog independently of geometry Undo, checkpoints
+and variants. Schemas 1–3 migrate durably. Failed writes retain the previous live
+and disk state; malformed projects retain recovery downloads. Fit jobs use shared
+admission and suppress publication after cancellation, design/catalog changes or
+final disconnect. Catalog notices invalidate stale client responses without
+requiring event-order agreement with the durable catalog. Legacy raw-array fit
+reports now survive geometry edits, while geometry reports still expire.
+
+The multi-mode linear coefficient covariance mixed Pa-squared residual variance
+with a normalized design matrix. Three covariance regressions (scalar reference and stress scaling) failed before
+the repair and pass with variance computed from matching normalized residuals.
+This covariance is conditional on fixed weights, the chosen model and independent
+equal normalized residual noise; it is not calibrated measurement uncertainty.
+
+Validation completed before the broader gate:
+
+- 62 new bounded tests plus existing checkpoint/variant regressions: 170 passed
+  in 8.21s (`.solve-tier/batch320-workflow5.log`). Actual HTTP/WS/store paths cover
+  preview, immutable revisions, review, migration, restart, failed writes,
+  import/refit, stale/cancelled/disconnected publication and stable comparison
+  identity. Wire geometry is mocked; scalar curve fitting uses synthetic data.
+- Four in-memory backend mutations produced five intended behavioral failures,
+  with zero setup/collection errors: omitted persistence, imported-fit trust,
+  final disconnect publication and raw-fit retention. Logs are
+  `.solve-tier/batch320-mutation-{persistence,provenance,disconnect,retention}.log`.
+  Production files were not changed by mutation tests. The earlier covariance
+  failure evidence is `.solve-tier/batch320-covariance-before.log`.
+- Frontend focused check: 32 cases including seven detected mutations; full
+  check/build/lint passed. Logs: `.solve-tier/materials-320-{frontend-focused,
+  check,build,lint}.log`. The existing bundle-size warning remains.
+- Live browser project `a7c9ee59956c`: pasted synthetic kPa samples, reviewed
+  three included rows and one malformed excluded row, verified 70 kPa became
+  70000 Pa, saved batch `2d1da83a145146c6990f97e8fc10ceae`, fitted neo-Hookean
+  record `28f1630dfc604cb1b6d22f6b3131cd60`, and acknowledged review. It reported
+  E=120000 Pa with physical validation unknown and held-out validation not
+  performed. The explicit reviewed-fit/reference selection enabled comparison.
+  The heavy comparison was not launched beside the numerical gate. Screenshot:
+  `.solve-tier/ui/materials-320.png`. This fixture is synthetic, not measured data.
+- The first broader default group found two obsolete tests expecting every
+  retained report to disappear on geometry edits. They now check geometry-only
+  expiration and the visible distinction for material reports. The entire
+  23-case retention file plus a real raw-report download case passed (24 in
+  3.46s, `.solve-tier/batch320-retention.log`).
+
+The default suite is running serially in bounded groups with all three numerical
+thread variables set to 1. Its result, the gripper example and actual geometry
+exports will be recorded separately; this entry does not claim those gates pass.
+The readiness ledger remains open: 144 rows, 13 Ready, 59 Partial, 67 Missing and
+5 requiring external evidence. Physical test protocols, actual measurements,
+held-out validation, build observations, general fitted-material assignment and
+broader constitutive behavior remain work. Nothing was pushed.
+
+Further #320 evidence: live material bundle download through the frontend proxy
+returned HTTP200 with attachment disposition, one batch and one fit; a separate
+catalog check confirmed one reviewed ID (`.solve-tier/ui/materials-320-{bundle.json,export-evidence.json}`). Browser-
+managed file saving is not claimed. Full collection found 2468 tests in 3.27s
+(`.solve-tier/batch320-collection.log`). The broader gate also found the README
+count regression still parsed obsolete wording ('tests/fast' instead of
+'collected tests/default'). It now checks the current wording and updated count;
+all six README honesty cases passed in 6.26s (`.solve-tier/batch320-readme.log`).
+The remaining default batches resumed after these documentation-only repairs.
+
+Default-suite reconciliation for #320: the 16 serial XML reports contain 2273
+selected cases: 2269 passed, three failed and one skipped on first execution.
+The three failures were the two obsolete report-retention assertions and the
+README wording/count assertion described above; all pass in the subsequent
+24-case retention/download and six-case README runs. Final reconciled coverage
+is therefore 2272 passed and one Windows symlink-creation privilege skip, with
+195 marked slow/solve cases excluded. This is bounded-batch coverage with focused
+repairs, not an uninterrupted clean run. Production Python was unchanged during
+these batches. Logs/XML are in `.solve-tier/fast-gate-320/`; orchestration logs
+are `batch320-default-gate.log`, `batch320-default-gate2.log` and
+`batch320-default-gate3.log`. The full slow/solve baseline remains separate work.
+
+The serial real-export checks then ran with no competing numerical worker.
+`examples/gripper_finger.py` produced a watertight STL with 66676 vertices and
+133348 faces (`.solve-tier/batch320-gripper.log`). Real HTTP export/reader checks
+passed stale-identity refusal, centered-Shell cavity/signed-volume checks,
+both mold-half STL void checks, decoded material-label occupancy, and USD reader
+units/material/tetrahedra checks. USD reported its existing discretization-volume
+mismatch warning (simulation/surface ratio 1.0819); this is not physical accuracy.
+The separate pattern STL check FAILED: three authored separated copies exported
+as one connected component. This confirms a real automatic-bounds coverage defect
+and must be fixed next; no full export-release pass is claimed. Evidence and the
+actual files are retained under `.solve-tier/real-exports-320/20261015T154836Z-21215456/`
+and `.solve-tier/batch320-real-exports.log`. #310 remains open for this export debt
+and the broader numerical release baseline; the material-batch increment itself
+has its focused checks, default-suite reconciliation and gripper validation.
