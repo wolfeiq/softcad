@@ -235,6 +235,13 @@ def compensate(part, shrinkage: float, kind: str, about=None):
     """
     factor = compensation(shrinkage, kind).factor
     origin = np.asarray(_centre(part) if about is None else about, dtype=float)
+    if about is not None:
+        # Compute the affine translation in float64 before field transforms
+        # cast their constants to float32. The nested inverse (p-a)/g+a loses
+        # small geometry through large intermediates when a is far away.
+        # (p-a*(1-g))/g works at the transformed part's world coordinates.
+        # It still has ordinary float32 world-coordinate resolution limits.
+        return translate(scale(part, factor), origin * (1.0 - factor))
     return translate(scale(translate(part, -origin), factor), origin)
 
 
@@ -248,4 +255,6 @@ def cure(part, shrinkage: float, kind: str, about=None):
     """
     linear = _linear_shrinkage(shrinkage, kind)
     origin = np.asarray(_centre(part) if about is None else about, dtype=float)
+    if about is not None:
+        return translate(scale(part, 1.0 - linear), origin * linear)
     return translate(scale(translate(part, -origin), 1.0 - linear), origin)

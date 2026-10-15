@@ -11962,3 +11962,31 @@ inputs. Inspection found the checkbox inherited full-width numeric-input styles;
 a scoped compact checkbox rule repaired its layout. The corrected screenshot is
 .solve-tier/ui/compensation330-controls.png. This checks form interaction/layout,
 not schema-4 persistence or exported geometry in the live backend.
+
+## 2026-10-15 — #331 repair distant-center compensation cancellation
+
+The independent postcommit audit of 5be7198 found a high-severity occupancy
+error in the existing explicit-center transform. A scalar reproduction with an
+8 mm sphere, 1% linear compensation, center [1e8, 0, 0] mm, .2 mm cavity offset
+and world point [-1010087, 0, 0] returned field -0.200000003 mm (inside cavity),
+while the closed-form affine inverse gives +5.729292936 mm (outside). The nested
+float32 translate/scale/translate lost the small source coordinates through
+large intermediate values. Log: .solve-tier/compensation331-reproduction.log.
+
+Explicit-center compensate/cure now calculate the affine translation in float64
+before constructing scale followed by translation. This removes the unnecessary
+large intermediates, and geometry, material remapping and authored bounds use
+the same transforms. The historical automatic-center path remains unchanged.
+Ordinary float32 world-coordinate and sampling limits still apply; this repair
+does not establish arbitrary-coordinate accuracy or physical cure behavior.
+
+The scalar and controlled-protocol suite passed 48 tests, one slow test
+deselected, in 7.56s. It includes the audited point, both shrinkage conventions,
+compensate/cure, zero, material-coordinate/bounds checks and a real saved-recipe
+HTTP response whose member bytes encode constructed-field values instead of
+meshes. Actual extraction and the full numerical release gate remain pending.
+Task #68's isolated advisory preparation was preserved while this high-priority
+repair was handled; no solver algorithm or qualification was changed.
+Restoring the old explicit-center composition in memory produced nine behavioral
+failures with one passing ordinary-center check and no setup/collection errors.
+The mutation is detected; log: .solve-tier/compensation331-mutation.log.

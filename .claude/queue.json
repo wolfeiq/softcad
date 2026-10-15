@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 331,
+  "next_id": 332,
   "tasks": [
     {
       "id": 1,
@@ -970,12 +970,20 @@
       "seq": 68,
       "front": false,
       "kind": "fix",
-      "title": "The default seed animates 3500x past Tier 1's stiffness ceiling and nothing says so before the solve",
-      "why": "Revealed by #60, not caused by it. `loaded_finger` is the seed every new project is created with, and it carries the 3.5 GPa rigid mount Stage 3 added. Animating it in Tier 1 now returns 'material modulus 3500.0 MPa is above Tier 1's ~1 MPa ceiling: the solve will under-stiffen it and report too much deflection (measured 5x too much at 26 MPa)' plus a spatial-coherence warning that the peak displacement 'is not a coherent feature of the field' (worst node 0.68 of peak from its neighbours' mean, over a 0.5 limit). Both are true and both now reach the browser, which is the fix working. What is still wrong is the ORDER: the warning arrives after a two-minute solve, attached to the result it invalidates, and the tool knew the modulus before it started. A part containing a material above the ceiling can be detected at compile time from the material field, so the user could be told before spending the solve -- or offered Tier 2, which is what the warning tells them to use. Worth deciding deliberately: a rigid inclusion in a soft part is the NORMAL case for this project (Stage 3 exists for it), so every gripper with a mount will trip this, and a warning that fires on the ordinary case becomes noise unless it is either pre-solve or scoped to the soft region's own modulus.",
-      "status": "todo",
+      "title": "Show route-aware material applicability warnings before simulation starts",
+      "why": "Preserve #68's unresolved ordering problem: users should see known material applicability limitations before launching a calculation. Add an advisory tied to the current input revision and active-root authored material palette, identifying candidate materials above Tier 1's existing stiffness threshold and declared-insert presence. Treat authored palette membership as advisory evidence, not a sampled soft-region maximum or physical accuracy assessment; report unknown applicability when inputs cannot be determined. Explain route differences explicitly: static Tier 1 receives declared inclusion masks, while the current animation path does not. Preserve all solver choices and launch controls, existing post-solve diagnostics and convergence checks. Do not extrapolate historical error factors or imply Tier 2 is universally qualified. Hide stale advisory data during pending edits. This bounded metadata/API/UI work can proceed with nonnumerical protocol and component checks while heavy numerical validation remains separately tracked.",
+      "status": "blocked",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "Measured over the wire on a fresh project seeded loaded_finger, mode=ramp, frames=2, resolution=5: notes[0] is the ceiling warning quoting 3500.0 MPa, notes[1] the coherence warning. Source: softcad/sim/xpbd.py:1144 `peak = float(np.max(E))` -- the check is on the MAXIMUM modulus anywhere in the field, so one rigid node trips it for the whole part. TIER1_STIFFNESS_CEILING = 1.0e6 at xpbd.py:132. The 5x figure the warning quotes was measured at 26 MPa, not at 3500 MPa, so the quantitative claim is extrapolated well past where it was taken."
+      "evidence": "Measured over the wire on a fresh project seeded loaded_finger, mode=ramp, frames=2, resolution=5: notes[0] is the ceiling warning quoting 3500.0 MPa, notes[1] the coherence warning. Source: softcad/sim/xpbd.py:1144 `peak = float(np.max(E))` -- the check is on the MAXIMUM modulus anywhere in the field, so one rigid node trips it for the whole part. TIER1_STIFFNESS_CEILING = 1.0e6 at xpbd.py:132. The 5x figure the warning quotes was measured at 26 MPa, not at 3500 MPa, so the quantitative claim is extrapolated well past where it was taken.",
+      "revisions": [
+        {
+          "title": "The default seed animates 3500x past Tier 1's stiffness ceiling and nothing says so before the solve",
+          "why": "Revealed by #60, not caused by it. `loaded_finger` is the seed every new project is created with, and it carries the 3.5 GPa rigid mount Stage 3 added. Animating it in Tier 1 now returns 'material modulus 3500.0 MPa is above Tier 1's ~1 MPa ceiling: the solve will under-stiffen it and report too much deflection (measured 5x too much at 26 MPa)' plus a spatial-coherence warning that the peak displacement 'is not a coherent feature of the field' (worst node 0.68 of peak from its neighbours' mean, over a 0.5 limit). Both are true and both now reach the browser, which is the fix working. What is still wrong is the ORDER: the warning arrives after a two-minute solve, attached to the result it invalidates, and the tool knew the modulus before it started. A part containing a material above the ceiling can be detected at compile time from the material field, so the user could be told before spending the solve -- or offered Tier 2, which is what the warning tells them to use. Worth deciding deliberately: a rigid inclusion in a soft part is the NORMAL case for this project (Stage 3 exists for it), so every gripper with a mount will trip this, and a warning that fires on the ordinary case becomes noise unless it is either pre-solve or scoped to the soft region's own modulus.",
+          "reason": "Independent triage: original default seed and whole-field ceiling premises are stale; pre-launch advisory still missing. Static inclusion scoping landed in 7f5fd76 and all-inclusion fallback in 997cc10; animation has no inclusion mask."
+        }
+      ],
+      "blocked_why": "Implementation is preserved in working tree; temporarily defer to high-severity postcommit compensation occupancy finding #331. Resume after that repair is independently audited."
     },
     {
       "id": 69,
@@ -4569,8 +4577,22 @@
       "kind": "feature",
       "title": "Apply explicit percentage cure compensation to saved mold packages",
       "why": "Completion plan P4 and readiness manufacturing export coverage retain a specific gap: percentage cure compensation is available for the part STL but saved two-part mold recipes expose only a distance cavity offset. Add optional explicit linear or volumetric percentage compensation to saved mold recipes, preserving historical recipe versions, offset semantics, pins/channels/draft siblings, Undo/revisions/variants and legacy exports. Define the transform and registration/insert implications explicitly, preserve nominal geometry, include exact compensation basis and unknown physical calibration in manifests/UI, and validate both core/cavity exports plus shared-job and stale-input guards. Do not invent material shrinkage data or claim physical fit/release. Protocol/fixed-mesh work can proceed while the numerical slot is occupied; actual geometry validation remains a release gate.",
+      "status": "done",
+      "source": "plan",
+      "commit": "5be7198",
+      "done_seq": 111
+    },
+    {
+      "id": 331,
+      "seq": 331,
+      "front": false,
+      "kind": "fix",
+      "title": "Preserve cavity occupancy when compensation uses a distant center",
+      "why": "The explicit saved compensation center is individually representable but the existing translate-scale-translate field evaluates through large float32 intermediates. This can change the sign of the cavity field even when final world coordinates resolve the part adequately. Reproduce the audited center1e8/linear0.01 sphere counterexample, use stable affine evaluation or actionable refusal, retain material and authored-bound transforms and ordinary/legacy behavior, and validate explicit-center core and saved-export paths.",
       "status": "in_progress",
-      "source": "plan"
+      "source": "auditor",
+      "severity": "high",
+      "evidence": "Independent postcommit audit of 5be7198: a=1e8 mm, shrinkage .01, world x=-1010087 maps to q=8 with nested float32 operations, versus q=8.9824195653 using the same stored scale in a stable affine inverse. For radius8 and offset.2 this reverses occupancy; world ULP is only .0625mm."
     }
   ]
 }
