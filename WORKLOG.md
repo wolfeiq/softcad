@@ -11305,3 +11305,9 @@ example and real geometry-export validation; the interrupted gate must restart
 against the current source when the numerical slot is free. S9.4 stays Partial:
 vent/sprue authoring, draft geometry generation, manufacturing packages and
 physical/deformed demolding remain open. Nothing was pushed.
+
+Postcommit reconciliation for #319: claim check CLEAR; implementation commit
+`21aafe4`; immediate independent audit returned `[]`. Queue #319 is done.
+#320 proposes the next P3 material-batch import/version/fit/review workflow,
+with existing kernels and explicit measurement provenance. It does not claim
+that physical measurements exist. #310 release validation remains pending.

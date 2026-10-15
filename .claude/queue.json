@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 320,
+  "next_id": 321,
   "tasks": [
     {
       "id": 1,
@@ -4415,7 +4415,7 @@
       "kind": "feature",
       "title": "Expose persisted nominal mold draft-angle sampling through shared jobs and fabrication controls",
       "why": "Completion plan P4/readiness S9.4: expose fab/mold.py::draft_angles as a complete nominal-geometry check. Persist a narrowly scoped validated draft-check configuration: parting axis and position in mm, requested angle in degrees, and bounded sampling settings. Preserve save/reload, Undo, checkpoints and variants with compatible legacy migration; this is not a complete manufacturing recipe. Execute against reserved document snapshots through shared job admission, cancellation and durable input identity. Provide reachable controls and downloadable retained results with exact configuration, revision and limitations. Each half pulls outward along its own +/-axis direction; draft is asin(n dot pull), zero parallel, negative opposing and90 degrees perpendicular. Show signed sampled minimum, median, fifth percentile, sample counts and fraction of samples below the requested angle. Do not reuse DraftReport summary/passes as physical moldability approval: percentiles can miss small adverse regions, band samples are not area-weighted, and general implicit fields do not guarantee a metric surface band. Empty or invalid-normal sampling remains unknown. Cover independent small box/rotated-plane/sphere sign/angle oracles, empty/degenerate cases, validation, persistence, actual UI/report flow and stale/cancelled publication using bounded tests and mocked long workers. Preserve undercut, wall, mold and other exports. Physical release, deformed demolding, broader P4/S9.4 completion and #310 numerical/real-export validation remain open.",
-      "status": "in_progress",
+      "status": "done",
       "source": "plan",
       "revisions": [
         {
@@ -4423,7 +4423,19 @@
           "why": "Completion plan P4/readiness S9.4 and S9.12. Expose softcad/fab/mold.py::draft_angles using persisted parting axis/position in mm, requested angle in degrees and bounded validated sampling settings, with backward-compatible saved inputs and Undo/checkpoint/variant round-trips. Execute through shared snapshot/job/revision/cancellation machinery; retain settings and input identity with downloadable results. Show signed angle statistics and sampled fraction below the requested threshold, explaining opposite half-pull directions. Treat empty or invalid-normal sampling as unknown. The existing percentile threshold is not verified mold release, band samples are not area weights, and a field-value band is not a physical-distance band for arbitrary fields. Preserve undercut, wall, mold, STL and other existing paths. Use independent small analytical sign/angle oracles and actual wire/UI/report controls, with mocked long workers for stale/cancelled publication. Full current-source numerical and actual fabrication validation remain under #310; no physical moldability or deformed-demolding claim. Introduce a versioned fabrication-settings saved-input slice or equivalent feature while preserving exact legacy snapshot loading; current settings are component-local and route intent alone is insufficient. Independent triage located the existing kernel and confirmed no duplicate; #311 means hydrostatic immersion draft and is unrelated.",
           "reason": "Independent triage: existing sampler and missing app path confirmed; qualify percentile semantics and persist only a scoped nominal-check configuration rather than imply a complete manufacturing recipe."
         }
-      ]
+      ],
+      "commit": "21aafe4",
+      "done_seq": 100
+    },
+    {
+      "id": 320,
+      "seq": 320,
+      "front": false,
+      "kind": "feature",
+      "title": "Import, version, fit and review named material batches",
+      "why": "Completion plan P3 and readiness S2.M9/S2.M10/X.2/X.3: add an end-to-end material-batch workflow using existing fit kernels. Import CSV curves with explicit stretch and engineering-stress units, test mode and specimen identity; preview original values, unit conversion, included/excluded samples and errors before saving. Persist immutable named batch revisions with source hash and optional specimen/equipment/calibration/temperature/cure/uncertainty metadata; unknown metadata stays unknown and synthetic/literature/user-measured provenance stays explicit. Fit a selected immutable revision through shared jobs, retaining separate immutable fit records with exact dataset identity, model/options/seed, diagnostics and software version. Display measured-versus-fit curves, residual and coefficient identifiability, mode/range limits and explicit absence of held-out validation. Export/reimport coherent batch/fit bundles and preserve them after restart. Offer reviewed fits to the existing material-comparison consumer by stable identity without pretending MaterialAssign already supports project fits. Preserve raw-array fitting and preset paths. Validate invalid data, write failures, stale responses, name collisions, cancellation and input identities using bounded synthetic fixtures. Reconcile old #31/#43 within affected persistence scope. New physics, general fitted-material assignment, population distributions and physical validation remain open.",
+      "status": "todo",
+      "source": "completion-plan-P3"
     }
   ]
 }
