@@ -110,6 +110,8 @@ The #319 increment adds saved nominal mold draft-check settings, shared-job exec
 
 Exit: fabricate one documented reference part from the generated package, capture assembly/demolding issues and feed measurements into P3. Software generation is complete only when all supported routes retain coherent units, material/insert identity and revision information.
 
+The #332 increment adds saved printer/resin/process calibration intake, unit review and grayscale-DLP slice export in the app. Explicit schema 5 retains draft/mold siblings and the exact source CSV. Revision-bound ZIPs contain actual grid conventions, calibration/source/member hashes and unknown physical validation. Saved exports refuse out-of-range sampled moduli, empty sampled interiors and declared inserts, with visible voxel/slice workload limits. This supplies the calibration-input software path; actual printer compatibility, measured response and spatial/physical acceptance remain open. See `docs/DLP_CALIBRATION.md` and WORKLOG.md.
+
 ## P5 — physical actuation, dynamics and structural safety analyses
 
 The #68 repair exposes revision-bound authored-material advisories before Solve and Animate. It identifies constituent candidates above Tier 1's existing stiffness threshold without sampling their occupied region or claiming physical applicability. The UI distinguishes the selected static tier from Tier-1 animation and describes the current inclusion-mask difference; it preserves every launch choice and the existing result diagnostics. Unknown inputs and stale information remain unknown. This usability repair does not change solver physics, validate stiff materials, or resolve animation's missing inclusion handling (#76).

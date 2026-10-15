@@ -571,7 +571,7 @@ def _effective_saved_mold(recipe: dict, *, schema_version=2) -> dict:
                  **{key: recipe["pins"][key] for key in ("radius_mm", "height_mm", "clearance_mm")}}}
     if schema_version >= 3:
         effective["channels"] = recipe["channels"]
-    if schema_version == 4:
+    if schema_version >= 4:
         effective["compensation"] = recipe["compensation"]
     return effective
 
@@ -774,25 +774,30 @@ def _build_mold_package(project_id: str, effective: dict, recipe_source: str):
 
 
 def _build_volume(project_id: str, body: VolumeRequest):
+    if body.mode not in ("labels", "grayscale"):
+        raise HTTPException(400, "volume mode must be labels or grayscale")
+    calibration = None
+    if body.mode == "grayscale":
+        if not body.calibration_moduli or not body.calibration_levels:
+            raise HTTPException(400, "grayscale export needs the printer's measured calibration "
+                                "(calibration_moduli and calibration_levels)")
+        try:
+            calibration = DoseCalibration(body.calibration_moduli, body.calibration_levels)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from None
     field = _compile(project_id)
     if field.material is None:
         raise HTTPException(400, "no material authored; add a Material or Gradient feature first")
 
-    grid = sample_volume(field, resolution=body.resolution, spacing_mm=body.spacing_mm)
+    try:
+        grid = sample_volume(field, resolution=body.resolution, spacing_mm=body.spacing_mm)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
 
     if body.mode == "labels":
         volume = material_labels(field, grid)
         palette = [m.name for m in field.material.palette]
     else:
-        if not body.calibration_moduli or not body.calibration_levels:
-            # No default curve: a generic ramp prints to the wrong stiffness on
-            # every real machine, and the mistake only surfaces after curing.
-            raise HTTPException(
-                400,
-                "grayscale export needs the printer's measured calibration "
-                "(calibration_moduli and calibration_levels)",
-            )
-        calibration = DoseCalibration(body.calibration_moduli, body.calibration_levels)
         volume = grayscale_doses(field, grid, calibration)
         palette = None
 
@@ -819,6 +824,100 @@ def _build_volume(project_id: str, body: VolumeRequest):
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{project_id}_{body.mode}.zip"'},
     )
+
+
+def _build_dlp_preview(project_id: str, body: dict):
+    """Parse declared measurements without sampling geometry or printing."""
+    from ..dlp_calibration import calibration_details, validate_dlp_recipe
+
+    try:
+        recipe = validate_dlp_recipe(body)
+        details = calibration_details(recipe)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return {"kind": "dlp_calibration_preview", "revision_id": _record(project_id).revision_id,
+            "recipe": recipe, "calibration": details}
+
+
+def _build_saved_volume(project_id: str):
+    """Export the admitted saved calibration and pitch, without endpoint clipping."""
+    from ..dlp_calibration import DLP_MAX_SLICES, DLP_MAX_VOXELS, calibration_details, validate_dlp_recipe
+
+    record = _record(project_id)
+    settings = record.document.fabrication_settings
+    if settings is None or "dlp" not in settings:
+        raise HTTPException(409, "save a DLP calibration recipe before downloading calibrated slices")
+    try:
+        recipe = validate_dlp_recipe(settings["dlp"])
+        details = calibration_details(recipe)
+        calibration = DoseCalibration(details["moduli_pa"], details["levels"])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    # RigidInclusion declarations must be checked before their material intent
+    # is erased in a compiled union. A single-resin dose map cannot represent it.
+    if record.document.inclusions():
+        raise HTTPException(400, "saved DLP export does not support declared rigid inserts; "
+                            "use a process that handles the separate insert bodies")
+    field = _compile(project_id)
+    if field.material is None:
+        raise HTTPException(400, "no material authored; add a Material or Gradient feature first")
+    try:
+        grid = sample_volume(field, spacing_mm=recipe["spacing_mm"], max_voxels=DLP_MAX_VOXELS,
+                             max_slices=DLP_MAX_SLICES)
+        if not np.any(grid.inside):
+            raise ValueError("saved DLP grid contains no inside samples; decrease spacing_mm and check the geometry")
+        volume = grayscale_doses(field, grid, calibration, strict=True)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    import imageio.v3 as iio
+
+    members = {}
+    for z in range(volume.shape[2]):
+        members[f"slice_{z:04d}.png"] = iio.imwrite(
+            "<bytes>", np.ascontiguousarray(volume[:, :, z].T), extension=".png")
+    members["volume.txt"] = ("\n".join([
+        "mode: grayscale", f"shape: {volume.shape[0]} x {volume.shape[1]} x {volume.shape[2]}",
+        f"origin_mm: {grid.origin.tolist()}", f"spacing_mm: {grid.spacing.tolist()}",
+        "axis_order: xyz; PNG rows=y, columns=x; slices ascend z",
+        "physical_validation: unknown; measured calibration is user-declared",
+    ]) + "\n").encode("utf-8")
+    # Retain the actual submitted evidence, not merely a fitted/interpolated curve.
+    members["calibration.csv"] = recipe["csv"].encode("utf-8")
+    canonical_source = json.dumps(json.loads(record.document.to_json()), sort_keys=True,
+                                  separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+    manifest = {
+        "schema_version": 1, "kind": "grayscale_dlp_volume", "project_id": record.id,
+        "revision_id": record.revision_id, "project_revision": record.revision,
+        "variant_id": record.active_variant_id, "recipe": recipe, "calibration": details,
+        "source_document": {"sha256": hashlib.sha256(canonical_source).hexdigest(),
+                            "canonicalization": "UTF-8 JSON; sorted keys; compact separators; ensure_ascii=False; allow_nan=False"},
+        "grid": {"shape": list(volume.shape), "origin_mm": grid.origin.tolist(),
+                 "spacing_mm": grid.spacing.tolist(), "axis_order": "xyz",
+                 "slice_image_axes": "rows=y, columns=x", "slice_order": "ascending z",
+                 "sampling": "nodes start at lower tight bound; ceil(extent / spacing) nodes per axis"},
+        "interpolation": {"basis": "linear in log10 Youngs modulus (Pa)", "out_of_range": "refuse",
+                          "quantization": "truncate to uint8", "outside_level": 0},
+        "qualification": {"physical_validation": "unknown"},
+        "limits": {"maximum_voxels": DLP_MAX_VOXELS, "maximum_slices": DLP_MAX_SLICES,
+                   "basis": "interactive voxel-allocation budget; tight-bound search precedes this check"},
+        "limitations": ["Calibration measurements and printer/resin/process metadata are user-declared and unverified.",
+                        "One isotropic grid pitch is supported. Printer optics, anisotropic pixel/layer pitch, "
+                        "exposure timing, supports, cure kinetics and dimensional accuracy are not modeled.",
+                        "Inside samples must lie within the calibration modulus range; this does not prove "
+                        "unsampled regions or a physical print meet their target modulus.",
+                        "Empty voxels use level 0; the selected printer must interpret the slice convention appropriately."],
+        "members": [{"name": name, "sha256": hashlib.sha256(data).hexdigest(), "size_bytes": len(data)}
+                    for name, data in members.items()],
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+        archive.writestr("manifest.json", json.dumps(manifest, sort_keys=True, indent=2,
+                                                     ensure_ascii=False, allow_nan=False).encode("utf-8"))
+    buffer.seek(0)
+    return StreamingResponse(buffer, media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="{project_id}_grayscale.zip"'})
 
 
 @router.get("/{project_id}/report.{fmt}")
@@ -1056,6 +1155,16 @@ async def export_mold_recipe(project_id: str, body: MoldRecipeRequest, request: 
 @router.post("/{project_id}/volume")
 async def export_volume(project_id: str, body: VolumeRequest, request: Request):
     return await _coordinated(request, project_id, "export_volume", _build_volume, body)
+
+
+@router.post("/{project_id}/dlp-preview")
+async def preview_dlp_calibration(project_id: str, body: dict, request: Request):
+    return await _coordinated(request, project_id, "dlp_preview", _build_dlp_preview, body)
+
+
+@router.post("/{project_id}/volume-recipe")
+async def export_volume_recipe(project_id: str, body: MoldRecipeRequest, request: Request):
+    return await _coordinated(request, project_id, "volume_recipe", _build_saved_volume)
 
 
 @router.post("/{project_id}/wall")

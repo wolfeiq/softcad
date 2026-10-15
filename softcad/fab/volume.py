@@ -19,6 +19,7 @@ Two outputs:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Optional, Sequence, Tuple
 
 import numpy as np
@@ -65,11 +66,31 @@ class DoseCalibration:
     def __post_init__(self):
         if len(self.moduli) != len(self.levels) or len(self.moduli) < 2:
             raise ValueError("DoseCalibration needs at least two matching (modulus, level) pairs")
-        order = np.argsort(np.asarray(self.moduli, dtype=np.float64))
-        self._log_moduli = np.log10(np.asarray(self.moduli, dtype=np.float64)[order])
-        self._levels = np.asarray(self.levels, dtype=np.float64)[order]
+        if any(isinstance(value, (bool, np.bool_)) for value in (*self.moduli, *self.levels)):
+            raise ValueError("calibration modulus and level pairs cannot contain booleans")
+        try:
+            moduli = np.asarray(self.moduli, dtype=np.float64)
+            levels = np.asarray(self.levels, dtype=np.float64)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("calibration modulus and level pairs must be numeric") from None
+        if (moduli.ndim != 1 or levels.ndim != 1 or not np.all(np.isfinite(moduli))
+                or not np.all(moduli > 0) or len(np.unique(moduli)) != len(moduli)):
+            raise ValueError("calibration moduli must be unique, positive and finite")
+        if (not np.all(np.isfinite(levels)) or not np.all(levels == np.floor(levels))
+                or not np.all((levels >= 0) & (levels <= 255))):
+            raise ValueError("calibration levels must be integers from 0 to 255")
+        order = np.argsort(moduli)
+        self._moduli = moduli[order]
+        self._log_moduli = np.log10(self._moduli)
+        if not np.all(np.diff(self._log_moduli) > 0):
+            raise ValueError("calibration moduli need more numerical separation in log10 space")
+        self._levels = levels[order]
 
-    def to_grayscale(self, E: np.ndarray) -> np.ndarray:
+    def to_grayscale(self, E: np.ndarray, *, strict: bool = False) -> np.ndarray:
+        E = np.asarray(E)
+        if strict and (not np.all(np.isfinite(E)) or
+                       not np.all((E >= self._moduli[0]) & (E <= self._moduli[-1]))):
+            raise ValueError("sampled material modulus lies outside the saved calibration range or is nonfinite")
         log_E = np.log10(np.clip(E, 10.0 ** self._log_moduli[0], 10.0 ** self._log_moduli[-1]))
         return np.clip(np.interp(log_E, self._log_moduli, self._levels), 0, 255).astype(np.uint8)
 
@@ -79,6 +100,8 @@ def sample_volume(
     resolution: int = 64,
     bounds: Optional[Tuple] = None,
     spacing_mm: Optional[float] = None,
+    max_voxels: Optional[int] = None,
+    max_slices: Optional[int] = None,
 ) -> VoxelGrid:
     """Sample `field`'s interior on a regular grid. Give either `resolution`
     (cells along the longest axis) or `spacing_mm` (the printer's voxel
@@ -92,11 +115,37 @@ def sample_volume(
     hi = np.asarray(bounds[1], dtype=np.float64)
     extent = hi - lo
 
+    if (lo.shape != (3,) or hi.shape != (3,) or not np.all(np.isfinite(lo))
+            or not np.all(np.isfinite(hi)) or not np.all(extent > 0)):
+        raise ValueError("volume bounds must be finite and strictly increasing on all three axes")
+
     if spacing_mm is not None:
-        counts = np.maximum(np.ceil(extent / spacing_mm).astype(int), 1)
+        if not np.isfinite(spacing_mm) or spacing_mm <= 0:
+            raise ValueError("volume spacing_mm must be positive and finite")
+        with np.errstate(over="ignore", divide="ignore"):
+            count_values = np.maximum(np.ceil(extent / spacing_mm), 1)
         spacing = np.full(3, float(spacing_mm))
     else:
-        counts = np.maximum(np.round(extent / extent.max() * resolution).astype(int), 1)
+        if isinstance(resolution, bool) or not isinstance(resolution, (int, np.integer)) or resolution <= 0:
+            raise ValueError("volume resolution must be a positive integer")
+        count_values = np.maximum(np.round(extent / extent.max() * resolution), 1)
+    if max_voxels is not None:
+        if isinstance(max_voxels, bool) or not isinstance(max_voxels, int) or max_voxels < 1:
+            raise ValueError("volume voxel budget must be a positive integer")
+        if not np.all(np.isfinite(count_values)) or np.any(count_values > max_voxels):
+            raise ValueError(f"saved DLP volume exceeds the interactive limit of {max_voxels} voxels; increase spacing_mm")
+    if not np.all(np.isfinite(count_values)) or np.any(count_values >= np.iinfo(np.intp).max):
+        raise ValueError("volume grid dimensions exceed the supported allocation range")
+    counts = tuple(int(value) for value in count_values)
+    if max_voxels is not None and math.prod(counts) > max_voxels:
+        raise ValueError(f"saved DLP volume exceeds the interactive limit of {max_voxels} voxels; increase spacing_mm")
+    if max_slices is not None:
+        if isinstance(max_slices, bool) or not isinstance(max_slices, int) or max_slices < 1:
+            raise ValueError("volume slice budget must be a positive integer")
+        if counts[2] > max_slices:
+            raise ValueError(f"saved DLP volume exceeds the interactive limit of {max_slices} slices; increase spacing_mm")
+    if spacing_mm is None:
+        counts = np.asarray(counts)
         spacing = extent / np.maximum(counts - 1, 1)
 
     axes = [lo[d] + np.arange(counts[d]) * spacing[d] for d in range(3)]
@@ -124,6 +173,8 @@ def grayscale_doses(
     grid: VoxelGrid,
     calibration: DoseCalibration,
     outside_level: int = 0,
+    *,
+    strict: bool = False,
 ) -> np.ndarray:
     """Per-voxel 8-bit exposure level for grayscale DLP."""
     if field.material is None:
@@ -133,7 +184,7 @@ def grayscale_doses(
     inside = grid.inside.reshape(-1)
     if inside.any():
         E = np.asarray(field.material.youngs_modulus(points[inside]))
-        doses[inside] = calibration.to_grayscale(E)
+        doses[inside] = calibration.to_grayscale(E, strict=strict)
     return doses.reshape(grid.shape)
 
 

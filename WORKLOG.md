@@ -12029,3 +12029,70 @@ verified the disconnected/unknown state and preserved Solve/Animate selectors;
 it did not reconnect, launch a calculation or exercise a live high-stiffness
 payload. Screenshot: .solve-tier/ui/preflight68-disconnected.png. Full connected
 browser and numerical acceptance remain pending.
+
+## 2026-10-15 — #332 saved grayscale-DLP calibration workflow
+
+Added a user-facing calibration intake, review, persistence and slice export
+path under P4, the fabrication reachability inventory and S9.13 provenance.
+The explicit schema-5 sibling stores printer/resin/process/source, exact CSV,
+chosen modulus units, declared-measured provenance and an explicit isotropic
+pitch. No response curve or printer pitch is invented. Historical schemas
+remain historical on load; all draft/mold/DLP editor saves preserve siblings.
+
+The coordinated preview parses and converts without geometry sampling. Saved
+exports use the admitted snapshot, refuse out-of-range/nonfinite inside
+moduli and declared inserts, and include source CSV, actual grid convention,
+calibration/source/member hashes and unknown physical validation. The legacy
+valid calibration-array path retains endpoint clipping; invalid curves are
+rejected before sampling. Existing export choices remain available.
+
+Independent precommit review found three additional edge cases, all repaired:
+distinct moduli with identical log10 coordinates now refuse interpolation;
+a separate 2,048-slice limit prevents a thin million-voxel grid from producing
+a million PNG members; a grid with no inside samples now refuses a blank
+success. The saved one-million-voxel and slice limits precede grid allocation,
+not the tight-bound search. They are workload limits, not accuracy bounds.
+
+Validation: 208 tests passed in 8.62s in the DLP workflow, historical saved
+mold/channel/compensation protocols and two existing scalar calibration tests.
+The new workflow uses a controlled four-voxel grid and actual PNG round-trip
+pixels, with independent log-midpoint and unit assertions. It exercises real
+HTTP/WS, persisted restart, Undo/Redo/checkpoints/variants, stale/cancelled
+publication and immutable admission. It does not run real geometry grids or
+printer work. Six in-memory mutations caused six behavioral test failures and
+zero setup/collection errors: wrong unit factor, silent range clipping, live
+instead of admitted inputs, unresolved log knots, absent slice cap, and absent
+empty-grid refusal. Logs: .solve-tier/dlp332-protocol.log and
+.solve-tier/dlp332-mutation-*.log. Initial test scaffolding was corrected to
+use short parameter IDs after a long CSV test ID exceeded Windows environment
+limits; a budget-error message was also clarified before the passing run.
+
+Frontend full check/build/lint passed; final focused 11 checks include four
+detected behavioral mutations. A subsequent upload correction preserves a
+UTF-8 BOM and rejects invalid UTF-8 rather than silently replacing bytes;
+focused checks/build/lint passed after that change. Checks cover upload races,
+review invalidation, wrong response identity, failed save/retry, accepted
+readback, stale download and all schema-5 sibling save directions. The
+existing build chunk-size advisory remains.
+
+Live browser acceptance used a new EMPTY project, Synthetic DLP workflow
+verification 332 (1aa366ee17c6), with clearly labelled synthetic inputs. The
+measurement checkbox was exercised only as a software fixture; these are not
+measured printer data. Verified declaration gating, kPa-to-Pa preview,
+review invalidation after a unit edit, save acknowledgment, subsequent mold
+and draft sibling saves, and source/unit/pitch preservation after browser
+reload. No geometry was added, sampled or exported, and no printer was run.
+The local backend was restarted to load the implementation while this empty
+project was selected; the unrelated wave-mission worker was left untouched.
+
+The independent postcommit audit of #68 (22c37cc) returned no findings.
+Readiness counts remain unchanged: this fills a software reachability gap,
+not physical printer calibration or complete manufacturing readiness. The
+full default/slow/solve release gate and real saved-mold/DLP geometry acceptance
+remain pending under #310, with the numerical slot still externally occupied.
+
+The live calibration review screenshot is .solve-tier/ui/dlp332-review.png.
+Collection-only refresh reports 2,868 total tests, 2,669 default and 199
+excluded slow/solve tests; README now matches. Logs are
+.solve-tier/dlp332-collection-{all,default}.log. Collection executed no tests
+and is not release validation.

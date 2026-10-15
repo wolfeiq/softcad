@@ -107,8 +107,11 @@ Only the optional nested `fabrication_settings` envelope changes:
 - Version 4 additionally requires `compensation` in its mold section: `null`
   when off, or `{kind, shrinkage, about_xyz_mm}` with a fraction and explicit
   center. Saving from the current mold editor explicitly promotes the envelope
-  to version 4. Loading or restoring older settings never promotes them.
+  to version 4, or preserves version 5 when a DLP sibling exists. Loading or restoring older settings never promotes them.
   Draft-only saves preserve the existing version and mold sibling.
+- Version 5 adds optional saved DLP calibration while retaining the version-4
+  mold shape. Draft, mold and DLP saves preserve their other saved siblings.
+  See `DLP_CALIBRATION.md` for calibration provenance and export limits.
 
 The outer document format is unchanged. Restoring a historical checkpoint
 restores its historical settings shape. Draft and mold parting settings remain
@@ -127,7 +130,7 @@ Both paths now pass the requested parting axis into the pin builder.
 Both mold ZIP paths contain the existing core STL, cavity STL and
 `undercut_report.txt`, plus `manifest.json`. Legacy explicit-request and saved
 version-2 exports retain manifest schema 1. Saved version-3 recipes emit schema
-2, including when their channel list is empty. Version-4 recipes emit manifest
+2, including when their channel list is empty. Version-4/5 recipes emit manifest
 schema 3, including when compensation is off. All manifest versions record:
 
 - The admitted project, design revision, project revision and active variant;

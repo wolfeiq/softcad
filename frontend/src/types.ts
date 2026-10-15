@@ -47,12 +47,24 @@ export interface MoldRecipe {
 export type ChannelMoldRecipe = MoldRecipe & { channels: MoldChannel[] }
 export type CompensatedMoldRecipe = ChannelMoldRecipe & { compensation: MoldCompensation | null }
 
+export interface DlpRecipe {
+  printer: string
+  resin: string
+  process: string
+  source: string
+  modulus_unit: 'Pa' | 'kPa' | 'MPa'
+  csv: string
+  provenance: 'measured_user_declared'
+  spacing_mm: number
+}
+
 /** Legacy absence stays absent; version 2 requires at least one explicit subsection. */
 export type FabricationSettings =
   | { schema_version: 1; draft: DraftSettings; mold?: never }
   | ({ schema_version: 2 } & ({ draft: DraftSettings; mold?: MoldRecipe } | { draft?: DraftSettings; mold: MoldRecipe }))
   | ({ schema_version: 3 } & ({ draft: DraftSettings; mold?: ChannelMoldRecipe } | { draft?: DraftSettings; mold: ChannelMoldRecipe }))
   | ({ schema_version: 4 } & ({ draft: DraftSettings; mold?: CompensatedMoldRecipe } | { draft?: DraftSettings; mold: CompensatedMoldRecipe }))
+  | { schema_version: 5; draft?: DraftSettings; mold?: CompensatedMoldRecipe; dlp?: DlpRecipe }
 export type FabricationSettingsWithDraft = FabricationSettings & { draft: DraftSettings }
 
 export type ParamValue =

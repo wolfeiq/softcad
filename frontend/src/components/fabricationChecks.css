@@ -70,3 +70,23 @@
 }
 .mold-recipe .mold-pin { border: 1px solid #425266; border-radius: 6px; margin: 12px 0; padding: 10px; }
 .mold-recipe .mold-pin legend { padding: 0 6px; }
+.dlp-calibration textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid #425266;
+  border-radius: 6px;
+  color: #edf3f6;
+  background: #182430;
+  font: inherit;
+}
+.dlp-calibration textarea:focus-visible { outline: 2px solid #83e3c0; outline-offset: 2px; }
+.dlp-calibration .mold-compensation-toggle { display: inline-flex; align-items: center; gap: 8px; }
+.dlp-calibration .mold-compensation-toggle input[type='checkbox'] {
+  width: 16px; height: 16px; min-height: 16px; margin: 0; padding: 0; flex: 0 0 16px;
+}
+.dlp-calibration code { overflow-wrap: anywhere; }
+.dlp-calibration table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.dlp-calibration td, .dlp-calibration th { padding: 4px 6px; border-bottom: 1px solid #34404d; text-align: right; }

@@ -9,7 +9,7 @@ import unicodedata
 import numpy as np
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 DRAFT_RESOLUTION_MIN = 8
 DRAFT_RESOLUTION_MAX = 64
 MOLD_RESOLUTION_MIN = 8
@@ -170,20 +170,20 @@ def validate_mold_recipe(value, *, schema_version=2) -> dict:
     Representable pin extents prevent immediate overflow/collapse in field
     coordinates. They do not establish adequate sampling, placement or fit.
     """
-    if type(schema_version) is not int or schema_version not in (2, 3, 4):
-        raise ValueError("mold recipe validation requires fabrication schema 2, 3 or 4")
+    if type(schema_version) is not int or schema_version not in (2, 3, 4, 5):
+        raise ValueError("mold recipe validation requires fabrication schema 2, 3, 4 or 5")
     required = {
             "axis", "position_mm", "wall_mm", "cavity_offset_mm", "resolution",
             "seat_clearance_mm", "pins"}
     if schema_version >= 3:
         required.add("channels")
-    if schema_version == 4:
+    if schema_version >= 4:
         required.add("compensation")
     if not isinstance(value, dict) or set(value) != required:
         raise ValueError("mold recipe requires axis, position_mm, wall_mm, cavity_offset_mm, "
                          "resolution, seat_clearance_mm and pins"
-                         + (" plus channels for schema 3/4" if schema_version >= 3 else "")
-                         + (" and compensation for schema 4" if schema_version == 4 else ""))
+                         + (" plus channels for schema 3/4/5" if schema_version >= 3 else "")
+                         + (" and compensation for schema 4/5" if schema_version >= 4 else ""))
     if value["axis"] not in ("x", "y", "z"):
         raise ValueError("mold parting axis must be x, y or z")
     recipe = {key: _coordinate(value[key], key) for key in
@@ -230,7 +230,7 @@ def validate_mold_recipe(value, *, schema_version=2) -> dict:
                                      "magnitudes or increase the pin dimensions")
     if schema_version >= 3:
         recipe["channels"] = validate_mold_channels(value["channels"])
-    if schema_version == 4:
+    if schema_version >= 4:
         recipe["compensation"] = validate_mold_compensation(value["compensation"])
     return recipe
 
@@ -240,11 +240,15 @@ def validate_fabrication_settings(value) -> dict:
     if not isinstance(value, dict) or "schema_version" not in value:
         raise ValueError("fabrication settings require schema_version")
     version = value["schema_version"]
-    if type(version) is not int or version not in (1, 2, 3, SCHEMA_VERSION):
-        raise ValueError("unsupported fabrication settings schema; this version supports 1, 2, 3 and 4")
+    if type(version) is not int or version not in (1, 2, 3, 4, SCHEMA_VERSION):
+        raise ValueError("unsupported fabrication settings schema; this version supports 1, 2, 3, 4 and 5")
     if version == 1:
         if set(value) != {"schema_version", "draft"}:
             raise ValueError("version 1 fabrication settings require only schema_version and draft")
+    elif version == 5:
+        if (not set(value) <= {"schema_version", "draft", "mold", "dlp"}
+                or not ({"draft", "mold", "dlp"} & set(value))):
+            raise ValueError("fabrication schema 5 requires at least one of draft, mold or dlp, without unknown keys")
     elif not set(value) <= {"schema_version", "draft", "mold"} or not ({"draft", "mold"} & set(value)):
         raise ValueError("fabrication settings require at least one of draft or mold, without unknown keys")
     result = {"schema_version": version}
@@ -252,4 +256,7 @@ def validate_fabrication_settings(value) -> dict:
         result["draft"] = validate_draft_settings(value["draft"])
     if "mold" in value:
         result["mold"] = validate_mold_recipe(value["mold"], schema_version=version)
+    if "dlp" in value:
+        from .dlp_calibration import validate_dlp_recipe
+        result["dlp"] = validate_dlp_recipe(value["dlp"])
     return result

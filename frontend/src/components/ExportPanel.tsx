@@ -4,6 +4,7 @@ import { downloadProjectBlob, projectResponse } from '../projectRequests'
 import FabricationChecks from './FabricationChecks'
 import MoldRecipeEditor from './MoldRecipeEditor'
 import NominalObjExport from './NominalObjExport'
+import DlpCalibrationEditor from './DlpCalibrationEditor'
 
 export default function ExportPanel() {
   const projectId = useDocStore((s) => s.projectId)
@@ -104,10 +105,7 @@ export default function ExportPanel() {
       >
         {busy === 'volume' ? 'Sampling…' : 'Multi-material slices (zip)'}
       </button>
-      <p className="param-note">
-        Grayscale-DLP export needs your printer's measured dose calibration, so it is API-only rather than a button
-        with a guessed curve — a generic ramp cures to the wrong stiffness on every real machine.
-      </p>
+      <DlpCalibrationEditor />
 
       {error && <p className="undercut-report warn">{error}</p>}
       {!!pendingEdits && <p className="param-note" role="status">Updating the model before export…</p>}
