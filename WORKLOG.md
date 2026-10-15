@@ -12143,3 +12143,27 @@ combined into a current full gate after subsequent source/test additions.
 Real saved mold/channel/compensation and DLP geometry acceptance, OBJ browser
 destination acceptance and physical measurements remain separate open work.
 The broader plan is incomplete; no readiness row is promoted by runner tests.
+
+## 2026-10-15 — scheduled-work checkpoint
+
+#70 is committed as 36d5982; independent postcommit audit returned no findings.
+The queue records #70 done and keeps #310's current-source numerical release
+gate open. The completion plan's next-work section now reflects the committed
+#322–#332 increments instead of describing #322/#323 as future work. All changes
+in this work window are local commits; nothing was pushed. The scheduled work
+window ends at 21:42 UTC. No claim of whole-product completion is made.
+
+Recent scoped validation includes #68's 50 protocol tests and four detected
+behavioral mutation failures, #332's 208 protocol/scalar tests and six detected
+mutation failures, and #70's 22 runner tests and three detected mutation
+failures. These targeted selections overlap older coverage and are not added
+into a full-suite total. Frontend check/build/lint and the documented synthetic
+empty-project DLP browser workflow passed; no real printer or saved DLP geometry
+export was exercised. UI evidence: .solve-tier/ui/dlp332-review.png.
+
+Remaining work spans broader CAD/internal authoring, measured material/build
+validation, complete fabrication planning/BOM, coupled actuation, swimming/FSI,
+optimization, control and release acceptance. Readiness remains 13 Ready,
+59 Partial, 67 Missing and 5 external-dependency rows; rows overlap and differ
+in effort. Physical measurements and the occupied numerical slot are explicit
+dependencies, not reasons to mark their requirements complete.
