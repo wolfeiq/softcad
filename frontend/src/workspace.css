@@ -131,6 +131,32 @@
 .swimmer-brief-defaults { padding: 12px; border: 1px solid #405d6a; border-radius: 7px; background: #1b303a; color: #c6dbe4; font-size: 12px; line-height: 1.5; margin: 12px 0; }
 .swimmer-brief-defaults p { margin: 8px 0; }
 .swimmer-brief-defaults button { margin: 6px 0; }
+.revision-history { max-width: 1600px; margin: 0 auto 20px; border: 1px solid #3e5562; border-radius: 10px; background: #182832; color: #d3e2e9; }
+.revision-history > summary { cursor: pointer; padding: 13px 18px; font-weight: 600; }
+.revision-history > summary small { font-weight: 400; color: #a9c0cc; margin-left: 10px; }
+.revision-history-content { padding: 0 20px 20px; font-size: 13px; line-height: 1.5; }
+.revision-history label { display: grid; gap: 6px; min-width: 0; }
+.revision-history input, .revision-history select { width: 100%; min-width: 0; box-sizing: border-box; padding: 9px 10px; border-radius: 6px; border: 1px solid #47606e; background: #10212c; color: #e2edf1; font: inherit; }
+.revision-history button { padding: 8px 12px; border: 1px solid #638774; border-radius: 6px; background: #254437; color: #d2f1e4; }
+.revision-history a { color: #a9dfef; text-decoration: underline; }
+.revision-history-save { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: end; max-width: 800px; }
+.revision-history-selectors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }
+.revision-history-metadata { margin: 16px 0; padding: 12px; background: #13232c; border-radius: 6px; overflow-wrap: anywhere; }
+.revision-history-metadata p { margin: 6px 0; }
+.revision-history-refresh-note { display: inline-block; margin: 8px 12px; color: #abc1ce; }
+.revision-history-comparison { border-top: 1px solid #3e5562; margin-top: 18px; padding-top: 12px; }
+.revision-history-diff { overflow-x: auto; border: 1px solid #3e5562; border-radius: 6px; }
+.revision-history-diff table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.revision-history-diff th, .revision-history-diff td { text-align: left; vertical-align: top; padding: 10px; border-bottom: 1px solid #3e5562; overflow-wrap: anywhere; }
+.revision-history-diff th { background: #13232c; }
+.revision-history-diff pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font-size: 12px; }
+.revision-history-restore { padding: 14px; margin-top: 18px; background: #273329; border: 1px solid #638774; border-radius: 6px; }
+@media (max-width: 600px) {
+  .revision-history-save, .revision-history-selectors { grid-template-columns: minmax(0, 1fr); }
+  .revision-history > summary small { display: block; margin-left: 16px; }
+  .revision-history-content { padding: 0 14px 16px; }
+  .revision-history-diff table { min-width: 560px; }
+}
 @media (max-width: 850px) { .design-brief-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 520px) {
   .design-brief-grid { grid-template-columns: minmax(0, 1fr); }

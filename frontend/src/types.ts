@@ -41,6 +41,27 @@ export interface DesignBrief {
   notes: string
 }
 
+/** A saved document checkpoint, distinct from its source input identity. */
+export interface NamedRevision {
+  id: string
+  name: string
+  created_at: string
+  source_revision_id: string
+  automatic: boolean
+}
+
+export interface RevisionList {
+  revision_id: string
+  revisions: NamedRevision[]
+}
+
+export interface RevisionComparison {
+  revision_id: string
+  base: NamedRevision
+  target: NamedRevision | { id: 'current'; name: string; source_revision_id: string }
+  changes: { path: string; before_present: boolean; after_present: boolean; before: unknown; after: unknown }[]
+}
+
 export interface ProjectJob {
   id: string
   request_id: string | null

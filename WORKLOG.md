@@ -10906,3 +10906,72 @@ reconnected and the saved #313 brief retained its values and revision identity.
 #314 remains the next non-numerical feature foundation. #310 remains blocked
 only for its outstanding full numerical release validation; do not reuse its
 old partial batch as validation for the changed source. Nothing was pushed.
+
+## 2026-10-15 — #314: saved design checkpoints, comparison and restoration
+
+A shared Saved revisions panel now saves named feature-tree/design-brief
+checkpoints, lists their provenance, compares authored inputs and downloads the
+selected snapshot as JSON. Restoring a checkpoint first saves the actual current
+inputs as an automatic backup, then publishes a fresh current-input identity.
+Immediate Undo returns the replaced inputs, including uncommitted preview edits.
+Checkpoint names need not be unique; immutable IDs select the saved version.
+This is persistent document history, not branches, merges or material-batch
+lineage. Results and fitted material records are not part of these snapshots.
+
+Project envelope version 2 retains history across restart and loads version 1.
+Snapshot save and restore stage disk writes before publishing live state;
+failed writes preserve the current inputs and saved history. Invalid/newer
+schemas and non-finite JSON retain the existing original-source recovery path.
+Save/restore reject stale expected input identities. Successful restoration
+invalidates old results and broadcasts the restored document to connected
+viewers. While restoration is pending, later local edits are blocked; a refused
+restore preserves current results. Normal editing remains available afterward.
+
+Independent review caught and corrected premature result clearing on refused
+restore, optimistic edits that could hide its acknowledgement, and non-finite
+legacy JSON entering the project cache. A blocked-edit warning is cleared only
+when the matching restoration is accepted. Live browser verification also found
+sibling React key collisions duplicating brief panels; distinct panel keys and
+an App integration regression address that defect before the checkpoint commit.
+
+Validation on the frozen backend:
+
+- 184 passed, 1 Windows symlink-permission skip in 7.52s across named revisions,
+  design brief, project lifecycle, HTTP/WS jobs, report export/figures and Describe.
+  The revision module contributes 38 cases, including actual HTTP/WebSocket
+  paths, restart, two viewers, preview undo, job cancellation and failed writes.
+  Evidence: `.solve-tier/revisions-314-light.log`. An approved outside-sandbox
+  run was required for Windows pytest temporary-directory access.
+- Four in-memory mutations produced intended assertion failures: omit preview
+  inputs from undo, back up the older session history instead of actual inputs,
+  publish restore state before its disk write, and bypass finite-JSON validation.
+  Evidence: `.solve-tier/revisions-314-mutation-{preview,backup,atomic,finite}.log`.
+- Collection: 2,166 total, 1,971 default and 195 marked slow/solve, in
+  `.solve-tier/revisions-314-collection.log`. Collection is not a full-suite pass.
+
+The full default gate and gripper example remain pending under #310 because an
+external project's numerical worker still occupies the machine. Under the user's
+continued-build direction this is a software checkpoint, not a release or P1
+completion claim. Older partial gate batches do not validate this source.
+Branches/variants, material-batch identity, target imports, physical evidence and
+the broader completion plan remain open. Nothing was pushed.
+
+Live acceptance for #314 used the separate empty project `5f6e6de01186`:
+saved Before depth adjustment at 2.5 m, changed the brief to 5 m, compared the
+one changed field, restored the checkpoint and verified its automatic backup.
+After reloading the corrected app, the restored depth was 2.5 m; Undo returned
+5 m and Redo returned 2.5 m with fresh input identities. The UI shows the backup
+versus current difference and has one brief/history panel after these updates.
+Evidence: `.solve-tier/ui/revisions-314.png`. No solve was launched. Backend
+restart persistence is covered by the API tests; the live journey used a page
+reload, not a second backend restart.
+
+Final frontend `npm run check`, build and lint pass. Named-revision transport
+has seven checks plus three detected mutations. The history UI/App harness has
+15 checks including four detected mutations, including reintroducing duplicate
+sibling keys. Its initial App test failed because mock default-export interop
+was wrong; after repairing the harness, the actual regression and mutation pass.
+Evidence: `.solve-tier/revisions-314-check.log`, `revisions-314-build.log` and
+`revisions-314-lint.log`. The existing bundle-size warning remains. Independent
+source review cleared the restore/result/barrier/finite-JSON corrections before
+the live panel-key finding; final claim check and postcommit audit follow.

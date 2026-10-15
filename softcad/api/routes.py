@@ -9,16 +9,17 @@ from typing import Dict, List
 import numpy as np
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, StrictStr
 
 from ..describe import (ENVIRONMENTS, FABRICATION, MORPHOLOGIES, TARGET_UNITS,
                         Intent, starting_point, summary)
 from ..materials.model import PRESETS
 from .schemas import ProjectCreate, ProjectSummary
-from .store import store
+from .store import ProjectLoadError, store
 from .seeds import SEEDS
 from ..design_brief import validate_brief
 from ..tree.document import Document
+from ..revisions import RevisionConflict
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 materials_router = APIRouter(prefix="/materials", tags=["materials"])
@@ -152,6 +153,53 @@ def delete_project(project_id: str):
     except FileNotFoundError:
         raise HTTPException(404, "project not found")
     return {"ok": True}
+
+
+class RevisionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: StrictStr
+    expected_revision_id: StrictStr
+
+
+def _revision_call(operation, *args):
+    try:
+        return operation(*args)
+    except ProjectLoadError:
+        raise  # The app's recovery handler retains the source-download URL.
+    except FileNotFoundError:
+        raise HTTPException(404, "project not found")
+    except KeyError:
+        raise HTTPException(404, "saved revision not found")
+    except RevisionConflict as exc:
+        raise HTTPException(409, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except OSError as exc:
+        raise HTTPException(503, f"Could not save revisions; the open project was not changed: {exc}")
+
+
+@router.get("/{project_id}/revisions")
+async def list_revisions(project_id: str):
+    # Selection and identity capture share the WS event loop, without awaits.
+    return _revision_call(store.revisions, project_id)
+
+
+@router.post("/{project_id}/revisions")
+async def save_revision(project_id: str, body: RevisionCreate):
+    return _revision_call(store.save_revision, project_id, body.name, body.expected_revision_id)
+
+
+@router.get("/{project_id}/revisions/compare")
+async def compare_revisions(project_id: str, base: str, target: str = "current"):
+    return _revision_call(store.compare_revisions, project_id, base, target)
+
+
+@router.get("/{project_id}/revisions/{saved_id}/source")
+async def revision_source(project_id: str, saved_id: str):
+    source = _revision_call(store.revision_source, project_id, saved_id)
+    return Response(source, media_type="application/json",
+                    headers={"Content-Disposition":
+                             f'attachment; filename="{project_id}-revision-{saved_id}.json"'})
 
 
 class IntentBody(BaseModel):

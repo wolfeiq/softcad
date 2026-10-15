@@ -17,6 +17,7 @@ import Transport from './components/Transport'
 import GuidedModelPanel from './components/GuidedModelPanel'
 import ProjectJobStatus from './components/ProjectJobStatus'
 import DesignBriefPanel from './components/DesignBriefPanel'
+import RevisionHistoryPanel from './components/RevisionHistoryPanel'
 import { SWIMMER_ANALYSES } from './swimmerAnalysis'
 
 const PROJECT_KEY = 'softcad.lastProject'
@@ -195,7 +196,8 @@ export default function App() {
           <ol><li><strong>Model:</strong> start a swimmer and adjust its hull, cavity and material. Dimensions are in millimetres.</li><li><strong>Check flotation:</strong> choose a question and water conditions, then run the check.</li><li><strong>Results:</strong> read the estimate and its limits. Edit the model and run again to compare your design choices.</li></ol>
           <p>The guided checks cover static flotation. They do not simulate swimming or predict speed. Use Advanced CAD for custom geometry, loads and structural solves.</p>
         </aside>}
-        {!unavailableProject && <DesignBriefPanel key={projectId ?? selectedProject} />}
+        {!unavailableProject && <DesignBriefPanel key={`brief:${projectId ?? selectedProject ?? 'none'}`} />}
+        {!unavailableProject && <RevisionHistoryPanel key={`revisions:${projectId ?? selectedProject ?? 'none'}`} />}
         {workspace === 'guided' && <>
           <section className="workspace-intro"><div><p className="workspace-eyebrow">SWIMMER DESIGN</p><h1>Build a body. See how it floats.</h1><p>Start with a hollow hull and tail, then check it in water.</p></div><button className="workspace-new-swimmer" disabled={creating || busy || status !== 'connected'} title="Create a separate swimmer project; keep this design saved" onClick={handleNewSwimmer}>{creating ? 'Creating…' : '+ New swimmer'}</button></section>
           <nav className="workspace-steps" aria-label="Design steps">

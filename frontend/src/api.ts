@@ -1,4 +1,4 @@
-import type { MaterialPreset, ProjectSummary } from './types'
+import type { MaterialPreset, NamedRevision, ProjectSummary, RevisionComparison, RevisionList } from './types'
 
 export async function listMaterials(): Promise<MaterialPreset[]> {
   const resp = await fetch('/materials')
@@ -123,6 +123,38 @@ export async function describeOptions(): Promise<DescribeOptions> {
   const resp = await fetch('/describe/options')
   if (!resp.ok) throw new Error(`GET /describe/options: ${resp.status}`)
   return resp.json()
+}
+
+async function revisionResponse<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw new Error(typeof body?.detail === 'string' ? body.detail : `Revision request failed (${response.status}).`)
+  }
+  return response.json()
+}
+
+function revisionPath(projectId: string): string {
+  return `/projects/${encodeURIComponent(projectId)}/revisions`
+}
+
+export async function listRevisions(projectId: string): Promise<RevisionList> {
+  return revisionResponse(await fetch(revisionPath(projectId)))
+}
+
+export async function saveRevision(projectId: string, name: string, expectedRevisionId: string): Promise<NamedRevision> {
+  return revisionResponse(await fetch(revisionPath(projectId), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, expected_revision_id: expectedRevisionId }),
+  }))
+}
+
+export async function compareRevisions(projectId: string, base: string, target = 'current'): Promise<RevisionComparison> {
+  const query = new URLSearchParams({ base, target })
+  return revisionResponse(await fetch(`${revisionPath(projectId)}/compare?${query}`))
+}
+
+export function revisionSourceUrl(projectId: string, revisionId: string): string {
+  return `${revisionPath(projectId)}/${encodeURIComponent(revisionId)}/source`
 }
 
 /** Judge an intent without building anything. Side-effect free on purpose —

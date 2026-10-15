@@ -203,7 +203,7 @@ async def _broadcast_edit(websocket, record, msg):
             # Current clients request full acknowledgements with request_id;
             # other viewers always need the updated tree as well as the mesh.
             if (msg.get("request_id") is not None or target is not sender
-                    or msg.get("type") in {"add_node", "set_brief", "undo", "redo"}):
+                    or msg.get("type") in {"add_node", "set_brief", "restore_revision", "undo", "redo"}):
                 await _send_document(response, record)
             await _send_mesh(response, record)
         except (WebSocketDisconnect, RuntimeError):
@@ -286,7 +286,13 @@ async def _start_job(websocket: WebSocket, record: ProjectRecord, msg: dict, job
 async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
     mtype = msg.get("type")
     try:
-        if mtype == "set_brief":
+        if mtype == "restore_revision":
+            if msg.get("expected_revision_id") is None:
+                raise ValueError("restore_revision requires expected_revision_id; refresh before restoring")
+            store.restore_revision(record.id, msg["revision_id"], msg["expected_revision_id"])
+            await _broadcast_edit(websocket, record, msg)
+
+        elif mtype == "set_brief":
             if msg.get("expected_revision_id") is None:
                 raise ValueError("set_brief requires expected_revision_id; refresh the project before editing")
             jobs.check_revision(record, msg["expected_revision_id"])

@@ -94,6 +94,7 @@ interface DocState {
   revisionId: string | null
   brief: DesignBrief | null
   setBrief: (brief: DesignBrief) => void
+  restoreRevision: (savedRevisionId: string, expectedRevisionId: string) => boolean
   pendingEdits: number
   projectJob: ProjectJob | null
   jobGeneration: number
@@ -207,6 +208,7 @@ let documentSignature: string | null = null
 let documentEpoch = 0
 let mutationSequence = 0
 const pendingMutations = new Map<string, number>()
+let pendingRestore: string | null = null
 type JobKind = 'solve' | 'animate' | 'compare_materials' | 'run_analysis'
 let activeJob: { id: string; kind: JobKind } | null = null
 let activeHttp: { context: HttpJob; controller: AbortController;
@@ -366,11 +368,27 @@ export const useDocStore = create<DocState>((set, get) => {
   const mutate = (msg: Record<string, unknown>) => {
     const id = requestId()
     pendingMutations.set(id, ++mutationSequence)
+    if (msg.type === 'restore_revision') pendingRestore = id
     if (!send({ ...msg, request_id: id })) {
       pendingMutations.delete(id)
+      if (pendingRestore === id) pendingRestore = null
       set({ errorMessage: 'Connect to a project before editing.' })
     }
     set({ pendingEdits: pendingMutations.size })
+  }
+
+  const forgetMutation = (id: string, accepted = false) => {
+    if (pendingRestore === id) {
+      pendingRestore = null
+      if (accepted) set({ errorMessage: null })
+    }
+    return pendingMutations.delete(id)
+  }
+
+  const restoreBlocksEdit = () => {
+    if (!pendingRestore) return false
+    set({ errorMessage: 'Wait for revision restoration to finish before editing.' })
+    return true
   }
 
   const beginJob = (kind: JobKind, params: Record<string, unknown>): boolean => {
@@ -412,6 +430,24 @@ export const useDocStore = create<DocState>((set, get) => {
       }
       invalidate()
       mutate({ type: 'set_brief', brief, expected_revision_id: get().revisionId })
+    },
+
+    restoreRevision: (savedRevisionId, expectedRevisionId) => {
+      const state = get()
+      if (!socket || socket.readyState !== WebSocket.OPEN || state.status !== 'connected' ||
+        !state.revisionId || state.revisionId !== expectedRevisionId) {
+        set({ errorMessage: 'The design changed or disconnected. Refresh the comparison before restoring.' })
+        return false
+      }
+      if (pendingMutations.size || projectBusy(state)) {
+        set({ errorMessage: 'Wait for the current edit or calculation before restoring a revision.' })
+        return false
+      }
+      set({ errorMessage: null })
+      // Keep valid current results if persistence is refused. A successful
+      // document acknowledgement invalidates them before applying new inputs.
+      mutate({ type: 'restore_revision', revision_id: savedRevisionId, expected_revision_id: expectedRevisionId })
+      return true
     },
 
     beginHttpJob: (kind) => {
@@ -501,7 +537,7 @@ export const useDocStore = create<DocState>((set, get) => {
           const ownMutation = ownSequence !== undefined
           // Old broadcasts must not roll a newer document backwards.
           if (msg.revision !== undefined && revision !== null && msg.revision < revision) {
-            if (msg.type === 'mesh') pendingMutations.delete(msg.request_id ?? '')
+            if (msg.type === 'mesh') forgetMutation(msg.request_id ?? '', true)
             set({ pendingEdits: pendingMutations.size })
             return
           }
@@ -513,13 +549,13 @@ export const useDocStore = create<DocState>((set, get) => {
           const changed = identityChanged || (msg.revision !== undefined
             ? revision !== null && msg.revision !== revision
             : nextSignature !== null && documentSignature !== null && nextSignature !== documentSignature)
-          if (changed && !ownMutation) {
+          if (changed && (!ownMutation || pendingRestore === msg.request_id)) {
             invalidate()
             set({ mesh: null })
           }
           if (msg.revision !== undefined) revision = msg.revision
           if (msg.type === 'document') set({ revisionId: msg.revision_id ?? null })
-          if (msg.type === 'mesh') pendingMutations.delete(msg.request_id ?? '')
+          if (msg.type === 'mesh') forgetMutation(msg.request_id ?? '', true)
           set({ documentRevision: revision, pendingEdits: pendingMutations.size })
           // A slider can have several acknowledgements in flight. Do not
           // replace its newest optimistic edit with an older acknowledgement.
@@ -553,7 +589,7 @@ export const useDocStore = create<DocState>((set, get) => {
         if (msg.type === 'error') {
           // An old failure must not stop a newer request's spinner.
           if (msg.request_id && msg.request_id !== activeJob?.id) {
-            if (!pendingMutations.delete(msg.request_id)) return
+            if (!forgetMutation(msg.request_id)) return
             set({ errorMessage: msg.message, pendingEdits: pendingMutations.size })
             return
           }
@@ -705,6 +741,7 @@ export const useDocStore = create<DocState>((set, get) => {
       revision = null
       documentSignature = null
       pendingMutations.clear()
+      pendingRestore = null
       documentEpoch++
       set((state) => ({ ...projectState(), status: 'disconnected', fitToken: state.fitToken + 1 }))
     },
@@ -777,6 +814,7 @@ export const useDocStore = create<DocState>((set, get) => {
     selectNode: (id) => set({ selectedNodeId: id }),
 
     setParam: (nodeId, key, value, commit) => {
+      if (restoreBlocksEdit()) return
       if (!get().nodes[nodeId]) return
       invalidate()
       set((state) => ({
@@ -788,19 +826,23 @@ export const useDocStore = create<DocState>((set, get) => {
       mutate({ type: 'set_param', node_id: nodeId, key, value, commit })
     },
     addNode: (nodeType, params, inputIds, name) => {
+      if (restoreBlocksEdit()) return
       invalidate()
       mutate({ type: 'add_node', node_type: nodeType, params, input_ids: inputIds, name, set_root: true })
     },
     setRootNode: (nodeId) => {
+      if (restoreBlocksEdit()) return
       invalidate()
       set({ rootId: nodeId })
       mutate({ type: 'set_root', node_id: nodeId })
     },
     undo: () => {
+      if (restoreBlocksEdit()) return
       invalidate()
       mutate({ type: 'undo' })
     },
     redo: () => {
+      if (restoreBlocksEdit()) return
       invalidate()
       mutate({ type: 'redo' })
     },

@@ -16,10 +16,15 @@ from threading import RLock
 from typing import Any, Dict, List, Optional
 
 from ..tree.document import Document
-from ..design_brief import SCHEMA_VERSION, check_schema
+from ..revisions import NamedRevision, RevisionConflict, compare_documents, revision_id
 
 PROJECTS_DIR = Path(__file__).resolve().parents[2] / "projects"
 _MAX_HISTORY = 100
+PROJECT_SCHEMA_VERSION = 2
+
+
+def _reject_nonfinite_json(value):
+    raise ValueError(f"non-finite JSON number {value!r} is not a saved input")
 
 
 class ProjectLoadError(ValueError):
@@ -139,6 +144,7 @@ class ProjectRecord:
         self.cancelled_requests: set[str] = set()
         self._history: List[str] = [document.to_json()]
         self._index = 0
+        self.named_revisions: tuple[NamedRevision, ...] = ()
         #: The most recent solve, or None. `_send_solve` used to compute the
         #: mesh and result, serialise them and drop both — while
         #: `strain_report` needs exactly `mesh.vertices`, `mesh.tets` and
@@ -175,7 +181,7 @@ class ProjectRecord:
         #: test machine.
         self.fitted_materials: Dict[str, "FittedMaterial"] = {}
 
-    def invalidate_solve(self) -> None:
+    def invalidate_solve(self, *, restored_revision_id: Optional[str] = None) -> None:
         """Drop the retained solve because the document no longer matches it.
 
         This is the whole risk in keeping one. A solve held past an edit is a
@@ -190,7 +196,7 @@ class ProjectRecord:
         scheme can.
         """
         self.revision += 1
-        self.revision_id = uuid.uuid4().hex
+        self.revision_id = restored_revision_id or uuid.uuid4().hex
         self.last_solve = None
         self.last_report = None
         # Every kind, not just the most recent one. A per-kind store makes it
@@ -275,17 +281,100 @@ class ProjectStore:
 
     @_locked
     def save(self, project_id: str) -> None:
-        path = self._path(project_id)
+        self._path(project_id)
         record = self._records[project_id]
-        payload = {"schema_version": SCHEMA_VERSION, "name": record.name,
-                   "revision_id": record.revision_id,
-                   "document": json.loads(record.document.to_json())}
+        self._write(project_id, self._payload(record))
+
+    @staticmethod
+    def _payload(record, *, document=None, identity=None, revisions=None):
+        return {"schema_version": PROJECT_SCHEMA_VERSION, "name": record.name,
+                   "revision_id": identity if identity is not None else record.revision_id,
+                   "document": json.loads((document if document is not None else record.document).to_json()),
+                   "revisions": [item.to_dict() for item in
+                                 (revisions if revisions is not None else record.named_revisions)]}
+
+    def _write(self, project_id, payload):
+        """Replace the envelope before publishing any staged in-memory changes."""
+        path = self._path(project_id)
         temporary = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
         try:
-            temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            temporary.write_text(json.dumps(payload, indent=2, allow_nan=False), encoding="utf-8")
             temporary.replace(path)
         finally:
             temporary.unlink(missing_ok=True)
+
+    @staticmethod
+    def _expected(record, expected):
+        revision_id(expected)
+        if expected != record.revision_id:
+            raise RevisionConflict("the design revision changed; refresh before saving or restoring a revision")
+
+    @staticmethod
+    def _saved(record, identity):
+        revision_id(identity)
+        for saved in record.named_revisions:
+            if saved.id == identity:
+                return saved
+        raise KeyError("saved revision not found")
+
+    @_locked
+    def revisions(self, project_id):
+        record = self.get(project_id)
+        return {"revision_id": record.revision_id,
+                "revisions": [item.metadata() for item in reversed(record.named_revisions)]}
+
+    @_locked
+    def save_revision(self, project_id, name, expected):
+        record = self.get(project_id)
+        self._expected(record, expected)
+        saved = NamedRevision.capture(record.document, record.revision_id, name)
+        revisions = (*record.named_revisions, saved)
+        self._write(project_id, self._payload(record, revisions=revisions))
+        record.named_revisions = revisions
+        return saved.metadata()
+
+    @_locked
+    def compare_revisions(self, project_id, base, target="current"):
+        record = self.get(project_id)
+        before = self._saved(record, base)
+        if target == "current":
+            target_metadata = {"id": "current", "name": "Current design", "source_revision_id": record.revision_id}
+            after = record.document.to_json()
+        else:
+            saved = self._saved(record, target)
+            target_metadata, after = saved.metadata(), saved.document_json
+        return {"revision_id": record.revision_id, "base": before.metadata(), "target": target_metadata,
+                "changes": compare_documents(before.document_json, after)}
+
+    @_locked
+    def revision_source(self, project_id, identity):
+        return json.dumps(self._saved(self.get(project_id), identity).to_dict(), indent=2, allow_nan=False)
+
+    @_locked
+    def restore_revision(self, project_id, identity, expected):
+        record = self.get(project_id)
+        self._expected(record, expected)
+        saved = self._saved(record, identity)
+        restored = Document.from_json(saved.document_json)
+        backup = NamedRevision.capture(record.document, record.revision_id,
+                                       f"Before restoring {saved.name}", automatic=True)
+        revisions = (*record.named_revisions, backup)
+        fresh_identity = uuid.uuid4().hex
+        # Include uncommitted slider previews, which may not be in the undo
+        # stack. Immediate undo must return the exact document being replaced.
+        history = record._history[:record._index + 1]
+        before = record.document.to_json()
+        if history[-1] != before:
+            history.append(before)
+        history.append(restored.to_json())
+        history = history[-_MAX_HISTORY:]
+        self._write(project_id, self._payload(record, document=restored,
+                                              identity=fresh_identity, revisions=revisions))
+        record.document = restored
+        record.named_revisions = revisions
+        record._history, record._index = history, len(history) - 1
+        record.invalidate_solve(restored_revision_id=fresh_identity)
+        return backup.metadata()
 
     @_locked
     def delete(self, project_id: str) -> None:
@@ -300,11 +389,21 @@ class ProjectStore:
         if not path.exists():
             raise FileNotFoundError(project_id)
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"), parse_constant=_reject_nonfinite_json)
+            # JSON's finite-looking exponent 1e400 also becomes infinity;
+            # parse_constant alone only rejects NaN/Infinity spellings.
+            json.dumps(data, allow_nan=False)
             if not isinstance(data, dict):
                 raise ValueError("project must be an object")
-            check_schema(data.get("schema_version", SCHEMA_VERSION), "project")
-            if set(data) - {"schema_version", "name", "document", "revision_id"}:
+            version = data.get("schema_version", 1)
+            if type(version) is not int or version not in (1, PROJECT_SCHEMA_VERSION):
+                raise ValueError(f"unsupported project schema version {version!r}; supported versions are 1 and 2")
+            allowed = {"schema_version", "name", "document", "revision_id"}
+            if version == PROJECT_SCHEMA_VERSION:
+                allowed.add("revisions")
+                if "revision_id" not in data or "revisions" not in data:
+                    raise ValueError("version 2 project needs revision identity and saved revisions")
+            if set(data) - allowed:
                 raise ValueError("project contains unsupported fields")
             if not isinstance(data.get("name"), str):
                 raise ValueError("project name must be text")
@@ -315,6 +414,13 @@ class ProjectStore:
                 if not isinstance(revision_id, str) or re.fullmatch(r"[0-9a-f]{32}", revision_id) is None:
                     raise ValueError("invalid design revision identity")
                 record.revision_id = revision_id
+            snapshots = data.get("revisions", [])
+            if not isinstance(snapshots, list):
+                raise ValueError("saved revisions must be a list")
+            record.named_revisions = tuple(NamedRevision.from_dict(item) for item in snapshots)
+            identities = [item.id for item in record.named_revisions]
+            if len(set(identities)) != len(identities):
+                raise ValueError("duplicate saved revision identity")
         except (ValueError, KeyError, TypeError, RecursionError, OSError) as exc:
             raise ProjectLoadError(project_id, exc) from exc
         self._records[project_id] = record
@@ -323,7 +429,7 @@ class ProjectStore:
             # load so reading the same project after restart cannot mint another.
             try:
                 self.save(project_id)
-            except OSError as exc:
+            except (OSError, ValueError, TypeError, OverflowError) as exc:
                 self._records.pop(project_id, None)
                 raise ProjectLoadError(project_id, exc) from exc
 

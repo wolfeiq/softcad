@@ -4353,7 +4353,7 @@
       "kind": "feature",
       "title": "Save named revisions with comparison and restoration",
       "why": "Completion plan P1 and readiness S2.5/X.1 follow #313 durable current identity. Add persisted named document snapshots, list/inspect revision metadata and geometry/brief differences, and restore a selected snapshot as a new current revision through core/API/UI. Retain original snapshots, current edits, existing session undo and all features. Check stale admission, restart persistence, schema recovery, cancellation/results invalidation and no silent parameter loss. Branching and material-batch lineage remain subsequent acceptance work; #310 full release validation debt still applies.",
-      "status": "todo",
+      "status": "in_progress",
       "source": "plan"
     },
     {
