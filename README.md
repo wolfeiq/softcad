@@ -1,6 +1,6 @@
 # softcad — a general-purpose CAD tool for soft robotics
 
-Status: **M0–M5 implemented; swimmer flotation workflow available.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js editor, material fields, solver tiers, rod mode, and fabrication tools have 2868 collected tests (2669 default, 199 marked `slow`/`solve`). Collection is not a passing release gate or a guarantee of physical accuracy; use each result's qualification and measured fidelity envelope. Current validation and remaining release checks are recorded in `WORKLOG.md`.
+Status: **M0–M5 implemented; swimmer flotation workflow available.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js editor, material fields, solver tiers, rod mode, and fabrication tools have 2890 collected tests (2691 default, 199 marked `slow`/`solve`). Collection is not a passing release gate or a guarantee of physical accuracy; use each result's qualification and measured fidelity envelope. Current validation and remaining release checks are recorded in `WORKLOG.md`.
 
 Two things named in the architecture below are **not built**, and are listed here so the status line above is not read as covering them:
 
@@ -31,9 +31,16 @@ cd frontend && npm run check               # tier, project lifecycle, API routin
 cd frontend && npm run build               # tsc -b + production bundle
 
 # tests + the M0 scripted demo
-python -m pytest tests/                      # fast tier; add --override-ini "addopts=" for all tests
+python scripts/default_gate.py --plan        # collection only; freeze default-tier manifest
+python scripts/default_gate.py --run         # serial groups; resume only matching inputs
 python examples/gripper_finger.py            # writes a watertight gripper_finger.stl
 ```
+
+Stop the backend and other Python workers before running numerical tests. The
+default runner refuses competing Python processes, pins numerical thread counts
+to one, and reports skipped/expected-failure outcomes separately. See
+[default-gate usage and recovery](docs/DEFAULT_GATE.md). This default tier does
+not replace the frontend checks, gripper demo or separate slow/solve validation.
 
 `uv sync` installs the pinned set in `uv.lock`. `uv pip install -e ".[dev]"`
 still works and resolves fresh instead, which is useful for checking whether a

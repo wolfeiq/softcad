@@ -1005,12 +1005,19 @@
       "seq": 70,
       "front": false,
       "kind": "fix",
-      "title": "The gate cannot run as one pytest process on this laptop, and LOOP.md still says to",
-      "why": "LOOP.md step 4 gives the gate as `python -u -m pytest -q -rf` in one process. That has now been killed by the OS for low memory three times in four attempts, at 66%, 72% and inside the test_api.py chunk -- each time with no test failure and roughly 6 GB free, so it is peak footprint in a single process rather than exhaustion or a leak. Splitting the 86 test files across three interleaved pytest invocations fixed it twice (4:03 / 1:58 / 5:14), then stopped being enough when this cycle added five tests: the heavy chunk had to be split again into 1:38 + 3:41. That is a gate shape that degrades as the suite grows, which matters for an unattended loop -- a killed gate mid-cycle leaves work uncommitted and looks identical to a crash. Worth making the chunking the documented gate with a file-count or duration budget per process, rather than something each cycle rediscovers. The sum is the useful cross-check: chunk totals must add to the fast count the README states (1302 this cycle), or a chunk silently skipped files.",
-      "status": "todo",
+      "title": "Add a bounded serial default-gate runner with identity-checked resumable checkpoints",
+      "why": "Historical single-process memory failures motivated this task, but its file and test counts no longer describe the suite. Check in a serial default-gate runner that fixes an explicit test manifest and stable bounded groups, records source/dependency/interpreter identity, writes recoverable atomic checkpoints and per-group logs, and refuses resume after relevant inputs change. Require complete selected-test accounting and successful child execution; missing or changed tests, errors and incomplete output must not become a passing gate, and skipped tests must remain explicitly reported. Update default-gate documentation to use the runner while preserving separate frontend, gripper and slow/solve checks. Verify orchestration with controlled child processes while the external numerical worker occupies the slot; full numerical execution remains pending under #310. No new CI or remote publication is required.",
+      "status": "in_progress",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "Killed runs this session: bu2xmu6t9 (66%, no failures), bxbdafn1t (72%, no failures), bcy3svsnl (during chunk 3, chunks 1-2 green). Machine state at the second kill: 16088 MB total, 6222 MB free, largest process 601 MB (Memory Compression), no stray python processes. Successful shapes: 3 chunks = 416 + 477 + 404; after this cycle's additions, 3 chunks with the third split = 416 + 477 + 124 + 285 = 1302."
+      "evidence": "Killed runs this session: bu2xmu6t9 (66%, no failures), bxbdafn1t (72%, no failures), bcy3svsnl (during chunk 3, chunks 1-2 green). Machine state at the second kill: 16088 MB total, 6222 MB free, largest process 601 MB (Memory Compression), no stray python processes. Successful shapes: 3 chunks = 416 + 477 + 404; after this cycle's additions, 3 chunks with the third split = 416 + 477 + 124 + 285 = 1302.",
+      "revisions": [
+        {
+          "title": "The gate cannot run as one pytest process on this laptop, and LOOP.md still says to",
+          "why": "LOOP.md step 4 gives the gate as `python -u -m pytest -q -rf` in one process. That has now been killed by the OS for low memory three times in four attempts, at 66%, 72% and inside the test_api.py chunk -- each time with no test failure and roughly 6 GB free, so it is peak footprint in a single process rather than exhaustion or a leak. Splitting the 86 test files across three interleaved pytest invocations fixed it twice (4:03 / 1:58 / 5:14), then stopped being enough when this cycle added five tests: the heavy chunk had to be split again into 1:38 + 3:41. That is a gate shape that degrades as the suite grows, which matters for an unattended loop -- a killed gate mid-cycle leaves work uncommitted and looks identical to a crash. Worth making the chunking the documented gate with a file-count or duration budget per process, rather than something each cycle rediscovers. The sum is the useful cross-check: chunk totals must add to the fast count the README states (1302 this cycle), or a chunk silently skipped files.",
+          "reason": "Triage: historical86file/1302test figures are obsolete; current139files and2669default tests, ignored dynamic eight-file runner has no identity-checked resume."
+        }
+      ]
     },
     {
       "id": 71,
@@ -4327,7 +4334,7 @@
       "source": "auditor",
       "severity": "medium",
       "evidence": "frontend/src/components/FabricationChecks.tsx uses local busy/setBusy and onBusyChange; RodPanel and Toolbar consult only useDocStore solving/animating/analysisRunning; export.py wall/shrinkage handlers do not acquire the WebSocket worker guard.",
-      "blocked_why": "Shared coordinator implemented; focused current real mass/components/fabrication/exports gates pass. Default coverage: group1 187pass, correctedgroup2 146pass, group3 221pass. Group4 two historical sampling fixtures repaired under #329: focused28pass1deselected, mutations6behaviorfailures. Full group4+ rerun refused by slotguard because unrelated wave-mission worker PID11884 started; leave it untouched. Still pending defaultgroups4-17, gripper/broader slow-solve baseline, live saved mold/channel acceptance and browser destination verification for OBJ (dispatch200 verified). Physical validation separate."
+      "blocked_why": "Shared coordination is implemented; full current-source numerical release validation remains incomplete. Historical dynamic groups1-3 passed at earlier source states, but later source/test additions invalidate combining those results into a current full gate. #70 now supplies an exact source-bound manifest: rerun the current default tier, gripper and slow/solve checks after the unrelated numerical worker finishes. Real saved mold/channel/compensation and DLP geometry acceptance, OBJ browser destination acceptance and physical measurements remain separate pending gates. Do not stop or overlap the external worker."
     },
     {
       "id": 311,
@@ -4606,7 +4613,7 @@
       "kind": "feature",
       "title": "Save measured printer calibration and export revision-pinned grayscale-DLP slices",
       "why": "P4 and the readiness fabrication reachability inventory require a usable printer calibration workflow; S9.13 needs durable regeneration provenance. Current grayscale volume export is API-only with raw arrays and no durable calibration provenance. Add explicit printer, resin, process and source identity, raw paired modulus/grayscale CSV with declared Pa/kPa/MPa, strict positive finite unique modulus and integer 0..255 validation, and saved document inputs participating in Undo, revisions and variants. Extend fabrication schema explicitly while preserving historical versions and draft/mold siblings. Add import/review/save UI and shared-job saved export with exact calibration inputs, content hash and admitted revision manifest. Never invent a curve or promote user-declared measured data to physical validation. Refuse sampled moduli outside the saved calibration range and keep legacy label/volume paths available. Use tiny controlled-grid and protocol checks while the unrelated numerical worker occupies the slot; real sampling, printer compatibility and physical measurements remain separate acceptance gates. This is the next executable feature after #331 and #68 fixes; #6, #311 and #312 require the unavailable heavy numerical slot.",
-      "status": "in_progress",
+      "status": "done",
       "source": "completion-plan-P4",
       "revisions": [
         {
@@ -4614,7 +4621,9 @@
           "why": "P4 and readiness S9.6 require a usable printer calibration workflow; current grayscale volume export is API-only with raw arrays and no durable provenance. Add explicit printer, resin, process and source identity, raw paired modulus/grayscale CSV with declared Pa/kPa/MPa, strict positive finite unique modulus and integer 0..255 validation, and saved document inputs participating in Undo, revisions and variants. Extend fabrication schema explicitly while preserving historical versions and draft/mold siblings. Add import/review/save UI and shared-job saved export with exact calibration inputs, content hash and admitted revision manifest. Never invent a curve or promote user-declared measured data to physical validation. Refuse sampled moduli outside the saved calibration range and keep legacy label/volume paths available. Use tiny controlled-grid and protocol checks while the unrelated numerical worker occupies the slot; real sampling, printer compatibility and physical measurements remain separate acceptance gates. This is the next executable feature after #331 and #68 fixes; #6, #311 and #312 require the unavailable heavy numerical slot.",
           "reason": "Correct ledger reference: S9.6 is insert fixturing; printer workflow is in P4 and the fabrication reachability inventory, with regeneration tracked in S9.13."
         }
-      ]
+      ],
+      "commit": "5da0313",
+      "done_seq": 114
     }
   ]
 }

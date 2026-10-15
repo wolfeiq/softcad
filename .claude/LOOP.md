@@ -216,18 +216,21 @@ Rule 9 is the gate before every commit:
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export SOLVE_FAILURE_LOG=/tmp/failures.tsv
 
-python -u -m pytest -q -rf              # ~9 min, must be green
+python scripts/default_gate.py --plan  # collection only; frozen manifest
+python scripts/default_gate.py --run   # serial bounded groups; matching-input resume
 python examples/gripper_finger.py
 cd frontend && npm run build && npm run lint && npm run check
 ```
 
-**The three thread variables are part of the gate, not advice.** Nothing in the
-repo sets them — no conftest, no pyproject entry — so a gate block that omits
-them runs the nine-minute suite multi-threaded on a laptop that has crashed
-doing exactly that, and a crash there strands the loop for the rest of the
-night. `SOLVE_FAILURE_LOG` is what makes a killed run still name what failed;
-`conftest.py` appends to it the instant a test fails, because pytest writes its
-summary only at session end.
+**The three thread variables are part of the gate, not advice.** The default
+runner sets them for its children; retain them for separate examples and
+slow/solve checks. Keep the numerical machine exclusive: the runner refuses
+other Python processes but cannot prevent a worker starting after its snapshot.
+Its probe writes each test phase; the runner writes atomic group checkpoints
+under `.solve-tier`.
+The runner removes inherited `SOLVE_*` settings to prevent accidental sharding;
+`SOLVE_FAILURE_LOG` remains useful for separate direct pytest runs. See
+`docs/DEFAULT_GATE.md` for identity checks, skipped outcomes and recovery.
 
 Every new capability needs a test that drives it **over the wire** — a
 WebSocket message or an HTTP route — not at the Python layer. A capability that

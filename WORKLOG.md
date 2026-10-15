@@ -12096,3 +12096,50 @@ Collection-only refresh reports 2,868 total tests, 2,669 default and 199
 excluded slow/solve tests; README now matches. Logs are
 .solve-tier/dlp332-collection-{all,default}.log. Collection executed no tests
 and is not release validation.
+
+## 2026-10-15 — #70 bounded default-gate evidence
+
+Infrastructure cycle; no new product-facing capability. Added a checked-in
+serial default-tier runner and pytest phase-evidence plugin. Plans freeze exact
+node IDs, file groups, repository source and selected runtime identity. Atomic
+checkpoints resume only verified completed prefixes with matching inputs and
+collection. A conservative process guard refuses other Python workers; it does
+not kill workers or prevent a new process starting after inspection. Defaults
+bound each child to eight whole files, not a guaranteed memory/time budget.
+
+Updated README and LOOP to use the runner while retaining frontend, gripper
+and slow/solve gates. Documentation distinguishes selected-group completion
+from all tests passing without skips, and records ignored-file/dependency-byte
+identity limitations. Independent precommit review found unchanged symlink
+targets could hide source edits; source symlinks are now explicitly refused.
+
+Validation: 22 nonnumerical runner tests passed in 2.54s, including actual tiny
+pytest subprocesses for pass/skip/xfail/xpass, module collection skips and
+manifest mismatch refusal before a test body. Controlled orchestration covers
+interruption/resume, changed collection/source, corrupt reports, existing locks,
+atomic replacement failure and archived fresh plans. Three in-memory mutations
+(disabled identity check, accepted missing teardown, disabled process guard)
+each caused one behavioral failure and zero setup/collection errors. Logs:
+.solve-tier/default70-protocol.log and default70-mutation-{identity,phases,guard}.log.
+An earlier 21-test run passed; initial controlled fixtures were corrected to
+write the collection JSON after the runner added collection-skip accounting.
+
+Collection-only execution reports 2,890 total tests and the real runner planned
+2,691 default tests in 18 groups, leaving 199 slow/solve tests outside this gate.
+Logs: .solve-tier/default70-collection-all.log and default70-plan.log. No real
+numerical group was run. Updating documentation invalidates that initial plan;
+a fresh final manifest was collected in default70-plan-final.log. A later
+status check in the escalated execution environment correctly refused reuse:
+source files matched, but PATH and discovered distribution versions differed
+from the sandboxed planning environment. Planning evidence is environment-specific.
+README counts are collection, not passes. A live process-guard-only call refused
+the other Python workers, including the unrelated PID 11884; it launched no
+numerical child (.solve-tier/default70-live-guard.log).
+
+The independent postcommit audit of #332 (5da0313) returned no findings.
+Full current-source default, gripper and slow/solve validation remains open
+under #310. Earlier dynamic groups passed at older source states and cannot be
+combined into a current full gate after subsequent source/test additions.
+Real saved mold/channel/compensation and DLP geometry acceptance, OBJ browser
+destination acceptance and physical measurements remain separate open work.
+The broader plan is incomplete; no readiness row is promoted by runner tests.

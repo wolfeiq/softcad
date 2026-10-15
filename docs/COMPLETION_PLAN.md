@@ -51,6 +51,13 @@ The table gives the order to start work, not a demand to serialize every milesto
 6. **Reconcile the old queue.** Reproduce high-severity findings first, close duplicates against actual commits, and retain unresolved evidence. Do not let minor audit wording tasks indefinitely displace product delivery. Keep a feature-access inventory covering guided and advanced UI, API and Python paths.
 7. **Refresh the validation baseline.** Run default tests in bounded serial batches as needed, then the resumable full solve/slow validation explicitly for numerical readiness. Record commit, environment, selected tests, skips and results; old passing counts do not validate new code. This full baseline is a prerequisite for the already-approved fTetWild migration (#6), followed by equivalent tests and remeasurement of accuracy envelopes. Check the actual dependency licences when executing the migration; do not remove working Tier 2 first.
 
+The #70 validation runner freezes default-tier node IDs, serial file groups
+and source/runtime identity, with recoverable checkpoints and explicit skipped
+outcomes. This supplies validation infrastructure only: collection and runner
+regressions do not complete the current-source numerical release gate (#310).
+Historical partial batches cannot be combined across later source changes.
+See `DEFAULT_GATE.md` and `WORKLOG.md` for usage and remaining acceptance.
+
 ## P1 — connect the stages with persistent design data
 
 The #313 foundation adds a versioned, editable design brief and durable current-input revision identity. Describe preserves its structured intent, legacy projects retain unknown requirements, and saved water/depth feed existing static checks with explicit overrides. Jobs, results and export responses carry the input identity. The #314 increment adds persistent named document checkpoints, feature/brief differences, original JSON download and restoration with an automatic backup of replaced inputs. The #316 increment adds independent named editable variants, comparison, guarded head downloads and switching that preserves outgoing inputs and per-variant session Undo. These establish persistence and stale-result protection; automatic merging, batch identity, target-shape imports and physical environment models remain open. Validation and remaining release gates are recorded in `WORKLOG.md`.
