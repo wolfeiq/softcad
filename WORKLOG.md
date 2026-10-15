@@ -10898,3 +10898,11 @@ and `report-315-mutation.log`. Collection is 2,128 total, 1,933 default and 195
 marked slow/solve (`report-315-collection.log`); full release validation remains
 pending under #310. No frontend code changed after its passing #313 gates.
 Independent source review of this repair found no remaining actionable issue.
+
+Postcommit reconciliation for #315: claim check CLEAR; implementation commit
+`bad246b`; independent postcommit audit returned `[]`. Queue #315 is done.
+The local development backend was restarted with the repaired route; the UI
+reconnected and the saved #313 brief retained its values and revision identity.
+#314 remains the next non-numerical feature foundation. #310 remains blocked
+only for its outstanding full numerical release validation; do not reuse its
+old partial batch as validation for the changed source. Nothing was pushed.

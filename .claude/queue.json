@@ -4363,10 +4363,12 @@
       "kind": "fix",
       "title": "Capture report selection and revision validation atomically",
       "why": "Postcommit audit d7f1eb3: synchronous report export checks requested identity A, then can select a newer retained report B after concurrent WebSocket edit and analysis. Final guard compares selected B only with current B and permits wrong-input download. Capture identity/report coherently or validate selected report against requested identity; add a deterministic wire regression.",
-      "status": "in_progress",
+      "status": "done",
       "source": "auditor",
       "severity": "medium",
-      "evidence": "softcad/api/export.py export_report: check_revision precedes retained report selection; publication guard compares only report provenance/current record."
+      "evidence": "softcad/api/export.py export_report: check_revision precedes retained report selection; publication guard compares only report provenance/current record.",
+      "commit": "bad246b",
+      "done_seq": 95
     }
   ]
 }
