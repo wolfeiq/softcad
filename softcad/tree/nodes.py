@@ -11,9 +11,9 @@ or constant-section runs.
 Both compile to the same `Field`, so a part can mix them freely and the
 solver never learns which is which.
 
-Shell adds a centered band around an input field's surface. Patterns remain
-available in the ops layer; pattern and general edge-fillet tree nodes are
-not implemented here.
+Shell adds a centered band around an input field's surface. Linear and
+circular patterns repeat geometry and its material coordinates. General
+edge-fillet tree nodes are not implemented here.
 """
 
 from __future__ import annotations
@@ -316,6 +316,156 @@ class ShellNode(FeatureNode):
         return tag(ops.shell(input_fields[0], self.params["thickness"]), self.id)
 
 
+def _pattern_number(value, label):
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
+        raise ValueError(f"{label} must be a finite number")
+    try:
+        value = float(value)
+    except (ValueError, OverflowError):
+        raise ValueError(f"{label} must be a finite number") from None
+    if not math.isfinite(value):
+        raise ValueError(f"{label} must be a finite number")
+    return value
+
+
+def _pattern_float32(value, label):
+    value = _pattern_number(value, label)
+    limits = np.finfo(np.float32)
+    if value and not float(limits.tiny) <= abs(value) <= float(limits.max):
+        raise ValueError(f"{label} must be zero or within the normal float32 range")
+    return value
+
+
+def _pattern_vector(value, label):
+    if (not isinstance(value, (list, tuple, np.ndarray))
+            or np.ndim(value) != 1 or len(value) != 3):
+        raise ValueError(f"{label} must be a finite 3-vector")
+    return [_pattern_float32(component, label) for component in value]
+
+
+# Conservative interactive work budget, not a measured RAM or geometry limit.
+# Standalone ops kernels remain uncapped. Shared edges count every evaluation.
+PATTERN_WORK_LIMIT = 64
+
+
+def _pattern_work(node, overrides=None):
+    params = (overrides or {}).get(node.id, node.params)
+    count = (ops._pattern_count(params.get("count"))
+             if node.node_type in ("LinearPattern", "CircularPattern") else 1)
+    if count > PATTERN_WORK_LIMIT:
+        raise ValueError(f"Pattern exceeds the interactive budget of {PATTERN_WORK_LIMIT} "
+                         "expanded leaf-work units; reduce counts or source complexity")
+    work = 0 if node.inputs else 1
+    for child in node.inputs:
+        work += _pattern_work(child, overrides)
+        if work * count > PATTERN_WORK_LIMIT:
+            raise ValueError(f"Pattern exceeds the interactive budget of {PATTERN_WORK_LIMIT} "
+                             "expanded leaf-work units; reduce counts or source complexity")
+    return work * count
+
+
+def validate_pattern_graph(node, overrides=None, edited_id=None):
+    """Bound every authored graph containing a pattern, including a union root.
+
+    Unused branches are separate graphs. An unrelated large non-pattern
+    branch does not become restricted merely because the document has a
+    pattern elsewhere. No geometry is evaluated by this check.
+    """
+    has_pattern, affected = False, edited_id is None
+    seen, stack = set(), [node]
+    while stack:
+        current = stack.pop()
+        if current.id in seen:
+            continue
+        seen.add(current.id)
+        has_pattern |= current.node_type in ("LinearPattern", "CircularPattern")
+        affected |= current.id == edited_id
+        stack.extend(current.inputs)
+    if has_pattern and affected:
+        _pattern_work(node, overrides)
+
+
+class _PatternNode(FeatureNode):
+    """Geometry-only repetition; typed conditions/insert metadata cannot move yet."""
+
+    def validate(self, params=None) -> None:
+        if len(self.inputs) != 1:
+            raise ValueError(f"{self.node_type} requires exactly one geometry input")
+        params = self.params if params is None else params
+        ops._pattern_count(params.get("count"))
+        _pattern_work(self, {self.id: params})
+        seen, stack = set(), list(self.inputs)
+        while stack:
+            node = stack.pop()
+            if node.id in seen:
+                continue
+            seen.add(node.id)
+            if hasattr(node, "boundary_condition") or hasattr(node, "inclusion"):
+                raise ValueError(
+                    f"{self.node_type} cannot repeat {node.node_type} metadata. "
+                    "Pattern the geometry first, then apply supports/loads; "
+                    "repeated rigid inclusions need per-instance metadata support."
+                )
+            stack.extend(node.inputs)
+
+    def instance_points(self, points):
+        """The same source coordinate map used by the compiled Field."""
+        raise NotImplementedError
+
+
+class LinearPatternNode(_PatternNode):
+    node_type = "LinearPattern"
+
+    def validate(self, params=None) -> None:
+        super().validate(params)
+        params = self.params if params is None else params
+        direction = _pattern_vector(params.get("direction"), "Pattern direction")
+        if not math.hypot(*direction):
+            raise ValueError("Pattern direction must be nonzero")
+        spacing = _pattern_float32(params.get("spacing"), "Pattern spacing")
+        # Check the furthest authored offset before JAX builds its array.
+        try:
+            extent = spacing * (params["count"] - 1)
+        except OverflowError:
+            raise ValueError("Pattern offset exceeds the float32 coordinate range") from None
+        _pattern_float32(extent, "Pattern offset")
+
+    def instance_points(self, points):
+        self.validate()
+        return ops._linear_pattern_points(
+            self.params["direction"], self.params["spacing"], self.params["count"])(points)
+
+    def compile(self, input_fields: List[Field]) -> Field:
+        self.validate()
+        if len(input_fields) != 1:
+            raise ValueError("LinearPattern requires exactly one compiled geometry input")
+        return tag(ops.linear_pattern(input_fields[0], self.params["direction"],
+                                     self.params["spacing"], self.params["count"]), self.id)
+
+
+class CircularPatternNode(_PatternNode):
+    node_type = "CircularPattern"
+
+    def validate(self, params=None) -> None:
+        super().validate(params)
+        params = self.params if params is None else params
+        _pattern_vector(params.get("center"), "Pattern center")
+        if params.get("axis") not in ("x", "y", "z"):
+            raise ValueError("Pattern axis must be x, y or z")
+
+    def instance_points(self, points):
+        self.validate()
+        return ops._circular_pattern_points(
+            self.params["count"], self.params["center"], self.params["axis"])(points)
+
+    def compile(self, input_fields: List[Field]) -> Field:
+        self.validate()
+        if len(input_fields) != 1:
+            raise ValueError("CircularPattern requires exactly one compiled geometry input")
+        return tag(ops.circular_pattern(input_fields[0], self.params["count"],
+                                       self.params["center"], self.params["axis"]), self.id)
+
+
 class MaterialAssignNode(FeatureNode):
     """Attach one material to everything its input describes."""
 
@@ -400,6 +550,13 @@ class _BoundaryConditionNode(FeatureNode):
     same tree (rather than in a side channel) is what lets a selector be
     re-evaluated after any upstream parameter edit, and what lets both
     solver tiers read the same list."""
+
+    def validate(self, params=None) -> None:
+        params = self.params if params is None else params
+        selector = params.get("selector_params", {})
+        if params.get("selector_kind") == "provenance" and "occurrence_path" in selector:
+            from .provenance import validate_occurrence_path
+            validate_occurrence_path(selector["occurrence_path"])
 
     def compile(self, input_fields: List[Field]) -> Field:
         (geometry,) = input_fields
@@ -604,6 +761,8 @@ NODE_TYPES = {
     "Boolean": BooleanNode,
     "SmoothUnion": SmoothUnionNode,
     "Shell": ShellNode,
+    "LinearPattern": LinearPatternNode,
+    "CircularPattern": CircularPatternNode,
     "MaterialAssign": MaterialAssignNode,
     "MaterialGradient": MaterialGradientNode,
     "RigidInclusion": RigidInclusionNode,

@@ -1,3 +1,5 @@
+export interface OccurrenceStep { pattern_id: string; index: number }
+
 export type ParamValue =
   | number
   | string

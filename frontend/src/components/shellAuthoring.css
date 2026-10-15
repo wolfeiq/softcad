@@ -7,3 +7,8 @@
 .shell-authoring button { padding: 8px 10px; border: 1px solid #638774; border-radius: 5px; background: #254437; color: #d2f1e4; font: inherit; }
 .shell-authoring :is(input, select, button):disabled { opacity: .5; cursor: not-allowed; }
 .shell-error { color: #ffd29c; font-size: 12px; line-height: 1.5; margin: 8px 0; }
+.pattern-vector { min-width: 0; font-size: 12px; }
+.pattern-vector .shell-controls { margin: 5px 0 0; }
+.pattern-vector input { width: 90px; }
+.pattern-parameter { padding: 6px 0; border-top: 1px solid #3b5665; }
+.shell-authoring > button + button { margin-left: 8px; }

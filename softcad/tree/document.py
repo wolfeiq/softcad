@@ -17,7 +17,7 @@ from typing import Dict, List, Optional, Set
 
 from ..fields.core import Field
 from .node import FeatureNode
-from .nodes import NODE_TYPES
+from .nodes import NODE_TYPES, validate_pattern_graph
 
 
 class Document:
@@ -56,6 +56,7 @@ class Document:
 
     def add(self, node: FeatureNode, set_root: bool = True) -> str:
         node.validate()
+        validate_pattern_graph(node)
         self._nodes[node.id] = node
         self._order.append(node.id)
         self._dirty.add(node.id)
@@ -70,7 +71,10 @@ class Document:
 
     def set_param(self, node_id: str, key: str, value) -> None:
         node = self._nodes[node_id]
-        node.validate({**node.params, key: value})
+        proposed = {**node.params, key: value}
+        node.validate(proposed)
+        for dependent in self._nodes.values():
+            dependent.validate_dependency_edit(node_id, proposed)
         node.params[key] = value
         self._mark_dirty(node_id)
 
@@ -92,9 +96,10 @@ class Document:
         return self._compile(node_id)
 
     def _compile(self, node_id: str) -> Field:
+        node = self._nodes[node_id]
+        validate_pattern_graph(node)
         if node_id not in self._dirty and node_id in self._cache:
             return self._cache[node_id]
-        node = self._nodes[node_id]
         input_fields = [self._compile(inp.id) for inp in node.inputs]
         # Library nodes warn about their own design limits while compiling —
         # `actuators.gripper()` says outright that its fingers will not close,

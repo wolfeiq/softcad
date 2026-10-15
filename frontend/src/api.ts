@@ -1,4 +1,4 @@
-import type { MaterialPreset, NamedRevision, ProjectSummary, RevisionComparison, RevisionList, VariantComparison, VariantList } from './types'
+import type { MaterialPreset, NamedRevision, OccurrenceStep, ProjectSummary, RevisionComparison, RevisionList, VariantComparison, VariantList } from './types'
 
 export async function listMaterials(): Promise<MaterialPreset[]> {
   const resp = await fetch('/materials')
@@ -54,17 +54,19 @@ export interface PickResult {
    *  answers confidently for such a point, so the caller ignores it rather
    *  than the server inventing a refusal for a legitimate query. */
   inside: boolean
+  occurrence_path?: OccurrenceStep[]
+  revision_id?: string
 }
 
 /** Which feature-tree node a picked point belongs to.
  *
  *  Resolved server-side: it compares the leaf geometry fields, which the
  *  browser does not have. */
-export async function pickFeature(projectId: string, point: [number, number, number]): Promise<PickResult> {
+export async function pickFeature(projectId: string, point: [number, number, number], expectedRevisionId?: string | null): Promise<PickResult> {
   const resp = await fetch(`/projects/${projectId}/pick`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ point }),
+    body: JSON.stringify({ point, ...(expectedRevisionId ? { expected_revision_id: expectedRevisionId } : {}) }),
   })
   if (!resp.ok) throw new Error(`POST /projects/${projectId}/pick: ${resp.status}`)
   return resp.json()

@@ -71,10 +71,11 @@ class PickRequest(BaseModel):
     """A point in the part, from a viewport click."""
 
     point: List[float]
+    expected_revision_id: StrictStr | None = None
 
 
 @router.post("/{project_id}/pick")
-def pick_feature(project_id: str, body: PickRequest):
+async def pick_feature(project_id: str, body: PickRequest):
     """Which feature-tree node a picked point belongs to.
 
     The resolution is kernel-side — it compares the leaf geometry fields —
@@ -86,16 +87,28 @@ def pick_feature(project_id: str, body: PickRequest):
     about it. The caller is expected to ignore a pick that is not on the part
     rather than have this invent a refusal for a legitimate query.
     """
-    from ..tree.provenance import geometry_nodes, nearest_source
+    from ..tree.provenance import geometry_nodes, nearest_occurrence
+    from ..revisions import revision_id
 
     try:
         record = store.get(project_id)
     except FileNotFoundError:
         raise HTTPException(404, "project not found")
+    # A tiny read-only query: capture root, occurrence and identity on the
+    # WS event loop without awaits. Legacy readers may omit the guard.
+    if body.expected_revision_id is not None:
+        try:
+            revision_id(body.expected_revision_id)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        if body.expected_revision_id != record.revision_id:
+            raise HTTPException(409, "the design revision changed; pick on the current design")
     if record.document.is_empty:
         raise HTTPException(409, "nothing to pick: the document has no features")
     if len(body.point) != 3:
         raise HTTPException(400, f"a pick needs an (x, y, z) point, got {body.point!r}")
+    if not np.isfinite(body.point).all():
+        raise HTTPException(400, "a pick needs finite coordinates")
 
     known = geometry_nodes(record.document)
     if not known:
@@ -107,10 +120,12 @@ def pick_feature(project_id: str, body: PickRequest):
         )
 
     point = np.asarray([body.point], dtype=float)
-    node_id = str(nearest_source(record.document, point)[0])
+    ids, paths = nearest_occurrence(record.document, point)
+    node_id = str(ids[0])
     node = record.document.get_node(node_id)
     inside = bool(np.asarray(record.document.compile()(point))[0] <= 0.0)
-    return {"node_id": node_id, "name": node.name or node.node_type, "inside": inside}
+    return {"node_id": node_id, "name": node.name or node.node_type, "inside": inside,
+            "occurrence_path": paths[0], "revision_id": record.revision_id}
 
 
 @router.post("", response_model=ProjectSummary, response_model_exclude_none=True)

@@ -159,7 +159,7 @@ const exports = {}
 new Function('require', 'exports', ts.transpileModule(changed, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
 } }).outputText)(name => name === './api.ts' ? { wsUrl: () => 'ws://fixture', pickFeature() {} }
-  : name === './tierDelta.ts' ? tierDelta : require(name), exports)
+  : name === './tierDelta.ts' ? tierDelta : name.startsWith('./') ? require('./src/' + name.slice(2)) : require(name), exports)
 assert.throws(() => staleGuard(exports.useDocStore), assert.AssertionError)
 exports.useDocStore.getState().disconnect()
 const barrierMutation = source.replaceAll('if (replacementBlocksEdit()) return', '')
@@ -168,7 +168,7 @@ const barrierExports = {}
 new Function('require', 'exports', ts.transpileModule(barrierMutation, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
 } }).outputText)(name => name === './api.ts' ? { wsUrl: () => 'ws://fixture', pickFeature() {} }
-  : name === './tierDelta.ts' ? tierDelta : require(name), barrierExports)
+  : name === './tierDelta.ts' ? tierDelta : name.startsWith('./') ? require('./src/' + name.slice(2)) : require(name), barrierExports)
 assert.throws(() => editingBarrier(barrierExports.useDocStore), assert.AssertionError)
 barrierExports.useDocStore.getState().disconnect()
 const earlyInvalidation = source.replace('      // Keep valid current results', '      invalidate()\n      // Keep valid current results')
@@ -177,7 +177,7 @@ const earlyExports = {}
 new Function('require', 'exports', ts.transpileModule(earlyInvalidation, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
 } }).outputText)(name => name === './api.ts' ? { wsUrl: () => 'ws://fixture', pickFeature() {} }
-  : name === './tierDelta.ts' ? tierDelta : require(name), earlyExports)
+  : name === './tierDelta.ts' ? tierDelta : name.startsWith('./') ? require('./src/' + name.slice(2)) : require(name), earlyExports)
 assert.throws(() => restoresAndInvalidates(earlyExports.useDocStore), assert.AssertionError)
 earlyExports.useDocStore.getState().disconnect()
 useDocStore.getState().disconnect()

@@ -159,7 +159,7 @@ function mutationStore(from, to) {
   assert.notEqual(changed, source, 'mutation must modify real code')
   const exports = {}
   const dependencies = name => name === './api.ts' ? { wsUrl: id => 'ws://fixture/' + id, pickFeature() {} }
-    : name === './tierDelta.ts' ? tierDelta : require(name)
+    : name === './tierDelta.ts' ? tierDelta : name.startsWith('./') ? require('./src/' + name.slice(2)) : require(name)
   new Function('require', 'exports', ts.transpileModule(changed, { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
   } }).outputText)(dependencies, exports)

@@ -120,9 +120,10 @@ def test_the_client_ignores_a_miss():
     body = (store_ts.read_text(encoding="utf-8")
             .split("pickFeatureInto: (bcNodeId, point) =>")[1]
             .split("cancelAnalysis:")[0])
-    assert "pickFeature(pid, point)" in body, "the wrong slice was taken"
+    assert "pickFeature(pid, point, revisionId)" in body, "the wrong slice was taken"
+    assert "hit.revision_id !== revisionId" in body, "modern picks must match their requested design"
     # The miss guard may share its condition with stale-response guards.
     # The real store's miss AND hit behavior is checked by store.check.mjs.
-    guard = re.search(r"if\s*\([^)]*!hit\.inside[^)]*\)\s*return\b", body)
+    guard = re.search(r"if\s*\([^\n]*!hit\.inside[^\n]*\)\s*return\b", body)
     assert guard, "a missed point must return before changing the selector"
     assert guard.start() < body.index("get().setParam(")

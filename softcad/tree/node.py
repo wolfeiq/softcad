@@ -36,6 +36,11 @@ class FeatureNode:
         before the document, undo history or persisted inputs are changed.
         """
 
+    def validate_dependency_edit(self, node_id: str, params: Dict[str, Any]) -> None:
+        """Check a proposed upstream edit without publishing temporary params."""
+        from .nodes import validate_pattern_graph
+        validate_pattern_graph(self, {node_id: params}, edited_id=node_id)
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "id": self.id,

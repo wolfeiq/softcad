@@ -11149,3 +11149,81 @@ patterns with nested occurrence picking and source-wide/one-occurrence selectors
 Patterning typed inclusion or boundary-condition metadata must be transformed
 explicitly or refused, rather than copied only as geometry. #310 retains the
 numerical release validation debt; the whole completion plan remains open.
+
+### 2026-10-15 — #318 persistent linear/circular patterns and occurrence selection
+
+Adds usable pattern creation and parameter editing in Shape tools and Edit &
+export. Single-input nodes retain source material coordinates and mixing policy,
+round-trip through saved inputs, checkpoints and editable variants, and keep
+Undo/Redo. Existing tools remain. Patterns do not inherit a source solid's
+hydrostatic qualification. Boundary-condition and rigid-inclusion source ancestry
+is refused until per-instance metadata transformation is supported; conditions
+added after a pattern remain usable.
+
+Picks now return a leaf source, ordered outer-to-inner occurrence path and input
+revision. Modern requests pin their expected revision; legacy read-only requests
+may omit it. Omitted selector paths select every source copy; an explicit path
+selects one occurrence, and [] means the unpatterned occurrence only. Count edits
+that remove a target retain its saved path with repair guidance. Instance choice
+uses the whole source field before leaf attribution, including subtraction and
+first-index ties. Independent review caught a near-tie discrepancy under JAX x64;
+rounding every incoming coordinate frame like Field/MaterialField repairs it.
+
+Authored patterns have a conservative 64 expanded-leaf evaluation budget, checked
+before document/history/disk mutation and count-dependent allocations. Nested
+counts multiply and composite/reused edges add; ordinary composite roots cannot
+bypass it. Non-pattern graphs retain prior authoring policy; standalone Python
+pattern kernels remain uncapped. This budget is not a measured RAM guarantee or
+physical accuracy limit. Direction, spacing, center and furthest linear offset
+receive finite normal-float32-range checks; signed and zero spacing remain valid.
+
+Validation and limits:
+
+- 147 focused backend cases passed in 19.93s with RuntimeWarning treated as an
+  error: .solve-tier/pattern-318-core-final.log. Includes 44 new core cases and
+  32 new real HTTP/WS cases, existing pattern kernels, Shell and basic fields.
+  Geometry/material oracles use bounded point samples; export extraction and
+  pattern-wire mesh generation are mocked. Initial sandbox runs failed on
+  pytest temporary-directory permissions; approved rerun passed. An initial test
+  used an unavailable JAX context helper; it now saves/restores the supported
+  configuration API. No production change was needed for that test compatibility.
+- Additional persistence, jobs, reports, selector and pick regressions: 218 passed,
+  5 mesh-related tests deselected, one old frontend-source assertion failed in
+  16.58s (.solve-tier/pattern-318-regression.log). After updating that assertion
+  for the revision-pinned call, all 14 pick/selector checks passed, 1 meshing test
+  deselected, in 3.56s (.solve-tier/pattern-318-pick-final.log). These overlap the
+  broad run and are not additional unique coverage. Existing job tests perform
+  bounded preview meshing with their computational jobs mocked. Existing
+  FastAPI/httpx and NumPy/skimage deprecation warnings remain.
+- Five in-memory backend mutations were detected: wrong instance (2 failures),
+  dropped selector occurrence scope (1), omitted dependent budget check (1),
+  wrong coordinate rounding (1), and omitted stale-pick refusal (1).
+  .solve-tier/mutate_318.py and pattern-318-mutation-*.log retain the evidence.
+  The identity harness initially missed FastAPI's registered function; after
+  correcting that harness binding, the intended stale-request regression failed.
+  No production source was modified by these mutation runs.
+- Frontend full check/build/lint passed. Final malformed-path rendering repair
+  then passed 26 focused checks including five detected mutations, build and
+  lint; full check preceded only that repair. Saved malformed paths such as
+  [null] now display repair guidance instead of crashing the editor. Logs:
+  .solve-tier/patterns-318-{frontend-focused,check-approved,build-approved,lint}.log.
+  Approved subprocess access was needed after sandbox EPERM; the existing bundle
+  size warning remains.
+- Collection: 2355 total, 2160 default, 195 marked slow/solve in 3.82s;
+  .solve-tier/pattern-318-collection.log. This is not a full suite pass.
+- Live isolated project c45f8320c21c: created Sphere and LinearPattern count3,
+  refused count1000000000 locally while saved count remained3, applied4,
+  Undo3/Redo4, then added FixedSupport and picked an actual viewport surface in
+  one-occurrence mode. Saved source c463e98ec122 and pattern4ea95611cc35/index0
+  survived a real backend restart with unchanged nodes and input revision.
+  Reconnect restored the editor with its saved copy1 label. Evidence:
+  .solve-tier/ui/pattern-318-{invalid-draft,before-restart,after-restart}.json and
+  pattern-318.png. No errors appeared in the inspected browser error logs.
+  Only preview meshing ran; no actual manufacturing export or solve was launched.
+
+Independent source review covered geometry, precision, path semantics and budget
+admission. The external numerical worker48992 was still active when inspected;
+no second heavy numerical worker was started. #310 retains the full current-source
+release gate, gripper example and real mesh/export validation. General edge
+fillets, repeated typed metadata, broader P2 features and physical evidence remain
+open. S2.1 stays Partial. Nothing was pushed.

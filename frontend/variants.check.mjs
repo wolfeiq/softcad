@@ -145,7 +145,7 @@ function mutated(from, to) {
   new Function('require','exports',ts.transpileModule(source.replaceAll(from,to), { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
   } }).outputText)(name => name === './api.ts' ? { wsUrl: () => 'ws://fixture', pickFeature() {} }
-    : name === './tierDelta.ts' ? tierDelta : require(name), exports)
+    : name === './tierDelta.ts' ? tierDelta : name.startsWith('./') ? require('./src/' + name.slice(2)) : require(name), exports)
   return exports.useDocStore
 }
 for (const [from, to, regression] of [

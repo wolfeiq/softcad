@@ -251,12 +251,8 @@ def _pattern(field: Field, instance_points: Callable) -> Field:
                  material=material)
 
 
-def linear_pattern(field: Field, direction, spacing: float, count: int) -> Field:
-    """Union `count` copies, translated by `i * spacing` along `direction`.
-
-    The first copy retains the source's position. Zero spacing repeats the
-    same instance; negative spacing reverses the direction.
-    """
+def _linear_pattern_points(direction, spacing: float, count: int) -> Callable:
+    """Source coordinates for every copy, shared by geometry and picking."""
     count = _pattern_count(count)
     direction = np.asarray(direction, dtype=float)
     if (direction.shape != (3,) or not np.isfinite(direction).all()
@@ -266,15 +262,11 @@ def linear_pattern(field: Field, direction, spacing: float, count: int) -> Field
         raise ValueError("pattern spacing must be finite")
     offsets = (jnp.arange(count)[:, None] * spacing
                * jnp.asarray(direction / np.linalg.norm(direction)))
-    return _pattern(field, lambda p: p[..., None, :] - offsets)
+    return lambda p: jnp.asarray(p)[..., None, :] - offsets
 
 
-def circular_pattern(field: Field, count: int, center=(0.0, 0.0, 0.0), axis="z") -> Field:
-    """Union `count` equally rotated copies around `axis` through `center`.
-
-    Includes the source's original orientation, even when it crosses a
-    sector boundary or lies away from the zero-angle sector.
-    """
+def _circular_pattern_points(count: int, center=(0.0, 0.0, 0.0), axis="z") -> Callable:
+    """Source coordinates with the kernel's existing axis/angle convention."""
     count = _pattern_count(count)
     if axis not in _AXES:
         raise ValueError("pattern axis must be x, y or z")
@@ -288,10 +280,29 @@ def circular_pattern(field: Field, count: int, center=(0.0, 0.0, 0.0), axis="z")
     cos, sin = jnp.cos(angles), jnp.sin(angles)
 
     def instance_points(p):
+        p = jnp.asarray(p)
         rel = jnp.broadcast_to(p[..., None, :] - center,
                                p.shape[:-1] + (count, 3))
         x0 = rel[..., i0] * cos - rel[..., i1] * sin
         x1 = rel[..., i0] * sin + rel[..., i1] * cos
         return rel.at[..., i0].set(x0).at[..., i1].set(x1) + center
 
-    return _pattern(field, instance_points)
+    return instance_points
+
+
+def linear_pattern(field: Field, direction, spacing: float, count: int) -> Field:
+    """Union `count` copies, translated by `i * spacing` along `direction`.
+
+    The first copy retains the source's position. Zero spacing repeats the
+    same instance; negative spacing reverses the direction.
+    """
+    return _pattern(field, _linear_pattern_points(direction, spacing, count))
+
+
+def circular_pattern(field: Field, count: int, center=(0.0, 0.0, 0.0), axis="z") -> Field:
+    """Union `count` equally rotated copies around `axis` through `center`.
+
+    Includes the source's original orientation, even when it crosses a
+    sector boundary or lies away from the zero-angle sector.
+    """
+    return _pattern(field, _circular_pattern_points(count, center, axis))

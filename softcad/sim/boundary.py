@@ -98,7 +98,9 @@ class Selector:
             from ..tree.provenance import provenance_mask
 
             return provenance_mask(self.context, self.params["node_id"], points,
-                                   root_id=self.context_root_id)
+                                   root_id=self.context_root_id,
+                                   **({"occurrence_path": self.params["occurrence_path"]}
+                                      if "occurrence_path" in self.params else {}))
         if self.kind == "sphere":
             center = np.asarray(self.params["center"], dtype=np.float64)
             radius = float(self.params["radius"])

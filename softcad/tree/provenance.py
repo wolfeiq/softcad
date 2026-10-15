@@ -87,25 +87,124 @@ def nearest_source(document, points, *, root_id=None) -> np.ndarray:
     point part of" has no crisp answer inside a smooth join — rather than a
     defect here.
     """
-    fields = geometry_nodes(document, root_id=root_id)
-    points = np.asarray(points, dtype=np.float64)
-    if not fields:
-        return np.empty(len(points), dtype=object)
+    return nearest_occurrence(document, points, root_id=root_id)[0]
 
-    ids = list(fields)
-    phi = np.stack(
-        [np.asarray(fields[node_id](points), dtype=np.float64) for node_id in ids],
-        axis=-1,
-    )
+
+_PATTERN_TYPES = ("LinearPattern", "CircularPattern")
+_ALL_OCCURRENCES = object()
+
+
+def _frontier(document, root_id):
+    """Flatten ordinary ancestors, stopping at each pattern coordinate frame."""
+    found, seen, stack = set(), set(), [root_id] if root_id is not None else []
+    while stack:
+        node_id = stack.pop()
+        if node_id in seen:
+            continue
+        seen.add(node_id)
+        node = document.get_node(node_id)
+        if node.node_type in _PATTERN_TYPES or not node.inputs:
+            found.add(node_id)
+        else:
+            stack.extend(child.id for child in node.inputs)
+    return [node_id for node_id in document.node_ids if node_id in found]
+
+
+def _leaf_policy(phi):
+    """Existing containment/depth/nearest attribution within one source frame."""
     inside_any = (phi < 0).any(axis=-1)
-    # deepest inside where the point is inside something, nearest surface
-    # otherwise; `phi` is already signed, so argmin gives the former directly
-    winners = np.where(inside_any, np.argmin(phi, axis=-1),
-                       np.argmin(np.abs(phi), axis=-1))
-    return np.asarray([ids[i] for i in winners], dtype=object)
+    return np.where(inside_any, np.argmin(phi, axis=-1),
+                    np.argmin(np.abs(phi), axis=-1))
 
 
-def provenance_mask(document, node_id: str, points, *, root_id=None) -> np.ndarray:
+def nearest_occurrence(document, points, *, root_id=None):
+    """Return leaf IDs and ordered outermost-to-innermost occurrence paths.
+
+    A pattern first chooses the winning *whole source* instance with the
+    kernel's argmin/first-index tie policy. Only then is the leaf resolved
+    in that instance's source frame. Flattening every copied leaf globally
+    would pick voids removed by subtraction and disagree with material.
+    Ordinary scopes keep the previous leaf attribution policy.
+    """
+    root = document.root_id if root_id is None else root_id
+    # Field.__call__ and MaterialField.weights round each incoming frame to
+    # float32 before remapping. Match that order even when a solver has
+    # enabled JAX x64 process-wide; a later cast can change an overlap tie.
+    points = np.asarray(points, dtype=np.float32)
+    ids = _frontier(document, root)
+    result = np.full(len(points), None, dtype=object)
+    paths = [[] for _ in points]
+    if not ids or not len(points):
+        return result, paths
+    phi = np.stack([np.asarray(document.compile(node_id)(points), dtype=np.float64)
+                    for node_id in ids], axis=-1)
+    winners = _leaf_policy(phi)
+    for index, node_id in enumerate(ids):
+        rows = np.flatnonzero(winners == index)
+        if not len(rows):
+            continue
+        node = document.get_node(node_id)
+        if node.node_type not in _PATTERN_TYPES:
+            result[rows] = node_id
+            continue
+        instance_points = node.instance_points(points[rows])
+        source = document.compile(node.inputs[0].id)
+        # Use precisely the same coordinate operations and signed source
+        # comparison as fields.ops._pattern, including first-index ties.
+        instances = np.argmin(np.asarray(source(instance_points)), axis=-1)
+        selected = np.asarray(instance_points)[np.arange(len(rows)), instances]
+        child_ids, child_paths = nearest_occurrence(
+            document, selected, root_id=node.inputs[0].id)
+        result[rows] = child_ids
+        for local, row in enumerate(rows):
+            paths[row] = [{"pattern_id": node_id, "index": int(instances[local])},
+                          *child_paths[local]]
+    return result, paths
+
+
+def validate_occurrence_path(path):
+    """Validate an explicit path; absence is handled separately by callers."""
+    if not isinstance(path, list):
+        raise ValueError("occurrence_path must be an ordered list; omit it to select all copies")
+    for entry in path:
+        if (not isinstance(entry, dict) or set(entry) != {"pattern_id", "index"}
+                or not isinstance(entry["pattern_id"], str) or not entry["pattern_id"]
+                or isinstance(entry["index"], (bool, np.bool_))
+                or not isinstance(entry["index"], (int, np.integer))
+                or entry["index"] < 0):
+            raise ValueError("each occurrence_path entry needs pattern_id and a nonnegative integer index")
+
+
+def _check_occurrence(document, node_id, path, root_id):
+    validate_occurrence_path(path)
+    root = document.root_id if root_id is None else root_id
+    seen = set()
+
+    def reaches(current_id, depth):
+        if (current_id, depth) in seen:
+            return False
+        seen.add((current_id, depth))
+        node = document.get_node(current_id)
+        if node.node_type in _PATTERN_TYPES:
+            if depth == len(path) or path[depth]["pattern_id"] != current_id:
+                return False
+            node.validate()
+            if path[depth]["index"] >= node.params["count"]:
+                raise ValueError(f"Occurrence {path[depth]['index']} no longer exists in "
+                                 f"{node.name} (count {node.params['count']}); pick a current "
+                                 "occurrence or select all copies")
+            return reaches(node.inputs[0].id, depth + 1)
+        if not node.inputs:
+            return node.id == node_id and depth == len(path)
+        return any(reaches(child.id, depth) for child in node.inputs)
+
+    if root is None or not reaches(root, 0):
+        raise ValueError("occurrence_path does not reach this source in the requested shape; "
+                         "pick a current occurrence or omit the path for all copies")
+
+
+def provenance_mask(document, node_id: str, points, *, root_id=None,
+                    occurrence_path=_ALL_OCCURRENCES) -> np.ndarray:
     """Boolean mask of the points whose nearest surface is `node_id`'s.
 
     Raises for an unknown id rather than returning an all-False mask: an
@@ -121,4 +220,10 @@ def provenance_mask(document, node_id: str, points, *, root_id=None) -> np.ndarr
             "boundary condition that selects nothing leaves the body "
             "unconstrained rather than failing."
         )
-    return nearest_source(document, points, root_id=root_id) == node_id
+    if occurrence_path is not _ALL_OCCURRENCES:
+        _check_occurrence(document, node_id, occurrence_path, root_id)
+    ids, paths = nearest_occurrence(document, points, root_id=root_id)
+    mask = ids == node_id
+    if occurrence_path is not _ALL_OCCURRENCES:
+        mask &= np.asarray([path == occurrence_path for path in paths], dtype=bool)
+    return mask

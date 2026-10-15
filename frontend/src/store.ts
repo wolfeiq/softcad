@@ -3,6 +3,7 @@ import { pickFeature, wsUrl } from './api.ts'
 import type {
   AnalysisMessage, DesignBrief, FeatureNodeData, FrameSolve, ParamValue, ProjectJob, ServerMessage } from './types'
 import { retainBaseline, type SolveData } from './tierDelta.ts'
+import { occurrencePathIssue } from './patternInputs.ts'
 
 // Keep component imports stable while the numerical comparison helpers also
 // remain independently testable. Explicit .ts imports let the real store run
@@ -188,6 +189,8 @@ interface DocState {
   }) => void
   /** Set a provenance selector from a viewport click. */
   pickFeatureInto: (bcNodeId: string, point: [number, number, number]) => void
+  provenancePickMode: { nodeId: string; mode: 'source' | 'occurrence' } | null
+  setProvenancePickMode: (nodeId: string, mode: 'source' | 'occurrence') => void
   cancelAnalysis: () => void
   clearAnalysis: () => void
   requestComparison: (materials?: string[]) => void
@@ -207,6 +210,7 @@ interface DocState {
 }
 
 let socket: WebSocket | null = null
+let pickIntent = 0
 let revision: number | null = null
 let documentSignature: string | null = null
 let documentEpoch = 0
@@ -256,6 +260,7 @@ const derivedState = () => ({
   analysis: null,
   playing: false,
   frameIndex: 0,
+  provenancePickMode: null,
 })
 
 const projectState = () => ({
@@ -831,20 +836,37 @@ export const useDocStore = create<DocState>((set, get) => {
       elongationAtBreak !== undefined ? { elongation_at_break: elongationAtBreak } : {}),
 
     pickFeatureInto: (bcNodeId, point) => {
-      const pid = get().projectId
+      const current = get()
+      const pid = current.projectId
       const epoch = documentEpoch
       const ws = socket
-      if (!pid) return
-      pickFeature(pid, point)
+      const revisionId = current.revisionId
+      const modeState = current.provenancePickMode
+      const intent = pickIntent
+      const selector = current.nodes[bcNodeId]?.params.selector_params as Record<string, unknown> | undefined
+      const mode = modeState?.nodeId === bcNodeId ? modeState.mode : selector && Object.hasOwn(selector, 'occurrence_path') ? 'occurrence' : 'source'
+      if (!pid || current.status !== 'connected' || current.pendingEdits > 0 || projectBusy(current) || current.selectedNodeId !== bcNodeId) return
+      const stillCurrent = () => socket === ws && documentEpoch === epoch && pickIntent === intent && get().projectId === pid && get().revisionId === revisionId &&
+        get().selectedNodeId === bcNodeId && get().provenancePickMode === modeState && get().pendingEdits === 0 && !projectBusy(get())
+      pickFeature(pid, point, revisionId)
         .then((hit) => {
-          if (socket !== ws || documentEpoch !== epoch || !hit.inside) return
+          if (!stillCurrent() || !hit.inside) return
+          if (revisionId && hit.revision_id !== revisionId) {
+            set({ errorMessage: 'The picked surface belongs to a different or unknown design revision. Pick again after the current design finishes loading.' })
+            return
+          }
           if (!get().nodes[bcNodeId]) return
-          get().setParam(bcNodeId, 'selector_params', { node_id: hit.node_id }, true)
+          if (mode === 'occurrence') {
+            const issue = occurrencePathIssue(get().nodes, get().rootId, hit.node_id, hit.occurrence_path)
+            if (issue) { set({ errorMessage: `${issue} Pick an individual copy again; the saved selector has not changed.` }); return }
+          }
+          get().setParam(bcNodeId, 'selector_params', { node_id: hit.node_id, ...(mode === 'occurrence' ? { occurrence_path: hit.occurrence_path } : {}) }, true)
         })
         .catch((err) => {
-          if (socket === ws && documentEpoch === epoch) set({ errorMessage: String(err) })
+          if (stillCurrent()) set({ errorMessage: String(err) })
         })
     },
+    setProvenancePickMode: (nodeId, mode) => { pickIntent++; set({ provenancePickMode: { nodeId, mode } }) },
     cancelAnalysis: () => {
       cancelProjectJob()
     },
@@ -854,7 +876,7 @@ export const useDocStore = create<DocState>((set, get) => {
       if (beginJob('solve', { quality })) set({ solving: true })
     },
     setShowSolved: (show) => set({ showSolved: show }),
-    selectNode: (id) => set({ selectedNodeId: id }),
+    selectNode: (id) => { pickIntent++; set({ selectedNodeId: id, provenancePickMode: null }) },
 
     setParam: (nodeId, key, value, commit) => {
       if (replacementBlocksEdit()) return

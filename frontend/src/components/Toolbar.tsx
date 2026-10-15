@@ -3,6 +3,7 @@ import { listEnvelopes, type TierEnvelope } from '../api'
 import { projectBusy, solveDelta, tierLabel, useDocStore, type AnimateMode, type Quality } from '../store'
 import type { ParamValue, ProjectSummary } from '../types'
 import { ShellCreate } from './ShellAuthoring'
+import { PatternCreate } from './PatternAuthoring'
 import './advancedToolbar.css'
 
 interface ToolbarProps {
@@ -226,6 +227,7 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject, embed
 
             </div>
             <ShellCreate />
+            <PatternCreate />
             <div className="advanced-command-row">
               <span className="advanced-row-label">Soft robot shapes</span>
               <button
