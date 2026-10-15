@@ -109,7 +109,7 @@ def test_saved_snapshots_survive_restart_and_do_not_change_inputs_results_or_job
     restarted = storage.ProjectStore(fresh.directory)
     assert restarted.revisions(record.id) == fresh.revisions(record.id)
     envelope = json.loads(fresh.source(record.id))
-    assert envelope["schema_version"] == 2
+    assert envelope["schema_version"] == storage.PROJECT_SCHEMA_VERSION
     assert envelope["document"]["schema_version"] == envelope["document"]["brief"]["schema_version"] == 1
     assert len(envelope["revisions"]) == 2
     source = client.get(f"/projects/{record.id}/revisions/{first['id']}/source")
@@ -342,7 +342,7 @@ def test_corrupt_saved_history_is_recoverable_without_dropping_snapshots_or_othe
     envelope = json.loads(fresh.source(record.id))
     entry = envelope["revisions"][0]
     if damage == "new-project-version":
-        envelope["schema_version"] = 3
+        envelope["schema_version"] = storage.PROJECT_SCHEMA_VERSION + 1
     elif damage == "v1-history":
         envelope["schema_version"] = 1
     elif damage == "duplicate-id":
@@ -389,6 +389,8 @@ def test_v1_project_migrates_on_save_without_replacing_current_identity_or_featu
     envelope = json.loads(fresh.source(record.id))
     envelope["schema_version"] = 1
     envelope.pop("revisions")
+    envelope.pop("variants")
+    envelope.pop("active_variant_id")
     fresh._path(record.id).write_text(json.dumps(envelope), encoding="utf-8")
     fresh._records.pop(record.id)
     loaded = fresh.get(record.id)
@@ -397,7 +399,7 @@ def test_v1_project_migrates_on_save_without_replacing_current_identity_or_featu
     assert client.get(f"/projects/{record.id}/revisions").json()["revisions"] == []
     save(client, loaded)
     migrated = json.loads(fresh.source(record.id))
-    assert migrated["schema_version"] == 2
+    assert migrated["schema_version"] == storage.PROJECT_SCHEMA_VERSION
     assert migrated["revision_id"] == envelope["revision_id"]
     assert migrated["document"] == envelope["document"]
 

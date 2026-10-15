@@ -10984,3 +10984,75 @@ with real geometry/material/provenance acceptance; wrappers alone would not
 establish correct selection on replicated geometry. #310 retains the full
 numerical release gate and gripper debt. The external native wave worker was
 confirmed still active by a read-only process-command inspection. No push.
+
+## 2026-10-15 — #316: persistent named editable variants
+
+The shared Design variants panel creates and opens an independent named variant
+from current inputs or an immutable checkpoint. It lists creation lineage,
+compares complete feature/brief inputs, downloads a reviewed variant head and
+switches between alternatives. Switching saves the actual outgoing inputs,
+including slider previews, before publishing the incoming document with a fresh
+input identity. Each variant keeps its own bounded Undo/Redo stack during the
+server session; switching is not an Undo step. Checkpoints stay project-wide.
+There is no automatic merge, and heads exclude results and fitted materials.
+
+Project envelope version 3 persists variant heads/IDs and selection. Versions 1
+and 2 migrate to a durable Main variant before cache admission. Loading rejects
+inconsistent active heads, invalid lineage and non-finite data while preserving
+original-source recovery. Create/switch stage heads, histories and disk writes
+before publishing live state or cancelling old work. Failed writes retain the
+previous document, identities, histories, results and active job.
+
+Independent review identified cross-viewer delayed edits as a data-loss risk:
+ordinary edits now carry a variant activation token, stable across queued edits
+but replaced on every create/switch, including A to B to A. After the first
+activation change in a server session, legacy tokenless edits are refused and
+unbound calculations/exports require an input identity. Current UI requests carry
+these identities; initial legacy Main use remains supported. Another review
+caught plain report links failing this new guard. HTML/Markdown report URLs now
+pin the displayed analysis identity, including retained-kind links; the route
+accepts the query identity and rejects stale or conflicting header/query values.
+The asynchronous report selection protection from #315 remains. A simultaneous
+foreign switch followed by a refused own create now reports the refusal first
+and preserves the attempted name/source rather than clearing them as success.
+
+Validation:
+
+- Final focused suite: 254 passed, 1 Windows symlink-permission skip, 1 existing
+  FastAPI/httpx deprecation warning in 9.97s. The new variant module contributes
+  70 cases: storage, real HTTP/WS, restart/migration, preview and isolated Undo,
+  two viewers, stale activation/head requests, write/replace failures, job
+  cancellation and guarded report downloads. Geometry and numerical handlers
+  are mocked. `.solve-tier/variants-316-light.log` records the final run.
+- Seven in-memory backend mutations produced intended assertion failures:
+  missing preview history, shared history, premature state publication, omitted
+  activation check, omitted target-head check, missing migration persistence,
+  and header-only report admission. Logs are
+  `.solve-tier/variants-316-mutation-{preview,history,atomic,activation,head,migration,report}.log`.
+  Refusal tests now fail immediately if an invalid request receives a document
+  acknowledgement, avoiding a test hang while waiting for an error.
+- Frontend check/build/lint pass. Variant transport has seven checks plus three
+  detected mutations; the UI/App/report-link harness has 24 checks including six
+  mutations. It renders actual anchors for rod, swimmer, displayed and retained
+  analyses and proves that links use the displayed identity rather than a newer
+  store identity. Existing report-source checks were adapted to their URL helper;
+  the old revision mutation harness now targets both matching guard sites.
+  Logs: `.solve-tier/variants-316-{check,build,lint}.log`. Existing bundle-size
+  warning remains. Earlier runs exposed the obsolete source checks/harness and
+  an unused test variable; the final recorded runs above pass.
+- Collection: 2,236 total, 2,041 default and 195 marked slow/solve in 3.48s,
+  `.solve-tier/variants-316-collection.log`. This is not a full-suite pass.
+- Live empty test project `5f6e6de01186`: migrated Main at 2.5 m; created
+  Deeper-water alternative, edited it to 8 m, compared and switched in both
+  directions, then used its separate Undo/Redo to return 2.5/8 m. After an actual
+  backend restart and page reload, both variant IDs, the selected alternative,
+  its current input ID and the 2.5 versus 8 m difference survived. Screenshot:
+  `.solve-tier/ui/variants-316.png`. No numerical solve was launched.
+
+Independent source review cleared both report-link and refusal-race fixes.
+This remains a software checkpoint under the continued-build direction. #310
+retains the latest-source full default gate and gripper example; a read-only
+process inspection still showed the external wave_mission_runner_v10 worker
+active. No second heavy process was started. Physical evidence, automatic merge,
+material-batch lineage and wider P1/P2 requirements remain open; no whole-product
+completion or release qualification is claimed. Nothing was pushed.

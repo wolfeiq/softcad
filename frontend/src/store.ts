@@ -92,9 +92,13 @@ interface DocState {
   documentEpoch: number
   documentRevision: number | null
   revisionId: string | null
+  activeVariantId: string | null
+  variantActivationId: string | null
   brief: DesignBrief | null
   setBrief: (brief: DesignBrief) => void
   restoreRevision: (savedRevisionId: string, expectedRevisionId: string) => boolean
+  createVariant: (name: string, source: string, expectedRevisionId: string) => boolean
+  switchVariant: (variantId: string, expectedRevisionId: string, expectedTargetRevisionId: string) => boolean
   pendingEdits: number
   projectJob: ProjectJob | null
   jobGeneration: number
@@ -208,7 +212,7 @@ let documentSignature: string | null = null
 let documentEpoch = 0
 let mutationSequence = 0
 const pendingMutations = new Map<string, number>()
-let pendingRestore: string | null = null
+let pendingReplacement: string | null = null
 type JobKind = 'solve' | 'animate' | 'compare_materials' | 'run_analysis'
 let activeJob: { id: string; kind: JobKind } | null = null
 let activeHttp: { context: HttpJob; controller: AbortController;
@@ -259,6 +263,8 @@ const projectState = () => ({
   documentEpoch,
   documentRevision: null,
   revisionId: null,
+  activeVariantId: null,
+  variantActivationId: null,
   brief: null,
   pendingEdits: 0,
   projectJob: null,
@@ -368,26 +374,40 @@ export const useDocStore = create<DocState>((set, get) => {
   const mutate = (msg: Record<string, unknown>) => {
     const id = requestId()
     pendingMutations.set(id, ++mutationSequence)
-    if (msg.type === 'restore_revision') pendingRestore = id
-    if (!send({ ...msg, request_id: id })) {
+    if (['restore_revision', 'create_variant', 'switch_variant'].includes(String(msg.type))) pendingReplacement = id
+    if (!send({ ...msg, request_id: id,
+      ...(get().variantActivationId ? { expected_variant_activation_id: get().variantActivationId } : {}) })) {
       pendingMutations.delete(id)
-      if (pendingRestore === id) pendingRestore = null
+      if (pendingReplacement === id) pendingReplacement = null
       set({ errorMessage: 'Connect to a project before editing.' })
     }
     set({ pendingEdits: pendingMutations.size })
   }
 
   const forgetMutation = (id: string, accepted = false) => {
-    if (pendingRestore === id) {
-      pendingRestore = null
+    if (pendingReplacement === id) {
+      pendingReplacement = null
       if (accepted) set({ errorMessage: null })
     }
     return pendingMutations.delete(id)
   }
 
-  const restoreBlocksEdit = () => {
-    if (!pendingRestore) return false
-    set({ errorMessage: 'Wait for revision restoration to finish before editing.' })
+  const replacementBlocksEdit = () => {
+    if (!pendingReplacement) return false
+    set({ errorMessage: 'Wait for the design replacement to finish before editing.' })
+    return true
+  }
+
+  const canReplaceVariant = (state: DocState, expectedRevisionId: string): boolean => {
+    if (!socket || socket.readyState !== WebSocket.OPEN || state.status !== 'connected' ||
+      !state.variantActivationId || !state.activeVariantId || state.revisionId !== expectedRevisionId) {
+      set({ errorMessage: 'The design changed or disconnected. Refresh variants before switching or creating.' })
+      return false
+    }
+    if (pendingMutations.size || projectBusy(state)) {
+      set({ errorMessage: 'Wait for the current edit or calculation before changing variants.' })
+      return false
+    }
     return true
   }
 
@@ -447,6 +467,27 @@ export const useDocStore = create<DocState>((set, get) => {
       // Keep valid current results if persistence is refused. A successful
       // document acknowledgement invalidates them before applying new inputs.
       mutate({ type: 'restore_revision', revision_id: savedRevisionId, expected_revision_id: expectedRevisionId })
+      return true
+    },
+
+    createVariant: (name, source, expectedRevisionId) => {
+      const state = get()
+      if (!canReplaceVariant(state, expectedRevisionId)) return false
+      set({ errorMessage: null })
+      mutate({ type: 'create_variant', name, source, expected_revision_id: expectedRevisionId })
+      return true
+    },
+
+    switchVariant: (variantId, expectedRevisionId, expectedTargetRevisionId) => {
+      const state = get()
+      if (!canReplaceVariant(state, expectedRevisionId)) return false
+      if (variantId === state.activeVariantId || !expectedTargetRevisionId) {
+        set({ errorMessage: 'Choose another variant and compare its current inputs before switching.' })
+        return false
+      }
+      set({ errorMessage: null })
+      mutate({ type: 'switch_variant', variant_id: variantId, expected_revision_id: expectedRevisionId,
+        expected_target_revision_id: expectedTargetRevisionId })
       return true
     },
 
@@ -549,7 +590,7 @@ export const useDocStore = create<DocState>((set, get) => {
           const changed = identityChanged || (msg.revision !== undefined
             ? revision !== null && msg.revision !== revision
             : nextSignature !== null && documentSignature !== null && nextSignature !== documentSignature)
-          if (changed && (!ownMutation || pendingRestore === msg.request_id)) {
+          if (changed && (!ownMutation || pendingReplacement === msg.request_id)) {
             invalidate()
             set({ mesh: null })
           }
@@ -567,6 +608,8 @@ export const useDocStore = create<DocState>((set, get) => {
             for (const n of msg.nodes) nodes[n.id] = n
             set((state) => ({
               projectName: msg.name,
+              activeVariantId: msg.active_variant_id ?? null,
+              variantActivationId: msg.variant_activation_id ?? null,
               brief: msg.brief ?? null,
               nodes,
               order: msg.order,
@@ -741,7 +784,7 @@ export const useDocStore = create<DocState>((set, get) => {
       revision = null
       documentSignature = null
       pendingMutations.clear()
-      pendingRestore = null
+      pendingReplacement = null
       documentEpoch++
       set((state) => ({ ...projectState(), status: 'disconnected', fitToken: state.fitToken + 1 }))
     },
@@ -814,7 +857,7 @@ export const useDocStore = create<DocState>((set, get) => {
     selectNode: (id) => set({ selectedNodeId: id }),
 
     setParam: (nodeId, key, value, commit) => {
-      if (restoreBlocksEdit()) return
+      if (replacementBlocksEdit()) return
       if (!get().nodes[nodeId]) return
       invalidate()
       set((state) => ({
@@ -826,23 +869,23 @@ export const useDocStore = create<DocState>((set, get) => {
       mutate({ type: 'set_param', node_id: nodeId, key, value, commit })
     },
     addNode: (nodeType, params, inputIds, name) => {
-      if (restoreBlocksEdit()) return
+      if (replacementBlocksEdit()) return
       invalidate()
       mutate({ type: 'add_node', node_type: nodeType, params, input_ids: inputIds, name, set_root: true })
     },
     setRootNode: (nodeId) => {
-      if (restoreBlocksEdit()) return
+      if (replacementBlocksEdit()) return
       invalidate()
       set({ rootId: nodeId })
       mutate({ type: 'set_root', node_id: nodeId })
     },
     undo: () => {
-      if (restoreBlocksEdit()) return
+      if (replacementBlocksEdit()) return
       invalidate()
       mutate({ type: 'undo' })
     },
     redo: () => {
-      if (restoreBlocksEdit()) return
+      if (replacementBlocksEdit()) return
       invalidate()
       mutate({ type: 'redo' })
     },

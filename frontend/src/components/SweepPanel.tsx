@@ -181,6 +181,7 @@ export default function SweepPanel() {
   const runBuoyancy = useDocStore((s) => s.runBuoyancy)
   const runDepthEnvelope = useDocStore((s) => s.runDepthEnvelope)
   const projectId = useDocStore((s) => s.projectId)
+  const identityRequired = useDocStore((s) => !!s.revisionId || !!s.activeVariantId)
 
   const [parameter, setParameter] = useState('')
   const [component, setComponent] = useState(0)
@@ -254,6 +255,13 @@ export default function SweepPanel() {
   // on a message from an older server, so default it rather than crashing the
   // panel — an export list is not worth taking the results down for.
   const others = (analysis?.retained ?? []).filter((k) => k !== analysis?.kind)
+  // Every retained kind in this message belongs to its displayed input revision.
+  const reportUrl = (format: 'html' | 'md', kind: string) => {
+    const query = new URLSearchParams({ kind })
+    if (analysis?.revision_id) query.set('expected_revision_id', analysis.revision_id)
+    return `/export/${encodeURIComponent(projectId!)}/report.${format}?${query}`
+  }
+  const canExportReport = !!analysis?.revision_id || !identityRequired
 
   return (
     <div className="panel sweep-panel">
@@ -815,11 +823,12 @@ export default function SweepPanel() {
               separately below rather than folded in here — a single button
               that sometimes meant a different run than the one displayed is
               the confusion this panel used to have. */}
-          {projectId && (
+          {projectId && !canExportReport && <p className="param-note">Run the analysis again to export reports with their input revision.</p>}
+          {projectId && canExportReport && (
             <p className="param-note">
               <a
                 className="export-link"
-                href={`/export/${projectId}/report.html`}
+                href={reportUrl('html', analysis.kind)}
                 target="_blank"
                 rel="noreferrer"
                 title="The report above as a standalone page, with its marks, envelope and traces"
@@ -829,7 +838,7 @@ export default function SweepPanel() {
               {' · '}
               <a
                 className="export-link"
-                href={`/export/${projectId}/report.md`}
+                href={reportUrl('md', analysis.kind)}
                 target="_blank"
                 rel="noreferrer"
                 title="Markdown carries the numbers and marks but not the chart"
@@ -846,7 +855,7 @@ export default function SweepPanel() {
               comes from the server rather than from what this component
               remembers running, so a document edit (which drops all of them)
               empties this list instead of leaving dead links. */}
-          {projectId && others.length > 0 && (
+          {projectId && canExportReport && others.length > 0 && (
             <>
               <div className="param-group-label">also still exportable</div>
               <p className="param-note">
@@ -861,7 +870,7 @@ export default function SweepPanel() {
                     {': '}
                     <a
                       className="export-link"
-                      href={`/export/${projectId}/report.html?kind=${kind}`}
+                      href={reportUrl('html', kind)}
                       target="_blank"
                       rel="noreferrer"
                     >
@@ -870,7 +879,7 @@ export default function SweepPanel() {
                     {' · '}
                     <a
                       className="export-link"
-                      href={`/export/${projectId}/report.md?kind=${kind}`}
+                      href={reportUrl('md', kind)}
                       target="_blank"
                       rel="noreferrer"
                     >

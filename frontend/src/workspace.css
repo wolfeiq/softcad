@@ -151,8 +151,16 @@
 .revision-history-diff th { background: #13232c; }
 .revision-history-diff pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font-size: 12px; }
 .revision-history-restore { padding: 14px; margin-top: 18px; background: #273329; border: 1px solid #638774; border-radius: 6px; }
+.variant-active { margin: 12px 0; padding: 12px; background: #1a3541; border-radius: 6px; overflow-wrap: anywhere; }
+.variant-active p { margin: 6px 0; }
+.variant-create { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.variant-create-button { margin: 0 0 0 10px; }
+.variant-list-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 20px 0 14px; }
+.variant-list-tools small { color: #abc1ce; }
 @media (max-width: 600px) {
   .revision-history-save, .revision-history-selectors { grid-template-columns: minmax(0, 1fr); }
+  .variant-create { grid-template-columns: minmax(0, 1fr); }
+  .variant-create-button { display: block; margin: 10px 0 0; }
   .revision-history > summary small { display: block; margin-left: 16px; }
   .revision-history-content { padding: 0 14px 16px; }
   .revision-history-diff table { min-width: 560px; }

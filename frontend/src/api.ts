@@ -1,4 +1,4 @@
-import type { MaterialPreset, NamedRevision, ProjectSummary, RevisionComparison, RevisionList } from './types'
+import type { MaterialPreset, NamedRevision, ProjectSummary, RevisionComparison, RevisionList, VariantComparison, VariantList } from './types'
 
 export async function listMaterials(): Promise<MaterialPreset[]> {
   const resp = await fetch('/materials')
@@ -155,6 +155,24 @@ export async function compareRevisions(projectId: string, base: string, target =
 
 export function revisionSourceUrl(projectId: string, revisionId: string): string {
   return `${revisionPath(projectId)}/${encodeURIComponent(revisionId)}/source`
+}
+
+function variantPath(projectId: string): string {
+  return `/projects/${encodeURIComponent(projectId)}/variants`
+}
+
+export async function listVariants(projectId: string): Promise<VariantList> {
+  return revisionResponse(await fetch(variantPath(projectId)))
+}
+
+export async function compareVariants(projectId: string, base: string, target = 'current'): Promise<VariantComparison> {
+  const query = new URLSearchParams({ base, target })
+  return revisionResponse(await fetch(`${variantPath(projectId)}/compare?${query}`))
+}
+
+export function variantSourceUrl(projectId: string, variantId: string, expectedTargetRevisionId: string): string {
+  const query = new URLSearchParams({ expected_target_revision_id: expectedTargetRevisionId })
+  return `${variantPath(projectId)}/${encodeURIComponent(variantId)}/source?${query}`
 }
 
 /** Judge an intent without building anything. Side-effect free on purpose —

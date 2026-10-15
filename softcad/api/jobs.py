@@ -58,8 +58,10 @@ class RevisionMismatch(ValueError):
 
 
 def check_revision(record, expected):
-    """Optional for old clients; supplied opaque identities must match."""
+    """Legacy identity omission is allowed only before a variant switch."""
     if expected is None:
+        if record.requires_variant_activation:
+            raise RevisionMismatch("variant requests require a design revision identity; refresh or update this client")
         return
     if not isinstance(expected, str) or re.fullmatch(r"[0-9a-f]{32}", expected) is None:
         raise ValueError("design revision must be a 32-character lowercase hexadecimal identity")

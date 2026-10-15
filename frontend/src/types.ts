@@ -62,6 +62,31 @@ export interface RevisionComparison {
   changes: { path: string; before_present: boolean; after_present: boolean; before: unknown; after: unknown }[]
 }
 
+/** An editable variant head; source identities describe its creation. */
+export interface NamedVariant {
+  id: string
+  name: string
+  created_at: string
+  source_revision_id: string
+  source_variant_id: string | null
+  source_checkpoint_id: string | null
+  head_revision_id: string
+}
+
+export interface VariantList {
+  revision_id: string
+  active_variant_id: string
+  variants: NamedVariant[]
+}
+
+export interface VariantComparison {
+  revision_id: string
+  active_variant_id: string
+  base: NamedVariant
+  target: NamedVariant
+  changes: RevisionComparison['changes']
+}
+
 export interface ProjectJob {
   id: string
   request_id: string | null
@@ -80,6 +105,8 @@ export interface JobStateMessage extends ResponseContext {
 
 export interface DocumentMessage extends ResponseContext {
   type: 'document'
+  active_variant_id?: string
+  variant_activation_id?: string
   schema_version?: number
   brief?: DesignBrief
   name: string

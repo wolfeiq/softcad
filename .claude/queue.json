@@ -4379,7 +4379,7 @@
       "kind": "feature",
       "title": "Create and switch persistent named design variants without losing edits",
       "why": "Completion plan P1 and readiness S2.5/X.1 after #314. Create independent named variants from current inputs or a saved checkpoint, persist variant identity/name/source lineage, and expose selection in guided and advanced workspaces. Switching preserves actual outgoing inputs including preview edits, assigns fresh current-input identity, invalidates old results/jobs and rejects stale responses. Compare complete feature/brief differences and preserve checkpoints, downloads, restoration and Undo. Validate restart, two viewers, stale admission, invalid schema recovery and atomic failed writes without heavy numerics. Explicitly no automatic merge in this slice; batch lineage and merge acceptance remain open. Independent triage proceeds while external numerical work occupies the slot; resume #310 release validation when free, then prioritize P2 shell/pattern authoring with real geometry/provenance evidence.",
-      "status": "todo",
+      "status": "in_progress",
       "source": "plan"
     }
   ]

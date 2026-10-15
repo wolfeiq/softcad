@@ -491,7 +491,8 @@ def _build_volume(project_id: str, body: VolumeRequest):
 
 
 @router.get("/{project_id}/report.{fmt}")
-async def export_report(project_id: str, fmt: str, kind: str = None, request: Request = None):
+async def export_report(project_id: str, fmt: str, kind: str = None, request: Request = None,
+                        expected_revision_id: Optional[str] = None):
     """A retained analysis as a self-contained document.
 
     `kind` names which one — `parameter_sweep`, `material_table` or
@@ -526,7 +527,14 @@ async def export_report(project_id: str, fmt: str, kind: str = None, request: Re
     except FileNotFoundError:
         raise HTTPException(404, "project not found")
     try:
-        jobs.check_revision(record, request.headers.get("X-Design-Revision") if request else None)
+        # Download anchors cannot set headers. Their query identity pins the
+        # displayed report just as an API caller's header does; neither may
+        # silently override a different identity supplied through the other.
+        header_identity = request.headers.get("X-Design-Revision") if request else None
+        if (header_identity is not None and expected_revision_id is not None
+                and header_identity != expected_revision_id):
+            raise ValueError("report header and query revision identities disagree; refresh before downloading")
+        jobs.check_revision(record, expected_revision_id if expected_revision_id is not None else header_identity)
     except ValueError as exc:
         raise HTTPException(409, str(exc))
     retained = getattr(record, "reports", {})

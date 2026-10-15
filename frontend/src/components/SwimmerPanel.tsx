@@ -221,6 +221,7 @@ function FlotationResult({ analysis, projectId, onEditModel }: {
   projectId: string
   onEditModel?: () => void
 }) {
+  const identityRequired = useDocStore((state) => !!state.revisionId || !!state.activeVariantId)
   if (!isSwimmerKind(analysis.kind)) return null
   const check = CHECKS[analysis.kind]
   const waterline = analysis.kind === 'waterline'
@@ -234,7 +235,8 @@ function FlotationResult({ analysis, projectId, onEditModel }: {
   })
   const unverified = waterline || !analysis.certifiable || analysis.quantities.some((quantity) => !quantity.qualified)
   const report = `/export/${encodeURIComponent(projectId)}/report`
-  const query = `?kind=${encodeURIComponent(analysis.kind)}`
+  const query = new URLSearchParams({ kind: analysis.kind })
+  if (analysis.revision_id) query.set('expected_revision_id', analysis.revision_id)
 
   return (
     <section className="swimmer-flow-result" aria-label={`${check.title} result`}>
@@ -296,8 +298,10 @@ function FlotationResult({ analysis, projectId, onEditModel }: {
         {onEditModel && <button className="swimmer-flow-secondary" onClick={onEditModel}>Edit the model</button>}
       </div>
       <div className="swimmer-flow-exports">
-        <a href={`${report}.html${query}`} target="_blank" rel="noreferrer">Open full report ↗</a>
-        <a href={`${report}.md${query}`} target="_blank" rel="noreferrer">Save Markdown</a>
+        {identityRequired && !analysis.revision_id ? <p>Run the check again to export a report with its input revision.</p> : <>
+          <a href={`${report}.html?${query}`} target="_blank" rel="noreferrer">Open full report ↗</a>
+          <a href={`${report}.md?${query}`} target="_blank" rel="noreferrer">Save Markdown</a>
+        </>}
         <p>Reports include the measurements and their limits.</p>
       </div>
     </section>

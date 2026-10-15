@@ -187,7 +187,7 @@ export default function RevisionHistoryPanel() {
   return <details className="revision-history">
     <summary>Saved revisions <small>Checkpoints, comparison & restore</small></summary>
     <div className="revision-history-content">
-      <p>Keep named checkpoints of the feature tree and design brief. Checkpoints exclude calculation results and fitted material records. Branching and merging are not included.</p>
+      <p>Keep named checkpoints of the feature tree and design brief. These snapshots are separate from editable design variants and exclude calculation results and fitted material records. Variants are not merged automatically.</p>
       <p className="design-brief-revision">Current input revision: <code>{revisionId ?? 'Unavailable — reconnect to load the design'}</code></p>
       <div className="revision-history-save">
         <label><span>Checkpoint name</span><input value={name} placeholder="For example, wider hull before ballast" disabled={mutationBlocked} onChange={(event) => setName(event.target.value)} /></label>

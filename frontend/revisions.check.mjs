@@ -153,7 +153,7 @@ await check('API surfaces server refusal rather than claiming successful save', 
 })
 
 const source = readFileSync(new URL('./src/store.ts', import.meta.url), 'utf8')
-const changed = source.replace(' || state.revisionId !== expectedRevisionId', '')
+const changed = source.replaceAll(' || state.revisionId !== expectedRevisionId', '')
 assert.notEqual(changed, source)
 const exports = {}
 new Function('require', 'exports', ts.transpileModule(changed, { compilerOptions: {
@@ -162,7 +162,7 @@ new Function('require', 'exports', ts.transpileModule(changed, { compilerOptions
   : name === './tierDelta.ts' ? tierDelta : require(name), exports)
 assert.throws(() => staleGuard(exports.useDocStore), assert.AssertionError)
 exports.useDocStore.getState().disconnect()
-const barrierMutation = source.replaceAll('if (restoreBlocksEdit()) return', '')
+const barrierMutation = source.replaceAll('if (replacementBlocksEdit()) return', '')
 assert.notEqual(barrierMutation, source)
 const barrierExports = {}
 new Function('require', 'exports', ts.transpileModule(barrierMutation, { compilerOptions: {

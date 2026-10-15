@@ -133,6 +133,20 @@ async def handle_ws(websocket: WebSocket, project_id: str) -> None:
 #: 2N solves, minutes during which no message could arrive, which made cancel
 #: structurally impossible rather than merely unimplemented.
 LONG_RUNNING = frozenset({"solve", "animate", "compare_materials", "run_analysis"})
+MUTATING = frozenset({"add_node", "set_root", "set_param", "set_brief", "undo", "redo",
+                      "restore_revision", "create_variant", "switch_variant"})
+
+
+def _check_variant_activation(record, msg, *, job=False):
+    token = msg.get("expected_variant_activation_id")
+    if token is not None and token != record.variant_activation_id:
+        raise ValueError("the active variant changed; refresh before editing or calculating")
+    if record.requires_variant_activation:
+        if job:
+            if msg.get("expected_revision_id") is None:
+                raise ValueError("variant calculations require expected_revision_id; refresh or update this client")
+        elif token is None:
+            raise ValueError("variant edits require expected_variant_activation_id; refresh or update this client")
 
 
 class _ResponseSocket:
@@ -203,7 +217,8 @@ async def _broadcast_edit(websocket, record, msg):
             # Current clients request full acknowledgements with request_id;
             # other viewers always need the updated tree as well as the mesh.
             if (msg.get("request_id") is not None or target is not sender
-                    or msg.get("type") in {"add_node", "set_brief", "restore_revision", "undo", "redo"}):
+                    or msg.get("type") in {"add_node", "set_brief", "restore_revision", "create_variant",
+                                           "switch_variant", "undo", "redo"}):
                 await _send_document(response, record)
             await _send_mesh(response, record)
         except (WebSocketDisconnect, RuntimeError):
@@ -247,6 +262,7 @@ async def _start_job(websocket: WebSocket, record: ProjectRecord, msg: dict, job
     """
     response = _ResponseSocket(websocket, record, msg.get("request_id"))
     try:
+        _check_variant_activation(record, msg, job=True)
         jobs.check_revision(record, msg.get("expected_revision_id"))
         execution = jobs.admit(record, msg.get("type"), msg.get("request_id"), websocket)
     except ValueError as exc:
@@ -286,7 +302,18 @@ async def _start_job(websocket: WebSocket, record: ProjectRecord, msg: dict, job
 async def _handle_message(websocket: WebSocket, record: ProjectRecord, msg: dict) -> None:
     mtype = msg.get("type")
     try:
-        if mtype == "restore_revision":
+        if mtype in MUTATING:
+            _check_variant_activation(record, msg)
+        if mtype == "create_variant":
+            store.create_variant(record.id, msg["name"], msg["source"], msg.get("expected_revision_id"))
+            await _broadcast_edit(websocket, record, msg)
+
+        elif mtype == "switch_variant":
+            store.switch_variant(record.id, msg["variant_id"], msg.get("expected_revision_id"),
+                                 msg.get("expected_target_revision_id"))
+            await _broadcast_edit(websocket, record, msg)
+
+        elif mtype == "restore_revision":
             if msg.get("expected_revision_id") is None:
                 raise ValueError("restore_revision requires expected_revision_id; refresh before restoring")
             store.restore_revision(record.id, msg["revision_id"], msg["expected_revision_id"])
@@ -391,6 +418,8 @@ async def _send_document(websocket: WebSocket, record: ProjectRecord) -> None:
     payload = {
         "type": "document",
         "name": record.name,
+        "active_variant_id": record.active_variant_id,
+        "variant_activation_id": record.variant_activation_id,
         **json.loads(record.document.to_json()),
         "notes": _node_notes(record),
         **jobs.state(record),

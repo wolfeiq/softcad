@@ -32,11 +32,15 @@ function CentrelinePlot({ series }: { series: AnalysisSeries[] }) {
   </figure>
 }
 
-function ReportLinks({ projectId }: { projectId: string }) {
+function ReportLinks({ projectId, revisionId }: { projectId: string; revisionId?: string }) {
+  const identityRequired = useDocStore((state) => !!state.revisionId || !!state.activeVariantId)
   const base = `/export/${encodeURIComponent(projectId)}/report`
+  const query = new URLSearchParams({ kind: 'rod' })
+  if (revisionId) query.set('expected_revision_id', revisionId)
+  if (identityRequired && !revisionId) return <p className="rod-panel-warning">Run the analysis again to export a report with its input revision.</p>
   return <div className="rod-panel-exports">
-    <a href={`${base}.html?kind=rod`} target="_blank" rel="noreferrer">Open full rod report ↗</a>
-    <a href={`${base}.md?kind=rod`} target="_blank" rel="noreferrer">Save Markdown</a>
+    <a href={`${base}.html?${query}`} target="_blank" rel="noreferrer">Open full rod report ↗</a>
+    <a href={`${base}.md?${query}`} target="_blank" rel="noreferrer">Save Markdown</a>
   </div>
 }
 
@@ -68,7 +72,7 @@ function RodResult({ analysis, projectId }: { analysis: AnalysisMessage; project
       {analysis.notes.map((note, index) => <p key={index}>{note}</p>)}
       {analysis.envelope.caveats.length > 0 && <ul>{analysis.envelope.caveats.map((note, index) => <li key={index}>{note}</li>)}</ul>}
     </details>
-    <ReportLinks projectId={projectId} />
+    <ReportLinks projectId={projectId} revisionId={analysis.revision_id} />
   </section>
 }
 
@@ -135,6 +139,6 @@ export default function RodPanel({ onEditModel }: { onEditModel?: () => void }) 
     </div>}
     {error && <p className="rod-panel-warning" role="alert">{error}</p>}
     {result && projectId && <RodResult analysis={result} projectId={projectId} />}
-    {!result && hasRetainedRod && projectId && <div className="rod-panel-saved"><p>A rod report is saved for this design revision.</p><ReportLinks projectId={projectId} /></div>}
+    {!result && hasRetainedRod && projectId && <div className="rod-panel-saved"><p>A rod report is saved for this design revision.</p><ReportLinks projectId={projectId} revisionId={analysis?.revision_id} /></div>}
   </section>
 }

@@ -132,6 +132,8 @@ async def get_project(project_id: str):
     except FileNotFoundError:
         raise HTTPException(404, "project not found")
     return {"id": record.id, "name": record.name, "revision_id": record.revision_id,
+            "active_variant_id": record.active_variant_id,
+            "variant_activation_id": record.variant_activation_id,
             **json.loads(record.document.to_json())}
 
 
@@ -169,7 +171,7 @@ def _revision_call(operation, *args):
     except FileNotFoundError:
         raise HTTPException(404, "project not found")
     except KeyError:
-        raise HTTPException(404, "saved revision not found")
+        raise HTTPException(404, "saved design not found")
     except RevisionConflict as exc:
         raise HTTPException(409, str(exc))
     except ValueError as exc:
@@ -200,6 +202,24 @@ async def revision_source(project_id: str, saved_id: str):
     return Response(source, media_type="application/json",
                     headers={"Content-Disposition":
                              f'attachment; filename="{project_id}-revision-{saved_id}.json"'})
+
+
+@router.get("/{project_id}/variants")
+async def list_variants(project_id: str):
+    return _revision_call(store.list_variants, project_id)
+
+
+@router.get("/{project_id}/variants/compare")
+async def compare_variants(project_id: str, base: str, target: str = "current"):
+    return _revision_call(store.compare_variants, project_id, base, target)
+
+
+@router.get("/{project_id}/variants/{variant_id}/source")
+async def variant_source(project_id: str, variant_id: str, expected_target_revision_id: str):
+    source = _revision_call(store.variant_source, project_id, variant_id, expected_target_revision_id)
+    return Response(source, media_type="application/json",
+                    headers={"Content-Disposition":
+                             f'attachment; filename="{project_id}-variant-{variant_id}.json"'})
 
 
 class IntentBody(BaseModel):

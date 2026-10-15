@@ -217,17 +217,17 @@ class TestExportIsReachableFromTheUI:
         # on it passes by checking an empty set against nothing.
         registered = set(app.openapi()["paths"])
         assert "/export/{project_id}/report.{fmt}" in registered
+        assert "/export/${encodeURIComponent(projectId!)}/report.${format}" in source
 
         for fmt in ("html", "md"):
-            assert f"/export/${{projectId}}/report.{fmt}" in source, (
+            assert f"href={{reportUrl('{fmt}'," in source, (
                 f"the {fmt} export has no link in the UI"
             )
 
     def test_the_link_is_tied_to_a_displayed_analysis(self):
-        """Only the last analysis is retained, so an always-live button could
-        export a different run than the one on screen."""
+        """The displayed analysis identifies the revision for retained reports."""
         source = self._panel()
-        link = source.index("/export/${projectId}/report.html")
+        link = source.index("href={reportUrl('html', analysis.kind)}")
         guard = source.index("{analysis && (")
         assert guard < link, "the export link must sit inside the analysis block"
 
@@ -238,7 +238,7 @@ class TestExportIsReachableFromTheUI:
 
         from softcad.api import export as export_module
 
-        offered = set(_re.findall(r"/export/\$\{projectId\}/report\.(\w+)",
+        offered = set(_re.findall(r"href=\{reportUrl\('(\w+)'",
                                   self._panel()))
         assert offered, "the panel offers no export at all"
 
