@@ -11227,3 +11227,11 @@ no second heavy numerical worker was started. #310 retains the full current-sour
 release gate, gripper example and real mesh/export validation. General edge
 fillets, repeated typed metadata, broader P2 features and physical evidence remain
 open. S2.1 stays Partial. Nothing was pushed.
+
+Postcommit reconciliation for #318: claim check CLEAR; implementation commit
+`ef50efc`; immediate independent postcommit audit returned `[]`. Queue #318 is
+done. #319 records the next nominal mold draft-check vertical, using the existing
+`fab/mold.py::draft_angles` sampler with persisted settings and explicitly sampled
+qualification. Independent triage confirmed the kernel and missing UI/API path;
+its angle percentile must not be presented as verified mold release. #310 still
+retains numerical and real-export validation debt. The overall plan remains open.
