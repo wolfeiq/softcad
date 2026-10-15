@@ -80,11 +80,11 @@ function scene(state, { guideMutation, viewportMutation, guideModule=guides } = 
 let checks=0
 async function check(name,fn){await fn();checks++;console.log('ok   ',name)}
 
-await check('version-1/2 sibling saves remain exact; only explicit mold saves promote to version 3',()=>{
+await check('version-1/2/3 draft sibling saves remain exact; explicit mold saves promote to version 4',()=>{
   assert.equal(settings.withDraftSettings(null,draft).schema_version,1)
   const old={schema_version:2,mold:mold()}, serialized=JSON.stringify(old)
   const kept=settings.withDraftSettings(old,draft);assert.equal(kept.schema_version,2);assert.equal('channels' in kept.mold,false);assert.equal(JSON.stringify(old),serialized)
-  const promoted=settings.withMoldRecipe(old,mold());assert.equal(promoted.schema_version,3);assert.deepEqual(promoted.mold.channels,[]);assert.equal('draft' in promoted,false)
+  const promoted=settings.withMoldRecipe(old,mold());assert.equal(promoted.schema_version,4);assert.deepEqual(promoted.mold.channels,[]);assert.equal(promoted.mold.compensation,null);assert.equal('draft' in promoted,false)
   const current=saved(), updated=settings.withDraftSettings(current,{...draft,required_degrees:4})
   assert.equal(updated.schema_version,3);assert.deepEqual(updated.mold,current.mold);updated.mold.channels[0].center_xyz_mm[0]=999
   assert.equal(current.mold.channels[0].center_xyz_mm[0],30)
@@ -94,7 +94,7 @@ await check('actual Add starts blank geometry, stable identities survive edits a
   button(host,'Add manual channel').props.onClick();host.render();assert.equal(button(host,'Save mold recipe').props.disabled,true)
   button(host,'Save mold recipe').props.onClick();assert.deepEqual(writes,[])
   fillChannel(host);change(host,'Mold parting axis','x','select');button(host,'Save mold recipe').props.onClick()
-  const first=writes[0][0];assert.equal(first.schema_version,3);assert.deepEqual(first.draft,draft);assert.deepEqual(first.mold.channels[0].center_xyz_mm,[40,-3,8]);assert.equal(first.mold.channels[0].axis,'y')
+  const first=writes[0][0];assert.equal(first.schema_version,4);assert.deepEqual(first.draft,draft);assert.deepEqual(first.mold.channels[0].center_xyz_mm,[40,-3,8]);assert.equal(first.mold.channels[0].axis,'y')
   assert.match(first.mold.channels[0].id,/^[0-9a-f]{32}$/);change(host,'Channel 1 radius (mm)','2');button(host,'Save mold recipe').props.onClick()
   assert.equal(writes[1][0].mold.channels[0].id,first.mold.channels[0].id);assert.equal('channels' in host.state.fabricationSettings.mold,false)
   button(host,'Add manual channel').props.onClick();host.render();fillChannel(host,2);button(host,'Save mold recipe').props.onClick();const second=writes[2][0].mold.channels[1].id
@@ -123,6 +123,15 @@ await check('saved guides ignore local draft edits and update only to the accept
   let channelMesh=elements(view.renderGuides()).find(item=>item.type==='mesh'&&item.props.name==='Channel 1: Feed');assert.deepEqual(channelMesh.props.position,[30,7,4])
   host.update({revisionId:'B',documentEpoch:2,fabricationSettings:saved([channel({center_xyz_mm:[44,7,4]})])});view=scene(host.state)
   channelMesh=elements(view.renderGuides()).find(item=>item.type==='mesh'&&item.props.name==='Channel 1: Feed');assert.deepEqual(channelMesh.props.position,[44,7,4]);host.close()
+})
+await check('compensated recipes keep nominal construction positions and disclose the missing cavity preview',()=>{
+  const state=snapshot({fabricationSettings:{schema_version:4,draft,mold:mold({channels:[channel()],
+    compensation:{kind:'linear',shrinkage:.02,about_xyz_mm:[50,-3,7]}})}}),view=scene(state)
+  const channelMesh=elements(view.renderGuides()).find(item=>item.type==='mesh'&&item.props.name==='Channel 1: Feed')
+  assert.deepEqual(channelMesh.props.position,[30,7,4]);assert.deepEqual(channelMesh.props.scale,[2,12,2])
+  assert.match(text(view.renderControls()),/do not show the enlarged cavity/)
+  assert.match(text(view.renderControls()),/pins and channels remain fixed in world coordinates/)
+  view.close()
 })
 function orientedGuide(guideMutation){
   for(const axis of ['x','y','z']){

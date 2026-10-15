@@ -11903,3 +11903,62 @@ OBJ dispatch on a newly authored box reached GET /export/7bb27d0564c2/obj with
 HTTP 200 and the UI returned to idle. The browser automation's download-event
 wait timed out, so delivery to the browser's download destination is not counted
 as verified. Serialization/HTTP geometry tests remain separate passing evidence.
+
+## 2026-10-15 — #330 saved mold percentage compensation
+
+The saved mold editor now offers optional linear/volumetric compensation with
+an explicit percentage and world-space scaling center. The current editor saves
+nested schema 4; loading/restoring schemas 1–3 preserves their historical shape.
+Draft siblings, channels, pins, Undo, checkpoints and variants remain available.
+The percentage is converted once to a fraction. The core's existing 5% linear
+limit is presented as a tool support limit, not a claim about every elastomer.
+
+The export scales the cast-part field about the supplied center before applying
+the saved distance offset and constructing both mold halves. Plane, pin/socket,
+channel, wall-thickness and clearance inputs remain in saved world units. The
+block is regenerated around the enlarged part. Positive compensation with
+rigid inserts is refused because constrained shrinkage is unsupported; null or
+zero retains the nominal insert-seat path. The separate part compensation
+export remains. Viewport/guides and the separate undercut button stay nominal;
+the ZIP diagnostic uses the export construction field. Manifest schema 3 adds
+inputs, factor, equivalent fractions, operation order and unknown physical
+calibration. No physical fit, release or cure qualification is inferred.
+
+The controlled HTTP/WS/persistence suites passed 158 tests in 9.45s across
+recipe, channel and compensation workflows. They cover historical compatibility,
+sibling/history/variant/restart behavior, exact admitted source/member identity,
+fixed world inputs, cancellation/stale publication and unsupported insert refusal.
+Two analytic point cases passed in 6.24s (one slow case deselected): explicit
+center, scale-before-offset and fixed pin/channel positions use real field
+construction but supplied sphere bounds, with diagnostic grids and meshing
+replaced. The first point-test attempt failed on its document setup attribute;
+using the public set_param operation repaired the fixture. Three in-memory
+mutants produced five behavioral failures and no setup/collection errors:
+wrong center (two), scaling the offset (two), and bypassing insert refusal (one).
+Logs: .solve-tier/compensation330-{protocol,points,mutation-*}.log.
+
+Full frontend check/build/lint passed; after a heading/notice correction the
+recipe check, build and lint passed again. Recipe checks report 28 including
+eight detected mutations; channel/guide checks report 17 including five. New
+coverage adds nine checks and three mutations. Logs are
+.solve-tier/compensation330-frontend-*.log. Independent precommit backend reviews
+found no concrete defects.
+
+Actual compensated STL extraction/automatic bounds, live browser acceptance and
+the remaining default/slow/solve release gate have not run for this change.
+The external wave-mission worker still occupied the heavy numerical slot at the
+latest process check and was left untouched. A separate slow regression now
+specifies expected cavity occupancy and regenerated block dimensions; its
+presence is not passing evidence. This checkpoint follows the user's instruction
+to continue independent software work while preserving the one-heavy-worker
+limit, with LOOP's full numerical/gripper gate explicitly still owed under #310.
+Readiness counts remain unchanged; P4 and the overall tool are incomplete.
+
+Control-only browser inspection on project 7bb27d0564c2 confirmed that enabling
+compensation starts with blank convention/percentage/center inputs and disables
+Save until they are complete. Complete explicit inputs enabled Save; no save or
+export was submitted. Reload saved recipe discarded the local verification
+inputs. Inspection found the checkbox inherited full-width numeric-input styles;
+a scoped compact checkbox rule repaired its layout. The corrected screenshot is
+.solve-tier/ui/compensation330-controls.png. This checks form interaction/layout,
+not schema-4 persistence or exported geometry in the live backend.

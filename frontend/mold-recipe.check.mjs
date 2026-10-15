@@ -30,7 +30,7 @@ function compile(source, deps) {
   const exports = {}; new Function('require','exports',ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(deps,exports)
   return exports
 }
-function harness(state = snapshot(), { component = 'MoldRecipeEditor', instance, mutation, requestModule = requests } = {}) {
+function harness(state = snapshot(), { component = 'MoldRecipeEditor', instance, mutation, requestModule = requests, recipeModule = recipeInputs, settingsModule = settingsInputs } = {}) {
   const slots = [], listeners = new Set(); let index = 0, effects = [], tree
   const host = { state, latest: null, tree: () => tree }
   const current = () => instance ? instance.getState() : host.state
@@ -41,7 +41,7 @@ function harness(state = snapshot(), { component = 'MoldRecipeEditor', instance,
     useEffect(effect,dependencies) {const at=index++;if (!slots[at]||!same(slots[at].dependencies,dependencies)){const old=slots[at];slots[at]={dependencies};effects.push(()=>{old?.cleanup?.();slots[at].cleanup=effect()})}},
   }
   const useDocStore = Object.assign(selector=>selector(current()),{getState:()=>host.latest??current(),subscribe:listener=>instance?instance.subscribe(listener):(listeners.add(listener),()=>listeners.delete(listener))})
-  const modules = { react:hooks,'../store':{...store,useDocStore},'../moldRecipe':recipeInputs,'../fabricationSettings':settingsInputs,
+  const modules = { react:hooks,'../store':{...store,useDocStore},'../moldRecipe':recipeModule,'../fabricationSettings':settingsModule,
     '../moldDraft':draftInputs,'../projectRequests':requestModule,'../fabricationInputs':fabrication }
   let code = sources[component]
   if (mutation) { const changed=mutation(code);assert.notEqual(changed,code,'mutation changes production source');code=changed }
@@ -63,7 +63,7 @@ async function check(name,fn){await fn();checks++;console.log('ok   ',name)}
 await check('merges preserve legacy version, explicit subsection absence and detached sibling inputs',()=>{
   const old={schema_version:1,draft:structuredClone(draft)}
   const first=settingsInputs.withDraftSettings(null,draft);assert.equal(first.schema_version,1)
-  const merged=settingsInputs.withMoldRecipe(old,mold());assert.equal(merged.schema_version,3);assert.deepEqual(merged.draft,draft)
+  const merged=settingsInputs.withMoldRecipe(old,mold());assert.equal(merged.schema_version,4);assert.deepEqual(merged.draft,draft)
   merged.draft.bounds_mm[0][0]=-999;assert.equal(old.draft.bounds_mm[0][0],-20)
   assert.deepEqual(Object.keys(settingsInputs.withMoldRecipe(null,mold())).sort(),['mold','schema_version'])
   assert.equal(settingsInputs.withDraftSettings({schema_version:2,mold:mold()},draft).schema_version,2)
@@ -83,7 +83,7 @@ await check('legacy defaults are unsaved and a mold-only design cannot run an un
   const writes=[];let host=harness(snapshot({fabricationSettings:null,setFabricationSettings:(...args)=>{writes.push(args);return true}}))
   assert.match(text(host.tree()),/No mold recipe has been saved/);assert.equal(button(host,'Download mold halves (zip)').props.disabled,true)
   assert.equal(find(host,'input','Cavity offset (mm)').props.value,'0.2');button(host,'Save mold recipe').props.onClick()
-  assert.equal(writes[0][0].schema_version,3);assert.equal('draft' in writes[0][0],false);assert.deepEqual(writes[0][0].mold.pins.centres_uv_mm,[])
+  assert.equal(writes[0][0].schema_version,4);assert.equal('draft' in writes[0][0],false);assert.deepEqual(writes[0][0].mold.pins.centres_uv_mm,[])
   host.render();assert.equal(button(host,'Download mold halves (zip)').props.disabled,true);host.close()
   host=harness(snapshot({fabricationSettings:{schema_version:2,mold:mold()}}),{component:'MoldDraftCheck'})
   assert.match(text(host.tree()),/No draft settings have been saved/);assert.equal(button(host,'Save draft settings').props.disabled,false)
@@ -217,5 +217,99 @@ await check('removing blob freshness guard is detected after Undo',async()=>{
   const original=readFileSync(resolve(src,'projectRequests.ts'),'utf8'),mutated=original.replace('  requireCurrentJob(job)','  // removed freshness check')
   assert.notEqual(mutated,original);const unsafe=compile(mutated,id=>require(id));await assert.rejects(()=>lateBlob(unsafe),/stale body must never trigger download/)
 })
+const compensated = (patch = {}) => ({ schema_version: 4, draft: structuredClone(draft), mold: mold({ channels: [],
+  compensation: { kind: 'volumetric', shrinkage: .03, about_xyz_mm: [12,-4,8], ...patch } }) })
+function enableCompensation(host) {
+  find(host,'input','Enable mold cure compensation').props.onChange({target:{checked:true}});host.render()
+}
+function fillCompensation(host, kind='volumetric', percent='3') {
+  change(host,'Mold shrinkage convention',kind,'select');change(host,'Mold cure shrinkage (%)',percent)
+  for(const [axis,value] of [['x','12'],['y','-4'],['z','8']]) change(host,`Compensation centre ${axis} (mm)`,value)
+}
+function compensationSave(recipeModule=recipeInputs) {
+  const writes=[],host=harness(snapshot({setFabricationSettings:(...args)=>(writes.push(args),true)}),{recipeModule})
+  assert.equal(find(host,'input','Enable mold cure compensation').props.checked,false)
+  enableCompensation(host)
+  assert.equal(find(host,'select','Mold shrinkage convention').props.value,'')
+  assert.equal(find(host,'input','Mold cure shrinkage (%)').props.value,'')
+  for(const axis of ['x','y','z']) assert.equal(find(host,'input',`Compensation centre ${axis} (mm)`).props.value,'')
+  button(host,'Save mold recipe').props.onClick();assert.deepEqual(writes,[],'enabling must not invent material data or a centre')
+  fillCompensation(host);button(host,'Save mold recipe').props.onClick()
+  assert.equal(elements(host.tree()).find(element=>element.type==='h3').props.children,'Saved mold recipe')
+  assert.equal(writes[0][0].schema_version,4)
+  assert.deepEqual(writes[0][0].mold.compensation,compensated().mold.compensation,'percentage converts exactly once')
+  assert.deepEqual(writes[0][0].draft,draft);assert.deepEqual(writes[0][0].mold.pins,mold().pins)
+  assert.equal(writes[0][0].mold.position_mm,3);assert.equal(writes[0][0].mold.cavity_offset_mm,-.2)
+  assert.match(text(host.tree()),/physical calibration is unknown/)
+  assert.match(text(host.tree()),/parting plane, pins, channels, wall thickness and clearances stay/)
+  assert.match(text(host.tree()),/Positive compensation with declared rigid inserts is currently refused/)
+  assert.match(text(host.tree()),/do not show the enlarged cavity/)
+  host.close()
+}
+await check('actual compensation Save requires explicit values, converts percentage once and preserves world inputs',()=>compensationSave())
+await check('compensation inputs reject unsupported conventions, percentages and centres without publishing',()=>{
+  const fields=recipeInputs.moldFields(compensated().mold)
+  for(const patch of [{compensationKind:''},{compensationKind:'guess'},{compensationPercent:''},{compensationPercent:'NaN'},
+    {compensationPercent:'-1'},{compensationPercent:'100'},{compensationKind:'linear',compensationPercent:'5.01'},
+    {compensationCenter:['','0','0']},{compensationCenter:['Infinity','0','0']},{compensationCenter:['1e40','0','0']}]) {
+    assert.throws(()=>recipeInputs.buildMoldRecipe({...fields,...patch}))
+  }
+  for(const [kind,percent,expected] of [['linear','5',.05],['volumetric','99',.99],['linear','0',0]]) {
+    assert.equal(recipeInputs.buildMoldRecipe({...fields,compensationKind:kind,compensationPercent:percent}).compensation.shrinkage,expected)
+  }
+  const writes=[],host=harness(snapshot({fabricationSettings:compensated(),setFabricationSettings:(...args)=>(writes.push(args),true)}))
+  change(host,'Mold shrinkage convention','linear','select');change(host,'Mold cure shrinkage (%)','6')
+  button(host,'Save mold recipe').props.onClick();assert.deepEqual(writes,[]);assert.match(text(host.tree()),/current tool support limit/);host.close()
+})
+function preservedCompensation(settingsModule=settingsInputs) {
+  const current=compensated(),before=JSON.stringify(current),writes=[]
+  const host=harness(snapshot({fabricationSettings:current,setFabricationSettings:(...args)=>(writes.push(args),true)}),{component:'MoldDraftCheck',settingsModule})
+  // MoldDraftCheck builds its settings through moldDraft.ts, so independently
+  // verify the merge too; that helper is the production boundary it uses.
+  change(host,'Required draft angle (degrees)','4');button(host,'Save draft settings').props.onClick()
+  assert.deepEqual(writes[0][0].mold,current.mold);assert.equal(writes[0][0].schema_version,4)
+  const merged=settingsModule.withDraftSettings(current,{...draft,required_degrees:4})
+  assert.equal(merged.schema_version,4,'draft save must retain schema 4')
+  assert.deepEqual(merged.mold,current.mold,'draft save must retain compensation')
+  merged.mold.compensation.about_xyz_mm[0]=999;assert.equal(JSON.stringify(current),before)
+  host.close()
+}
+await check('actual draft Save preserves schema-4 compensation and detached merge inputs',()=>preservedCompensation())
+await check('saved compensation reloads, can be disabled explicitly, and cannot save through a late revision',()=>{
+  const writes=[],host=harness(snapshot({fabricationSettings:compensated(),setFabricationSettings:(...args)=>(writes.push(args),true)}))
+  assert.equal(find(host,'input','Mold cure shrinkage (%)').props.value,'3')
+  assert.equal(find(host,'select','Mold shrinkage convention').props.value,'volumetric')
+  change(host,'Compensation centre x (mm)','13');host.latest={...host.state,revisionId:'new',documentEpoch:2}
+  button(host,'Save mold recipe').props.onClick();assert.deepEqual(writes,[])
+  host.latest=null;find(host,'input','Enable mold cure compensation').props.onChange({target:{checked:false}});host.render()
+  button(host,'Save mold recipe').props.onClick();assert.equal(writes[0][0].mold.compensation,null)
+  assert.deepEqual(writes[0][0].mold.pins,compensated().mold.pins);host.close()
+})
+function compensationIdentity(module=recipeInputs) {
+  const original=compensated().mold
+  assert.equal(module.sameMoldRecipe(original,structuredClone(original)),true)
+  assert.equal(module.sameMoldRecipe(original,{...original,compensation:{about_xyz_mm:[12,-4,8],shrinkage:.03,kind:'volumetric'}}),true)
+  for(const patch of [{kind:'linear'},{shrinkage:.04},{about_xyz_mm:[13,-4,8]}]) {
+    assert.equal(module.sameMoldRecipe(original,compensated(patch).mold),false,'compensation changes invalidate retained recipe results')
+  }
+  assert.equal(module.sameMoldRecipe(original,{...original,compensation:null}),false)
+  assert.equal(module.sameMoldRecipe({...original,compensation:{kind:'linear',shrinkage:0,about_xyz_mm:[0,0,0]}},{...original,compensation:null}),false)
+}
+await check('recipe result identity includes compensation convention, fraction, explicit centre and off state',()=>compensationIdentity())
+await check('removing percentage conversion is detected by the actual Save handler',()=>{
+  const original=readFileSync(resolve(src,'moldRecipe.ts'),'utf8'),mutated=original.replace('shrinkage: percent / 100','shrinkage: percent')
+  assert.notEqual(mutated,original);const unsafe=compile(mutated,id=>require(id))
+  assert.throws(()=>compensationSave(unsafe),/percentage converts exactly once/)
+})
+await check('dropping schema-4 sibling preservation is detected',()=>{
+  const original=readFileSync(resolve(src,'fabricationSettings.ts'),'utf8'),mutated=original.replace('if (current?.schema_version === 4) return','if (false) return')
+  assert.notEqual(mutated,original);const unsafe=compile(mutated,id=>require(id))
+  assert.throws(()=>preservedCompensation(unsafe),/draft save must retain schema 4/)
+})
+await check('ignoring compensation in recipe identity is detected',()=>{
+  const original=readFileSync(resolve(src,'moldRecipe.ts'),'utf8'),mutated=original.replace('sameMoldCompensation(a.compensation, b.compensation)','true')
+  assert.notEqual(mutated,original);const unsafe=compile(mutated,id=>require(id))
+  assert.throws(()=>compensationIdentity(unsafe),/compensation changes invalidate/)
+})
 state().disconnect();URL.createObjectURL=oldCreate;URL.revokeObjectURL=oldRevoke;globalThis.setTimeout=oldTimer
-console.log(`Saved mold recipe: ${checks} checks passed (including five detected mutations)`)
+console.log(`Saved mold recipe: ${checks} checks passed (including eight detected mutations)`)

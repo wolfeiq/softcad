@@ -19,6 +19,13 @@ export interface MoldChannel {
   total_length_mm: number
 }
 
+export interface MoldCompensation {
+  kind: 'linear' | 'volumetric'
+  /** Fraction, not percentage; an explicit user input, not calibrated material data. */
+  shrinkage: number
+  about_xyz_mm: [number, number, number]
+}
+
 export interface MoldRecipe {
   axis: 'x' | 'y' | 'z'
   position_mm: number
@@ -32,16 +39,20 @@ export interface MoldRecipe {
     height_mm: number
     clearance_mm: number
   }
-  /** Absent in the preserved version-2 recipe. Explicit mold saves use version 3. */
+  /** Absent in the preserved version-2 recipe. */
   channels?: MoldChannel[]
+  /** Absent before version 4; null explicitly leaves compensation off. */
+  compensation?: MoldCompensation | null
 }
 export type ChannelMoldRecipe = MoldRecipe & { channels: MoldChannel[] }
+export type CompensatedMoldRecipe = ChannelMoldRecipe & { compensation: MoldCompensation | null }
 
 /** Legacy absence stays absent; version 2 requires at least one explicit subsection. */
 export type FabricationSettings =
   | { schema_version: 1; draft: DraftSettings; mold?: never }
   | ({ schema_version: 2 } & ({ draft: DraftSettings; mold?: MoldRecipe } | { draft?: DraftSettings; mold: MoldRecipe }))
   | ({ schema_version: 3 } & ({ draft: DraftSettings; mold?: ChannelMoldRecipe } | { draft?: DraftSettings; mold: ChannelMoldRecipe }))
+  | ({ schema_version: 4 } & ({ draft: DraftSettings; mold?: CompensatedMoldRecipe } | { draft?: DraftSettings; mold: CompensatedMoldRecipe }))
 export type FabricationSettingsWithDraft = FabricationSettings & { draft: DraftSettings }
 
 export type ParamValue =

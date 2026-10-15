@@ -1,4 +1,4 @@
-import type { ChannelMoldRecipe, MoldChannel, MoldRecipe } from './types'
+import type { CompensatedMoldRecipe, MoldChannel, MoldCompensation, MoldRecipe } from './types'
 
 export interface ChannelFields {
   id: string
@@ -27,6 +27,10 @@ export interface MoldFields {
   pinClearance: string
   pins: [string, string][]
   channels: ChannelFields[]
+  compensationEnabled: boolean
+  compensationKind: MoldCompensation['kind'] | ''
+  compensationPercent: string
+  compensationCenter: [string, string, string]
 }
 
 export function moldFields(recipe?: MoldRecipe): MoldFields {
@@ -38,6 +42,10 @@ export function moldFields(recipe?: MoldRecipe): MoldFields {
     pins: recipe?.pins.centres_uv_mm.map(([u, v]) => [String(u), String(v)]) ?? [],
     channels: recipe?.channels?.map(channel => ({ id: channel.id, label: channel.label, role: channel.role, axis: channel.axis,
       center: channel.center_xyz_mm.map(String) as [string, string, string], radius: String(channel.radius_mm), length: String(channel.total_length_mm) })) ?? [],
+    compensationEnabled: recipe?.compensation != null,
+    compensationKind: recipe?.compensation?.kind ?? '',
+    compensationPercent: recipe?.compensation == null ? '' : String(recipe.compensation.shrinkage * 100),
+    compensationCenter: recipe?.compensation?.about_xyz_mm.map(String) as [string, string, string] ?? ['', '', ''],
   }
 }
 
@@ -52,7 +60,7 @@ const coordinate = (value: number, label: string) => {
   return value
 }
 
-export function buildMoldRecipe(fields: MoldFields): ChannelMoldRecipe {
+export function buildMoldRecipe(fields: MoldFields): CompensatedMoldRecipe {
   const numeric = (text: string, label: string) => {
     if (!text.trim() || !Number.isFinite(Number(text))) throw new Error(`${label} must be a finite number.`)
     return coordinate(Number(text), label)
@@ -68,7 +76,18 @@ export function buildMoldRecipe(fields: MoldFields): ChannelMoldRecipe {
   if (fields.pins.length > 32) throw new Error('At most 32 registration pins can be saved. This is an interactive workload limit.')
   if (fields.channels.length > 32) throw new Error('At most 32 manual channels can be saved. This is an interactive workload limit.')
   const ids = new Set<string>()
-  const recipe: ChannelMoldRecipe = {
+  let compensation: MoldCompensation | null = null
+  if (fields.compensationEnabled) {
+    if (fields.compensationKind !== 'linear' && fields.compensationKind !== 'volumetric') throw new Error('Choose linear or volumetric cure shrinkage explicitly.')
+    const percent = Number(fields.compensationPercent)
+    if (!fields.compensationPercent.trim() || !Number.isFinite(percent) || percent < 0 || percent >= 100) throw new Error('Cure shrinkage must be a finite percentage from 0% to less than 100%.')
+    if (fields.compensationKind === 'linear' && percent > 5) throw new Error('Linear cure shrinkage above 5% is outside the current tool support limit. Check the stated convention; do not relabel the value to bypass this limit.')
+    if (percent > 0 && percent / 100 === 0) throw new Error('Cure shrinkage is too small to represent as a fraction.')
+    compensation = { kind: fields.compensationKind, shrinkage: percent / 100,
+      about_xyz_mm: fields.compensationCenter.map((value, axis) => numeric(value, `Compensation centre ${'xyz'[axis]}`)) as [number, number, number] }
+  }
+  const recipe: CompensatedMoldRecipe = {
+    compensation,
     axis: fields.axis, position_mm: numeric(fields.position, 'Mold parting position'), wall_mm: positive(fields.wall, 'Mold block wall'),
     cavity_offset_mm: numeric(fields.offset, 'Cavity offset'), resolution, seat_clearance_mm: positive(fields.seatClearance, 'Insert seat clearance', true),
     pins: {
@@ -119,7 +138,12 @@ export const sameMoldRecipe = (a?: MoldRecipe, b?: MoldRecipe) => a === b || !!a
   a.cavity_offset_mm === b.cavity_offset_mm && a.resolution === b.resolution && a.seat_clearance_mm === b.seat_clearance_mm &&
   a.pins.radius_mm === b.pins.radius_mm && a.pins.height_mm === b.pins.height_mm && a.pins.clearance_mm === b.pins.clearance_mm &&
   JSON.stringify(a.pins.centres_uv_mm) === JSON.stringify(b.pins.centres_uv_mm) &&
-  JSON.stringify(a.channels) === JSON.stringify(b.channels)
+  JSON.stringify(a.channels) === JSON.stringify(b.channels) &&
+  sameMoldCompensation(a.compensation, b.compensation)
+
+const sameMoldCompensation = (a: MoldRecipe['compensation'], b: MoldRecipe['compensation']) => a === b || !!a && !!b &&
+  a.kind === b.kind && a.shrinkage === b.shrinkage &&
+  a.about_xyz_mm.every((value, index) => value === b.about_xyz_mm[index])
 
 /** The undercut endpoint inspects the nominal part and this saved draw direction only. */
 export const moldUndercutRequest = (recipe: MoldRecipe) => ({ axis: recipe.axis, value: recipe.position_mm })

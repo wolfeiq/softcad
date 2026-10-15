@@ -9,7 +9,7 @@ import unicodedata
 import numpy as np
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 DRAFT_RESOLUTION_MIN = 8
 DRAFT_RESOLUTION_MAX = 64
 MOLD_RESOLUTION_MIN = 8
@@ -144,23 +144,46 @@ def validate_mold_channels(channels) -> list:
     return checked
 
 
+def validate_mold_compensation(value):
+    """Explicit free-isotropic inputs; no inferred shrinkage or scaling center."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != {"kind", "shrinkage", "about_xyz_mm"}:
+        raise ValueError("mold compensation requires kind, shrinkage and about_xyz_mm, or null")
+    if value["kind"] not in ("linear", "volumetric"):
+        raise ValueError("mold compensation kind must be linear or volumetric")
+    fraction = _number(value["shrinkage"], "mold shrinkage fraction")
+    if not 0 <= fraction < 1:
+        raise ValueError("mold shrinkage must be a fraction in [0, 1); 1% is 0.01")
+    if value["kind"] == "linear" and fraction > .05:
+        raise ValueError("this tool supports at most 5% linear mold shrinkage; check the stated convention")
+    about = value["about_xyz_mm"]
+    if not isinstance(about, (list, tuple)) or len(about) != 3:
+        raise ValueError("mold compensation about_xyz_mm must contain three world coordinates")
+    return {"kind": value["kind"], "shrinkage": fraction,
+            "about_xyz_mm": [_coordinate(v, "mold compensation center") for v in about]}
+
+
 def validate_mold_recipe(value, *, schema_version=2) -> dict:
     """Strict saved inputs and an explicit interactive work budget.
 
     Representable pin extents prevent immediate overflow/collapse in field
     coordinates. They do not establish adequate sampling, placement or fit.
     """
-    if type(schema_version) is not int or schema_version not in (2, 3):
-        raise ValueError("mold recipe validation requires fabrication schema 2 or 3")
+    if type(schema_version) is not int or schema_version not in (2, 3, 4):
+        raise ValueError("mold recipe validation requires fabrication schema 2, 3 or 4")
     required = {
             "axis", "position_mm", "wall_mm", "cavity_offset_mm", "resolution",
             "seat_clearance_mm", "pins"}
-    if schema_version == 3:
+    if schema_version >= 3:
         required.add("channels")
+    if schema_version == 4:
+        required.add("compensation")
     if not isinstance(value, dict) or set(value) != required:
         raise ValueError("mold recipe requires axis, position_mm, wall_mm, cavity_offset_mm, "
                          "resolution, seat_clearance_mm and pins"
-                         + (" plus channels for schema 3" if schema_version == 3 else ""))
+                         + (" plus channels for schema 3/4" if schema_version >= 3 else "")
+                         + (" and compensation for schema 4" if schema_version == 4 else ""))
     if value["axis"] not in ("x", "y", "z"):
         raise ValueError("mold parting axis must be x, y or z")
     recipe = {key: _coordinate(value[key], key) for key in
@@ -205,8 +228,10 @@ def validate_mold_recipe(value, *, schema_version=2) -> dict:
                 if not np.float32(lower) < np.float32(centre) < np.float32(upper):
                     raise ValueError("pin extents collapse at float32 coordinates; reduce the coordinate "
                                      "magnitudes or increase the pin dimensions")
-    if schema_version == 3:
+    if schema_version >= 3:
         recipe["channels"] = validate_mold_channels(value["channels"])
+    if schema_version == 4:
+        recipe["compensation"] = validate_mold_compensation(value["compensation"])
     return recipe
 
 
@@ -215,8 +240,8 @@ def validate_fabrication_settings(value) -> dict:
     if not isinstance(value, dict) or "schema_version" not in value:
         raise ValueError("fabrication settings require schema_version")
     version = value["schema_version"]
-    if type(version) is not int or version not in (1, 2, SCHEMA_VERSION):
-        raise ValueError("unsupported fabrication settings schema; this version supports 1, 2 and 3")
+    if type(version) is not int or version not in (1, 2, 3, SCHEMA_VERSION):
+        raise ValueError("unsupported fabrication settings schema; this version supports 1, 2, 3 and 4")
     if version == 1:
         if set(value) != {"schema_version", "draft"}:
             raise ValueError("version 1 fabrication settings require only schema_version and draft")

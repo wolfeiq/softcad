@@ -59,5 +59,14 @@
 .fabrication-checks-result p { margin-bottom: 0; }
 .fabrication-checks-error { padding: 10px; color: #ffcabf; background: #402824; border-radius: 6px; }
 .mold-recipe code { overflow-wrap: anywhere; }
+.mold-recipe .mold-compensation-toggle { display: inline-flex; align-items: center; gap: 8px; }
+.mold-recipe .mold-compensation-toggle input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 0;
+  flex: 0 0 16px;
+}
 .mold-recipe .mold-pin { border: 1px solid #425266; border-radius: 6px; margin: 12px 0; padding: 10px; }
 .mold-recipe .mold-pin legend { padding: 0 6px; }

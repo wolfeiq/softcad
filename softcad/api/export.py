@@ -569,8 +569,10 @@ def _effective_saved_mold(recipe: dict, *, schema_version=2) -> dict:
             "cavity_offset_mm", "resolution", "seat_clearance_mm")} | {
         "pins": {"centres_xyz_mm": mold_pin_positions(recipe),
                  **{key: recipe["pins"][key] for key in ("radius_mm", "height_mm", "clearance_mm")}}}
-    if schema_version == 3:
+    if schema_version >= 3:
         effective["channels"] = recipe["channels"]
+    if schema_version == 4:
+        effective["compensation"] = recipe["compensation"]
     return effective
 
 
@@ -628,6 +630,30 @@ def _build_mold_package(project_id: str, effective: dict, recipe_source: str):
     # rather than a void to fill. Read off the DOCUMENT, because the
     # compiled field cannot say which volume was declared rigid.
     inclusions = document.inclusions()
+    compensation_inputs = effective.get("compensation")
+    compensation_evidence = None
+    if compensation_inputs is not None:
+        if compensation_inputs["shrinkage"] > 0 and inclusions:
+            raise HTTPException(400, "Positive mold cure compensation with declared rigid inserts "
+                                "is unsupported: this free-shrinkage model cannot predict constrained "
+                                "shrinkage around an insert. Disable compensation for the existing "
+                                "nominal insert-seat export.")
+        try:
+            factors = compensation(compensation_inputs["shrinkage"], compensation_inputs["kind"])
+            if compensation_inputs["shrinkage"] > 0:
+                field = compensate(field, compensation_inputs["shrinkage"], compensation_inputs["kind"],
+                                   about=compensation_inputs["about_xyz_mm"])
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        compensation_evidence = {
+            **compensation_inputs, "factor": factors.factor,
+            "equivalent_linear_fraction": factors.linear,
+            "equivalent_volumetric_fraction": factors.volumetric,
+            "operation": "scale_cast_part_about_explicit_world_center_before_cavity_offset",
+            "fixed_world_mm": ["parting_plane", "registration_pins", "pin_clearance", "channels",
+                               "wall_thickness", "seat_clearance"],
+            "physical_calibration": "unknown", "constrained_shrinkage": "unsupported",
+        }
     channels = effective.get("channels", [])
     bores = _mold_channel_field(channels)
     halves = two_part_mold(field, parting, wall=effective["wall_mm"], shrink=effective["cavity_offset_mm"],
@@ -639,7 +665,7 @@ def _build_mold_package(project_id: str, effective: dict, recipe_source: str):
     seats = seat_reachability(halves, parting)
     resolution = (effective["resolution"],) * 3
     limitations = [
-        "Nominal geometry only; physical release and fit have not been validated.",
+        "Geometric construction only; physical release and fit have not been validated.",
         "Clearances are saved inputs, not measured manufacturing tolerances. Pin height is the total "
         "centered cylinder height; half protrudes beyond the parting plane for saved recipes.",
         "Pin placement, overlap with the cavity, unique alignment and adequate sampling are unverified.",
@@ -657,7 +683,18 @@ def _build_mold_package(project_id: str, effective: dict, recipe_source: str):
             "pin construction. Sprue and vent roles record intent only; no size, flow or placement rule is applied.",
             "Channel connectivity from cavity to exterior, high-point venting, fill/vent flow and structural "
             "effects on pins or seats are unverified. Bores outside the mold may have no effect; thin bores may be unresolved.",
-            "The undercut and seat diagnostics above inspect nominal part/seat geometry, not channel connectivity.",
+            "The undercut and seat diagnostics above inspect the construction part/seat geometry, not channel connectivity.",
+        ])
+    if compensation_evidence is not None:
+        limitations.extend([
+            "Cure compensation assumes free isotropic shrinkage using an explicit user-supplied "
+            "convention, fraction and world-space center; physical calibration is unknown.",
+            "Only the cast-part field is scaled before the saved cavity offset. Parting plane, "
+            "pins, sockets, channels, wall thickness and clearances stay in saved world millimetres. "
+            "The surrounding block is regenerated from the enlarged part plus the saved wall.",
+            "Review pin/cavity intersections and channel connections after compensation. The app's "
+            "nominal part preview and separate undercut button do not show the enlarged cavity. "
+            "This ZIP's undercut sampling uses the export construction field.",
         ])
     members = {
         f"{project_id}_core.stl": _stl_bytes(halves.core, resolution),
@@ -673,7 +710,9 @@ def _build_mold_package(project_id: str, effective: dict, recipe_source: str):
     except PackageNotFoundError:
         software_version = "unknown"
     manifest = {
-        "schema_version": 2 if channel_recipe else 1, "kind": "nominal_two_part_mold",
+        "schema_version": 3 if "compensation" in effective else (2 if channel_recipe else 1),
+        "kind": ("cure_compensated_two_part_mold" if compensation_inputs is not None and
+                 compensation_inputs["shrinkage"] > 0 else "nominal_two_part_mold"),
         "project_id": record.id, "revision_id": record.revision_id,
         "project_revision": record.revision, "active_variant_id": record.active_variant_id,
         "software": {"name": "softcad", "version": software_version}, "units": "mm",
@@ -697,6 +736,13 @@ def _build_mold_package(project_id: str, effective: dict, recipe_source: str):
         "qualification": {"certifiable": False, "physical_release": "unknown", "physical_fit": "unknown"},
         "limitations": limitations,
     }
+    if "compensation" in effective:
+        manifest["compensation"] = compensation_evidence
+        manifest["qualification"]["physical_shrinkage"] = "unknown"
+        if compensation_inputs is not None and compensation_inputs["shrinkage"] > 0:
+            manifest["diagnostics"]["undercuts"]["basis"] = (
+                "sampled compensated-part field-band normals relative to the saved world-space "
+                "parting plane; not area or physical release")
     if channel_recipe:
         manifest["channel_operation"] = "subtract_union_from_both_halves_after_pins"
         manifest["qualification"].update(channel_connectivity="unknown", channel_flow="unknown",

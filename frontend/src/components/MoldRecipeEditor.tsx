@@ -80,7 +80,7 @@ export default function MoldRecipeEditor() {
       if (operation === 'mold') {
         if (isCurrent(run)) {
           await downloadProjectBlob(job, response, `${job.projectId}_mold.zip`)
-          if (isCurrent(run)) setNotice('Nominal mold ZIP downloaded with the saved recipe, input revision and file manifest. Inspect the geometry and validate manufacturing fit before use.')
+          if (isCurrent(run)) setNotice('Mold ZIP downloaded with the saved recipe, input revision and file manifest. Inspect the geometry and validate manufacturing fit before use.')
         }
       } else {
         const report = await response.json() as UndercutReport
@@ -97,12 +97,12 @@ export default function MoldRecipeEditor() {
   }
   const axes = planeAxes(fields.axis)
   const updateChannel = (index: number, patch: Partial<ChannelFields>) => update({ channels: fields.channels.map((channel, at) => at === index ? { ...channel, ...patch } : channel) })
-  const numberInput = (key: keyof Omit<MoldFields, 'pins' | 'channels' | 'axis'>, label: string) => <label>
+  const numberInput = (key: keyof Omit<MoldFields, 'pins' | 'channels' | 'axis' | 'compensationEnabled' | 'compensationKind' | 'compensationPercent' | 'compensationCenter'>, label: string) => <label>
     <span>{label}</span><input aria-label={label} type="number" step={key === 'resolution' ? '1' : 'any'} value={fields[key]} onChange={event => update({ [key]: event.target.value })} />
   </label>
   return <div className="fabrication-checks mold-recipe"><section aria-labelledby="mold-recipe-title">
-    <h3 id="mold-recipe-title">Saved nominal mold recipe</h3>
-    <p>Save the parting plane, block size, pin positions and optional straight channels, then check or export this recipe. Saving preserves your separate draft-check settings and is included in Undo, checkpoints and variants.</p>
+    <h3 id="mold-recipe-title">Saved mold recipe</h3>
+    <p>Save the parting plane, block size, pin positions, optional straight channels and cure compensation, then check or export this recipe. Saving preserves your separate draft-check settings and is included in Undo, checkpoints and variants.</p>
     {!recipe && <p>No mold recipe has been saved. The proposed defaults below must be saved before checking or exporting.</p>}
     {recipe && <p className="fabrication-checks-hint">Saved input revision: <code>{revisionId}</code>. {editing ? 'You have unsaved recipe edits.' : 'Checks and exports use the saved recipe.'}</p>}
     <fieldset disabled={unavailable || stale}>
@@ -112,7 +112,26 @@ export default function MoldRecipeEditor() {
       {numberInput('position', 'Mold parting position (mm)')}
       {numberInput('wall', 'Mold block wall (mm)')}
       {numberInput('offset', 'Cavity offset (mm)')}
-      <p className="fabrication-checks-hint">Cavity offset is a signed implicit-field offset; the physical surface distance can differ for general shapes. It is not a cure-shrinkage percentage. Use the compensated part export below for percentage-based compensation. These values are uncalibrated user inputs.</p>
+      <p className="fabrication-checks-hint">Cavity offset is a signed implicit-field offset; the physical surface distance can differ for general shapes. It is applied after any percentage compensation below. These values are uncalibrated user inputs.</p>
+      <details open={fields.compensationEnabled}><summary>Percentage cure compensation</summary>
+        <label className="mold-compensation-toggle"><input type="checkbox" aria-label="Enable mold cure compensation" checked={fields.compensationEnabled}
+          onChange={event => update({ compensationEnabled: event.target.checked })} /><span>Enable mold cure compensation</span></label>
+        {fields.compensationEnabled && <>
+          <label><span>Shrinkage convention</span><select aria-label="Mold shrinkage convention" value={fields.compensationKind}
+            onChange={event => update({ compensationKind: event.target.value as MoldFields['compensationKind'] })}>
+            <option value="">Choose the stated convention</option><option value="linear">Linear</option><option value="volumetric">Volumetric</option>
+          </select></label>
+          <label><span>Cure shrinkage (%)</span><input aria-label="Mold cure shrinkage (%)" type="number" step="any" value={fields.compensationPercent}
+            onChange={event => update({ compensationPercent: event.target.value })} /></label>
+          {(['x', 'y', 'z'] as const).map((axis, index) => <label key={axis}><span>Compensation centre {axis} (mm)</span>
+            <input aria-label={`Compensation centre ${axis} (mm)`} type="number" step="any" value={fields.compensationCenter[index]}
+              onChange={event => update({ compensationCenter: fields.compensationCenter.map((value, at) => at === index ? event.target.value : value) as [string, string, string] })} />
+          </label>)}
+          <p>Enter the percentage convention and all three world coordinates explicitly. Linear values are supported from 0% to 5%; volumetric values must be below 100%. These are tool input limits, not evidence of physical accuracy.</p>
+        </>}
+        <p>Assumes free isotropic shrinkage; physical calibration is unknown. The export enlarges only the cast-part field about the entered centre before the cavity offset. The parting plane, pins, channels, wall thickness and clearances stay at their saved world positions and dimensions. Connectivity and fit must be checked again. Positive compensation with declared rigid inserts is currently refused because constrained shrinkage is not modeled; zero or disabled compensation retains the existing insert workflow.</p>
+        <p>The viewport and construction guides remain nominal and do not show the enlarged cavity. The separate Check undercuts button also samples the nominal part. Inspect the exported core and cavity and their manifest before use. The separate compensated part STL export remains available below.</p>
+      </details>
       <details><summary>Registration pins ({fields.pins.length} / 32)</summary>
         <p>Pins straddle the {fields.axis} = {fields.position || '…'} mm plane and point along {fields.axis}. Half the entered total height projects across the parting plane into the other half. Enter their {axes.join(' and ')} coordinates. Changing the axis reinterprets these coordinates in the newly labelled plane.</p>
         {numberInput('pinRadius', 'Pin radius (mm)')}{numberInput('pinHeight', 'Pin total height (mm)')}{numberInput('pinClearance', 'Pin socket clearance (mm)')}
@@ -161,11 +180,11 @@ export default function MoldRecipeEditor() {
       {busy === 'undercuts' ? 'Checking undercuts…' : 'Check undercuts'}
     </button>
     {visible && <div className="fabrication-checks-result warning" role="status"><strong>Nominal undercut sampling</strong><p>{visible.summary}</p>
-      <p>This samples the nominal part along the saved mold axis. It does not validate pin placement, fit or physical mold release.</p><p>Input revision: <code>{revisionId}</code></p></div>}
+      <p>This samples the nominal part along the saved mold axis, without percentage compensation. It does not validate pin placement, fit or physical mold release.</p><p>Input revision: <code>{revisionId}</code></p></div>}
     <button type="button" className="export-button" disabled={unavailable || !!editing || !recipe || !state.rootId || !state.mesh} onClick={() => void runSaved('mold')}>
       {busy === 'mold' ? 'Building mold…' : 'Download mold halves (zip)'}
     </button>
-    <p className="fabrication-checks-hint">The ZIP includes nominal core and cavity STLs, undercut/insert-seat notes and a manifest tied to this saved input revision. It is not a complete manufacturing package or release certificate.</p>
+    <p className="fabrication-checks-hint">The ZIP includes core and cavity STLs constructed from the saved recipe, its compensation basis, undercut/insert-seat notes and a manifest tied to this input revision. It is not a complete manufacturing package or release certificate.</p>
     {notice && <p role="status">{notice}</p>}{error && <p className="fabrication-checks-error" role="alert">{error}</p>}
   </section></div>
 }
