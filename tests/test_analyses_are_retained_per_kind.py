@@ -14,7 +14,7 @@ so none of them is a replacement for another.
 
 Verified by invariance rather than by a closed form, because the claim is
 about state, not about a number: running A then B must leave A's report
-byte-identical to what running A alone produces, and any document edit must
+byte-identical to its snapshot before B on the same input revision, and any document edit must
 drop both rather than one.
 """
 
@@ -57,16 +57,13 @@ class TestOneSlotPerKind:
     def test_the_sweep_survives_byte_identical(self):
         """Not merely present — unchanged. A retained-but-mutated report would
         pass a presence check and still export the wrong numbers."""
-        alone = _record()
-        _retain(alone, "parameter_sweep", "Parameter sweep: wall", 3.5)
-        expected = alone.reports["parameter_sweep"].to_markdown()
+        record = _record()
+        _retain(record, "parameter_sweep", "Parameter sweep: wall", 3.5)
+        expected = record.reports["parameter_sweep"].to_markdown()
+        _retain(record, "material_table", "Material comparison", 9.9)
+        _retain(record, "strain_margin", "Strain margin", 0.1)
 
-        then_strain = _record()
-        _retain(then_strain, "parameter_sweep", "Parameter sweep: wall", 3.5)
-        _retain(then_strain, "material_table", "Material comparison", 9.9)
-        _retain(then_strain, "strain_margin", "Strain margin", 0.1)
-
-        assert then_strain.reports["parameter_sweep"].to_markdown() == expected
+        assert record.reports["parameter_sweep"].to_markdown() == expected
 
     def test_re_running_a_kind_replaces_only_that_kind(self):
         record = _record()
@@ -245,12 +242,62 @@ class TestThePanel:
         assert "also still exportable" in source
         assert "retained" in source
 
-    def test_the_export_links_name_the_kind(self):
+    def test_the_export_links_name_the_kind(self, client_and_project):
         """Without `?kind=`, every link would fetch the most recent report and
-        the list would be three ways to download the same file."""
+        the list would be three ways to download the same file.
+
+        Execute the panel's current URL helper, then follow its actual URLs
+        through the app. The helper also pins the displayed input identity.
+        """
+        import json
+        from pathlib import Path
+        import shutil
+        import subprocess
+        from urllib.parse import parse_qs, urlsplit
+
+        root = Path(__file__).resolve().parents[1]
+        node = shutil.which("node")
+        if node is None or not (root / "frontend/node_modules/typescript").is_dir():
+            pytest.skip("executing the frontend helper requires Node.js and installed frontend dependencies")
+
+        client, pid, record = client_and_project
+        titles = {"parameter_sweep": "Parameter sweep: wall", "strain_margin": "Strain margin"}
+        for kind, title in titles.items():
+            _retain(record, kind, title)
         source = self._source()
-        assert "report.html?kind=${kind}" in source
-        assert "report.md?kind=${kind}" in source
+        for fmt in ("html", "md"):
+            assert f"href={{reportUrl('{fmt}', kind)}}" in source
+        start = source.index("const reportUrl =")
+        end = source.index("\n  }", start) + len("\n  }")
+        helper = source[start:end]
+        script = """
+import fs from 'node:fs';
+import ts from 'typescript';
+const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+const code = ts.transpileModule(input.helper, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
+}).outputText;
+const run = new Function('projectId', 'analysis', 'requests', code +
+  ';return requests.map(({format,kind}) => ({format,kind,url:reportUrl(format,kind)}));');
+process.stdout.write(JSON.stringify(run(input.projectId, input.analysis, input.requests)));
+"""
+        requests = [{"format": fmt, "kind": kind} for fmt in ("html", "md") for kind in titles]
+        executed = subprocess.run([node, "--input-type=module", "--eval", script],
+            input=json.dumps({"helper": helper, "projectId": pid,
+                              "analysis": {"revision_id": record.revision_id}, "requests": requests}),
+            cwd=root / "frontend", text=True, capture_output=True, timeout=20, check=True)
+        links = json.loads(executed.stdout)
+        assert len(links) == len(requests)
+        for link in links:
+            query = parse_qs(urlsplit(link["url"]).query)
+            assert query == {"kind": [link["kind"]], "expected_revision_id": [record.revision_id]}
+            downloaded = client.get(link["url"])
+            assert downloaded.status_code == 200, downloaded.text
+            assert titles[link["kind"]] in downloaded.text
+            assert link["kind"] in downloaded.headers["content-disposition"]
+            for other_kind, other_title in titles.items():
+                if other_kind != link["kind"]:
+                    assert other_title not in downloaded.text
 
     def test_the_on_screen_analysis_is_not_repeated_in_the_list(self):
         source = self._source()

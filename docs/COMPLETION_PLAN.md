@@ -86,6 +86,8 @@ Exit: the same measured batch can be imported, fitted, used in a design, exporte
 
 ## P4 — complete fabrication planning and regeneration
 
+The #319 increment adds saved nominal mold draft-check settings, shared-job execution and revision-pinned JSON reports in Edit & export. Signed minimum, median, fifth percentile, sample fractions and missing-evidence counts remain visible. Invalid normals, invalid field samples, empty sampling and ambiguous parting-plane samples leave the threshold verdict unknown. A percentile meeting the requested angle is only sampled evidence; physical release, complete surface coverage and deformed demolding remain unverified. Settings participate in Undo, saved revisions and variants; computed reports remain session-only. The existing mold export, undercut and wall controls remain separate. Broader fabrication preparation and the release gates remain open; validation is recorded in `WORKLOG.md`.
+
 - Make the selected fabrication route constrain design choices and validation, rather than only select an export button. Preserve STL, USD, multi-material slices and mold ZIP exports.
 - Complete mold parting choices, registration pins, screw bosses, core assignment/removal method, sprues, vents and draft checks. Existing Python/API pieces must gain usable controls before replacement algorithms are considered. Add high-point vent/sprue sizing and route-specific negative geometry with visible assumptions.
 - Plan multi-durometer pours and bond layers, rigid insert placement/fixturing, seals/glands at egress, potting/encapsulation and assembly order. Generate a bill of materials and material-volume estimate, with cure times tied to actual process/batch data.

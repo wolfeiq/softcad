@@ -249,7 +249,7 @@ export default function VariantPanel() {
         <p>Complete differences from {displayed.kind === 'variant' ? 'the selected variant' : 'the starting checkpoint'} to the current inputs. Switching or creating from this source loads the left column and keeps the outgoing inputs in their variant.</p>
         {!reviewIsCurrent && <p className="design-brief-warning" role="status">This comparison is outdated. Review the current inputs again before changing variants.</p>}
         <p>{displayed.result.changes.length} changed field{displayed.result.changes.length === 1 ? '' : 's'}.</p>
-        {displayed.result.changes.length === 0 ? <p>The feature tree and brief match. Activation still creates a fresh current input revision.</p> : <div className="revision-history-diff"><table>
+        {displayed.result.changes.length === 0 ? <p>The design inputs match. Activation still creates a fresh current input revision.</p> : <div className="revision-history-diff"><table>
           <thead><tr><th>Field path</th><th>Selected source</th><th>Current design</th></tr></thead>
           <tbody>{displayed.result.changes.map((change, index) => <tr key={`${change.path}-${index}`}><th scope="row"><code>{change.path}</code></th>
             <td><pre>{valueLabel(change.before_present, change.before)}</pre></td><td><pre>{valueLabel(change.after_present, change.after)}</pre></td></tr>)}</tbody>

@@ -11235,3 +11235,73 @@ done. #319 records the next nominal mold draft-check vertical, using the existin
 qualification. Independent triage confirmed the kernel and missing UI/API path;
 its angle percentile must not be presented as verified mold release. #310 still
 retains numerical and real-export validation debt. The overall plan remains open.
+
+### 2026-10-15 — #319 saved nominal mold draft checks
+
+Adds a reachable Edit & export workflow: author and save the parting plane,
+requested draft angle and bounded sampling settings, run through shared project
+jobs, and download a revision-pinned JSON report. Settings are optional for
+legacy inputs and survive document serialization, Undo/Redo, checkpoints,
+variants and store restart. A failed disk write preserves inputs, identity,
+history, variants and results. Independent review caught premature frontend
+invalidation; the repaired save keeps accepted results until its document ACK,
+blocks competing edits while pending, and remains retryable after failure.
+Existing mold, undercut, wall, shrinkage and other export controls remain.
+
+The diagnostic sampler retains the legacy nominal field-band rule but explicitly
+counts invalid field values, invalid normals and ambiguous parting-plane samples.
+It normalizes finite nonzero differences without the old fixed gradient floor;
+zero gradients no longer masquerade as valid angles in this new path. Legacy
+`draft_angles` remains unchanged. Signed minimum, median, fifth percentile and
+below-threshold fraction are reported together. Fractions count samples, not
+surface area. Empty or incomplete evidence leaves the threshold unknown. Even a
+passing sampled percentile cannot certify full coverage or physical release.
+Computed results are retained only for the current revision/server session.
+
+Validation:
+
+- 51 new bounded core and real HTTP/WS cases passed in 5.64s:
+  `.solve-tier/draft319-test2.log`. Independent box, rotated-plane and sphere
+  angles, tiny/zero gradients, empty/nonfinite samples, bad settings, disk
+  failure, save/history/variant/restart, shared admission and cancelled/stale
+  publication are covered. Wire preview meshes are mocked; angle sampling uses
+  tiny grids. Synthetic report fixtures separately test adverse minima despite
+  passing percentiles and unknown diagnostics. These are not physical tests.
+- Three in-memory backend mutations were detected with four behavioral failures
+  and no setup errors: omitted persistence, premature cancelled-result retention,
+  and legacy clamped-gradient behavior. `.solve-tier/mutate_319.py` and
+  `draft-319-mutation-{persistence,publication,gradient}.log`; production files
+  were not mutated.
+- Frontend full check/build/lint passed after the save-failure repair; 23 focused
+  checks include six detected mutations. Logs:
+  `.solve-tier/draft-319-{frontend-focused,check,build,lint}.log`.
+  Existing bundle-size warning remains.
+- Live isolated project `a7c9ee59956c`: added a 20mm box, refused resolution
+  1000000 locally, saved resolution16 and ran the real check. The UI showed
+  min/median/fifth percentile0 degrees, 2368 usable samples and 61.824% below
+  the requested1 degree. Saved settings survived browser reload. Retained JSON
+  downloaded through the actual frontend proxy with HTTP200, attachment name
+  and matching revision `7dbed47f4c794ead946fd1d1bbec516c`. Evidence is under
+  `.solve-tier/ui/draft-319-*`; screenshot `draft-319.png` shows saved controls.
+  Browser download-event verification stalled and timed out after roughly
+  3h22m, so browser-managed file saving is not claimed as verified. The HTTP
+  response/download contract is verified independently.
+- Collection: 2406 total, 2211 default, 195 marked slow/solve in 3.64s;
+  `.solve-tier/draft-319-collection.log`. Collection is not a suite pass.
+- The external heavy worker was absent during focused sampling and live checks.
+  After the browser stall it had resumed as worker43368. A release batch was
+  mistakenly launched before consuming the refreshed process inspection; the
+  overlap was noticed promptly and only the verified Softcad gate processes
+  were stopped. No release pass is claimed. The interrupted first group logged
+  two stale tests in `test_analyses_are_retained_per_kind.py`: comparing unrelated
+  random input identities and expecting old unguarded literal URLs. The repaired
+  regressions preserve byte identity on one revision and execute the current UI
+  URL helper through real report routes; all23 cases passed in4.69s without
+  heavy solves (`.solve-tier/draft319-retention.log`).
+
+Independent backend and final frontend source reviews found no remaining concrete
+faults in this increment. #310 still retains the full default gate, gripper
+example and real geometry-export validation; the interrupted gate must restart
+against the current source when the numerical slot is free. S9.4 stays Partial:
+vent/sprue authoring, draft geometry generation, manufacturing packages and
+physical/deformed demolding remain open. Nothing was pushed.

@@ -1,5 +1,17 @@
 export interface OccurrenceStep { pattern_id: string; index: number }
 
+/** Saved nominal draft-check inputs, not a complete manufacturing recipe. */
+export interface FabricationSettings {
+  schema_version: 1
+  draft: {
+    axis: 'x' | 'y' | 'z'
+    position_mm: number
+    required_degrees: number
+    resolution: number
+    bounds_mm: [[number, number, number], [number, number, number]] | null
+  }
+}
+
 export type ParamValue =
   | number
   | string
@@ -111,6 +123,7 @@ export interface DocumentMessage extends ResponseContext {
   variant_activation_id?: string
   schema_version?: number
   brief?: DesignBrief
+  fabrication_settings?: FabricationSettings
   name: string
   root: string | null
   order: string[]

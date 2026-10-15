@@ -6,6 +6,7 @@ import {
   type FabricationDocument, type WallReport,
 } from '../fabricationInputs'
 import './fabricationChecks.css'
+import MoldDraftCheck from './MoldDraftCheck'
 
 type Operation = 'wall' | 'shrinkage'
 interface RequestContext {
@@ -151,6 +152,7 @@ export default function FabricationChecks({ disabled = false, onBusyChange }: {
 
   return (
     <div className="fabrication-checks">
+      <MoldDraftCheck disabled={disabled} />
       <section aria-labelledby="fabrication-wall-title">
         <h3 id="fabrication-wall-title">Check wall thickness</h3>
         <p>Sample the current, undeformed part before fabrication. A thin feature can fall between samples, so this cannot prove every wall is thick enough.</p>

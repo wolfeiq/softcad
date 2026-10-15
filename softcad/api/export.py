@@ -12,13 +12,14 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import io
+import json
 import zipfile
 from typing import Optional
 
 import numpy as np
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from ..fab import (
     DoseCalibration,
@@ -52,7 +53,7 @@ def _record(project_id):
     return store.get(project_id)
 
 
-async def _coordinated(request, project_id, kind, build, *args):
+async def _coordinated(request, project_id, kind, build, *args, retain_kind=None):
     try:
         record = store.get(project_id)
     except FileNotFoundError:
@@ -124,6 +125,10 @@ async def _coordinated(request, project_id, kind, build, *args):
                 or record.document.to_json() != execution["source"]):
             raise HTTPException(409, "export cancelled or project changed; discard this result",
                                 headers=headers)
+        if retain_kind is not None:
+            # Publish only on the event loop after the final snapshot check.
+            # Workers cannot install stale evidence into the live project.
+            record.fabrication_reports[retain_kind] = json.loads(result.body)
         return result
     except asyncio.CancelledError:
         if task.done() and task.cancelled():
@@ -386,6 +391,109 @@ def _build_undercuts(project_id: str, body: MoldRequest):
         "summary": report.summary(),
         "pointCount": int(len(report.points)),
     }
+
+
+class DraftRequest(BaseModel):
+    """Saved settings are authoritative; request-time overrides are refused."""
+    model_config = ConfigDict(extra="forbid")
+
+
+def _build_draft(project_id: str):
+    from ..fab.mold import DRAFT_PERCENTILE, sample_draft_angles
+
+    field, document = _compile_with_document(project_id)
+    settings = document.fabrication_settings
+    if settings is None:
+        raise HTTPException(409, "save the draft-check settings before running this check")
+    draft = settings["draft"]
+    try:
+        samples = sample_draft_angles(field, parting_plane(draft["axis"], draft["position_mm"]),
+                                     resolution=draft["resolution"], bounds=draft["bounds_mm"])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    angles = samples.angles
+    usable = len(angles)
+    statistics = {
+        "minimum_degrees": float(np.min(angles)) if usable else None,
+        "median_degrees": float(np.median(angles)) if usable else None,
+        "percentile_degrees": float(np.percentile(angles, DRAFT_PERCENTILE)) if usable else None,
+        "percentile": DRAFT_PERCENTILE,
+        "fraction_below_required": float(np.mean(angles < draft["required_degrees"])) if usable else None,
+    }
+    known = bool(usable and not samples.invalid_normal_count and not samples.invalid_field_count
+                 and not samples.parting_line_count)
+    notes = [
+        "Nominal geometry only. This is sampled angle evidence, not a physical mold-release "
+        "or deformed-demolding qualification.",
+        f"Each half pulls outward along its own +/-{draft['axis']} direction from the "
+        f"parting plane at {draft['position_mm']:g} mm. Signed draft is asin(normal dot pull): "
+        "0 degrees is parallel, negative opposes the pull, and 90 degrees is perpendicular.",
+        "The requested threshold is compared only with the fifth percentile of usable samples; "
+        "a small adverse region can be missed even when that percentile meets the threshold. "
+        "Review the minimum and below-threshold sample fraction too.",
+        "Fractions count field-band samples, not surface area. General implicit fields do not "
+        "guarantee metric distance, so abs(phi) < grid spacing is not a guaranteed physical "
+        "surface band. Gradients use finite differences; sharp edges and thin features may be unresolved.",
+        "Automatic or supplied bounds define the inspected region; neither proves that every "
+        "feature was included. A clean sampled result does not establish complete coverage.",
+        "Invalid field/normal samples and samples exactly on the parting plane have no angle verdict. "
+        "When any are present, displayed statistics describe only the usable subset and the "
+        "threshold verdict remains unknown.",
+        "Saved settings persist with the design. Computed results are retained only for the "
+        "current input revision in this server session and are invalidated by edits.",
+    ]
+    return {
+        "kind": "mold_draft", "revision_id": _record(project_id).revision_id,
+        "settings": settings, "status": "sampled" if known else "unknown",
+        "statistics": statistics,
+        "sample_count": samples.sample_count, "valid_normal_count": usable,
+        "invalid_normal_count": samples.invalid_normal_count,
+        "invalid_field_count": samples.invalid_field_count,
+        "parting_line_count": samples.parting_line_count,
+        "sampled_threshold_met": bool(statistics["percentile_degrees"] >= draft["required_degrees"]) if known else None,
+        "sampling": {"resolution": draft["resolution"], "bounds_mm": samples.bounds_mm,
+                     "spacing_mm": samples.spacing_mm, "gradient_step_mm": samples.spacing_mm * .25},
+        "qualification": {"certifiable": False, "physical_release": "unknown"},
+        "notes": notes,
+    }
+
+
+@router.post("/{project_id}/draft")
+async def check_draft(project_id: str, body: DraftRequest, request: Request):
+    return await _coordinated(request, project_id, "mold_draft", _build_draft, retain_kind="draft")
+
+
+@router.get("/{project_id}/draft.json")
+async def retained_draft(project_id: str, request: Request, expected_revision_id: Optional[str] = None):
+    """Download the retained server result, without recomputing or client data."""
+    try:
+        record = store.get(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "project not found")
+    header = request.headers.get("X-Design-Revision")
+    try:
+        # Query support permits ordinary download anchors. Both supplied
+        # identities must agree; no awaits separate this check and selection.
+        if expected_revision_id is not None:
+            jobs.check_revision(record, expected_revision_id)
+        if header is not None:
+            jobs.check_revision(record, header)
+        expected = expected_revision_id if expected_revision_id is not None else header
+        if expected is None:
+            raise ValueError("a retained draft download requires expected_revision_id or X-Design-Revision")
+        if header is not None and expected_revision_id is not None and header != expected_revision_id:
+            raise ValueError("query and header design revision identities disagree")
+    except jobs.RevisionMismatch as exc:
+        raise HTTPException(409, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    report = record.fabrication_reports.get("draft")
+    if report is None or report["revision_id"] != record.revision_id:
+        raise HTTPException(404, "no draft check retained for these inputs; run the check first")
+    return JSONResponse(report, headers={
+        "X-Design-Revision": record.revision_id,
+        "Content-Disposition": f'attachment; filename="{project_id}-draft.json"',
+    })
 
 
 def _build_mold(project_id: str, body: MoldRequest):

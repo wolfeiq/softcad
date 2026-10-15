@@ -277,7 +277,7 @@ try {
       const dependencies = id => id === 'react' ? fakeReact
         : id === '../store' ? { ...store, useDocStore: Object.assign(selector => selector(state()), { getState: state }) }
           : id === '../projectRequests' ? requests : id === '../fabricationInputs' ? fabricationInputs
-            : id === './FabricationChecks' ? { default: () => null } : id.endsWith('.css') ? {} : require(id)
+            : ['./FabricationChecks', './MoldDraftCheck'].includes(id) ? { default: () => null } : id.endsWith('.css') ? {} : require(id)
       new Function('require', 'exports', ts.transpileModule(source, { compilerOptions: {
         jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
       } }).outputText)(dependencies, exports)

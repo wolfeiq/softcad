@@ -176,6 +176,9 @@ class ProjectRecord:
         #: and re-added — so `last_report` is the final value and the export
         #: route can default to it without keeping a separate counter.
         self.reports: Dict[str, object] = {}
+        # Current-session sampled fabrication evidence; cleared on any input
+        # change. Saved settings persist, computed check results do not.
+        self.fabrication_reports: Dict[str, dict] = {}
         #: Materials fitted to measured test data on this project, by name.
         #:
         #: In memory only, and deliberately not in `document.to_json()`. A
@@ -213,6 +216,7 @@ class ProjectRecord:
         # possible to drop one and keep another, which would be exactly the
         # stale-report bug this method exists to prevent.
         self.reports.clear()
+        self.fabrication_reports.clear()
 
     def snapshot(self) -> None:
         self._history = self._history[: self._index + 1]
@@ -296,6 +300,28 @@ class ProjectStore:
         heads = self._variant_heads(record)
         self._write(project_id, self._payload(record, variants=heads))
         record.variants = heads
+
+    @_locked
+    def set_fabrication_settings(self, project_id, settings, expected):
+        """Persist a complete check configuration before publishing its identity."""
+        record = self.get(project_id)
+        self._expected(record, expected)
+        updated = Document.from_json(record.document.to_json())
+        updated.set_fabrication_settings(settings)
+        fresh_identity = uuid.uuid4().hex
+        history = record._history[:record._index + 1]
+        before = record.document.to_json()
+        if history[-1] != before:
+            history.append(before)  # preserve actual uncommitted slider inputs
+        history.append(updated.to_json())
+        history = history[-_MAX_HISTORY:]
+        heads = self._variant_heads(record, document=updated, identity=fresh_identity)
+        self._write(project_id, self._payload(record, document=updated,
+                                              identity=fresh_identity, variants=heads))
+        record.document = updated
+        record.variants = heads
+        record._history, record._index = history, len(history) - 1
+        record.invalidate_solve(restored_revision_id=fresh_identity)
 
     @staticmethod
     def _variant_heads(record, *, document=None, identity=None, variants=None, active_id=None):

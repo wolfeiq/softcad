@@ -657,3 +657,99 @@ def draft_angles(
     alignment = np.clip(np.einsum("ij,ij->i", normals, pull), -1.0, 1.0)
 
     return DraftReport(angles=np.degrees(np.arcsin(alignment)), points=points)
+
+
+@dataclass
+class DraftSamples:
+    """Nominal field-band samples with explicit missing/ambiguous evidence.
+
+    Angles/points contain only finite nonzero-normal samples away from the
+    parting plane. Counts describe the full requested grid and candidate
+    band; these are sample counts, never surface-area measures.
+    """
+
+    angles: np.ndarray
+    points: np.ndarray
+    sample_count: int
+    invalid_normal_count: int
+    invalid_field_count: int
+    parting_line_count: int
+    bounds_mm: tuple
+    spacing_mm: float
+
+    @property
+    def valid_normal_count(self):
+        return len(self.angles)
+
+
+def _draft_unit_gradient(field, points, eps):
+    """Normalize finite differences without imposing a field-magnitude floor."""
+    grads = np.empty_like(points, dtype=np.float64)
+    for axis in range(3):
+        step = np.zeros(3)
+        step[axis] = eps
+        plus = np.asarray(field(points + step), dtype=np.float64)
+        minus = np.asarray(field(points - step), dtype=np.float64)
+        # The common positive factor 1/(2*eps) cancels during normalization.
+        # Omitting it avoids overflow for very small, valid step lengths.
+        with np.errstate(invalid="ignore", over="ignore"):
+            grads[:, axis] = plus - minus
+    scales = np.max(np.abs(grads), axis=1)
+    valid = np.isfinite(grads).all(axis=1) & np.isfinite(scales) & (scales > 0)
+    unit = np.zeros_like(grads)
+    scaled = grads[valid] / scales[valid, None]
+    unit[valid] = scaled / np.linalg.norm(scaled, axis=1)[:, None]
+    return unit, valid
+
+
+def sample_draft_angles(part: Field, parting: Optional[Field] = None,
+                        resolution: int = 48, bounds: Optional[Tuple] = None) -> DraftSamples:
+    """Diagnostic version of the existing nominal draft-angle sampling rule.
+
+    Uses the same Cartesian band ``abs(phi) < max(grid spacing)`` and central
+    differences as ``draft_angles``. General implicit fields need not measure
+    distance: neither this band nor its percentiles certify surface coverage
+    or release. Positive rescaling preserves each usable normalized gradient,
+    but can change which band points are selected. Points on the parting plane
+    have no assigned half and are reported separately, without a guessed angle.
+    Legacy ``draft_angles``/``DraftReport`` remain available unchanged.
+    """
+    if isinstance(resolution, (bool, np.bool_)) or not isinstance(resolution, (int, np.integer)) or resolution < 2:
+        raise ValueError("draft sampling resolution must be an integer of at least 2")
+    if parting is None:
+        parting = parting_plane("z", 0.0)
+    if bounds is None:
+        bounds = _part_bounds(part)
+    box = np.asarray(bounds, dtype=np.float64)
+    if box.shape != (2, 3) or not np.isfinite(box).all() or not np.all(box[1] > box[0]):
+        raise ValueError("draft sampling bounds must contain finite increasing lower/upper xyz coordinates")
+    lo, hi = box
+    spacing = float(np.max((hi - lo) / (resolution - 1)))
+    if not np.isfinite(spacing) or spacing <= 0:
+        raise ValueError("draft sampling spacing must be finite and positive")
+    axes = [np.linspace(lo[d], hi[d], resolution) for d in range(3)]
+    grid = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
+    values = np.asarray(part(grid), dtype=np.float64)
+    finite = np.isfinite(values)
+    points = grid[finite & (np.abs(values) < spacing)]
+    sample_count = len(points)
+    diagnostics = dict(sample_count=sample_count,
+                       invalid_field_count=int(np.count_nonzero(~finite)),
+                       bounds_mm=(tuple(lo), tuple(hi)), spacing_mm=spacing)
+    if not sample_count:
+        return DraftSamples(angles=np.empty(0), points=np.empty((0, 3)),
+                            invalid_normal_count=0, parting_line_count=0, **diagnostics)
+    normals, valid_normal = _draft_unit_gradient(part, points, spacing * .25)
+    draw, valid_draw = _draft_unit_gradient(parting, points, spacing * .25)
+    parting_values = np.asarray(parting(points), dtype=np.float64)
+    finite_parting = np.isfinite(parting_values)
+    on_parting = finite_parting & (parting_values == 0)
+    normal_valid = valid_normal & valid_draw & finite_parting
+    valid = normal_valid & ~on_parting
+    pull = draw[valid] * np.sign(parting_values[valid])[:, None]
+    alignment = np.clip(np.einsum("ij,ij->i", normals[valid], pull), -1., 1.)
+    return DraftSamples(angles=np.degrees(np.arcsin(alignment)), points=points[valid],
+                        invalid_normal_count=int(np.count_nonzero(~normal_valid)),
+                        # Make counts disjoint: invalid normals take precedence.
+                        parting_line_count=int(np.count_nonzero(on_parting & normal_valid)),
+                        **diagnostics)

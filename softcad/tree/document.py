@@ -13,6 +13,7 @@ import copy
 
 from .. import warncapture
 from ..design_brief import SCHEMA_VERSION, check_schema, empty_brief, validate_brief
+from ..fabrication_settings import validate_fabrication_settings
 from typing import Dict, List, Optional, Set
 
 from ..fields.core import Field
@@ -31,6 +32,9 @@ class Document:
         self._notes: Dict[str, List[str]] = {}
         self._root_id: Optional[str] = None
         self._brief = empty_brief()
+        # Omit absent optional settings when serializing legacy documents:
+        # immutable checkpoints must not change merely because they are read.
+        self._fabrication_settings = None
 
     @property
     def brief(self) -> dict:
@@ -38,6 +42,13 @@ class Document:
 
     def set_brief(self, brief: dict) -> None:
         self._brief = validate_brief(brief)
+
+    @property
+    def fabrication_settings(self):
+        return copy.deepcopy(self._fabrication_settings)
+
+    def set_fabrication_settings(self, settings: dict) -> None:
+        self._fabrication_settings = validate_fabrication_settings(settings)
 
     @property
     def root_id(self) -> Optional[str]:
@@ -223,6 +234,8 @@ class Document:
                 "root": self._root_id,
                 "order": self._order,
                 "nodes": [self._nodes[nid].to_dict() for nid in self._order],
+                **({"fabrication_settings": self.fabrication_settings}
+                   if self._fabrication_settings is not None else {}),
             },
             indent=2,
         )
@@ -233,13 +246,15 @@ class Document:
         if not isinstance(data, dict):
             raise ValueError("document must be an object")
         check_schema(data.get("schema_version", SCHEMA_VERSION), "document")
-        unknown = set(data) - {"schema_version", "brief", "root", "order", "nodes"}
+        unknown = set(data) - {"schema_version", "brief", "root", "order", "nodes", "fabrication_settings"}
         if unknown:
             raise ValueError(f"unknown document fields: {sorted(unknown)}")
         if not isinstance(data.get("nodes"), list) or not isinstance(data.get("order"), list):
             raise ValueError("document needs nodes and order lists")
         doc = cls()
         doc.set_brief(data.get("brief", empty_brief()))
+        if "fabrication_settings" in data:
+            doc.set_fabrication_settings(data["fabrication_settings"])
         by_id: Dict[str, FeatureNode] = {}
         for raw in data["nodes"]:
             if (not isinstance(raw, dict) or set(raw) != {"id", "type", "name", "params", "inputs"}

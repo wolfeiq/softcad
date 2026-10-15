@@ -187,7 +187,7 @@ export default function RevisionHistoryPanel() {
   return <details className="revision-history">
     <summary>Saved revisions <small>Checkpoints, comparison & restore</small></summary>
     <div className="revision-history-content">
-      <p>Keep named checkpoints of the feature tree and design brief. These snapshots are separate from editable design variants and exclude calculation results and fitted material records. Variants are not merged automatically.</p>
+      <p>Keep named checkpoints of the feature tree, design brief and saved fabrication settings. These snapshots are separate from editable design variants and exclude calculation results and fitted material records. Variants are not merged automatically.</p>
       <p className="design-brief-revision">Current input revision: <code>{revisionId ?? 'Unavailable — reconnect to load the design'}</code></p>
       <div className="revision-history-save">
         <label><span>Checkpoint name</span><input value={name} placeholder="For example, wider hull before ballast" disabled={mutationBlocked} onChange={(event) => setName(event.target.value)} /></label>
@@ -228,7 +228,7 @@ export default function RevisionHistoryPanel() {
         <p>Changes from the saved checkpoint to the comparison target. Paths identify individual document fields; array values are shown in full.</p>
         {!comparisonIsCurrent && <p className="design-brief-warning" role="status">This comparison is outdated. The current design changed; compare again before restoring.</p>}
         <p>{displayed.result.changes.length} changed field{displayed.result.changes.length === 1 ? '' : 's'}.</p>
-        {displayed.result.changes.length === 0 ? <p>The saved feature tree and brief match. A restore still creates a new current input revision.</p> :
+        {displayed.result.changes.length === 0 ? <p>The saved design inputs match. A restore still creates a new current input revision.</p> :
           <div className="revision-history-diff"><table><thead><tr><th>Field path</th><th>Saved checkpoint</th><th>Comparison target</th></tr></thead>
             <tbody>{displayed.result.changes.map((change, index) => <tr key={`${change.path}-${index}`}>
               <th scope="row"><code>{change.path}</code></th>
@@ -237,7 +237,7 @@ export default function RevisionHistoryPanel() {
             </tr>)}</tbody></table></div>}
         <div className="revision-history-restore">
           <strong>Restore “{displayed.result.base.name}” as the current design</strong>
-          <p>This replaces current features and the brief, creates a fresh input revision and clears results. First, the server saves an automatic checkpoint of the current design inputs. Local unapplied form text is not included. The original saved checkpoint is kept.</p>
+          <p>This replaces current features, the brief and saved fabrication settings, creates a fresh input revision and clears results. First, the server saves an automatic checkpoint of the current design inputs. Local unapplied form text is not included. The original saved checkpoint is kept.</p>
           {target !== 'current' && <p>Compare with Current design to review what will be replaced before restoring.</p>}
           <button disabled={mutationBlocked || !comparisonIsCurrent || target !== 'current'} onClick={restore}>{restoringHere ? 'Restoring checkpoint…' : 'Restore selected checkpoint'}</button>
         </div>

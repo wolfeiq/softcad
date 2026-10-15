@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { pickFeature, wsUrl } from './api.ts'
 import type {
-  AnalysisMessage, DesignBrief, FeatureNodeData, FrameSolve, ParamValue, ProjectJob, ServerMessage } from './types'
+  AnalysisMessage, DesignBrief, FabricationSettings, FeatureNodeData, FrameSolve, ParamValue, ProjectJob, ServerMessage } from './types'
 import { retainBaseline, type SolveData } from './tierDelta.ts'
 import { occurrencePathIssue } from './patternInputs.ts'
 
@@ -97,6 +97,8 @@ interface DocState {
   variantActivationId: string | null
   brief: DesignBrief | null
   setBrief: (brief: DesignBrief) => void
+  fabricationSettings: FabricationSettings | null
+  setFabricationSettings: (settings: FabricationSettings, expectedRevisionId: string) => boolean
   restoreRevision: (savedRevisionId: string, expectedRevisionId: string) => boolean
   createVariant: (name: string, source: string, expectedRevisionId: string) => boolean
   switchVariant: (variantId: string, expectedRevisionId: string, expectedTargetRevisionId: string) => boolean
@@ -271,6 +273,7 @@ const projectState = () => ({
   activeVariantId: null,
   variantActivationId: null,
   brief: null,
+  fabricationSettings: null,
   pendingEdits: 0,
   projectJob: null,
   jobGeneration: -1,
@@ -379,7 +382,7 @@ export const useDocStore = create<DocState>((set, get) => {
   const mutate = (msg: Record<string, unknown>) => {
     const id = requestId()
     pendingMutations.set(id, ++mutationSequence)
-    if (['restore_revision', 'create_variant', 'switch_variant'].includes(String(msg.type))) pendingReplacement = id
+    if (['restore_revision', 'create_variant', 'switch_variant', 'set_fabrication_settings'].includes(String(msg.type))) pendingReplacement = id
     if (!send({ ...msg, request_id: id,
       ...(get().variantActivationId ? { expected_variant_activation_id: get().variantActivationId } : {}) })) {
       pendingMutations.delete(id)
@@ -455,6 +458,24 @@ export const useDocStore = create<DocState>((set, get) => {
       }
       invalidate()
       mutate({ type: 'set_brief', brief, expected_revision_id: get().revisionId })
+    },
+
+    setFabricationSettings: (settings, expectedRevisionId) => {
+      const state = get()
+      if (!socket || socket.readyState !== WebSocket.OPEN || state.status !== 'connected' || !state.revisionId || state.revisionId !== expectedRevisionId) {
+        set({ errorMessage: 'The design changed or disconnected. Reload saved draft settings before applying.' })
+        return false
+      }
+      if (pendingMutations.size || projectBusy(state)) {
+        set({ errorMessage: 'Wait for the current edit or calculation before saving draft settings.' })
+        return false
+      }
+      // Keep the accepted design and its results until persistence succeeds.
+      // The pending replacement barrier prevents edits overtaking this save;
+      // its accepted document acknowledgement performs the invalidation.
+      set({ errorMessage: null })
+      mutate({ type: 'set_fabrication_settings', settings, expected_revision_id: expectedRevisionId })
+      return true
     },
 
     restoreRevision: (savedRevisionId, expectedRevisionId) => {
@@ -589,7 +610,7 @@ export const useDocStore = create<DocState>((set, get) => {
           }
           if (msg.type === 'mesh' && get().revisionId !== null && msg.revision_id !== get().revisionId) return
           const nextSignature = msg.type === 'document'
-            ? JSON.stringify([msg.name, msg.root, msg.order, msg.nodes, msg.brief]) : null
+            ? JSON.stringify([msg.name, msg.root, msg.order, msg.nodes, msg.brief, msg.fabrication_settings]) : null
           const identityChanged = msg.type === 'document' && msg.revision_id !== undefined
             && get().revisionId !== null && msg.revision_id !== get().revisionId
           const changed = identityChanged || (msg.revision !== undefined
@@ -616,6 +637,7 @@ export const useDocStore = create<DocState>((set, get) => {
               activeVariantId: msg.active_variant_id ?? null,
               variantActivationId: msg.variant_activation_id ?? null,
               brief: msg.brief ?? null,
+              fabricationSettings: msg.fabrication_settings ?? null,
               nodes,
               order: msg.order,
               rootId: msg.root,
