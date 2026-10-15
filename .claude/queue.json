@@ -4464,7 +4464,7 @@
       "kind": "fix",
       "title": "Expose discarded tetrahedral components in structural results and simulation exports",
       "why": "The authored-domain repair preserves the full meshing region, but tetrahedralize still retains only largest_face_connected_component before material and boundary processing. This existing debris filter can silently omit intended separated pattern bodies. Preserve single-body/debris behavior, report original component and retained/discarded tetrahedron counts and geometric volumes, carry body-selection disclosure through solve/API/UI/USD metadata, and prevent a result from implying whole-design analysis when components were removed without explicit selection. Do not infer debris versus intended bodies from an arbitrary size threshold or promise multi-body physics. Verify equal/unequal separated patterns, a connected body and the boundary-debris fixture. Independent read-only review of #321 identified this separate limitation; P0 qualification/P2 patterns/P5 structural scope. Animation must also respect known body removal: sim/animate.py::_display_surface currently meshes the whole authored field and interpolates all display vertices from retained solver nodes, making omitted copies appear simulated. Use the existing retained-tet-shell display fallback when components were removed, while preserving the separately visible source design.",
-      "status": "in_progress",
+      "status": "done",
       "source": "auditor",
       "severity": "high",
       "evidence": "softcad/sim/tetmesh.py: tetrahedralize invokes largest_face_connected_component(tets), then filters tets and centroids by keep before downstream processing. No component-selection report is returned. Distinct from the authored-domain coverage in #321.",
@@ -4474,7 +4474,9 @@
           "why": "The authored-domain repair preserves the full meshing region, but tetrahedralize still retains only largest_face_connected_component before material and boundary processing. This existing debris filter can silently omit intended separated pattern bodies. Preserve single-body/debris behavior, report original component and retained/discarded tetrahedron counts and geometric volumes, carry body-selection disclosure through solve/API/UI/USD metadata, and prevent a result from implying whole-design analysis when components were removed without explicit selection. Do not infer debris versus intended bodies from an arbitrary size threshold or promise multi-body physics. Verify equal/unequal separated patterns, a connected body and the boundary-debris fixture. Independent read-only review of #321 identified this separate limitation; P0 qualification/P2 patterns/P5 structural scope.",
           "reason": "Read-only preparation identified the animated whole-field interpolation path; keep visualization consistent with disclosed retained simulation geometry."
         }
-      ]
+      ],
+      "commit": "463294a",
+      "done_seq": 103
     },
     {
       "id": 323,
@@ -4483,7 +4485,7 @@
       "kind": "feature",
       "title": "Persist nominal mold recipes with registration pins and revision-pinned export manifests",
       "why": "Completion plan P4/readiness S9.2/S9.13: save an editable nominal two-part mold recipe with axis/plane, wall thickness, cavity offset in mm, pin-plane positions/radius/height/clearance, seat clearance and resolution. Preserve absent legacy fabrication settings and exact v1 draft-only shapes; add an explicit versioned migration and sibling-preserving draft/mold saves under current revision guards. Expose pin add/remove and plane-coordinate controls in both existing workspaces without removing any export or check. Fix _build_mold passing the chosen axis to registration_pins. Export saved recipes from a reserved design snapshot, retaining both STL halves and existing report plus an embedded manifest with exact design/variant/recipe/software/units and member hashes. Validate save/restart, Undo/checkpoints/variants, sibling edits, stale/failed writes, real ZIP geometry, all pin axes and cancellation. Retain legacy request-based mold export semantics and percentage part-STL compensation. Suggested clearances remain unmeasured; no physical fit/release, unique-alignment, arbitrary parting, screw-boss, vent/core/BOM/assembly or deformed-demolding completion claim. The saved recipe is a usable foundation for these later fabrication features. Implement after the current export bounds and known component-disclosure defects.",
-      "status": "todo",
+      "status": "in_progress",
       "source": "completion-plan-P4"
     }
   ]
