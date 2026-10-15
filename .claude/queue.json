@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 317,
+  "next_id": 318,
   "tasks": [
     {
       "id": 1,
@@ -4379,7 +4379,19 @@
       "kind": "feature",
       "title": "Create and switch persistent named design variants without losing edits",
       "why": "Completion plan P1 and readiness S2.5/X.1 after #314. Create independent named variants from current inputs or a saved checkpoint, persist variant identity/name/source lineage, and expose selection in guided and advanced workspaces. Switching preserves actual outgoing inputs including preview edits, assigns fresh current-input identity, invalidates old results/jobs and rejects stale responses. Compare complete feature/brief differences and preserve checkpoints, downloads, restoration and Undo. Validate restart, two viewers, stale admission, invalid schema recovery and atomic failed writes without heavy numerics. Explicitly no automatic merge in this slice; batch lineage and merge acceptance remain open. Independent triage proceeds while external numerical work occupies the slot; resume #310 release validation when free, then prioritize P2 shell/pattern authoring with real geometry/provenance evidence.",
-      "status": "in_progress",
+      "status": "done",
+      "source": "plan",
+      "commit": "d62df59",
+      "done_seq": 97
+    },
+    {
+      "id": 317,
+      "seq": 317,
+      "front": false,
+      "kind": "feature",
+      "title": "Expose centered shell authoring as an editable persistent feature",
+      "why": "Completion plan P2 and readiness S2.1: expose the existing abs(phi)-thickness/2 kernel through a single-input Shell node with finite positive thickness validation, actionable errors, reachable creation/parameter controls and downstream recompilation. Preserve all existing tools. Check document/save/reload/checkpoint/variant/Undo round-trips, source material, leaf-feature provenance and real API picking on inner/outer surfaces. Verify centered box/sphere boundaries with small independent analytical samples; demonstrate that rescaled generic fields do not guarantee metric wall thickness and that large thickness may erase the cavity. Trace export compilation and current input identity; retain real meshing/export/full release validation debt under #310 when the heavy slot is unavailable. Independently triaged proceed. Keep Linear/CircularPattern as a subsequent complete vertical because replicated/nested instances need a source-provenance contract and selector tests.",
+      "status": "todo",
       "source": "plan"
     }
   ]

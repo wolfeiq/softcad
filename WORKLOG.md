@@ -11056,3 +11056,11 @@ process inspection still showed the external wave_mission_runner_v10 worker
 active. No second heavy process was started. Physical evidence, automatic merge,
 material-batch lineage and wider P1/P2 requirements remain open; no whole-product
 completion or release qualification is claimed. Nothing was pushed.
+
+Postcommit reconciliation for #316: independent claim check CLEAR; implementation
+commit `d62df59`; immediate independent postcommit audit returned `[]`. Queue
+#316 is done. #317 queues independently triaged centered-shell authoring using
+existing kernels, with explicit field-band limitations and source provenance
+acceptance. Pattern authoring remains separate because repeated geometry needs
+occurrence-aware source picking. #310 still carries the latest-source numerical
+release gate and gripper example; the whole completion plan remains open.
