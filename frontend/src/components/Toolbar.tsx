@@ -4,6 +4,7 @@ import { projectBusy, solveDelta, tierLabel, useDocStore, type AnimateMode, type
 import type { ParamValue, ProjectSummary } from '../types'
 import { ShellCreate } from './ShellAuthoring'
 import { PatternCreate } from './PatternAuthoring'
+import MeshScopeNotice from './MeshScopeNotice'
 import './advancedToolbar.css'
 
 interface ToolbarProps {
@@ -508,7 +509,7 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject, embed
             title={
               `${tierLabel(delta.current.quality)} ${delta.current.maxDisplacement.toFixed(3)} mm ` +
               `vs ${tierLabel(delta.baseline.quality)} ${delta.baseline.maxDisplacement.toFixed(3)} mm ` +
-              `= ${delta.ratio.toFixed(2)}x. Same geometry, same load — the baseline is dropped ` +
+              `= ${delta.ratio.toFixed(2)}x. Same authored inputs; simulated mesh scope can differ — see each scope below. The baseline is dropped ` +
               `on any edit. Absolute values from either tier are under-predictions; ` +
               `the comparison between them is the point.`
             }
@@ -519,6 +520,8 @@ export default function Toolbar({ projects, onNewProject, onSwitchProject, embed
             {!delta.baseline.converged && <span className="warn"> baseline not converged</span>}
           </span>
         )}
+        {solve && <MeshScopeNotice diagnostics={solve.meshDiagnostics} label={`${tierLabel(solve.quality)} mesh`} />}
+        {baselineSolve && <MeshScopeNotice diagnostics={baselineSolve.meshDiagnostics} label={`${tierLabel(baselineSolve.quality)} baseline mesh`} />}
         {/* What the mesher and solver said while producing that number.
           `_node_notes` in the server states the rule these follow: a warning
           that reaches no user is not a warning. These went to the server log

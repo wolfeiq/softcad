@@ -1,6 +1,6 @@
 # softcad — a general-purpose CAD tool for soft robotics
 
-Status: **M0–M5 implemented; swimmer flotation workflow available.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js editor, material fields, solver tiers, rod mode, and fabrication tools have 2501 collected tests (2306 default, 195 marked `slow`/`solve`). Collection is not a passing release gate or a guarantee of physical accuracy; use each result's qualification and measured fidelity envelope. Current validation and remaining release checks are recorded in `WORKLOG.md`.
+Status: **M0–M5 implemented; swimmer flotation workflow available.** The kernel, feature tree, meshing/export pipeline, FastAPI backend, React/Three.js editor, material fields, solver tiers, rod mode, and fabrication tools have 2529 collected tests (2334 default, 195 marked `slow`/`solve`). Collection is not a passing release gate or a guarantee of physical accuracy; use each result's qualification and measured fidelity envelope. Current validation and remaining release checks are recorded in `WORKLOG.md`.
 
 Two things named in the architecture below are **not built**, and are listed here so the status line above is not read as covering them:
 

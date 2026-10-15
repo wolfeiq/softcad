@@ -51,6 +51,7 @@ this project refuses.
 from __future__ import annotations
 
 import warnings
+import json
 from typing import Optional, Sequence
 
 import numpy as np
@@ -154,6 +155,7 @@ def usd_stage_text(
     rest_points=None,
     prim_name: str = "part",
     extra_metadata: Optional[dict] = None,
+    component_selection: Optional[dict] = None,
 ) -> str:
     """A `.usda` stage carrying the part, in millimetres.
 
@@ -347,7 +349,17 @@ def usd_stage_text(
         "softcad:metersPerUnit": MILLIMETRE,
         "softcad:carries": "geometry and material field only — no feature "
                            "tree, no boundary conditions, no accuracy envelope",
+        "softcad:componentSelectionStatus": "recorded" if component_selection is not None else "unknown",
+        "softcad:componentSelection": json.dumps(component_selection, sort_keys=True, allow_nan=False),
+        "softcad:componentSelectionCoordinates": "rest configuration; geometric mesh volumes in mm^3; complete authored coverage unverified",
     }
+    if component_selection is not None and component_selection["discarded_tet_count"] > 0:
+        warnings.warn(
+            f"the simulation mesh retained {component_selection['retained_tet_count']} of "
+            f"{component_selection['candidate_tet_count']} observed tetrahedra and discarded "
+            f"{component_selection['discarded_volume_mm3']:.12g} mm^3 of rest mesh geometry. "
+            "Matching exported surface and simulation volumes do not clear this component omission.",
+            RuntimeWarning, stacklevel=2)
     if deflection_fraction is not None:
         custom["softcad:peakDeflectionFraction"] = deflection_fraction
         custom["softcad:linearRegimeLimit"] = LINEAR_REGIME_DEFLECTION

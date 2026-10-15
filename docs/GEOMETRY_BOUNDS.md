@@ -62,6 +62,8 @@ margin, not a bound on accumulated evaluator error or physical uncertainty.
 The structured tetrahedralizer also retains its existing largest-connected-body
 filter. Correct bounds alone do not add multi-body structural simulation or
 guarantee that every disconnected part appears in a simulation mesh.
+Its observed component removal now travels with results, reports and USD files;
+see [simulation scope](SIMULATION_SCOPE.md). Missing metadata remains unknown.
 
 For Python inspection, `field.sublevel_bounds()` returns immutable lower/upper
 coordinate tuples, or `None` when no supported envelope is available.

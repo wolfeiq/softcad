@@ -11551,3 +11551,46 @@ Preserve the existing largest-face-connected-component filter, disclose its
 observed mesh counts/volumes, and keep animated geometry and exported provenance
 consistent with the retained simulation domain. The next product vertical is
 saved nominal mold recipes (#323), already independently triaged.
+
+The #322 implementation records component/tetrahedron counts and geometric
+volumes before the existing largest-face-connected filter. Selection remains
+by tetrahedron count with the existing root-label tie rule. These are observed
+rest-mesh volumes, not exact authored volume or physical validation. Material
+remapping preserves the immutable selection record. Known removal forces the
+existing retained-shell animation path, including supplied shared displays.
+
+A request-local collector copies compact diagnostics and uses weak identity
+references instead of retaining every sweep mesh. Worker context propagation,
+retained baseline meshes and live results share that evidence. Removal notes
+bypass ordinary warning truncation; report quantities and wire qualification
+withhold whole-design trust while retaining values and numerical convergence.
+The UI shows current/baseline/playback/structural scopes and preserves unknown
+observations. USD keeps recorded/unknown scope independently of matching exported
+surface/tet volumes, with stage-critical metadata protected from overrides.
+Usage and limits: docs/SIMULATION_SCOPE.md.
+
+Validation used fixed tiny meshes/arrays and mocked numerical workers while the
+external heavy simulation remained active: 22 checks passed in 4.28s, plus two
+retained-snapshot API cases in 2.79s. This includes actual WebSocket publication,
+retained HTML/Markdown, nominal/solved USD serialization through pxr, unknown
+metadata, weak-reference lifetime and worker context propagation. Four real
+small-mesh cases were explicitly deselected; they remain pending the heavy slot.
+Logs: .solve-tier/scope322-protocol.log and scope322-snapshots.log.
+
+Eight in-memory mutations produced 15 behavioral failures and no setup/collection
+errors: wire gate 4, retained-report scope 1, USD metadata 2, snapshot observation
+2, rematerial carry 1, animation guards 3, tie policy 1, and volume-based ranking
+1. The source tree was not mutated. Logs: .solve-tier/scope322-mutation-*.log;
+harnesses mutate_scope322_protocol.py and mutate_scope322_core.py are ignored
+validation helpers.
+
+Frontend focused checks passed 15 cases including four detected mutations.
+The full npm check chain, build and lint passed; after a final rest-configuration
+wording clarification, focused checks/build/lint passed again. Build retains
+its existing bundle-size warning; lint reported no warnings. Logs:
+.solve-tier/components322-frontend-{focused,check,build,lint}.log.
+Independent read-only backend and frontend review found no functional defects.
+Final collection found 2529 tests (2334 default, 195 slow/solve) in 5.71s.
+Numerical release validation, the real-mesh cases, and #321's deferred actual
+mass integrations remain open under #310. No complete release or physics
+qualification is claimed by this software checkpoint.

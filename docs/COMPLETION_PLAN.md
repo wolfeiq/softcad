@@ -102,6 +102,8 @@ Exit: fabricate one documented reference part from the generated package, captur
 
 ## P5 — physical actuation, dynamics and structural safety analyses
 
+The #322 increment makes the existing structured mesher's largest-component selection explicit. Observed component/tetrahedron counts and rest-state geometric volumes reach live results, retained reports, baselines and USD exports. Known removal withholds whole-design qualification while preserving numerical convergence and values. Animation uses the retained tetrahedral shell when bodies were removed; the full source remains in the editor. Unknown selection and finite-grid coverage remain unknown. This does not add multi-body mechanics or complete P5; see `docs/SIMULATION_SCOPE.md` and WORKLOG.md for evidence and pending numerical gates.
+
 - Add independently addressed chambers, manifolds, supply/valve topology and actuation schedules. Implement the planned nozzle-flow and tube-loss laws with regime checks and conservation tests. The current laminar RC fill estimate remains available; it does not satisfy the complete valve/network requirement.
 - Couple chamber mass/pressure/volume to structural motion over physical time. Add the material time-response models supported by P3 data. Verify timestep/refinement behavior and energy/mass balance; keep playback speed separate from actuator-rate inputs.
 - Implement tendon forces/friction/binding, fiber anisotropy, and the documented active-material models using suitable validated backends. Expose what each solver supports and refuse unsupported loads rather than silently ignoring them.

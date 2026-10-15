@@ -67,6 +67,7 @@ ELEMENT_OVERSHOOT = "element_overshoot"
 PART_UNDERRESOLVED = "part_underresolved"
 CELL_ELONGATION = "cell_elongation"
 CAVITY_COLLAPSED = "cavity_collapsed"
+COMPONENT_REMOVAL = "component_removal"
 
 KINDS = (
     MESH_GRADING,
@@ -76,6 +77,7 @@ KINDS = (
     PART_UNDERRESOLVED,
     CELL_ELONGATION,
     CAVITY_COLLAPSED,
+    COMPONENT_REMOVAL,
 )
 
 

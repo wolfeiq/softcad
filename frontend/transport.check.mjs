@@ -5,6 +5,7 @@ import ts from 'typescript'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { useDocStore } from './src/store.ts'
+import * as meshScope from './src/meshScope.ts'
 
 const require = createRequire(import.meta.url)
 const source = readFileSync(new URL('./src/components/Transport.tsx', import.meta.url), 'utf8')
@@ -13,7 +14,19 @@ function render(state, code = source) {
     jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
   } }).outputText
   const exports = {}
-  const dependencies = id => id === '../store' ? { useDocStore: selector => selector(state) } : require(id)
+  const dependencies = id => {
+    if (id === '../store') return { useDocStore: selector => selector(state) }
+    if (id === '../meshScope') return meshScope
+    if (id === './MeshScopeNotice') {
+      const child = {}
+      const childSource = readFileSync(new URL('./src/components/MeshScopeNotice.tsx', import.meta.url), 'utf8')
+      new Function('require', 'exports', ts.transpileModule(childSource, { compilerOptions: {
+        jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
+      } }).outputText)(dependencies, child)
+      return child
+    }
+    return require(id)
+  }
   new Function('require', 'exports', compiled)(dependencies, exports)
   return renderToStaticMarkup(React.createElement(exports.default))
 }

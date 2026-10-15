@@ -13,6 +13,8 @@
  * which is what allows a preview tier to be quietly authoritative.
  */
 
+import type { MeshDiagnostics } from './types'
+
 export interface SolveData {
   revisionId?: string
   vertices: Float32Array
@@ -26,6 +28,7 @@ export interface SolveData {
    *  the common case; a non-empty list is the tool telling the user something
    *  about the number it just gave them. */
   notes: string[]
+  meshDiagnostics?: MeshDiagnostics | null
 }
 
 /** Tier labels for the comparison readout, matching the quality selector. */

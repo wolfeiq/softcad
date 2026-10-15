@@ -206,6 +206,7 @@ def _remeshed_material(mesh: TetMesh, field) -> TetMesh:
         youngs_modulus=np.asarray(field.material.youngs_modulus(centroids), dtype=np.float64),
         density=np.asarray(field.material.density(centroids), dtype=np.float64),
         poisson_ratio=np.asarray(field.material.poisson_ratio(centroids), dtype=np.float64),
+        component_selection=mesh.component_selection,
     )
 
 

@@ -123,6 +123,56 @@ def _symmetric_split_tets(corners, cell_idx, counts, axis: str) -> np.ndarray:
     return tets.reshape(-1, 4)
 
 
+@dataclass(frozen=True)
+class ComponentSelection:
+    """Observed background-tet selection, not complete authored-volume evidence.
+
+    Volumes sum absolute tetrahedron determinants divided by six in rest coordinates,
+    in mm^3. No removed component is classified as debris or an intended body.
+    Zero removal only means all observed candidate tetrahedra were retained;
+    centroid sampling can still miss geometry before this record is made.
+    """
+
+    component_count: int
+    candidate_tet_count: int
+    retained_tet_count: int
+    discarded_tet_count: int
+    candidate_volume_mm3: float
+    retained_volume_mm3: float
+    discarded_volume_mm3: float
+
+    @property
+    def schema_version(self) -> int:
+        return 1
+
+    @property
+    def policy(self) -> str:
+        return "largest_face_connected_by_tet_count"
+
+    @property
+    def basis(self) -> str:
+        return "centroid-selected background tetrahedra before component filtering"
+
+    @property
+    def scope(self) -> str:
+        return "retained_component" if self.discarded_tet_count else "all_observed_tetrahedra"
+
+    def to_dict(self) -> dict:
+        return {
+            "schema_version": self.schema_version,
+            "policy": self.policy,
+            "component_count": self.component_count,
+            "candidate_tet_count": self.candidate_tet_count,
+            "retained_tet_count": self.retained_tet_count,
+            "discarded_tet_count": self.discarded_tet_count,
+            "candidate_volume_mm3": self.candidate_volume_mm3,
+            "retained_volume_mm3": self.retained_volume_mm3,
+            "discarded_volume_mm3": self.discarded_volume_mm3,
+            "scope": self.scope,
+            "basis": self.basis,
+        }
+
+
 @dataclass
 class TetMesh:
     vertices: np.ndarray          # (n_verts, 3)
@@ -143,6 +193,9 @@ class TetMesh:
     #: keyword. (`fab/usd.py` also names a TetMesh; it is `UsdGeom.TetMesh`,
     #: an unrelated pxr schema class, and is not a fourth site.)
     inclusion: Optional[np.ndarray] = None
+    #: None means selection was not recorded (including manual/external meshes),
+    #: not that no components were removed or that authored coverage is complete.
+    component_selection: Optional[ComponentSelection] = None
 
     @property
     def n_verts(self) -> int:
@@ -412,7 +465,24 @@ def tetrahedralize(
         raise ValueError("no tets inside the field — try a higher `resolution` or explicit `bounds`")
     centroids = centroids[inside]
 
-    keep = largest_face_connected_component(tets)
+    keep, component_selection = select_largest_face_connected_component(vertices, tets)
+    if component_selection.discarded_tet_count:
+        selected = component_selection
+        diagnostics.warn(
+            f"Automatic component selection retained {selected.retained_tet_count} of "
+            f"{selected.candidate_tet_count} observed tetrahedra from "
+            f"{selected.component_count} face-connected components, choosing by tet count. "
+            f"Discarded {selected.discarded_tet_count} tetrahedra "
+            f"({selected.discarded_volume_mm3:.6g} mm^3); retained geometric mesh volume "
+            f"is {selected.retained_volume_mm3:.6g} mm^3 of "
+            f"{selected.candidate_volume_mm3:.6g} mm^3 observed before filtering. "
+            "Structural results describe the retained component, not the whole authored "
+            "design. Removed components may be intended bodies or sampling debris; "
+            "these sampled mesh volumes do not establish complete geometry coverage.",
+            kind=diagnostics.COMPONENT_REMOVAL,
+            value=(selected.discarded_volume_mm3 / selected.candidate_volume_mm3
+                   if selected.candidate_volume_mm3 > 0 else None),
+        )
     tets = tets[keep]
     centroids = centroids[keep]
 
@@ -445,8 +515,12 @@ def tetrahedralize(
     # inclusion interiors as the surrounding soft part — backwards, and
     # silently.
     inclusion = inclusion_mask(inclusions, centroids)
-    return TetMesh(vertices=vertices, tets=tets, youngs_modulus=E, density=rho,
-                   poisson_ratio=nu, inclusion=inclusion)
+    mesh = TetMesh(vertices=vertices, tets=tets, youngs_modulus=E, density=rho,
+                   poisson_ratio=nu, inclusion=inclusion,
+                   component_selection=component_selection)
+    from .mesh_scope import observe_mesh
+    observe_mesh(mesh)
+    return mesh
 
 
 #: Normalised element quality below which a tet is a sliver.
@@ -567,6 +641,14 @@ def largest_face_connected_component(tets: np.ndarray) -> np.ndarray:
     vertex or an edge can hinge freely about it and transmit no bending, so
     they are not one solid for simulation purposes even though they touch.
     """
+    roots, labels, counts = _face_connected_components(tets)
+    if not len(counts):
+        return np.empty(0, dtype=np.int64)
+    return np.flatnonzero(roots == labels[np.argmax(counts)])
+
+
+def _face_connected_components(tets: np.ndarray):
+    """Roots and counts using the existing union order and label tie policy."""
     faces = np.concatenate(
         [tets[:, [0, 1, 2]], tets[:, [0, 1, 3]], tets[:, [0, 2, 3]], tets[:, [1, 2, 3]]]
     )
@@ -592,9 +674,34 @@ def largest_face_connected_component(tets: np.ndarray) -> np.ndarray:
         if ra != rb:
             parent[ra] = rb
 
-    roots = np.array([find(i) for i in range(len(tets))])
+    roots = np.array([find(i) for i in range(len(tets))], dtype=np.int64)
     labels, counts = np.unique(roots, return_counts=True)
-    return np.flatnonzero(roots == labels[np.argmax(counts)])
+    return roots, labels, counts
+
+
+def select_largest_face_connected_component(vertices: np.ndarray, tets: np.ndarray):
+    """Return the legacy retained indices and evidence for exactly this filter.
+
+    Selection remains by tet count, with the same smallest-root-label tie
+    behavior as ``largest_face_connected_component``. Volume is reported, not
+    used for ranking. Capture before reindexing or dropping candidate tets.
+    """
+    roots, labels, counts = _face_connected_components(tets)
+    keep = (np.flatnonzero(roots == labels[np.argmax(counts)])
+            if len(counts) else np.empty(0, dtype=np.int64))
+    volumes = np.abs(tet_volumes(np.asarray(vertices, dtype=np.float64), tets))
+    retained = np.zeros(len(tets), dtype=bool)
+    retained[keep] = True
+    selection = ComponentSelection(
+        component_count=int(len(counts)),
+        candidate_tet_count=int(len(tets)),
+        retained_tet_count=int(len(keep)),
+        discarded_tet_count=int(len(tets) - len(keep)),
+        candidate_volume_mm3=float(volumes.sum()),
+        retained_volume_mm3=float(volumes[retained].sum()),
+        discarded_volume_mm3=float(volumes[~retained].sum()),
+    )
+    return keep, selection
 
 
 def surface_faces(tets: np.ndarray) -> np.ndarray:

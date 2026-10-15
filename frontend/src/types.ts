@@ -187,6 +187,30 @@ export interface SolveMessage extends ResponseContext {
    *  sends no such field, is distinguishable from a solve that flagged
    *  nothing. */
   notes?: string[]
+  meshDiagnostics?: MeshDiagnostics | null
+}
+
+/** Observations of the sampled solver mesh, not a count of authored bodies. */
+export interface ComponentSelection {
+  schema_version: 1
+  policy: 'largest_face_connected_by_tet_count'
+  component_count: number
+  candidate_tet_count: number
+  retained_tet_count: number
+  discarded_tet_count: number
+  candidate_volume_mm3: number
+  retained_volume_mm3: number
+  discarded_volume_mm3: number
+  scope: 'all_observed_tetrahedra' | 'retained_component'
+  basis: string
+}
+
+export interface MeshDiagnostics {
+  schema_version: 1
+  /** Each entry describes one distinct observed mesh; never sum across entries. */
+  meshes: (ComponentSelection | null)[]
+  any_components_removed: boolean
+  unknown_mesh_count: number
 }
 
 export interface FrameSolve {
@@ -205,6 +229,7 @@ export interface AnimationMessage extends ResponseContext {
   labels: string[]
   /** Mode limitations, numerical-rest qualification, and solver warnings. */
   notes?: string[]
+  meshDiagnostics?: MeshDiagnostics | null
   peakDisplacement: number
   /** Unknown on older servers and not applicable to dynamic frames. */
   converged?: boolean | null
@@ -246,6 +271,7 @@ export interface MaterialComparisonMessage extends ResponseContext {
    * raised yet when that message is sent.
    */
   notes: string[]
+  meshDiagnostics?: MeshDiagnostics | null
 }
 
 export interface ComparisonStartedMessage extends ResponseContext {
@@ -407,6 +433,8 @@ export interface AnalysisMessage extends ResponseContext {
   sampling?: WaterlineSampling
   /** Optional for older servers and analyses other than waterline. */
   stability?: WaterlineStability
+  /** Present for structural analyses; absent on older servers and other methods. */
+  meshDiagnostics?: MeshDiagnostics | null
 }
 
 export interface AnalysisProgressMessage extends ResponseContext {

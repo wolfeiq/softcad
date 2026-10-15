@@ -3,6 +3,8 @@ import Slider from './Slider'
 import { listMaterials } from '../api'
 import { projectBusy, useDocStore } from '../store'
 import type { AnalysisQuantity, MaterialPreset } from '../types'
+import { STRUCTURAL_ANALYSES } from '../meshScope'
+import MeshScopeNotice from './MeshScopeNotice'
 
 /**
  * Sweep a design parameter and read how the response scales.
@@ -17,9 +19,8 @@ import type { AnalysisQuantity, MaterialPreset } from '../types'
  * Two things this panel must not do, both of which would undo that:
  *
  * 1. **Never present an uncertifiable exponent as an answer.** `certifiable`
- *    is false when the trend does not clear the sweep's own discretisation
- *    noise. That sweep ran, returned numbers, and means nothing. It is shown
- *    as a rejected measurement, not as a result with a caveat attached.
+ *    can be false because of the sweep's discretisation noise or the scope of
+ *    the simulated meshes. Keep the server's reason with its returned values.
  * 2. **Never let the client decide what is trustworthy.** Every number here
  *    comes from a server-built `Quantity` carrying its own basis and mark.
  */
@@ -765,6 +766,8 @@ export default function SweepPanel() {
 
       {analysis && (
         <div className="sweep-result">
+          {(analysis.meshDiagnostics !== undefined || STRUCTURAL_ANALYSES.has(analysis.kind)) &&
+            <MeshScopeNotice diagnostics={analysis.meshDiagnostics} label="Analysis meshes" />}
           {analysis.kind !== 'parameter_sweep' ? (
             <QuantityTable quantities={analysis.quantities} />
           ) : analysis.certifiable ? (
@@ -778,11 +781,10 @@ export default function SweepPanel() {
                uncertifiable sweep is a rejected measurement: the value is
                shown small, marked, and described as what it is. */
             <>
-              <div className="param-group-label warn">not a result</div>
+              <div className="param-group-label warn">unqualified estimate</div>
               <p className="param-note warn">
-                The trend does not clear this sweep's own discretisation noise, so the exponent is not
-                reportable. The solve did not fail — it ran and returned numbers; they just do not separate
-                a design trend from a meshing one. Widen the range, or refine the mesh.
+                This exponent does not meet the analysis qualification checks. Review the mesh scope,
+                basis and result notes before using the estimate; numerical completion alone does not establish a valid design trend.
               </p>
               <p className="param-note">
                 measured {exponent?.mark} {exponent?.rendered} {exponent?.unit}

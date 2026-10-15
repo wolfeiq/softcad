@@ -695,6 +695,17 @@
 .transport-notes-body p { margin: 0 0 8px; }
 .transport-notes-body p:last-child { margin-bottom: 0; }
 
+.mesh-scope { flex-basis: 100%; min-width: 0; max-width: 100%; padding: 8px 10px; border: 1px solid #465462; border-radius: 6px; background: #182630; color: #c3d3df; font-size: 12px; overflow-wrap: anywhere; }
+.mesh-scope.warn { border-color: #947340; color: #eed1a0; }
+.mesh-scope p { margin: 5px 0; }
+.mesh-scope .mesh-scope-summary { margin-top: 0; }
+.mesh-scope summary { cursor: pointer; }
+.mesh-scope-observation { margin-top: 10px; border-top: 1px solid #465462; padding-top: 8px; }
+.mesh-scope dl { margin: 6px 0; }
+.mesh-scope dl > div { display: flex; flex-wrap: wrap; gap: 5px 12px; justify-content: space-between; }
+.mesh-scope dd { margin: 0; }
+.transport .mesh-scope details[open] { max-height: 180px; overflow-y: auto; }
+
 .right-rail {
   min-height: 0;
   overflow-y: auto;

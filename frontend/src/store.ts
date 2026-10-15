@@ -1,9 +1,10 @@
 import { create } from 'zustand'
 import { pickFeature, wsUrl } from './api.ts'
 import type {
-  AnalysisMessage, DesignBrief, FabricationSettings, FeatureNodeData, FrameSolve, ParamValue, ProjectJob, ServerMessage } from './types'
+  AnalysisMessage, DesignBrief, FabricationSettings, FeatureNodeData, FrameSolve, MeshDiagnostics, ParamValue, ProjectJob, ServerMessage } from './types'
 import { retainBaseline, type SolveData } from './tierDelta.ts'
 import { occurrencePathIssue } from './patternInputs.ts'
+import { componentsRemoved, readMeshDiagnostics } from './meshScope.ts'
 
 // Keep component imports stable while the numerical comparison helpers also
 // remain independently testable. Explicit .ts imports let the real store run
@@ -18,6 +19,7 @@ interface MeshData {
 }
 
 interface AnimationData {
+  meshDiagnostics: MeshDiagnostics | null
   revisionId?: string
   mode: string
   faces: Uint32Array
@@ -42,6 +44,7 @@ interface ComparedMaterialData {
 }
 
 interface ComparisonData {
+  meshDiagnostics: MeshDiagnostics | null
   revisionId?: string
   /** shared across every material: one mesh, one surface, one ramp */
   faces: Uint32Array
@@ -720,6 +723,7 @@ export const useDocStore = create<DocState>((set, get) => {
             steps: msg.steps,
             quality: msg.quality,
             notes: msg.notes ?? [],
+            meshDiagnostics: readMeshDiagnostics(msg.meshDiagnostics),
           }
           set((state) => ({
             solving: false,
@@ -746,6 +750,7 @@ export const useDocStore = create<DocState>((set, get) => {
             baselineSolve: null,
             comparison: null,
             animation: {
+              meshDiagnostics: readMeshDiagnostics(msg.meshDiagnostics),
               revisionId: msg.revision_id,
               mode: msg.mode,
               faces: Uint32Array.from(msg.faces),
@@ -778,12 +783,13 @@ export const useDocStore = create<DocState>((set, get) => {
             baselineSolve: null,
             animation: null,
             comparison: {
+              meshDiagnostics: readMeshDiagnostics(msg.meshDiagnostics),
               revisionId: msg.revision_id,
               faces: Uint32Array.from(msg.faces),
               labels: msg.labels,
               peakDisplacement: msg.peakDisplacement,
               notes: msg.notes ?? [],
-              certifiable: msg.certifiable === true && msg.materials.length > 0 &&
+              certifiable: msg.certifiable === true && !componentsRemoved(msg.meshDiagnostics) && msg.materials.length > 0 &&
                 msg.materials.every(m => m.converged === true && m.frames.length > 0 &&
                   m.frameSolves?.length === m.frames.length &&
                   m.frameSolves.every(frame => frame.converged === true)),
@@ -802,7 +808,8 @@ export const useDocStore = create<DocState>((set, get) => {
           set({ analysisProgress: { done: msg.done, total: msg.total } })
         } else if (msg.type === 'analysis') {
           activeJob = null
-          set({ analysis: msg, analysisRunning: false, analysisProgress: null })
+          set({ analysis: { ...msg, ...(msg.meshDiagnostics !== undefined
+            ? { meshDiagnostics: readMeshDiagnostics(msg.meshDiagnostics) } : {}) }, analysisRunning: false, analysisProgress: null })
         }
       }
     },

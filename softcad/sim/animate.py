@@ -130,12 +130,15 @@ def _display_surface(field, mesh, resolution: int = 64):
     deforming one. Marching cubes gives a clean surface of the same geometry,
     and the displacement field is carried onto it.
 
-    This is ordinary FEA post-processing: solve on the analysis mesh, display
-    on a presentation mesh. It changes nothing about the physics, and any
-    error it introduces is interpolation between solved nodes rather than a
-    different answer. Returns `None` if the surface cannot be built, in which
-    case the caller falls back to drawing the tet shell.
+    A presentation surface changes no solver values, but its interpolated
+    motion is not an independently solved geometry. When component removal is
+    known, the whole-field surface includes unsolved bodies and is refused.
+    Returns `None` then, or when a surface cannot be built, so the caller draws
+    the retained tet shell. Unrecorded selection remains unrecorded.
     """
+    selection = getattr(mesh, "component_selection", None)
+    if selection is not None and selection.discarded_tet_count:
+        return None
     try:
         from scipy.spatial import cKDTree
 
@@ -171,7 +174,12 @@ def _finalize(field, mesh, frames, mode, labels, display_resolution: int = 64,
     magnitudes = [np.linalg.norm(f - rest, axis=1) for f in frames]
     peak = float(max((m.max() for m in magnitudes), default=0.0))
 
-    if display is None:
+    selection = getattr(mesh, "component_selection", None)
+    if selection is not None and selection.discarded_tet_count:
+        # A caller's shared display may describe the whole authored field too.
+        # Do not interpolate retained-body motion onto removed components.
+        display = None
+    elif display is None:
         display = _display_surface(field, mesh, resolution=display_resolution)
     if display is not None:
         surface, indices, weights = display

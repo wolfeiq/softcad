@@ -1,4 +1,5 @@
 import { useDocStore } from '../store'
+import MeshScopeNotice from './MeshScopeNotice'
 
 function ResultNotes({ notes }: { notes: string[] }) {
   return <details className="transport-notes">
@@ -116,6 +117,7 @@ export default function Transport() {
         <button className="transport-close" onClick={clearComparison} title="Close comparison">
           ✕
         </button>
+        <MeshScopeNotice diagnostics={comparison.meshDiagnostics} label="Comparison mesh" />
       </div>
     )
   }
@@ -182,6 +184,7 @@ export default function Transport() {
       <button className="transport-close" onClick={clearAnimation} title="Close animation">
         ✕
       </button>
+      <MeshScopeNotice diagnostics={animation.meshDiagnostics} label="Playback mesh" />
     </div>
   )
 }

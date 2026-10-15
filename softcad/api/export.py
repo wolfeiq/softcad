@@ -333,16 +333,19 @@ def _build_usd(project_id: str):
     from ..sim.tetmesh import tetrahedralize
 
     sim_points = sim_tets = None
+    component_selection = None
     if solved_tets is not None:
         # The solve's own mesh, in its solved positions — the same array the
         # surface above indexes. Re-tetrahedralising here would hand off a
         # different discretisation from the one that produced the shape.
         sim_points, sim_tets = vertices, solved_tets
+        component_selection = getattr(snapshot.mesh, "component_selection", None)
     else:
         try:
             tet_mesh = tetrahedralize(field, resolution=SOLVE_TET_RESOLUTION)
             sim_points = np.asarray(tet_mesh.vertices, dtype=np.float64)
             sim_tets = np.asarray(tet_mesh.tets, dtype=np.int64)
+            component_selection = getattr(tet_mesh, "component_selection", None)
         except Exception:  # noqa: BLE001 — the surface is still worth exporting
             sim_points = sim_tets = None
 
@@ -378,6 +381,7 @@ def _build_usd(project_id: str):
             # deflection fraction there would be a decorative zero.
             rest_points=(rest if solved_tets is not None else None),
             extra_metadata=metadata,
+            component_selection=(component_selection.to_dict() if component_selection is not None else None),
         )
     except RuntimeError as exc:
         raise HTTPException(503, str(exc))

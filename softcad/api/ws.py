@@ -23,6 +23,8 @@ from ..materials.model import stiffness_range
 from ..mesh.marching_cubes import marching_cubes
 from ..sim.boundary import AppliedLoad, AppliedPressure, FixedSupport, Gravity
 from ..sim.tetmesh import outer_surface_faces, tetrahedralize
+from ..sim.mesh_scope import (capture_mesh_scope, current_mesh_diagnostics,
+                              observe_mesh, scope_notes)
 from ..sim.xpbd import DEFAULT_QUALITY, XPBDSolver
 from ..tree.nodes import NODE_TYPES
 from .store import FittedMaterial, ProjectLoadError, ProjectRecord, SolveSnapshot, store
@@ -158,6 +160,7 @@ class _ResponseSocket:
         self.request_id = request_id
 
     async def send_json(self, payload):
+        payload = _scope_result_payload(payload)
         payload = {**payload, "revision": self.record.revision,
                    "revision_id": self.record.revision_id}
         if self.request_id is not None:
@@ -166,6 +169,30 @@ class _ResponseSocket:
 
     async def send_text(self, text):
         await self.send_json(json.loads(text))
+
+
+def _scope_result_payload(payload):
+    """Keep live result qualification consistent with the meshes actually used."""
+    if payload.get("type") not in {"solve", "analysis", "animation", "material_comparison"}:
+        return payload
+    diagnostics = current_mesh_diagnostics()
+    if diagnostics is None or (not diagnostics["meshes"] and payload.get("type") == "analysis"):
+        return payload
+    notes = list(payload.get("notes", []))
+    # Scope evidence is appended after ordinary warning grouping/truncation.
+    notes.extend(note for note in scope_notes(diagnostics) if note not in notes)
+    result = {**payload, "meshDiagnostics": diagnostics, "notes": notes}
+    if diagnostics["any_components_removed"]:
+        from ..report import UNVERIFIED_MARK
+        result["certifiable"] = False
+        if "quantities" in payload:
+            result["quantities"] = [
+                {**quantity, "trustworthy": False, "qualified": False,
+                 "mark": UNVERIFIED_MARK,
+                 "basis": quantity["basis"] + "; automatic component filtering limits this result to retained mesh geometry"}
+                for quantity in payload["quantities"]
+            ]
+    return result
 
 
 class _JobSocket(_ResponseSocket):
@@ -277,7 +304,8 @@ async def _start_job(websocket: WebSocket, record: ProjectRecord, msg: dict, job
             if execution["cancelled"]:
                 return
             await jobs.broadcast(record)
-            await _handle_message(response, working, msg)
+            with capture_mesh_scope():
+                await _handle_message(response, working, msg)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # nothing awaits this task, so it reports itself
@@ -528,6 +556,7 @@ async def _send_animation(websocket: WebSocket, record: ProjectRecord, msg: dict
         await websocket.send_json({"type": "error", "message": f"animation failed: {exc}"})
         return
 
+    observe_mesh(getattr(animation, "mesh", None))
     peak = animation.peak_displacement
     await websocket.send_json(
         {
@@ -645,6 +674,8 @@ async def _send_material_comparison(
         await websocket.send_json({"type": "error", "message": f"comparison failed: {exc}"})
         return
 
+    for animation in comparison.animations:
+        observe_mesh(getattr(animation, "mesh", None))
     peak = comparison.peak_displacement
     first = comparison.animations[0]
 
@@ -1006,6 +1037,7 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
         document_json=source_json, revision_id=record.revision_id,
     )
 
+    observe_mesh(mesh)
     magnitude = np.linalg.norm(result.displacement, axis=1)
     faces = outer_surface_faces(mesh.vertices, mesh.tets)
     peak = float(magnitude.max())
@@ -1434,8 +1466,15 @@ def _retain_report(record: ProjectRecord, title: str, tier: str, quantities, not
             "asks for, so an unkeyed report would be retained and unreachable."
         )
 
+    diagnostics = current_mesh_diagnostics()
+    quantities, notes = list(quantities), list(notes)
+    notes.extend(note for note in scope_notes(diagnostics) if note not in notes)
+    if diagnostics and diagnostics["any_components_removed"]:
+        quantities = [replace(quantity, trustworthy=False,
+                              basis=quantity.basis + "; automatic component filtering limits this result to retained mesh geometry")
+                      for quantity in quantities]
     report = Report(title=title, tier=tier,
-                    quantities=list(quantities), notes=list(notes),
+                    quantities=quantities, notes=notes,
                     figures=list(figures or []),
                     provenance={"project_id": record.id, "revision_id": record.revision_id})
     if kind == "material_fit":
@@ -1631,6 +1670,8 @@ async def _run_strain_margin(websocket, record, params: dict, request_id) -> Non
     from ..sim.tetmesh import cell_elongation
 
     snapshot = record.last_solve
+    if snapshot is not None:
+        observe_mesh(snapshot.mesh)
     if snapshot is None:
         await websocket.send_json({
             "type": "error", "request_id": request_id,
@@ -3878,6 +3919,8 @@ async def _run_fraction_sensitivity(websocket, record, params: dict, request_id)
     from ..sim.tier2 import fraction_gradient
 
     snapshot = record.last_solve
+    if snapshot is not None:
+        observe_mesh(snapshot.mesh)
     if snapshot is None:
         await websocket.send_json({
             "type": "error", "request_id": request_id,
@@ -4003,6 +4046,8 @@ async def _run_load_sensitivity(websocket, record, params: dict, request_id) -> 
     from ..sim.tier2 import load_gradient
 
     snapshot = record.last_solve
+    if snapshot is not None:
+        observe_mesh(snapshot.mesh)
     if snapshot is None:
         await websocket.send_json({
             "type": "error", "request_id": request_id,
@@ -4108,6 +4153,8 @@ async def _run_interface_strain(websocket, record, params: dict, request_id) -> 
     from ..sim.tetmesh import cell_elongation
 
     snapshot = record.last_solve
+    if snapshot is not None:
+        observe_mesh(snapshot.mesh)
     if snapshot is None:
         await websocket.send_json({
             "type": "error", "request_id": request_id,
