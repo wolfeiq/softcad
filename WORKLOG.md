@@ -11844,3 +11844,29 @@ The resumed run then stopped in group 4 with 177 passed and two failures in
 historical draft-minimum and mesh-elongation fixtures. They are tracked in #329;
 remaining groups, the gripper example and the broader numerical baseline remain
 unverified. This checkpoint closes the four buoyancy fixture failures only.
+
+## 2026-10-15 — #328 usable blank-project creation
+
+Replaced the native project-name prompt with a labeled inline form reached from
+the existing blank-design entry points. The name receives focus; submit trims
+it and keeps the historical untitled fallback. Cancel/Escape close the form;
+pending creation disables its controls and a synchronous guard prevents two
+submissions before React renders again. Failed creation preserves the name for
+retry. Successful creation selects and retains the returned project immediately;
+a failed subsequent list refresh has a separate notice and cannot hide it or
+misreport creation as failed. Existing swimmer creation and other tools remain.
+
+Full frontend checks, production build and lint passed. The brief/UI harness now
+passes 16 checks including five detected mutations, with seven new checks/two
+new mutations covering creation, cancellation, retry, duplicate admission and
+refresh-failure recovery. Build validation caught an inserted ellipsis encoded
+outside UTF-8; the file was corrected and build/lint rerun successfully.
+Logs: .solve-tier/project328-frontend-*.log and project328-focused.log.
+
+The live in-app browser created Blank workflow verification 328 through the form,
+then reloaded and opened the same saved empty project in Advanced CAD. Screenshots
+are .solve-tier/ui/project328-form.png and project328-created.png. Network-error
+branches were exercised by actual component handlers with controlled responses,
+not by disrupting the live backend. No numerical code changed. The independent
+postcommit audit of buoyancy checkpoint b961b85 returned no findings; full
+numerical release validation remains pending under #310/#329.

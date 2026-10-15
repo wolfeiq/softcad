@@ -63,6 +63,11 @@ export default function App() {
   const [projects, setProjects] = useState<ProjectSummary[]>([])
   const [projectError, setProjectError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  const creationInFlight = useRef(false)
+  const [newProjectOpen, setNewProjectOpen] = useState(false)
+  const [newProjectName, setNewProjectName] = useState('untitled')
+  const [projectNotice, setProjectNotice] = useState<string | null>(null)
+  const projectNameInput = useRef<HTMLInputElement>(null)
   const [bootAttempt, setBootAttempt] = useState(0)
   const [workspace, setWorkspace] = useState<'guided' | 'advanced'>('guided')
   const [step, setStep] = useState<'model' | 'setup' | 'results'>('model')
@@ -110,26 +115,50 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bootAttempt])
 
-  async function handleNewProject() {
-    const name = window.prompt('Project name?', 'untitled')
-    if (name === null) return
-    await handleCreateProject(name.trim() || 'untitled')
+  useEffect(() => {
+    if (newProjectOpen) projectNameInput.current?.focus()
+  }, [newProjectOpen])
+
+  function handleNewProject() {
+    if (creationInFlight.current) return
+    setProjectError(null)
+    setProjectNotice(null)
+    setNewProjectOpen(true)
+  }
+
+  function cancelNewProject() {
+    if (creationInFlight.current) return
+    setNewProjectOpen(false)
+    setNewProjectName('untitled')
+    setProjectError(null)
   }
 
   async function handleCreateProject(name: string, seed?: string) {
-    if (creating) return
+    if (creationInFlight.current) return
+    creationInFlight.current = true
     setCreating(true)
     setProjectError(null)
+    setProjectNotice(null)
     try {
       const project = await createProject(name, seed)
-      setProjects(await listProjects())
+      // Creation has succeeded even if a subsequent list refresh fails.
+      setProjects((current) => [...current.filter((item) => item.id !== project.id), project])
       rememberProject(project.id)
       setSelectedProject(project.id)
       setStep('model')
       connect(project.id)
+      setNewProjectOpen(false)
+      setNewProjectName('untitled')
+      try {
+        const refreshed = await listProjects()
+        setProjects([...refreshed.filter((item) => item.id !== project.id), project])
+      } catch {
+        setProjectNotice(`Created ${project.name}. The project list could not refresh; your new design is open. Reload to refresh the other saved projects.`)
+      }
     } catch (error) {
       setProjectError(error instanceof Error ? error.message : String(error))
     } finally {
+      creationInFlight.current = false
       setCreating(false)
     }
   }
@@ -183,6 +212,16 @@ export default function App() {
         Could not load or create the project: {projectError}
         {!projects.length && <button onClick={() => setBootAttempt((attempt) => attempt + 1)}>Retry</button>}
       </div>}
+      {projectNotice && <p className="workspace-project-notice" role="status">{projectNotice}</p>}
+      {newProjectOpen && <form className="workspace-new-project" aria-label="Create a blank design"
+        onSubmit={(event) => { event.preventDefault(); void handleCreateProject(newProjectName.trim() || 'untitled') }}
+        onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); cancelNewProject() } }}>
+        <label htmlFor="new-project-name">New design name</label>
+        <input ref={projectNameInput} id="new-project-name" value={newProjectName}
+          disabled={creating} onChange={(event) => setNewProjectName(event.target.value)} />
+        <button type="submit" disabled={creating}>{creating ? 'Creating…' : 'Create blank design'}</button>
+        <button type="button" disabled={creating} onClick={cancelNewProject}>Cancel</button>
+      </form>}
       {unavailableProject && <div className="workspace-recovery" role="alert">
         <strong>This saved project could not be opened: {unavailableProject.name}</strong>
         <p>{unavailableProject.load_error}</p>

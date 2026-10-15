@@ -287,4 +287,99 @@ await check('retaining an acknowledged draft breaks the later-remote-edit regres
   await assert.rejects(acknowledgedDraft(mutation), assert.AssertionError)
 })
 
-console.log(`Design brief UI: ${checks} checks passed (including three detected mutations)`)
+async function blankProjectFlow({ failCreate = false, failRefresh = false, mutation } = {}) {
+  const created = [], connected = []
+  let finish, reject
+  let listCalls = 0
+  const host = harness('App', snapshot({ connect: id => connected.push(id) }), {
+    listProjects: async () => {
+      if (++listCalls > 1 && failRefresh) throw new Error('list unavailable')
+      return [{ id: 'fixture', name: 'Existing project' }]
+    },
+    createProject: (name, seed) => {
+      created.push({ name, seed })
+      return new Promise((resolve, fail) => { finish = resolve; reject = fail })
+    },
+  }, {}, mutation)
+  try {
+    await host.settle()
+    button(host, 'New blank design').props.onClick()
+    host.render()
+    const name = () => find(host.tree(), 'input', e => e.props.id === 'new-project-name')
+    name().props.onChange({ target: { value: '  Named blank  ' } })
+    host.render()
+    const submit = () => find(host.tree(), 'form', e => e.props['aria-label'] === 'Create a blank design').props.onSubmit({ preventDefault() {} })
+    submit(); submit() // Both calls precede React's next render.
+    assert.equal(created.length, 1, 'a double submit created two projects')
+    assert.deepEqual(created[0], { name: 'Named blank', seed: undefined })
+    host.render()
+    assert.equal(name().props.disabled, true)
+    assert.equal(button(host, 'Cancel').props.disabled, true)
+    if (failCreate) {
+      reject(new Error('creation unavailable'))
+      await host.settle()
+      assert.match(text(host.tree()), /creation unavailable/)
+      assert.equal(name().props.value, '  Named blank  ')
+      assert.equal(connected.includes('created'), false)
+      submit()
+      assert.equal(created.length, 2, 'failed creation must be retryable')
+    }
+    finish({ id: 'created', name: 'Named blank' })
+    await host.settle()
+    assert.equal(elements(host.tree()).some(e => e.type === 'form' && e.props['aria-label'] === 'Create a blank design'), false)
+    assert.equal(connected.at(-1), 'created')
+    assert.ok(elements(host.tree()).some(e => e.type === 'option' && e.props.value === 'created'), 'created project disappeared from switcher')
+    if (failRefresh) {
+      assert.match(text(host.tree()), /Created Named blank.*project list could not refresh/)
+      assert.doesNotMatch(text(host.tree()), /Could not load or create/)
+      assert.equal(created.length, failCreate ? 2 : 1)
+    }
+  } finally { host.close() }
+}
+await check('blank creation submits a trimmed name once and retains the created project after refresh', () => blankProjectFlow())
+await check('blank creation failure retains the name and supports retry', () => blankProjectFlow({ failCreate: true }))
+await check('a failed list refresh cannot hide a successfully created project', () => blankProjectFlow({ failRefresh: true }))
+await check('blank form cancellation and Escape create nothing; swimmer creation remains available', async () => {
+  const creates = []
+  const host = harness('App', snapshot(), {
+    listProjects: async () => [{ id: 'fixture', name: 'swimmer hull' }],
+    createProject: async (name, seed) => { creates.push({ name, seed }); return { id: 'created', name } },
+  })
+  try {
+    await host.settle()
+    button(host, 'New blank design').props.onClick(); host.render()
+    button(host, 'Cancel').props.onClick(); host.render()
+    assert.equal(elements(host.tree()).some(e => e.type === 'form'), false)
+    button(host, 'New blank design').props.onClick(); host.render()
+    find(host.tree(), 'form').props.onKeyDown({ key: 'Escape', preventDefault() {} }); host.render()
+    assert.equal(elements(host.tree()).some(e => e.type === 'form'), false)
+    assert.deepEqual(creates, [])
+    await button(host, '+ New swimmer').props.onClick()
+    assert.deepEqual(creates, [{ name: 'swimmer hull 2', seed: 'swimmer' }])
+  } finally { host.close() }
+})
+await check('blank names keep the existing untitled fallback', async () => {
+  const creates = []
+  const host = harness('App', snapshot(), {
+    listProjects: async () => [{ id: 'fixture', name: 'Existing' }],
+    createProject: async (name, seed) => { creates.push({ name, seed }); return { id: 'created', name } },
+  })
+  try {
+    await host.settle()
+    button(host, 'New blank design').props.onClick(); host.render()
+    find(host.tree(), 'input', e => e.props.id === 'new-project-name').props.onChange({ target: { value: '  ' } }); host.render()
+    find(host.tree(), 'form').props.onSubmit({ preventDefault() {} })
+    await host.settle()
+    assert.deepEqual(creates, [{ name: 'untitled', seed: undefined }])
+  } finally { host.close() }
+})
+await check('removing synchronous create admission breaks double-submit protection', async () => {
+  const mutation = replaceSource('App', /if \(creationInFlight.current\) return\r?\n    creationInFlight.current = true/, 'if (creating) return\n    creationInFlight.current = true')
+  await assert.rejects(blankProjectFlow({ mutation }), assert.AssertionError)
+})
+await check('discarding the local created summary breaks refresh-failure recovery', async () => {
+  const mutation = replaceSource('App', 'setProjects((current) => [...current.filter((item) => item.id !== project.id), project])', 'setProjects((current) => current)')
+  await assert.rejects(blankProjectFlow({ failRefresh: true, mutation }), assert.AssertionError)
+})
+
+console.log(`Design brief UI: ${checks} checks passed (including five detected mutations)`)

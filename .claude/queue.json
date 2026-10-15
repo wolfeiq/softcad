@@ -4533,8 +4533,10 @@
       "kind": "fix",
       "title": "Reproduce and repair four buoyancy regressions in the current default gate",
       "why": "Current dfe42ca default gate passed group 1 (187 tests) and failed group 2 with four failures in tests/test_buoyancy.py after authored bounds changed sampling domains. Re-establish the branch, volume-sign and cavity-leak fixture premises using measured real geometry; preserve behavioral assertions and repair production qualification if a genuine defect reproduces. Do not blindly change numeric literals or infer physical validity from grid agreement. Resume the serial default gate and keep its validation debt explicit.",
-      "status": "in_progress",
-      "source": "plan"
+      "status": "done",
+      "source": "plan",
+      "commit": "b961b85",
+      "done_seq": 108
     },
     {
       "id": 328,
@@ -4543,7 +4545,7 @@
       "kind": "fix",
       "title": "Make blank-project creation usable without native browser prompts",
       "why": "Live in-app browser acceptance found New blank design focused but created no project: App.tsx uses window.prompt, and the embedded surface exposed no usable dialog. Replace this with an accessible inline named-project form shared by existing entry points, retain cancel and visible errors, preserve swimmer creation and all existing tools, prevent duplicate requests while pending, and keep a successfully created project accessible if refreshing the project list fails. Validate actual UI submit/cancel/failure/retry behavior and live browser creation/reload. This is a concrete P1 usability repair, independent of numerical validation.",
-      "status": "todo",
+      "status": "in_progress",
       "source": "plan"
     },
     {

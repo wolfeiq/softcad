@@ -202,3 +202,10 @@
 .mold-guide-controls p { margin: 6px 0; }
 .mold-guide-controls details { margin-top: 6px; }
 .mold-guide-controls summary { cursor: pointer; }
+
+.workspace-new-project { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 24px; background: #1d302d; border-bottom: 1px solid #426052; }
+.workspace-new-project label { color: #d2f2e6; font-weight: 600; }
+.workspace-new-project input { flex: 1; min-width: 140px; max-width: 360px; border: 1px solid #5ca589; border-radius: 7px; padding: 8px 10px; color: #edf4f7; background: #101e25; }
+.workspace-new-project button { border: 1px solid #5ca589; border-radius: 7px; padding: 8px 12px; color: #dbf8ed; background: #28493d; }
+.workspace-new-project input:focus-visible { outline: 2px solid #83e3c0; outline-offset: 3px; }
+.workspace-project-notice { margin: 0; padding: 10px 24px; background: #253c33; color: #c7f5e5; }
