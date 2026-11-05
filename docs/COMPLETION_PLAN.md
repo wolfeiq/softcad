@@ -18,7 +18,10 @@ with mesh closure checks. See the [v1 implementation checkpoint](V1_SCOPE.md).
 This is not a promotion of an entire milestone or evidence of physical accuracy.
 The #334 bench packet now carries a revision-specific load case, available
 simulated tip coordinates, measurement templates and a new-specimen protocol.
-Reference fabrication, measured trials, calibration and held-out acceptance are open.
+The #335 arm workbench exports nominal tooling and runs the reference, fast-model,
+calibration and offline tracking workflows. Physical builds, independent trials
+and release qualification remain open. See the pilot results and limitations in
+[the v1 scope](V1_SCOPE.md).
 
 The linked audit contains 144 requirement rows: **13 Ready, 59 Partial, 67 Missing and 5 Requires external evidence**. Rows overlap where the source documents overlap and differ greatly in effort. These counts are neither distinct feature counts nor a completion percentage. Many Partial/Missing rows also require measurements before their predictions can be validated.
 

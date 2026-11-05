@@ -210,7 +210,7 @@ interface DocState {
   connect: (projectId: string) => void
   disconnect: () => void
   setViewMode: (mode: ViewMode) => void
-  requestSolve: (quality: Quality) => void
+  requestSolve: (quality: Quality, armRefinement?: 1 | 2) => void
   setShowSolved: (show: boolean) => void
   selectNode: (id: string | null) => void
   setParam: (nodeId: string, key: string, value: ParamValue, commit: boolean) => void
@@ -919,8 +919,8 @@ export const useDocStore = create<DocState>((set, get) => {
     },
     clearAnalysis: () => set({ analysis: null, analysisProgress: null }),
 
-    requestSolve: (quality) => {
-      if (beginJob('solve', { quality })) set({ solving: true })
+    requestSolve: (quality, armRefinement) => {
+      if (beginJob('solve', { quality, ...(armRefinement ? {arm_mesh_refinement:armRefinement} : {}) })) set({ solving: true })
     },
     setShowSolved: (show) => set({ showSolved: show }),
     selectNode: (id) => { pickIntent++; set({ selectedNodeId: id, provenancePickMode: null }) },

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import time
 
 import pytest
 
@@ -17,7 +18,14 @@ def _write(path: Path, value: dict) -> None:
             json.dump(value, stream, indent=2, sort_keys=True, allow_nan=False)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(name, path)
+        for attempt in range(7):
+            try:
+                os.replace(name, path)
+                break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) not in (5, 32) or attempt == 6:
+                    raise
+                time.sleep(0.025 * 2**attempt)
     finally:
         if os.path.exists(name):
             os.unlink(name)

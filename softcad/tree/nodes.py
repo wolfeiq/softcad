@@ -678,6 +678,19 @@ class ArmSetupNode(_BoundaryConditionNode):
                     or not math.isfinite(value) or value < 0):
                 raise ValueError(f"arm {key} must be finite and nonnegative")
         self.arm().validate()
+        self.tooling_settings(p)
+
+    def tooling_settings(self, params=None):
+        settings = (self.params if params is None else params).get('tooling', {})
+        if not isinstance(settings, dict) or set(settings)-{'port_radius_mm','radial_clearance_mm'}:
+            raise ValueError('Invalid arm tooling settings.')
+        port = settings.get('port_radius_mm', 1.)
+        fit = settings.get('radial_clearance_mm', .2)
+        if any(isinstance(v,bool) or not isinstance(v,Real) or not math.isfinite(v) for v in (port,fit)):
+            raise ValueError('Tooling dimensions must be finite numbers.')
+        if not .25 <= port or not .05 <= fit <= 1:
+            raise ValueError('Use an inlet radius of at least 0.25 mm and key clearance of 0.05–1 mm.')
+        return {'port_radius_mm':port, 'radial_clearance_mm':fit}
 
     def boundary_conditions(self, document=None):
         self.validate()

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 335,
+  "next_id": 337,
   "tasks": [
     {
       "id": 1,
@@ -4648,6 +4648,27 @@
       "status": "done",
       "source": "plan",
       "done_seq": 117
+    },
+    {
+      "id": 335,
+      "seq": 335,
+      "front": true,
+      "kind": "feature",
+      "title": "Build arm fabrication tooling, experimental model workbench and offline positioning workflow",
+      "why": "User requests complete software path for the approved v1. Generate reproducible casting tools; import real trial records; compare and train bounded models with explicit evidence and revision protection; provide offline planning and export while physical qualification awaits specimens.",
+      "status": "done",
+      "source": "plan",
+      "done_seq": 118
+    },
+    {
+      "id": 336,
+      "seq": 336,
+      "front": false,
+      "kind": "feature",
+      "title": "Qualify the bonded arm on calibration and independent physical specimens",
+      "why": "External lab dependency for v1 acceptance. Freeze approved operating limits and thresholds, fabricate and characterize the recipe, collect synchronized independent trials, compare solver and model errors, verify offline schedule tracking, repeat after a design change and measure engineer setup time. The numerical pilot remains experimental.",
+      "status": "todo",
+      "source": "plan"
     }
   ]
 }

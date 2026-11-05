@@ -12231,3 +12231,20 @@ of a stale prediction, known translated tip and incomplete-cap refusal.
 Frontend production build, lint and existing workflow checks passed. Verified
 the standalone starter ZIP opens with all six entries and no measurements.
 No physical qualification, full release gate or complete v1 is claimed.
+
+## 2026-11-05 — #335 three-chamber arm workbench
+
+The guided arm now covers revision-bound tooling, the structural reference,
+frozen specimen plans and CSV observations, reference stiffness fitting, fast
+model benchmarks, forward queries, sampled workspaces, inverse positioning,
+offline schedules and measured tracking comparisons. Raw data, trial exclusions,
+model weights and revision dependencies survive restart. Existing CAD, swimmer
+and export paths remain reachable. Start-Softcad.cmd builds and serves the UI
+and API together. The local browser opened the new arm, Fabricate and Measure
+& control. The initial focused regression run passed 37 tests and the full
+frontend check command passed. Production build succeeded with a bundle-size
+warning. The numerical pilot completed eleven reference cases and one refined
+endpoint check. See docs/V1_SCOPE.md for the three model errors and assumptions.
+The physics-informed model had the highest held-out error. #336 tracks the
+physical builds and independent evidence. The full default gate is tracked
+separately from these focused checks.

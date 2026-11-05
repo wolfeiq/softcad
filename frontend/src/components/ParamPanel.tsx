@@ -1475,7 +1475,7 @@ function ArmCrossSection({ arm }: { arm: FeatureNodeData }) {
   </svg><figcaption>View from tip · +X right, +Y up<br />Body Ø {2 * radius} mm · chamber Ø {2 * Number(arm.params.chamber_radius ?? 3.5)} mm</figcaption></figure>
 }
 
-function PneumaticArmParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+export function PneumaticArmParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
   const fields: [string, string, number, number][] = [
     ['length', 'length (mm)', 90, 200], ['radius', 'body radius (mm)', 15, 40],
     ['chamber_radius', 'chamber radius (mm)', 3.5, 20],
@@ -1490,14 +1490,14 @@ function PneumaticArmParams({ node, setParam }: { node: FeatureNodeData; setPara
   </>
 }
 
-function ArmSetupParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+export function ArmSetupParams({ node, setParam, guided=false }: { node: FeatureNodeData; setParam: SetParamFn; guided?: boolean }) {
   const arm = useDocStore(s => {
     let current = s.nodes[node.inputs[0]]
     while (current && ['MaterialAssign', 'MaterialGradient'].includes(current.type)) current = s.nodes[current.inputs[0]]
     return current?.type === 'PneumaticArm' ? current : null
   })
   return <>
-    {arm && <><ArmCrossSection arm={arm} /><button onClick={() => useDocStore.getState().selectNode(arm.id)}>Edit arm dimensions</button></>}
+    {arm && <><ArmCrossSection arm={arm} />{!guided && <button onClick={() => useDocStore.getState().selectNode(arm.id)}>Edit arm dimensions</button>}</>}
     <p className="param-note">The base clamp, tip payload and three pressure regions follow the upstream arm dimensions. Chamber 1 points toward +X; chambers 2 and 3 are at 120° and 240° viewed from +Z.</p>
     {[1, 2, 3].map(i => <Slider key={i} label={`chamber ${i} (kPa)`} value={(node.params[`pressure_${i}`] as number) ?? 0}
       min={0} max={50} onChange={(v, c) => setParam(`pressure_${i}`, v, c)} />)}
@@ -1507,7 +1507,7 @@ function ArmSetupParams({ node, setParam }: { node: FeatureNodeData; setParam: S
       onChange={(v, c) => setParam('gravity', v, c)} />
     <p className="param-note warn">Gravity and payload act along −Z. Pressure ranges are editor controls, not safe operating limits. Structural solves are exploratory: no measured arm calibration, validated pressure envelope, PINN or controller is supplied yet.</p>
     <p className="param-note">Start at zero pressure, then change one chamber at a time. Open Solve &amp; compare for the structural solver. A rejected chamber mesh or an unconverged solve cannot support a positioning prediction.</p>
-    <ArmBench />
+    {!guided && <ArmBench />}
   </>
 }
 

@@ -19,6 +19,27 @@ Treat the numbers as good for comparing designs, and validate against a physical
 
 ## Running it
 
+**Try the three-chamber arm on Windows.** Install uv and Node.js with npm,
+then run `Start-Softcad.cmd` from this checkout. Open
+[the local workbench](http://127.0.0.1:5173/) once the server starts.
+For subsequent launches with the same dependencies and built interface,
+run `.venv\Scripts\python.exe -m softcad`. The same server hosts the editor,
+project API and WebSocket. Projects are saved under `projects/`.
+
+Choose **+ New three-chamber arm**. Set the dimensions in **Geometry**, then
+open **Pressure & payload** and change one chamber pressure. In **Simulate**,
+run the coarse hyperelastic reference and inspect the tip and solver warnings.
+To try inverse positioning, open **Measure & control → Try positioning before
+building a specimen**. Generate the reference cases, enter a target near the
+predicted tip, then export a schedule and check the endpoint on the refined mesh.
+The fast models are experimental. For a real specimen, **Fabricate** exports
+the molds, cores, fixture, BOM, assembly instructions and a bench protocol.
+Freeze the lab's limits and reserve independent specimens before collecting data.
+See the [arm acceptance record](docs/V1_SCOPE.md) for measured benchmark results.
+Swimmer projects and the full **Advanced CAD** workspace are also available.
+
+For the two-server development setup:
+
 ```bash
 # backend (kernel + solve + export; owns all physics)
 uv sync --all-extras             # from uv.lock: the versions CI tests against

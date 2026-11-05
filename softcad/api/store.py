@@ -192,6 +192,7 @@ class ProjectRecord:
         self.fitted_materials: Dict[str, "FittedMaterial"] = {}
         from ..materials.batches import empty_catalog
         self.material_catalog = empty_catalog()
+        self.arm_studies = {}
 
     def invalidate_solve(self, *, restored_revision_id: Optional[str] = None) -> None:
         """Drop the retained solve because the document no longer matches it.
@@ -333,7 +334,7 @@ class ProjectStore:
 
     @classmethod
     def _payload(cls, record, *, document=None, identity=None, revisions=None,
-                 variants=None, active_id=None, material_catalog=None):
+                 variants=None, active_id=None, material_catalog=None, arm_studies=None):
         heads = cls._variant_heads(record, document=document, identity=identity,
                                    variants=variants, active_id=active_id)
         return {"schema_version": PROJECT_SCHEMA_VERSION, "name": record.name,
@@ -343,7 +344,22 @@ class ProjectStore:
                                  (revisions if revisions is not None else record.named_revisions)],
                    "active_variant_id": active_id if active_id is not None else record.active_variant_id,
                    "variants": [item.to_dict() for item in heads],
+                   **({"arm_studies": arm_studies if arm_studies is not None else record.arm_studies}
+                      if arm_studies or record.arm_studies else {}),
                    "material_catalog": material_catalog if material_catalog is not None else record.material_catalog}
+
+    @_locked
+    def publish_arm_study(self, project_id, entry):
+        from ..arm_trials import digest
+        record = self.get(project_id)
+        key = digest(entry)
+        if key not in record.arm_studies:
+            studies = {**record.arm_studies, key:entry}
+            if len(studies) > 200 or len(json.dumps(studies)) > 20_000_000:
+                raise ValueError("Arm experiment archive limit reached. Export this archive and start a separate experiment project.")
+            self._write(project_id, self._payload(record, arm_studies=studies))
+            record.arm_studies = studies
+        return key
 
     @_locked
     def publish_material_catalog(self, project_id, catalog, expected):
@@ -576,6 +592,7 @@ class ProjectStore:
                     raise ValueError("version 3 project needs variants and active variant identity")
             if version >= 4:
                 allowed.add("material_catalog")
+                allowed.add("arm_studies")
                 if "material_catalog" not in data:
                     raise ValueError("version 4 project needs a material catalog")
             if set(data) - allowed:
@@ -632,6 +649,13 @@ class ProjectStore:
             if version >= 4:
                 from ..materials.batches import validate_catalog
                 record.material_catalog = validate_catalog(data["material_catalog"])
+            if "arm_studies" in data:
+                from ..arm_trials import digest
+                studies = data["arm_studies"]
+                if (not isinstance(studies, dict) or len(studies)>200 or
+                        any(not isinstance(v,dict) or digest(v)!=k for k,v in studies.items())):
+                    raise ValueError("Invalid arm experiment archive or content hash")
+                record.arm_studies = studies
             if version < PROJECT_SCHEMA_VERSION:
                 self._write(project_id, self._payload(record))
         except (ValueError, KeyError, TypeError, RecursionError, OverflowError, OSError) as exc:

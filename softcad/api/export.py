@@ -1152,6 +1152,191 @@ async def export_arm_bench(project_id: str, request: Request):
     return await _coordinated(request, project_id, "export_arm_bench", _build_arm_packet)
 
 
+class ArmToolingRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    port_radius_mm: float | None = None
+    radial_clearance_mm: float | None = None
+
+
+class ArmExperimentRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    action: str
+    parent_id: str = ''
+    inputs: dict = {}
+    csv: str = ''
+
+
+def _arm_experiment(project_id, body):
+    from ..arm_trials import arm_context, freeze_plan, import_trials
+    from ..arm_model import fit_models, position_plan, predict
+    record = _record(project_id)
+    try:
+        if body.action == 'simulate-study':
+            from ..arm_reference import numerical_study
+            live = store.get(project_id)
+            execution = live.active_job
+            return numerical_study(record,body.inputs,lambda: execution is not None and execution['cancelled'])
+        if body.action == 'freeze':
+            return freeze_plan(record, body.inputs)
+        parent = record.arm_studies.get(body.parent_id)
+        expected = {'import':'plan','train':'observations','calibrate':'observations',
+                    'position':'model','predict':'model','workspace':'model','reference':'schedule','tracking':'schedule'}
+        if not parent or parent['kind'] != expected.get(body.action):
+            raise ValueError('Choose a saved parent record for this operation.')
+        if body.action in ('reference','tracking'):
+            model = record.arm_studies[parent['model_id']]
+            context = model['context']
+        elif body.action in ('position', 'predict', 'workspace'):
+            context = parent['context']
+        else:
+            plan = parent if body.action == 'import' else record.arm_studies[parent['plan_id']]
+            context = plan['context']
+        if arm_context(record) != context:
+            raise ValueError('Geometry, material, mounting or gravity changed. Freeze a plan for this design.')
+        if body.action == 'import':
+            return import_trials(plan, body.parent_id, body.csv)
+        if body.action == 'calibrate':
+            from ..arm_reference import calibrate_reference
+            execution = store.get(project_id).active_job
+            return calibrate_reference(record, plan, parent, body.parent_id,
+                                       lambda: execution is not None and execution['cancelled'])
+        if body.action == 'train':
+            calibration_id = body.inputs.get('calibration_id')
+            scale = 1.
+            if calibration_id:
+                calibration = record.arm_studies.get(calibration_id)
+                if (not calibration or calibration['kind'] != 'calibration'
+                        or calibration['observations_id'] != body.parent_id):
+                    raise ValueError('Choose a calibration fitted to these observations.')
+                scale = calibration['stiffness_scale']
+            return {**fit_models(plan, parent, body.parent_id, stiffness_scale=scale),
+                    'calibration_id': calibration_id}
+        if body.action == 'predict':
+            inputs = body.inputs['loads']
+            return {'kind':'prediction','model_id':body.parent_id,'inputs':inputs,
+                    'predicted_tip_mm':predict(parent, inputs),'evidence_source':parent['evidence_source']}
+        if body.action == 'workspace':
+            from ..arm_model import workspace_points
+            return workspace_points(parent, body.parent_id, float(body.inputs['payload_g']))
+        if body.action == 'reference':
+            return _arm_reference_check(record, parent, body.parent_id)
+        if body.action == 'tracking':
+            from ..arm_trials import compare_tracking
+            if not model.get('plan_id'):
+                raise ValueError('Tracking requires a model linked to a frozen specimen plan.')
+            return compare_tracking(record.arm_studies[model['plan_id']],parent,body.parent_id,body.csv)
+        return position_plan(parent, body.parent_id, body.inputs['target_mm'], float(body.inputs['payload_g']),
+                             float(body.inputs['duration_s']), int(body.inputs['steps']))
+    except (ValueError, TypeError, OverflowError, KeyError, ArithmeticError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+def _arm_reference_check(record, schedule, schedule_id):
+    from ..arm_bench import active_setup
+    from ..arm_reference import solve_case
+    from ..tree.document import Document
+    from .ws import _capturing_solver_notes
+    doc = Document.from_json(record.document.to_json())
+    setup = active_setup(doc)
+    endpoint = schedule['samples'][-1]
+    for i, value in enumerate(endpoint['pressure_kpa'],1):
+        doc.set_param(setup.id,f'pressure_{i}',value)
+    doc.set_param(setup.id,'payload_g',schedule['payload_g'])
+    scale = record.arm_studies[schedule['model_id']].get('stiffness_scale', 1.)
+    result, notes = _capturing_solver_notes(solve_case, doc, 2, scale)
+    tip = result['tip']
+    entry = {'kind':'reference', 'schedule_id':schedule_id, 'source':json.loads(doc.to_json()),
+             **result,'solver_notes':notes,'physical_validation':'awaiting bench measurements'}
+    if tip['status']=='computed':
+        entry['comparison_error_mm'] = float(np.linalg.norm(np.asarray(tip['predicted_mm'])-endpoint['predicted_tip_mm']))
+    else:
+        entry['reason'] = tip['reason']
+    return entry
+
+
+def _publish_arm_study(record, response):
+    entry = json.loads(response.body)
+    try:
+        key = store.publish_arm_study(record.id, entry)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return JSONResponse({'id':key, 'entry':{k:v for k,v in entry.items() if k not in ('source','csv')}})
+
+
+@router.post("/{project_id}/arm-experiment")
+async def arm_experiment(project_id: str, body: ArmExperimentRequest, request: Request):
+    if not request.headers.get('X-Design-Revision'):
+        raise HTTPException(400, 'Refresh the design before saving experiment evidence.')
+    return await _coordinated(request, project_id, 'arm_experiment', _arm_experiment, body, publish=_publish_arm_study)
+
+
+@router.get("/{project_id}/arm-studies")
+def arm_studies(project_id: str):
+    try:
+        record = store.get(project_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, 'Project not found') from exc
+    return {'design_revision':record.revision_id, 'records':[
+        {'id':key,'kind':v['kind'],'parent':v.get('model_id') or v.get('observations_id') or v.get('plan_id'),
+         'revision':v.get('design_revision'), 'owner':v.get('plan',{}).get('owner'),
+         'evidence_source':v.get('evidence_source')}
+        for key,v in record.arm_studies.items()]}
+
+
+@router.get("/{project_id}/arm-studies/{study_id}")
+def arm_study(project_id: str, study_id: str):
+    try:
+        record = store.get(project_id)
+        entry = record.arm_studies[study_id]
+    except (FileNotFoundError, KeyError) as exc:
+        raise HTTPException(404, 'Experiment record not found.') from exc
+    return {'design_revision':record.revision_id, 'id':study_id,
+            'entry':{k:v for k,v in entry.items() if k not in ('source','csv')}}
+
+
+def _export_arm_archive(project_id):
+    record = _record(project_id)
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream,'w',zipfile.ZIP_DEFLATED) as z:
+        z.writestr('archive.json',json.dumps({'schema_version':1,'project_id':project_id,
+                  'design_revision':record.revision_id,'records':record.arm_studies},indent=2,allow_nan=False))
+        for key, entry in record.arm_studies.items():
+            if entry['kind']=='schedule':
+                lines = ['time_s,p1_kpa,p2_kpa,p3_kpa,tip_x_mm,tip_y_mm,tip_z_mm']
+                for row in entry['samples']:
+                    lines.append(','.join(str(v) for v in [row['time_s'],*row['pressure_kpa'],*row['predicted_tip_mm']]))
+                z.writestr(f'{key}-offline-schedule.csv','\n'.join(lines)+'\n')
+    return Response(stream.getvalue(),media_type='application/zip')
+
+
+@router.get("/{project_id}/arm-studies.zip")
+async def arm_archive(project_id: str, request: Request):
+    return await _coordinated(request,project_id,'arm_archive',_export_arm_archive)
+
+
+def _build_arm_tooling(project_id, settings):
+    from ..arm_tooling import tooling_packet
+    from ..arm_bench import active_setup
+    try:
+        record = _record(project_id)
+        setup = active_setup(record.document)
+        if setup is None:
+            raise ValueError('Select the arm setup as output before exporting.')
+        saved = setup.tooling_settings()
+        if any(value != saved[key] for key,value in settings.model_dump(exclude_none=True).items()):
+            raise ValueError('Save these tooling dimensions on the arm before exporting.')
+        data = tooling_packet(record, saved['port_radius_mm'], saved['radial_clearance_mm'])
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return Response(data, media_type='application/zip', headers={
+        'Content-Disposition': f'attachment; filename="{project_id}-arm-tooling.zip"'})
+
+
+@router.post("/{project_id}/arm-tooling.zip")
+async def export_arm_tooling(project_id: str, settings: ArmToolingRequest, request: Request):
+    return await _coordinated(request, project_id, "export_arm_tooling", _build_arm_tooling, settings)
+
+
 @router.post("/{project_id}/undercuts")
 async def check_undercuts(project_id: str, body: MoldRequest, request: Request):
     return await _coordinated(request, project_id, "check_undercuts", _build_undercuts, body)

@@ -20,6 +20,7 @@ dependencies = [
     # decimation that keeps their element count under control
     "tetgen",
     "fast-simplification",
+    "manifold3d>=3.5.4",
 ]
 
 [project.optional-dependencies]

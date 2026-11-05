@@ -23,9 +23,10 @@ Record the signed-off plan with the raw data before collecting acceptance runs.
 
 ## 2. Build and record the specimen
 
-The supplied geometry describes three **closed** cavities. A workable specimen
-also needs manufacturable cores, three independent ports, leak-tight end seals,
-tubing and a repeatable mount. The bench packet is not that fabrication package.
+The structural model uses three **closed** cavities. Open **Fabricate** and
+download the separate tooling package for the three-core carrier, ported cap,
+nominal bonded arm, clamp jaws, BOM and assembly sequence. Trial-fit the tooling
+and document the bond, port tubing, sealing and actual fixture contact.
 Record the drawing/mold revision, chamber labels, build method, port paths, cap
 and bond geometry, any reinforcement, tubing loads and unmodeled features.
 

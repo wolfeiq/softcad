@@ -22,6 +22,7 @@ import RevisionHistoryPanel from './components/RevisionHistoryPanel'
 import VariantPanel from './components/VariantPanel'
 import MaterialBatchPanel from './components/MaterialBatchPanel'
 import NominalObjExport from './components/NominalObjExport'
+import ArmWorkspace from './components/ArmWorkspace'
 import { SWIMMER_ANALYSES } from './swimmerAnalysis'
 
 const PROJECT_KEY = 'softcad.lastProject'
@@ -47,7 +48,7 @@ async function ensureProjectExists(): Promise<ProjectSummary[]> {
     bootstrapPromise = (async () => {
       let list = await listProjects()
       if (list.length === 0) {
-        await createProject('swimmer hull', 'swimmer')
+        await createProject('pneumatic arm', 'pneumatic_arm')
         list = await listProjects()
       }
       return list
@@ -146,7 +147,7 @@ export default function App() {
       setProjects((current) => [...current.filter((item) => item.id !== project.id), project])
       rememberProject(project.id)
       setSelectedProject(project.id)
-      if (seed === 'pneumatic_arm') { setWorkspace('advanced'); setAdvancedTab('parameters') }
+      if (seed === 'pneumatic_arm') setWorkspace('guided')
       setStep('model')
       connect(project.id)
       setNewProjectOpen(false)
@@ -236,6 +237,7 @@ export default function App() {
       </div>}
       <ProjectJobStatus />
       <div className="workspace-arm-start">
+        {armRoot && <button disabled={creating || busy || status!=='connected'} onClick={handleNewSwimmer}>+ New swimmer</button>}
         <span>{armRoot ? 'Three-chamber arm · Change the geometry or set pressures, then open Solve & compare. Predictions are uncalibrated.' : 'Build a soft arm with three independent pressure chambers.'}</span>
         {armRoot && <button onClick={() => {
           useDocStore.getState().selectNode(armRoot.id); setWorkspace('advanced'); setAdvancedTab('parameters')
@@ -248,15 +250,18 @@ export default function App() {
       </div>
       <div className="workspace-body" ref={bodyRef}>
         {help && <aside className="workspace-help" id="workspace-help">
-          <div><strong>From a shape to a flotation estimate</strong><button onClick={() => setHelp(false)} aria-label="Close help">×</button></div>
+          <div><strong>{armRoot?'From an arm design to a positioning trial':'From a shape to a flotation estimate'}</strong><button onClick={() => setHelp(false)} aria-label="Close help">×</button></div>
+          {armRoot ? <p>Open Geometry to size the arm, then Pressure &amp; payload to load it. Simulate reports the distal tip. Fabricate exports tooling. In Measure &amp; control, try a numerical study or freeze your physical test plan.</p> : <>
           <ol><li><strong>Model:</strong> start a swimmer and adjust its hull, cavity and material. Dimensions are in millimetres.</li><li><strong>Check flotation:</strong> choose a question and water conditions, then run the check.</li><li><strong>Results:</strong> read the estimate and its limits. Edit the model and run again to compare your design choices.</li></ol>
           <p>The guided checks cover static flotation. They do not simulate swimming or predict speed. Use Advanced CAD for custom geometry, loads and structural solves.</p>
+          </>}
         </aside>}
         {!unavailableProject && <DesignBriefPanel key={`brief:${projectId ?? selectedProject ?? 'none'}`} />}
         {!unavailableProject && <RevisionHistoryPanel key={`revisions:${projectId ?? selectedProject ?? 'none'}`} />}
         {!unavailableProject && <VariantPanel key={`variants:${projectId ?? selectedProject ?? 'none'}`} />}
         {!unavailableProject && <MaterialBatchPanel key={`materials:${projectId ?? selectedProject ?? 'none'}`} />}
-        {workspace === 'guided' && <>
+        {workspace === 'guided' && armRoot && <ArmWorkspace key={projectId} setup={armRoot}/>}
+        {workspace === 'guided' && !armRoot && <>
           <section className="workspace-intro"><div><p className="workspace-eyebrow">SWIMMER DESIGN</p><h1>Build a body. See how it floats.</h1><p>Start with a hollow hull and tail, then check it in water.</p></div><button className="workspace-new-swimmer" disabled={creating || busy || status !== 'connected'} title="Create a separate swimmer project; keep this design saved" onClick={handleNewSwimmer}>{creating ? 'Creating…' : '+ New swimmer'}</button></section>
           <nav className="workspace-steps" aria-label="Design steps">
             <button aria-current={step === 'model' ? 'step' : undefined} onClick={() => setStep('model')}><span>1</span><div>Model<small>Shape & material</small></div></button>

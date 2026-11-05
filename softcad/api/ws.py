@@ -999,7 +999,17 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
     )
 
     try:
-        if tier == 2:
+        if 'arm_mesh_refinement' in msg:
+            from ..arm_trials import arm_context
+            from ..arm_reference import solve_structural
+            arm_context(record)
+            refinement = msg['arm_mesh_refinement']
+            if quality!='tier2' or type(refinement) is not int or refinement not in (1,2):
+                raise ValueError('The parametric arm mesh supports Tier 2 linear elements at refinement 1 or 2.')
+            (mesh,result), solver_notes = await _run_in_worker(_capturing_solver_notes,solve_structural,
+                record.document,refinement,int(msg.get('max_iterations',TIER2_MAX_ITERATIONS)))
+            solver_notes.append(f'Parametric arm mesh refinement {refinement}, {len(mesh.tets)} linear tetrahedra. Compare refinements before interpreting a small displacement.')
+        elif tier == 2:
             (mesh, result), solver_notes = await _run_in_worker(
                 _capturing_solver_notes,
                 _run_tier2,

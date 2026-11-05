@@ -95,6 +95,7 @@ def admit(record, kind, request_id=None, socket=None):
     working.reports = dict(record.reports)
     working.fitted_materials = dict(record.fitted_materials)
     working.material_catalog = copy.deepcopy(record.material_catalog)
+    working.arm_studies = dict(record.arm_studies)
     execution = {
         "id": uuid.uuid4().hex, "request_id": request_id, "kind": kind,
         "revision": record.revision, "revision_id": record.revision_id,

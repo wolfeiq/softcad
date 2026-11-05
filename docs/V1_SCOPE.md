@@ -95,6 +95,35 @@ Cold restart or design edits require a new solve to include a prediction. The
 case file records convergence and mesh limitations. There is no experimental
 dataset, calibrated model or tested pressure rating in this packet.
 
+**Workbench and numerical pilot — #335.** The guided arm workspace has geometry,
+load, simulation, fabrication and experiment panels. The nominal construction
+is a straight, unreinforced, two-pour bonded arm. Tooling includes a keyed
+three-core carrier, ported-cap mold, two locating jaws and nominal arm STL.
+The structural calculation idealizes the ports as sealed pressure surfaces
+and the fixture as a fixed base. Actual adhesion, leaks, fit and compliance
+require a build. The software checks mesh closure and export geometry.
+
+The experiment archive saves frozen plans, raw measurements, trial exclusions,
+fitted parameters, held-out errors, sampled workspaces, schedules and tracking
+comparisons. Reference fitting searches five effective stiffness scales using
+only calibration specimens. The fast model uses a clamped beam equilibrium
+residual and 12 fixed tanh units. Its validity is restricted to one geometry,
+material and construction and the convex hull of observed pressure/payload
+combinations. The exported ramp assumes settled states at each sample.
+
+The default 90 mm arm pilot used 0–1 kPa per chamber, gravity and zero tip
+payload. Eight coarse-mesh cases supplied training and three interior cases
+were reserved for evaluation. RMS tip discrepancy against those three cases
+was 0.28034 mm for the physics-informed network, 0.06250 mm for the data-only
+network and 0.15103 mm for the beam. The refined structural calculation at
+one optimized endpoint differed from the fast prediction by 0.01739 mm.
+The PINN performed worst on the reserved cases. Keep it experimental, require
+comparison with both baselines, and collect independent conditions before
+choosing a production fast model. Solver warnings are retained per case.
+Reproduce with `python -m scripts.arm_pilot build/arm-pilot` from the repository
+environment with the dev extra. Physical accuracy, controller tracking,
+tooling fit, repeatability and hands-on setup time await independent trials.
+
 The user-facing chain is iterative. Fabrication and measurement start early
 to establish the reference model and dataset; they cannot wait until after
 optimization and control. Develop in this order:
