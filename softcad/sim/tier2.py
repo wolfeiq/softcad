@@ -485,6 +485,7 @@ def conforming_tetmesh(
     quality_ratio: float = DEFAULT_QUALITY_RATIO,
     opt_iterations: int = 3,
     optmaxdihedral: float = 177.0,
+    chamber_points: tuple = (),
 ) -> TetMesh:
     """Mesh `field`'s surface, then fill it with a conforming tet mesh.
 
@@ -537,6 +538,10 @@ def conforming_tetmesh(
     # bind with `quality=False`.
 
     engine = tetgen.TetGen(np.asarray(surface.vertices), np.asarray(surface.faces))
+    for point in chamber_points:
+        if not float(np.asarray(field(np.asarray([point], dtype=float)))[0]) > 0:
+            raise ValueError("declared chamber center is not inside an authored void")
+        engine.add_hole(point)
     if quality:
         engine.tetrahedralize(
             order=1, quality=True, mindihedral=10,
@@ -579,9 +584,14 @@ def conforming_tetmesh(
     # nodes are in mm here, the same units as the surface tetgen was given;
     # the conversion to metres happens later, in `solve_static`
     centroids_mm = nodes[elements].mean(axis=1)
-    outside = np.asarray(field.fn(centroids_mm), dtype=np.float64) > 0.0
-    if outside.any():
-        keep &= ~outside
+    # With explicit holes TetGen already omitted every declared chamber.
+    # Reclassifying tessellated wall facets against the curved field can
+    # punch spurious holes in that wall. Retain the surface-conforming mesh;
+    # each chamber is independently checked for closure during assembly.
+    if not chamber_points:
+        outside = np.asarray(field.fn(centroids_mm), dtype=np.float64) > 0.0
+        if outside.any():
+            keep &= ~outside
 
     elements, volumes = elements[keep], volumes[keep]
     if len(elements) == 0:
@@ -1155,7 +1165,7 @@ def load_contributions(mesh: TetMesh, bcs: List, volumes=None) -> List[LoadContr
                 label=f"load {index}", kind="AppliedLoad", parameter="force",
                 unit="N", scale=magnitude, forces=forces))
         elif isinstance(bc, AppliedPressure):
-            selected = bc.selector.mask(mesh.vertices)
+            selected = bc.mesh_mask(mesh.vertices, mesh.tets)
             if selected.any():
                 # A vented or clipped cavity converges smoothly to a wrong
                 # answer -- Tier 1 has had this guard for a while and this
@@ -1659,12 +1669,15 @@ def solve_accurate(
         raise ValueError(f"order must be 1 (linear) or 2 (quadratic), got {order!r}")
     validate_boundary_conditions(bcs)
 
+    chamber_points = tuple(tuple(bc.selector.params['center']) for bc in bcs
+                           if isinstance(bc, AppliedPressure) and bc.sealed_chamber)
     mesh = conforming_tetmesh(
         field,
         surface_resolution=surface_resolution,
         target_elements=target_elements,
         quality=quality,
         quality_ratio=quality_ratio,
+        **({"chamber_points": chamber_points} if chamber_points else {}),
     )
     if order == 2:
         from .p2 import solve_static_p2

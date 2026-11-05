@@ -35,7 +35,7 @@ _AXES = {"x": 0, "y": 1, "z": 2}
 #: list seeded `{"indices": []}` with no `n_nodes`, and the solve then died on
 #: a `KeyError` rather than on the check written to catch exactly this.
 INDICES_IS_NOT_UI_AUTHORABLE = True
-SELECTOR_KINDS = ("all", "half_space", "box", "sphere", "provenance", "indices")
+SELECTOR_KINDS = ("all", "half_space", "box", "sphere", "cylinder", "provenance", "indices")
 
 
 @dataclass
@@ -81,6 +81,20 @@ class Selector:
             lo = np.asarray(self.params["lo"], dtype=np.float64)
             hi = np.asarray(self.params["hi"], dtype=np.float64)
             return np.all((points >= lo) & (points <= hi), axis=1)
+        if self.kind == "cylinder":
+            center = np.asarray(self.params.get("center", (0, 0, 0)), dtype=float)
+            radius = float(self.params.get("radius", 10))
+            height = float(self.params.get("height", 20))
+            axis_name = self.params.get("axis", "z")
+            if (center.shape != (3,) or not np.isfinite(center).all()
+                    or not np.isfinite([radius, height]).all()
+                    or radius <= 0 or height <= 0 or axis_name not in _AXES):
+                raise ValueError("cylinder selector requires finite center, positive radius/height and x/y/z axis")
+            axis = _AXES[axis_name]
+            relative = points - center
+            radial = np.delete(relative, axis, axis=1)
+            return ((np.linalg.norm(radial, axis=1) <= radius)
+                    & (np.abs(relative[:, axis]) <= height / 2))
         if self.kind == "provenance":
             # Refuses rather than returning an all-False mask. A boundary
             # condition that selects nothing does not fail — it leaves the
@@ -184,6 +198,57 @@ class AppliedPressure:
     selector: Selector
     kilopascals: float
     name: str = "AppliedPressure"
+    sealed_chamber: bool = False
+    other_chamber_centers: tuple = ()
+
+    def mesh_mask(self, vertices, tets, *, nodes=None, edges=None):
+        """Resolve a declared arm chamber on this particular structural mesh.
+
+        A geometric predicate alone can hit interior vertices on a solid mesh
+        with no cavity at all. Require one whole closed *inner* boundary and
+        load its actual surface nodes, including P2 edge nodes when requested.
+        """
+        if not self.sealed_chamber:
+            return self.selector.mask(vertices if nodes is None else nodes)
+        from .tetmesh import _surface_components, enclosed_volume
+
+        faces, components, outer = _surface_components(vertices, tets)
+        error = (f"{self.name}: mesh does not resolve one complete closed chamber wall. "
+                 "Try a different structural mesh resolution or increase wall/chamber dimensions; finer grids do not always recover a closed wall.")
+        # The winding number is one in a closed shell and zero outside. A
+        # chamber leaking into another cannot match both chamber identities.
+        def contains(group, point):
+            a, b, c = (np.asarray(vertices)[group] - point).transpose(1, 0, 2)
+            la, lb, lc = [np.linalg.norm(v, axis=1) for v in (a, b, c)]
+            dot = lambda u, v: np.einsum('ij,ij->i', u, v)
+            angle = 2 * np.arctan2(dot(a, np.cross(b, c)),
+                la * lb * lc + dot(a, b) * lc + dot(b, c) * la + dot(c, a) * lb)
+            return abs(angle.sum()) > 2 * np.pi
+
+        matches = []
+        for label in np.unique(components):
+            if label == outer:
+                continue
+            group = faces[components == label]
+            if contains(group, self.selector.params['center']):
+                if any(contains(group, p) for p in self.other_chamber_centers):
+                    raise ValueError(error)
+                matches.append((label, group))
+        if len(matches) != 1:
+            raise ValueError(error)
+        label, selected = matches[0]
+        pairs = np.sort(selected[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+        pairs, counts = np.unique(pairs, axis=0, return_counts=True)
+        ids = np.unique(pairs)
+        if (not np.all(counts == 2) or not enclosed_volume(vertices, selected) < 0
+                or np.isin(faces[components != label], ids).any()):
+            raise ValueError(error)
+        mask = np.zeros(len(vertices if nodes is None else nodes), dtype=bool)
+        mask[ids] = True
+        if edges is not None:
+            surface_edges = set(map(tuple, pairs))
+            mask[len(vertices):] = [tuple(edge) in surface_edges for edge in edges]
+        return mask
 
 
 @dataclass

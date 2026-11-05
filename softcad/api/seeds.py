@@ -314,7 +314,23 @@ def swimmer() -> Document:
     return doc
 
 
+def pneumatic_arm() -> Document:
+    """Editable, uncalibrated three-chamber arm with zero initial pressure."""
+    from ..tree.nodes import PneumaticArmNode, ArmSetupNode
+    doc = Document()
+    arm = PneumaticArmNode(name="Arm geometry — three closed chambers",
+                           params=dict(PneumaticArmNode.defaults))
+    doc.add(arm, set_root=False)
+    material = MaterialAssignNode(name="Arm silicone — datasheet, not calibrated",
+                                  params={"preset": "ecoflex_00_30"}, inputs=[arm])
+    doc.add(material, set_root=False)
+    doc.add(ArmSetupNode(name="Arm pressures, clamp and payload",
+                        params=dict(ArmSetupNode.defaults), inputs=[material]))
+    return doc
+
+
 SEEDS = {
+    "pneumatic_arm": pneumatic_arm,
     "swimmer": swimmer,
     "closing_gripper": closing_gripper,
     "floppy_tentacle": floppy_tentacle,

@@ -209,3 +209,8 @@
 .workspace-new-project button { border: 1px solid #5ca589; border-radius: 7px; padding: 8px 12px; color: #dbf8ed; background: #28493d; }
 .workspace-new-project input:focus-visible { outline: 2px solid #83e3c0; outline-offset: 3px; }
 .workspace-project-notice { margin: 0; padding: 10px 24px; background: #253c33; color: #c7f5e5; }
+.workspace-arm-start { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; padding: .4rem 1rem; color: var(--text); border-bottom: 1px solid var(--border); font-size: .85rem; }
+.workspace-arm-start span { flex: 1 1 16rem; }
+.workspace-arm-start button { color: #d5f3e9; border: 1px solid #44685e; border-radius: 6px; background: #203630; padding: 5px 10px; }
+.arm-section { display: flex; align-items: center; gap: 12px; margin: 6px 0; color: #b4cec7; }
+.arm-section svg { width: 110px; flex: none; }

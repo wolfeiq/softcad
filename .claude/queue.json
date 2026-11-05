@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 333,
+  "next_id": 334,
   "tasks": [
     {
       "id": 1,
@@ -4626,6 +4626,17 @@
       ],
       "commit": "5da0313",
       "done_seq": 114
+    },
+    {
+      "id": 333,
+      "seq": 333,
+      "front": false,
+      "kind": "feature",
+      "title": "V1 arm authoring and independently addressed chamber pressure setup",
+      "why": "User approved docs/V1_SCOPE.md and requested implementation. Add an editable three-chamber arm with persistent chamber geometry and identity, independent pressure controls that resolve the intended cavity surfaces, Describe/start access, save/reload and wire regressions. Preserve existing features; this slice does not claim physical validation, PINN or control completion.",
+      "status": "done",
+      "source": "plan",
+      "done_seq": 116
     }
   ]
 }

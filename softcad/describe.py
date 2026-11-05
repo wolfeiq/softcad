@@ -46,6 +46,11 @@ from .sim.xpbd import TIER1_STIFFNESS_CEILING
 #: kernel builds any of these from sketch/revolve/loft -- but saying which is
 #: which is the difference between "start here" and "start from scratch".
 MORPHOLOGIES: Dict[str, Dict[str, object]] = {
+    "arm": {
+        "summary": "a three-chamber pneumatic arm with a fixed base (uncalibrated)",
+        "library": "tree.PneumaticArm",
+        "seed": "pneumatic_arm",
+    },
     "finger": {
         "summary": "a single bending actuator",
         "library": "library.finger_actuator",
@@ -290,6 +295,13 @@ def feasibility(intent: Intent) -> List[TargetVerdict]:
                 "of the fluid the body moves through, so there is nothing here "
                 "to compute them from and no number this tool could give you "
                 "would mean anything."))
+            continue
+
+        if intent.morphology == "arm":
+            out.append(TargetVerdict(name, value, unit, UNVERIFIED,
+                "The three-chamber arm is an editable simulation starter. Its pressure, "
+                "payload, reach and motion envelope have not been calibrated on a specimen. "
+                "This target is a requirement, not a tested operating point."))
             continue
 
         if name == "payload":

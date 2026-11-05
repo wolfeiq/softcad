@@ -76,6 +76,16 @@ the approved PINN requirement complete merely because another method runs.
 
 ## Execution order and release gate
 
+**Implementation checkpoint — #333.** Use **+ New three-chamber arm**, or choose
+**arm** in Describe. Edit the dimensions in the arm feature, then the three
+pressures and tip payload in ArmSetup. The starter uses closed, unported bores
+and a datasheet material. The clamp and gravity direction are fixed; the
+payload is a distributed tip weight, not a modeled rigid attachment. Solvers
+resolve each pressure onto a separate closed cavity of the actual mesh or
+refuse the solve. A resolved mesh is not a calibrated pressure–shape model.
+Channels, reinforcement, fixtures, independent measurements, PINN and control
+remain open; the other project workflows remain available.
+
 The user-facing chain is iterative. Fabrication and measurement start early
 to establish the reference model and dataset; they cannot wait until after
 optimization and control. Develop in this order:

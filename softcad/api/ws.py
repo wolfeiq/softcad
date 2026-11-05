@@ -752,6 +752,7 @@ def _run_tier2(field, bcs, target_elements: int, max_iterations: int = TIER2_MAX
     directly, without the cap, when the number has to be final.
     """
     from ..sim.tier2 import solve_accurate
+    from ..sim.boundary import AppliedPressure
 
     model = "neo_hookean"
     coeffs = None
@@ -765,6 +766,7 @@ def _run_tier2(field, bcs, target_elements: int, max_iterations: int = TIER2_MAX
         field,
         bcs,
         target_elements=target_elements,
+        **({"surface_resolution": 48} if any(isinstance(bc, AppliedPressure) and bc.sealed_chamber for bc in bcs) else {}),
         order=order,
         model=model,
         coeffs=coeffs,
@@ -983,7 +985,9 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
         return
 
     quality = msg.get("quality", DEFAULT_QUALITY)
-    resolution = int(msg.get("resolution", SOLVE_RESOLUTION))
+    from ..sim.boundary import AppliedPressure
+    arm_setup = any(isinstance(bc, AppliedPressure) and bc.sealed_chamber for bc in bcs)
+    resolution = int(msg.get("resolution", 36 if arm_setup else SOLVE_RESOLUTION))
     # "tier2_p2" is Tier 2 on quadratic elements. It is a separate menu
     # entry rather than a checkbox because the cost is not a small increment:
     # ten nodes per element instead of four, so the mesh wants to be coarser

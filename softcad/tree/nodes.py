@@ -580,6 +580,9 @@ class _BoundaryConditionNode(FeatureNode):
     def boundary_condition(self, document=None):
         raise NotImplementedError
 
+    def boundary_conditions(self, document=None):
+        return [self.boundary_condition(document)]
+
 
 class FixedSupportNode(_BoundaryConditionNode):
     node_type = "FixedSupport"
@@ -600,6 +603,109 @@ class AppliedPressureNode(_BoundaryConditionNode):
 
     def boundary_condition(self, document=None):
         return AppliedPressure(self.selector(document), kilopascals=self.params.get("kilopascals", 10.0), name=self.name)
+
+
+class PneumaticArmNode(FeatureNode):
+    """Three closed cylindrical chambers; ports and reinforcement are not implied."""
+
+    node_type = "PneumaticArm"
+    defaults = {"length": 90.0, "radius": 15.0, "chamber_radius": 3.5,
+                "chamber_offset": 8.0, "end_cap": 5.0}
+
+    def dimensions(self):
+        return {**self.defaults, **self.params}
+
+    def validate(self, params=None):
+        p = {**self.defaults, **(self.params if params is None else params)}
+        for key in self.defaults:
+            value = p[key]
+            if (isinstance(value, bool) or not isinstance(value, Real)
+                    or not math.isfinite(value) or not 0.1 <= value <= 1000):
+                raise ValueError(f"arm {key} must be finite and between 0.1 and 1000 mm")
+        if p["length"] <= 2 * p["end_cap"]:
+            raise ValueError("arm length must exceed both end caps combined")
+        if p["radius"] <= p["chamber_offset"] + p["chamber_radius"]:
+            raise ValueError("arm chambers must stay inside the outer wall")
+        if math.sqrt(3) * p["chamber_offset"] <= 2 * p["chamber_radius"]:
+            raise ValueError("arm chambers must not touch or overlap")
+        if self.inputs:
+            raise ValueError("PneumaticArm creates geometry and takes no inputs")
+
+    def chamber_centers(self):
+        p = self.dimensions()
+        return [(p["chamber_offset"] * math.cos(i * 2 * math.pi / 3),
+                 p["chamber_offset"] * math.sin(i * 2 * math.pi / 3), p["length"] / 2)
+                for i in range(3)]
+
+    def compile(self, input_fields):
+        self.validate()
+        p = self.dimensions()
+        body = primitives.cylinder(p["radius"], p["length"], center=(0, 0, p["length"] / 2))
+        for center in self.chamber_centers():
+            body = ops.subtract(body, primitives.cylinder(p["chamber_radius"],
+                                p["length"] - 2 * p["end_cap"], center=center))
+        return tag(body, self.id)
+
+
+class ArmSetupNode(_BoundaryConditionNode):
+    """Geometry-bound chamber pressures, base clamp, payload and gravity.
+
+    Chamber identity is (arm feature id, index), never a mesh vertex index.
+    Only geometry-preserving wrappers are accepted between the arm and setup.
+    """
+
+    node_type = "ArmSetup"
+    defaults = {"pressure_1": 0.0, "pressure_2": 0.0, "pressure_3": 0.0,
+                "payload_g": 0.0, "gravity": 9.81}
+
+    def arm(self):
+        node = self
+        seen = set()
+        while len(node.inputs) == 1 and node.id not in seen:
+            seen.add(node.id)
+            node = node.inputs[0]
+            if isinstance(node, PneumaticArmNode):
+                return node
+            if node.node_type not in ("MaterialAssign", "MaterialGradient"):
+                break
+        raise ValueError("ArmSetup must follow one PneumaticArm, optionally through material features")
+
+    def validate(self, params=None):
+        p = {**self.defaults, **(self.params if params is None else params)}
+        for key in self.defaults:
+            value = p[key]
+            if (isinstance(value, bool) or not isinstance(value, Real)
+                    or not math.isfinite(value) or value < 0):
+                raise ValueError(f"arm {key} must be finite and nonnegative")
+        self.arm().validate()
+
+    def boundary_conditions(self, document=None):
+        self.validate()
+        arm = self.arm()
+        p = arm.dimensions()
+        loads = {**self.defaults, **self.params}
+        # The selector extends into solid material, by less than any wall gap.
+        # Solvers apply pressure only through boundary area vectors. Thus a
+        # resolved cavity wall is included while exterior/other cavities are not.
+        clearance = min(p["radius"] - p["chamber_offset"] - p["chamber_radius"],
+                        math.sqrt(3) * p["chamber_offset"] - 2 * p["chamber_radius"],
+                        p["end_cap"]) / 4
+        result = [FixedSupport(Selector("half_space", {"axis": "z", "side": "below",
+                  "value": p["end_cap"] / 2}), name="Arm base clamp")]
+        centers = arm.chamber_centers()
+        for i, center in enumerate(centers):
+            result.append(AppliedPressure(Selector("cylinder", {
+                "center": list(center), "radius": p["chamber_radius"] + clearance,
+                "height": p["length"] - 2 * p["end_cap"] + 2 * clearance, "axis": "z"}),
+                kilopascals=loads[f"pressure_{i + 1}"], name=f"{arm.id}:chamber_{i + 1}", sealed_chamber=True,
+                other_chamber_centers=tuple(c for j, c in enumerate(centers) if j != i)))
+        result.extend([
+            AppliedLoad(Selector("half_space", {"axis": "z", "side": "above",
+                "value": p["length"] - p["end_cap"] / 2}),
+                force=(0, 0, -loads["payload_g"] / 1000 * loads["gravity"]), name="Arm tip payload"),
+            Gravity(magnitude=loads["gravity"], direction=(0, 0, -1), name="Arm gravity"),
+        ])
+        return result
 
 
 class GravityNode(_BoundaryConditionNode):
@@ -749,6 +855,8 @@ class RigidInclusionNode(FeatureNode):
 
 
 NODE_TYPES = {
+    "PneumaticArm": PneumaticArmNode,
+    "ArmSetup": ArmSetupNode,
     "Box": BoxNode,
     "Sphere": SphereNode,
     "Cylinder": CylinderNode,
@@ -782,4 +890,4 @@ NODE_TYPES = {
 LIBRARY_TYPES = ("FingerActuator", "Bellows", "CompliantHinge", "Gripper", "PneumaticCavity")
 
 BOUNDARY_CONDITION_TYPES = ("FixedSupport", "AppliedLoad", "AppliedPressure", "Gravity",
-                            "ObstacleContact", "SelfContact")
+                            "ObstacleContact", "SelfContact", "ArmSetup")

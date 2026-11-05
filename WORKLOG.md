@@ -12186,3 +12186,25 @@ readiness verdicts changed, and no expired automation was restarted.
 
 Validation: documentation diff/whitespace review only; no software tests or
 physical experiments were run for this scope decision.
+
+## 2026-11-05 — #333: editable three-chamber arm and pressure assignment
+
+Added a project starter, Describe morphology, geometry and load editors with a
+labeled cross section, persisted chamber identity, and geometry-bound clamp and
+payload. The simulated cavities are sealed; no feed ports, reinforcement,
+fabrication process or tested operating envelope are implied.
+
+Geometric windows clipped the default chamber walls at resolutions 16, 32 and
+48. Replaced that approach for actual pressure loading with independently
+identified closed inner mesh components. Missing, merged, open or non-manifold
+walls are refused. At grid resolution 36 all three default chambers resolved;
+a real one-step, one-chamber WebSocket preview returned finite displacement
+with gravity disabled. At conforming surface resolution 48, a 1 kPa command
+produced nonzero nodal forces only on chamber 2, whose vector sum was below
+1e-15 N. Conforming resolution 64 did not pass the same wall check. Neither
+refinement nor a successful force assembly establishes deformation accuracy.
+
+Validation: 42 focused Python tests passed including cold reload, rejected edit,
+force isolation/sign, coarse mesh refusal and the real preview path. Frontend
+build, lint and check suite passed. No physical tests, converged reference
+deformation benchmark, PINN benchmark or full numerical release gate claimed.

@@ -505,6 +505,7 @@ function SelectorFields({ node, setParam }: { node: FeatureNodeData; setParam: S
     { key: 'half_space', label: 'half-space (a side of a plane)' },
     { key: 'box', label: 'box' },
     { key: 'sphere', label: 'sphere' },
+    { key: 'cylinder', label: 'cylinder' },
     { key: 'provenance', label: 'a feature' },
     { key: 'all', label: 'everything' },
     // `indices` is deliberately absent, and it is the one kind this panel can
@@ -518,7 +519,7 @@ function SelectorFields({ node, setParam }: { node: FeatureNodeData; setParam: S
   // the active output. An unrelated overlapping branch must not steal picks.
   const bcTypes = new Set([
     'FixedSupport', 'AppliedLoad', 'AppliedPressure', 'Gravity',
-    'ObstacleContact', 'SelfContact',
+    'ObstacleContact', 'SelfContact', 'ArmSetup',
   ])
   const reachable = new Set<string>()
   const pending = rootId ? [rootId] : []
@@ -546,6 +547,7 @@ function SelectorFields({ node, setParam }: { node: FeatureNodeData; setParam: S
             half_space: { axis: 'z', value: 2.0, side: 'below' },
             box: { lo: [-20, -20, -20], hi: [20, 20, 20] },
             sphere: { center: [0, 0, 0], radius: 10, outside: false },
+            cylinder: { center: [0, 0, 0], radius: 10, height: 20, axis: 'z' },
             provenance: { node_id: leaves[0]?.id ?? '' },
             all: {},
           }
@@ -629,6 +631,20 @@ function SelectorFields({ node, setParam }: { node: FeatureNodeData; setParam: S
         ))}
       </>
     )
+  }
+
+  if (kind === 'cylinder') {
+    return <>
+      {kindSelect}
+      {['x', 'y', 'z'].map((axis, i) => <Slider key={axis} label={`center ${axis} (mm)`}
+        value={vector('center', [0, 0, 0])[i]} min={-200} max={200}
+        onChange={(v, c) => { const next = vector('center', [0, 0, 0]).slice(); next[i] = v; setSel('center', next, c) }} />)}
+      <Slider label="radius (mm)" value={(sel.radius as number) ?? 10} min={0.1} max={100} onChange={(v, c) => setSel('radius', v, c)} />
+      <Slider label="height (mm)" value={(sel.height as number) ?? 20} min={0.1} max={200} onChange={(v, c) => setSel('height', v, c)} />
+      <label className="select-row"><span>axis</span><select value={(sel.axis as string) ?? 'z'} onChange={e => setSel('axis', e.target.value, true)}>
+        {['x', 'y', 'z'].map(axis => <option key={axis} value={axis}>{axis}</option>)}
+      </select></label>
+    </>
   }
 
   if (kind === 'sphere') {
@@ -1444,7 +1460,58 @@ function SelfContactParams({ node, setParam }: { node: FeatureNodeData; setParam
   )
 }
 
+function ArmCrossSection({ arm }: { arm: FeatureNodeData }) {
+  const radius = Number(arm.params.radius ?? 15)
+  const scale = 55 / radius
+  return <figure className="arm-section"><svg viewBox="0 0 130 130" role="img" aria-label="Nominal cross section viewed from the tip. Chamber one is on the right, two upper left and three lower left.">
+    <circle cx="65" cy="65" r="55" fill="#4f817c" stroke="#c2e9dd" />
+    {[0, 1, 2].map(i => {
+      const theta = i * 2 * Math.PI / 3, offset = Number(arm.params.chamber_offset ?? 8) * scale
+      const x = 65 + offset * Math.cos(theta), y = 65 - offset * Math.sin(theta)
+      return <g key={i}><circle cx={x} cy={y} r={Number(arm.params.chamber_radius ?? 3.5) * scale} fill="#132731" stroke="#a6e9d4" />
+        <text x={x} y={y} fill="white" dominantBaseline="central" textAnchor="middle" fontSize="11">{i + 1}</text></g>
+    })}
+  </svg><figcaption>View from tip · +X right, +Y up<br />Body Ø {2 * radius} mm · chamber Ø {2 * Number(arm.params.chamber_radius ?? 3.5)} mm</figcaption></figure>
+}
+
+function PneumaticArmParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  const fields: [string, string, number, number][] = [
+    ['length', 'length (mm)', 90, 200], ['radius', 'body radius (mm)', 15, 40],
+    ['chamber_radius', 'chamber radius (mm)', 3.5, 20],
+    ['chamber_offset', 'chamber offset (mm)', 8, 30], ['end_cap', 'end cap (mm)', 5, 20],
+  ]
+  return <>
+    <ArmCrossSection arm={node} />
+    <p className="param-note">Three closed chambers at 0°, 120° and 240° around +Z. The base is at Z = 0. Select Arm pressures, clamp and payload to actuate them independently.</p>
+    {fields.map(([key, label, fallback, max]) => <Slider key={key} label={label} value={(node.params[key] as number) ?? fallback}
+      min={0.1} max={max} onChange={(v, c) => setParam(key, v, c)} />)}
+    <p className="param-note warn">Uncalibrated starter geometry. No ports, fiber reinforcement or manufacturing allowance are included. A coarse preview can hide small chambers; resolve all walls before interpreting simulation.</p>
+  </>
+}
+
+function ArmSetupParams({ node, setParam }: { node: FeatureNodeData; setParam: SetParamFn }) {
+  const arm = useDocStore(s => {
+    let current = s.nodes[node.inputs[0]]
+    while (current && ['MaterialAssign', 'MaterialGradient'].includes(current.type)) current = s.nodes[current.inputs[0]]
+    return current?.type === 'PneumaticArm' ? current : null
+  })
+  return <>
+    {arm && <><ArmCrossSection arm={arm} /><button onClick={() => useDocStore.getState().selectNode(arm.id)}>Edit arm dimensions</button></>}
+    <p className="param-note">The base clamp, tip payload and three pressure regions follow the upstream arm dimensions. Chamber 1 points toward +X; chambers 2 and 3 are at 120° and 240° viewed from +Z.</p>
+    {[1, 2, 3].map(i => <Slider key={i} label={`chamber ${i} (kPa)`} value={(node.params[`pressure_${i}`] as number) ?? 0}
+      min={0} max={50} onChange={(v, c) => setParam(`pressure_${i}`, v, c)} />)}
+    <Slider label="tip payload (g)" value={(node.params.payload_g as number) ?? 0} min={0} max={100}
+      onChange={(v, c) => setParam('payload_g', v, c)} />
+    <Slider label="gravity (m/s²)" value={(node.params.gravity as number) ?? 9.81} min={0} max={20} step={0.01}
+      onChange={(v, c) => setParam('gravity', v, c)} />
+    <p className="param-note warn">Gravity and payload act along −Z. Pressure ranges are editor controls, not safe operating limits. Structural solves are exploratory: no measured arm calibration, validated pressure envelope, PINN or controller is supplied yet.</p>
+    <p className="param-note">Start at zero pressure, then change one chamber at a time. Open Solve &amp; compare for the structural solver. A rejected chamber mesh or an unconverged solve cannot support a positioning prediction.</p>
+  </>
+}
+
 const FORMS: Record<string, (props: { node: FeatureNodeData; setParam: SetParamFn }) => ReactElement> = {
+  PneumaticArm: PneumaticArmParams,
+  ArmSetup: ArmSetupParams,
   Box: BoxParams,
   Sphere: SphereParams,
   Cylinder: CylinderParams,

@@ -78,6 +78,7 @@ export default function App() {
   const projectId = useDocStore((s) => s.projectId)
   const status = useDocStore((s) => s.status)
   const featureCount = useDocStore((s) => s.order.length)
+  const armRoot = useDocStore(s => s.rootId && s.nodes[s.rootId]?.type === 'ArmSetup' ? s.nodes[s.rootId] : null)
   const mesh = useDocStore((s) => s.mesh)
   const analysis = useDocStore((s) => s.analysis)
   const busy = useDocStore(projectBusy)
@@ -145,6 +146,7 @@ export default function App() {
       setProjects((current) => [...current.filter((item) => item.id !== project.id), project])
       rememberProject(project.id)
       setSelectedProject(project.id)
+      if (seed === 'pneumatic_arm') { setWorkspace('advanced'); setAdvancedTab('parameters') }
       setStep('model')
       connect(project.id)
       setNewProjectOpen(false)
@@ -233,6 +235,17 @@ export default function App() {
         {status !== 'connecting' && selectedProject && <button onClick={() => connect(selectedProject)}>Reconnect</button>}
       </div>}
       <ProjectJobStatus />
+      <div className="workspace-arm-start">
+        <span>{armRoot ? 'Three-chamber arm · Change the geometry or set pressures, then open Solve & compare. Predictions are uncalibrated.' : 'Build a soft arm with three independent pressure chambers.'}</span>
+        {armRoot && <button onClick={() => {
+          useDocStore.getState().selectNode(armRoot.id); setWorkspace('advanced'); setAdvancedTab('parameters')
+        }}>Set pressures &amp; payload</button>}
+        <button disabled={creating || busy || status !== 'connected'} onClick={() => {
+          let name = 'pneumatic arm'
+          for (let i = 2; projects.some(p => p.name === name); i++) name = `pneumatic arm ${i}`
+          void handleCreateProject(name, 'pneumatic_arm')
+        }}>+ New three-chamber arm</button>
+      </div>
       <div className="workspace-body" ref={bodyRef}>
         {help && <aside className="workspace-help" id="workspace-help">
           <div><strong>From a shape to a flotation estimate</strong><button onClick={() => setHelp(false)} aria-label="Close help">×</button></div>

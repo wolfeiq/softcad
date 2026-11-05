@@ -896,7 +896,7 @@ class XPBDSolver:
         for bc in bcs:
             if not isinstance(bc, AppliedPressure):
                 continue
-            poor = self.underconstrained_loaded_nodes(bc.selector)
+            poor = self.underconstrained_loaded_nodes(self._resolved_pressure_selector(bc))
             if poor["count"]:
                 warnings.warn(
                     f"{poor['count']} pressure-loaded nodes "
@@ -913,7 +913,8 @@ class XPBDSolver:
                     RuntimeWarning,
                     stacklevel=2,
                 )
-            break
+            if not bc.sealed_chamber:
+                break
 
         if any(isinstance(bc, AppliedPressure) for bc in bcs):
             warnings.warn(
@@ -1192,6 +1193,18 @@ class XPBDSolver:
         self.mu = E / (2.0 * (1.0 + nu))
         self.lam = E * nu / ((1.0 + nu) * (1.0 - 2.0 * nu))
 
+    def _resolved_pressure_selector(self, bc):
+        if not bc.sealed_chamber:
+            return bc.selector
+        # Geometry and mesh topology do not change between integration steps.
+        # Scaling a pressure during animation must keep its resolved wall.
+        cache = self.__dict__.setdefault('_arm_wall_selectors', {})
+        key = (tuple(bc.selector.params['center']), bc.other_chamber_centers)
+        if key not in cache:
+            wall = bc.mesh_mask(self.mesh.vertices, self.mesh.tets)
+            cache[key] = Selector('indices', {'indices': np.flatnonzero(wall), 'n_nodes': len(wall)})
+        return cache[key]
+
     def _external_forces(self) -> np.ndarray:
         """Per-vertex external force in newtons."""
         forces = np.zeros_like(self.rest)
@@ -1211,7 +1224,7 @@ class XPBDSolver:
                     forces[mask] += np.asarray(bc.force, dtype=np.float64) / n
 
             elif isinstance(bc, AppliedPressure):
-                mask = bc.selector.mask(verts_mm)
+                mask = self._resolved_pressure_selector(bc).mask(verts_mm)
                 if mask.any():
                     self._warn_if_cavity_is_clipped(bc, mask)
                     # Pressure pushes the solid *away from the fluid*. The
@@ -1375,7 +1388,7 @@ class XPBDSolver:
         for bc in self.bcs:
             if not isinstance(bc, AppliedPressure):
                 continue
-            mask = bc.selector.mask(self.mesh.vertices)
+            mask = self._resolved_pressure_selector(bc).mask(self.mesh.vertices)
             if mask.sum() < 4:
                 continue
             selected = self.mesh.vertices[mask]

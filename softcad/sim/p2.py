@@ -267,7 +267,7 @@ def solve_static_p2(
         Gravity,
         warn_if_cavity_is_unbalanced,
     )
-    from .tetmesh import surface_faces
+    from .tetmesh import oriented_surface_faces
     from .tier2 import (
         Tier2Result,
         _deviatoric_energy,
@@ -325,9 +325,9 @@ def solve_static_p2(
                 forces[selected] += np.asarray(bc.force, dtype=np.float64) / count
         elif isinstance(bc, AppliedPressure):
             if area_vectors is None:
-                faces = surface_faces(mesh.tets)
+                faces = oriented_surface_faces(mesh.vertices, mesh.tets)
                 area_vectors = surface_load_vectors(rest, faces, edges, n_verts, n_nodes)
-            selected = bc.selector.mask(nodes_mm)
+            selected = bc.mesh_mask(mesh.vertices, mesh.tets, nodes=nodes_mm, edges=edges)
             if selected.any():
                 # Catches both a selector that misses part of the wall and a
                 # mesh too coarse to keep the wall intact. The second is what

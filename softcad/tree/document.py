@@ -171,28 +171,35 @@ class Document:
         default). Scoped to the active branch so rolling the tree back to an
         earlier feature also rolls back the loads applied after it, rather
         than solving the old shape under the new loads."""
-        from .nodes import _BoundaryConditionNode
+        from .nodes import _BoundaryConditionNode, ArmSetupNode
 
         node_id = node_id or self._root_id
         if node_id is None:
             return []
 
-        collected, seen, stack = [], set(), [node_id]
+        # Bound arm loads only support the authored, untransformed geometry.
+        # Refuse modified/repeated copies instead of loading their old coordinates.
+        collected, seen, checked_paths, stack = [], set(), set(), [(node_id, False)]
         while stack:
-            nid = stack.pop()
-            if nid in seen:
+            nid, changed = stack.pop()
+            if (nid, changed) in checked_paths:
                 continue
-            seen.add(nid)
+            checked_paths.add((nid, changed))
             node = self._nodes[nid]
-            if isinstance(node, _BoundaryConditionNode):
+            if isinstance(node, ArmSetupNode) and changed:
+                raise ValueError("ArmSetup loads require unchanged arm geometry; remove downstream geometry operations before simulation")
+            if isinstance(node, _BoundaryConditionNode) and nid not in seen:
                 # `self` so a provenance selector can resolve the feature it
                 # names; every other selector kind ignores it.
-                condition = node.boundary_condition(self)
-                selector = getattr(condition, "selector", None)
-                if selector is not None:
-                    selector.context_root_id = node_id
-                collected.append(condition)
-            stack.extend(inp.id for inp in node.inputs)
+                for condition in node.boundary_conditions(self):
+                    selector = getattr(condition, "selector", None)
+                    if selector is not None:
+                        selector.context_root_id = node_id
+                    collected.append(condition)
+            seen.add(nid)
+            changed = changed or not (isinstance(node, _BoundaryConditionNode)
+                                      or node.node_type in ("MaterialAssign", "MaterialGradient"))
+            stack.extend((inp.id, changed) for inp in node.inputs)
         return collected
 
     def inclusions(self, node_id: Optional[str] = None) -> List:

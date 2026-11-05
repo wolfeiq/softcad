@@ -12,6 +12,11 @@ This is an execution plan, not a declaration of readiness. The current app is us
 
 ## What remains, and how it is tracked
 
+V1 arm implementation has started: #333 supplies persistent parametric arm geometry,
+independent chamber pressures, fixture/payload assumptions and a structural preview
+with mesh closure checks. See the [v1 implementation checkpoint](V1_SCOPE.md).
+This is not a promotion of an entire milestone or evidence of physical accuracy.
+
 The linked audit contains 144 requirement rows: **13 Ready, 59 Partial, 67 Missing and 5 Requires external evidence**. Rows overlap where the source documents overlap and differ greatly in effort. These counts are neither distinct feature counts nor a completion percentage. Many Partial/Missing rows also require measurements before their predictions can be validated.
 
 | Requirements and implementation evidence | Scope |
