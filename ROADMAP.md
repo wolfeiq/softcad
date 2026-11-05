@@ -1,5 +1,18 @@
 # Roadmap: what an engineer still can't do with this
 
+## Current delivery decision — 2026-11-05
+
+The first release now targets the complete engineering chain for a three-chamber
+soft arm, including a qualified PINN for fast prediction/control, a reference
+physics model, fabrication and physical measurement. See
+[docs/V1_SCOPE.md](docs/V1_SCOPE.md) for acceptance and
+[docs/COMPLETION_PLAN.md](docs/COMPLETION_PLAN.md) for the full retained scope.
+This supersedes the swimmer-first priority below. Existing capabilities remain
+available; the historical capability measurements below are not a current
+release certification. No new implementation or validation is claimed here.
+
+## Historical swimmer-first checkpoint
+
 The current approved target is **locomotion and swimmers**. The app now has an
 editable swimmer hull and six static flotation analyses, with qualified results
 and exports. It cannot yet predict swimming thrust, speed or gait: drag, added

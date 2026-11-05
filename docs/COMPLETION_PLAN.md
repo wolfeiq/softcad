@@ -4,7 +4,7 @@ Prepared 2026-10-14 from the 2026-09-27 repository audit and the changes in queu
 
 ## Outcome and scope
 
-Build the complete soft-robotics design tool described in `PRODUCT.md`, the approved phased plan, `instructions_mary.md`, and the current agenda in `ROADMAP.md`. The working path is **describe → model → internals → actuate → simulate → validate → optimize → control → fabricate → measure and improve**. Swimming/locomotion is the first complete application; the other documented morphologies and physics remain part of the eventual product.
+Build the complete soft-robotics design tool described in `PRODUCT.md`, the approved phased plan, `instructions_mary.md`, and the current agenda in `ROADMAP.md`. The working path is **describe → model → internals → actuate → simulate → validate → optimize → control → fabricate → measure and improve**. The 2026-11-05 user decision makes a three-chamber soft arm the first complete application, with a qualified PINN fast model alongside reference physics and physical measurements; see [v1 scope and acceptance](V1_SCOPE.md). Swimming/locomotion and the other documented morphologies and physics remain part of the eventual product.
 
 Preserve existing capabilities throughout. Guided workflows and an organized All tools workspace must both remain available. A new screen does not replace a working solver, editor, analysis, export or scripting function. Existing JAX, XPBD, rod, Tier 2 and P2 implementations stay useful parts of the system. No framework rewrite is a prerequisite.
 
@@ -22,9 +22,15 @@ The linked audit contains 144 requirement rows: **13 Ready, 59 Partial, 67 Missi
 
 Each row states the present evidence and missing acceptance criteria. Keep these ledgers current when a feature ships. Use `.claude/queue.json` for small executable tasks linked to ledger IDs; do not create a second conflicting bug queue. The old queue needs reconciliation before its task count is used as a workload estimate.
 
-Source precedence: current user instructions and approved decisions control implementation; current agenda headers supersede historical roadmap entries. The approved plan at `C:/Users/mothe/.claude/plans/ok-yes-gp-step-gentle-panda.md` preserves existing solvers, chooses fixed-grid density for the differentiable design path and prioritizes swimmers. PRODUCT's historical stack proposal does not authorize deleting those implementations. Formerly deferred items remain in the full completion scope.
+Source precedence: current user instructions and approved decisions control implementation; current agenda headers supersede historical roadmap entries. The approved plan at `C:/Users/mothe/.claude/plans/ok-yes-gp-step-gentle-panda.md` preserves existing solvers, chooses fixed-grid density for the differentiable design path and historically prioritized swimmers. The 2026-11-05 v1 decision supersedes that first-application priority without deleting the broader scope. PRODUCT's historical stack proposal does not authorize deleting those implementations. Formerly deferred items remain in the full completion scope.
 
 ## Delivery order
+
+The milestones below track the full product. For the first release, deliver the
+bounded cross-stage workflow in [V1_SCOPE.md](V1_SCOPE.md): scoped P0–P5 and
+P7–P9 work, with P6 retained for later delivery. A complete v1 does not mean all
+milestones or readiness rows are complete. Physical data collection precedes
+PINN acceptance, optimization qualification and physical control acceptance.
 
 | Milestone | Deliverable | Prerequisites to start | Exit evidence |
 | --- | --- | --- | --- |

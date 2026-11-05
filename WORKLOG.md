@@ -12167,3 +12167,22 @@ optimization, control and release acceptance. Readiness remains 13 Ready,
 59 Partial, 67 Missing and 5 external-dependency rows; rows overlap and differ
 in effort. Physical measurements and the occupied numerical slot are explicit
 dependencies, not reasons to mark their requirements complete.
+
+## 2026-11-05 — v1 scope decision
+
+Planning only; no new user-facing capability or numerical validation shipped.
+The user approved the complete describe-to-measure-and-improve chain for one
+use case with PINN modeling. Recorded the discussed three-chamber soft arm as
+the flagship in docs/V1_SCOPE.md and reconciled the current completion-plan and
+roadmap headers. This supersedes swimmer-first delivery while retaining the
+full original scope and all existing features.
+
+The scope requires a reference physics model and independent physical evidence
+alongside the PINN, early fabrication/data collection, explicit operating and
+geometry bounds, comparison with simpler baselines, and a demonstrated design
+revision through manufacture and measurement. PINN performance and ease of use
+relative to other tools remain unproven. No implementation queue items or
+readiness verdicts changed, and no expired automation was restarted.
+
+Validation: documentation diff/whitespace review only; no software tests or
+physical experiments were run for this scope decision.
