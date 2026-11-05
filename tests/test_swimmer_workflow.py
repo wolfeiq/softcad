@@ -24,9 +24,12 @@ def test_swimmer_starter_has_an_editable_sealed_material_body():
     assert float(doc.compile()(np.array([[43, 0, 0]]))[0]) < 0
 
 
-@pytest.mark.parametrize("kind", ["mass_properties", "buoyancy", "ballast_trim", "waterline",
-                                  "level_trim", "cavity_load"])
-def test_swimmer_analysis_is_reachable_and_exportable(kind, tmp_path, monkeypatch):
+@pytest.mark.parametrize("kind,resolutions,has_quantities", [
+    *[(kind,[24,32],True) for kind in ("mass_properties","buoyancy","ballast_trim","waterline","cavity_load")],
+    ("level_trim",[24,32],False),  # fine offset is smaller than the two-grid gap
+    ("level_trim",[32,64],True),
+])
+def test_swimmer_analysis_is_reachable_and_exportable(kind, resolutions, has_quantities, tmp_path, monkeypatch):
     fresh = storage.ProjectStore(tmp_path)
     for module in (storage, routes, export, ws):
         monkeypatch.setattr(module, "store", fresh)
@@ -39,7 +42,7 @@ def test_swimmer_analysis_is_reachable_and_exportable(kind, tmp_path, monkeypatc
         assert socket.receive_json()["type"] == "document"
         assert socket.receive_json()["type"] == "mesh"
         socket.send_json({"type": "run_analysis", "kind": kind, "request_id": kind,
-                          "params": {"water": "sea", "depth_m": 1.0, "resolutions": [24, 32],
+                          "params": {"water": "sea", "depth_m": 1.0, "resolutions": resolutions,
                                      "cavities_flooded": False, "up": [0, 0, 1],
                                      "target_separation_mm": 1.0}})
         result = None
@@ -52,7 +55,9 @@ def test_swimmer_analysis_is_reachable_and_exportable(kind, tmp_path, monkeypatc
         assert result is not None
         assert result["kind"] == result["request_id"] == kind
         assert result["revision"] == 0
-        assert result["quantities"]
+        assert bool(result["quantities"]) == has_quantities
+        if not has_quantities:
+            assert not result['certifiable'] and 'resolution' in ' '.join(result['notes'])
         assert kind in result["retained"]
         assert result["notes"]
         for quantity in result["quantities"]:

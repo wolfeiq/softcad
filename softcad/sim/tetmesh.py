@@ -260,8 +260,7 @@ def _warn_if_part_underresolved(vertices, tets, cell_size) -> None:
         "60x10x8 box, cubic bounds at resolution 8 gave a three-tetrahedron "
         "fragment carrying 6% of the volume — and a solve on it returns "
         "deflections that look entirely reasonable. Pass `bounds=None` to use "
-        "`tight_bounds`, which held the volume to 1.027 of nominal at every "
-        "resolution tried, or raise `resolution`.",
+        "`tight_bounds` and its authored enclosure when available, or raise `resolution`.",
         kind=diagnostics.PART_UNDERRESOLVED, value=thinnest,
         # 4 rather than 3: `diagnostics.warn` adds a frame of its own, so this
         # points at the same caller the bare `warnings.warn(..., stacklevel=3)`
@@ -373,7 +372,8 @@ CELL_ELONGATION_WARN = 4.0
 #: Measured on a 60 x 10 x 8 box drawn at three resolutions:
 #:
 #:      bounds                  res   meshed extent          volume / nominal
-#:      default (tight_bounds)  8-20  60.57 x 10.10 x 8.06   1.027
+#:      former sampled bounds   8-20  60.57 x 10.10 x 8.06   1.027
+#:      authored box bounds     8-20  60.00 x 10.00 x 8.00   1.000
 #:      (+/-34, +/-8)           14    58.29 x  8.00 x 8.00   0.777
 #:      (+/-34) cubic            8     8.50 x  8.50 x 17.0   **0.064**
 #:      (+/-64) cubic            8     -- raises "no tets inside the field"

@@ -212,7 +212,10 @@ def test_a_localised_peak_is_untrustworthy_even_if_it_agrees_across_meshes(block
     spiked = positions.copy()
     spiked[tets[0, 0]] += np.array([2.0, 0.0, 0.0])
 
-    report = strain_report(vertices, tets, spiked, alternate_peak=0.4823)
+    # Inject a second estimate within half a percent of this mesh's spike.
+    # The question is whether agreement can override the localisation guard.
+    peak = strain_report(vertices, tets, spiked).peak
+    report = strain_report(vertices, tets, spiked, alternate_peak=.995 * peak)
     assert report.peak_change < 0.01        # the peaks agree closely
     assert report.localised
     assert not report.magnitude_trustworthy  # and it still does not count

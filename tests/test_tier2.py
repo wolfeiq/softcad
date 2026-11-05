@@ -820,7 +820,11 @@ def test_decimation_removes_surface_slivers_rather_than_making_them():
                        sc.cylinder(3.5, 24.0, center=(0, 0, 0), axis="z")
                        ).with_material(material)
 
-    surface = repair.clean(marching_cubes(part, resolution=(40,) * 3))
+    # Reproduce the original marching-cubes phase used in the table above.
+    # The distance to a sampled vertex controls the occurrence of slivers.
+    surface = repair.clean(marching_cubes(part, resolution=(40,) * 3, bounds=(
+        [-9.829787234042554,-9.829787234042554,-16.638297872340424],
+        [9.829787234042552,9.829787234042552,16.638297872340424])))
 
     def bad(mesh):
         q = triangle_quality(np.asarray(mesh.vertices), np.asarray(mesh.faces))

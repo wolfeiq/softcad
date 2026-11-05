@@ -20,7 +20,7 @@ def _box(rho):
         mfield.uniform(Material(name="reference", E=2e5, nu=0.45, rho=rho)))
 
 
-def _run(tmp_path, monkeypatch, part, pair=None):
+def _run(tmp_path, monkeypatch, part, pair=None, bounds=None):
     fresh = storage.ProjectStore(tmp_path)
     for module in (storage, routes, export, ws):
         monkeypatch.setattr(module, "store", fresh)
@@ -37,7 +37,7 @@ def _run(tmp_path, monkeypatch, part, pair=None):
             socket.receive_json()
             socket.receive_json()
             socket.send_json({"type": "run_analysis", "kind": "waterline",
-                              "request_id": "sampling", "params": {"resolutions": [32, 48]}})
+                              "request_id": "sampling", "params": {"resolutions": [32, 48], "bounds":bounds}})
             while True:
                 # Python's json parser otherwise accepts the nonstandard NaN/Infinity
                 # tokens which the browser rejects. Test the actual wire text.
@@ -59,8 +59,8 @@ def _quantity(result, name):
     return next(quantity for quantity in result["quantities"] if quantity["name"] == name)
 
 
-def test_negative_clearance_is_signed_unqualified_and_explained_in_both_exports(tmp_path, monkeypatch):
-    result, documents = _run(tmp_path, monkeypatch, _box(995.))
+def test_negative_clearance_is_signed_unqualified_and_explained_in_both_exports(tmp_path, monkeypatch, near_neutral_sampling_bounds):
+    result, documents = _run(tmp_path, monkeypatch, _box(995.), bounds=near_neutral_sampling_bounds)
     clearance = _quantity(result, "freeboard")
     draft = _quantity(result, "draft")
     assert clearance["value"] < 0

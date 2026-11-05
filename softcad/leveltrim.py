@@ -31,10 +31,11 @@ computes the closed form, RE-SOLVES the waterline at the ballasted mass, and
 reports the offset that re-solve actually achieves. The number the panel quotes
 is a number that was measured, not the zero the algebra asked for.
 
-Measured on the sponson fixture in `tests/test_leveltrim.py` at resolution 96:
+Measured on the explicit historical sponson grid in `tests/test_leveltrim.py` at resolution 96:
 a 0.330886mm offset, 0.7137g at a 10mm station, and a residual of 0.094784mm --
 28.6% of the original still there. That is not a rounding error and it is not
-presented as one.
+presented as one. On the current authored grid the same 10 mm station gives
+0.58904 g and an offset of 0.07789 mm, or 28.36% of the original.
 
 **AND THE FIRST-ORDER ANSWER CAN MAKE THINGS WORSE, which is why `improved` is
 a field and not an assumption.** The closer the station, the more ballast the
@@ -192,7 +193,7 @@ def _best_ballast_cell(drawn):
     IT IS A RANKING, NOT AN ESTIMATE, AND THAT DISTINCTION IS LOAD-BEARING.
     `alpha*` minimises the FIRST-ORDER model, which holds the centre of
     buoyancy STILL -- and whether that is a good assumption depends entirely
-    on the part. Measured as predicted-against-re-solved residual:
+    on the part. Historical sampled-grid measurements of predicted and re-solved residuals:
 
         pneunet_finger   res 24   14.20%  vs  14.04%       1.0x
         pneunet_finger   res 96    3.25%  vs   3.25%       1.0x

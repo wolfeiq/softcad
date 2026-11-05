@@ -115,10 +115,15 @@ class TestBothTiersGoThroughIt:
         assert "return mesh, " in source or "return mesh," in source
 
     def test_both_branches_capture(self):
+        import ast
         import inspect
 
-        source = inspect.getsource(ws._send_solve)
-        assert source.count("_capturing_solver_notes") == 2
+        tree = ast.parse(inspect.getsource(ws._send_solve))
+        wrapped = {call.args[1].id for call in ast.walk(tree) if isinstance(call,ast.Call)
+                   and isinstance(call.func,ast.Name) and call.func.id == '_run_in_worker'
+                   and len(call.args) >= 2 and isinstance(call.args[0],ast.Name)
+                   and call.args[0].id == '_capturing_solver_notes' and isinstance(call.args[1],ast.Name)}
+        assert {'_run_tier1','_run_tier2','solve_structural'} <= wrapped
 
 
 class TestTheyAreRendered:
@@ -169,13 +174,23 @@ class TestTheApplicationsOwnMeshIsTheMotivatingCase:
         _, _, fraction, _ = APP_CONFIGURATION_COST[64]
         assert fraction < TIER_ENVELOPES["tier2"].fraction_of_closed_form[0]
 
-    def test_the_app_really_does_use_that_surface_resolution(self):
-        """`_run_tier2` passes `target_elements` and lets `surface_resolution`
-        default. If it ever passes one explicitly, this pairing is stale."""
+    def test_the_app_really_does_use_that_surface_resolution(self, monkeypatch):
+        """Ordinary solids retain the measured default; sealed chambers use a separate sampling setting."""
         import inspect
-
-        source = inspect.getsource(ws._run_tier2)
-        assert "surface_resolution" not in source
+        from types import SimpleNamespace
+        from softcad.sim import tier2
+        from softcad.sim.boundary import AppliedPressure, Selector
+        resolutions = []
+        default = inspect.signature(tier2.solve_accurate).parameters['surface_resolution'].default
+        def capture(field, bcs, **kw):
+            resolutions.append(kw.get('surface_resolution',default))
+            return None, None
+        monkeypatch.setattr(tier2,'solve_accurate',capture)
+        field = SimpleNamespace(material=None)
+        ws._run_tier2(field, [], ws.TIER2_ELEMENTS)
+        pressure = AppliedPressure(Selector('all',{}), kilopascals=1, sealed_chamber=True)
+        ws._run_tier2(field, [pressure], ws.TIER2_ELEMENTS)
+        assert resolutions == [64,48]
         assert ws.TIER2_ELEMENTS == 500
 
     def test_a_better_configuration_exists_on_both_axes(self):

@@ -88,7 +88,11 @@ class TestTheCentroidCeiling:
         half_thickness = 4.0
         outermost = []
         for resolution in (8, 12, 20):
-            mesh = tetrahedralize(prim.box((60.0, 10.0, 8.0)), resolution=resolution)
+            # The recorded peak series and its centroid correction must use
+            # the same extents. These came from the original tight_bounds.
+            mesh = tetrahedralize(prim.box((60.0, 10.0, 8.0)), resolution=resolution,
+                                  bounds=([-30.28368794326241,-5.0476190476190474,-4.031746031746033],
+                                          [30.283687943262404,5.047619047619044,4.031746031746033]))
             vertices = np.asarray(mesh.vertices)
             centroids = vertices[np.asarray(mesh.tets)].mean(axis=1)
             outermost.append(float(np.abs(centroids[:, 2]).max()))

@@ -12267,3 +12267,24 @@ exactly. The folded case likewise distinguishes 22164.275563732204 J from
 22164.275563732208 J for the two summation orders. The test now freezes those
 original extents. Both original assertions pass without changing solver
 arithmetic, tolerance or expected energy.
+
+## 2026-11-05 — Numerical evidence audit before arm workbench handoff
+
+Ran the remaining default groups serially to identify all failures. Historical
+mesh alignment had changed after authored bounds were introduced. Recovered
+the original gripper, sponson, near-neutral box, cantilever, finger and bellows
+sampling domains for the tests that pin specific measured counterexamples.
+Kept current-grid checks against analytic box volume and cell aspect ratio.
+The current sponson at a 10 mm station needs 0.58904 g and retains 28.36%
+of its initial offset. The numerical magnitude depends on its sampling grid.
+Checked ordinary and arm-specific solver paths and kept warning capture on all
+three runners. Checked the swimmer trim route with a pair that resolves the
+offset and a pair that correctly refuses a numeric answer. The 19 previously
+failing/updated cases passed, followed by all 30 swimmer workflow and mesh
+extent tests. Full default gate evidence is recorded separately.
+
+A real FEM-to-FEM software recovery exercise generated two training loads and
+one reserved load with an effective stiffness of 0.75 times nominal. The
+calibration recovered 0.75 from its five candidates. Held-out disagreement
+fell from 0.17950 mm to zero on the same mesh and generator. This checks the
+implementation and supplies no independent physical evidence.

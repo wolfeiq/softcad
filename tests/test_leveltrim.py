@@ -10,8 +10,8 @@ submerged centroid is, so the offset it produces is at the noise floor.
 
 `sponson()` below fixes that with GEOMETRY instead: a hull with a pod hung off
 one side and a cavity cut off-centre, which puts real distance between the two
-centres. Measured at the production 64/96 pair: 0.327088mm and 0.330886mm, a
-grid-to-grid gap of 0.003798mm, so `offset_resolved`'s comparison passes by 87x.
+centres. On the current authored enclosure the 64/96 pair gives 0.269676 mm and
+0.274685 mm. The gap is 0.005009 mm, so the fine offset exceeds it by 54.8x.
 That is what makes every assertion here about the trim rather than about noise.
 """
 
@@ -28,6 +28,13 @@ from softcad.waterline import PointBallast, waterline
 #: (Mary, 2026-09-13). Denser than fresh water, like every shipped preset, so
 #: this part floats on its sealed cavity and not on its material.
 SILICONE = Material(name="silicone-ish", E=2.0e5, nu=0.45, rho=1100.0)
+
+# Explicit grids for the historical numerical experiments. Recovered from
+# the sampled tight_bounds implementation before authored enclosures.
+SPONSON_GRID = ([-20.425531914893618,-10.310030395136776,-15.454238432961834],
+                [35.858156028368796,10.31003039513677,15.454238432961834])
+GRIPPER_GRID = ([-25.05099628503883,-26.78014184397163,-4.085106382978722],
+                [25.87234042553191,26.780141843971634,60.239108409321155])
 
 
 def sponson(material=SILICONE):
@@ -100,7 +107,7 @@ class TestTheBallastParameter:
 
     def test_the_unballasted_path_still_gives_the_recorded_figures(self):
         """Adding the parameter must not move the answer it did not touch."""
-        plain = waterline(sponson(), resolution=64)
+        plain = waterline(sponson(), resolution=64, bounds=SPONSON_GRID)
         assert plain.ballast_g == 0.0
         assert plain.ballast_position_mm is None
         for field, expected in self.PRE_BALLAST_AT_64.items():
@@ -431,7 +438,7 @@ class TestThePlacementIsChosenNotRuled:
         part = SEEDS["closing_gripper"]().compile()
         ratios = []
         for resolution in (24, 96):
-            trim = level_trim(part, resolution=resolution)
+            trim = level_trim(part, resolution=resolution, bounds=GRIPPER_GRID)
             predicted = trim.transverse_mm / trim.along_mm
             ratios.append(trim.residual_fraction / predicted)
         close, far = ratios
@@ -493,7 +500,7 @@ class TestLevelTrim:
     """The route's answer: a mass, a place, and the residual it leaves."""
 
     def test_it_reduces_the_offset_and_says_by_how_much(self):
-        trim = level_trim(sponson(), resolution=96, station_mm=10.0)
+        trim = level_trim(sponson(), resolution=96, station_mm=10.0, bounds=SPONSON_GRID)
         assert trim.feasible and not trim.sank and trim.improved
         assert trim.ballast_g == pytest.approx(0.7137, abs=5e-4)
         assert trim.offset_after_mm < trim.offset_before_mm
@@ -541,7 +548,11 @@ class TestLevelTrim:
 
     def test_ballast_can_sink_the_part(self):
         """Reachable precisely because a point ballast displaces nothing."""
-        trim = level_trim(sponson(), resolution=96, station_mm=1.5)
+        # Choose a lever arm close enough to the offset to demand ten body
+        # masses, irrespective of which grid estimated the original offset.
+        part = sponson()
+        drawn = waterline(part, resolution=96)
+        trim = level_trim(part, resolution=96, station_mm=1.1 * drawn.horizontal_offset_mm)
         assert trim.feasible and trim.sank
         assert trim.ballasted is not None and not trim.ballasted.floats
         assert not np.isfinite(trim.offset_after_mm)

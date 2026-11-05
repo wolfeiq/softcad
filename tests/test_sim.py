@@ -1151,7 +1151,11 @@ def test_refining_the_grid_does_not_monotonically_seal_a_cavity():
     cavity = Selector("box", {"lo": [-22, -5.5, -3.5], "hi": [22, 5.5, 3.5]})
 
     def imbalance(resolution):
-        mesh = tetrahedralize(finger, resolution=resolution)
+        # Seal/no-seal oscillation depends on where voxel centres fall.
+        # Hold the grid used for the measured alignment counterexample fixed.
+        mesh = tetrahedralize(finger, resolution=resolution, bounds=(
+            [-24.189800742992237, -8.28436339074637, -6.121580547112462],
+            [24.189800742992226, 8.284363390746368, 6.121580547112458]))
         solver = XPBDSolver(mesh, [AppliedPressure(cavity, kilopascals=40.0)])
         solver.field = finger
         return solver.cavity_imbalance(cavity)

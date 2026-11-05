@@ -34,14 +34,14 @@ def _check_error_decomposition(result, bottom, top, exact_root):
     assert result.sampled_top_mm == pytest.approx(heights.max(), abs=1e-10)
 
 
-def test_near_neutral_box_draft_error_changes_sign_and_clearance_stays_signed():
+def test_near_neutral_box_draft_error_changes_sign_and_clearance_stays_signed(near_neutral_sampling_bounds):
     rho = 995.0
     exact_draft = 40.0 * rho / FRESH_WATER_KG_M3
     exact_root = exact_draft - 20.0
     part = _uniform(sc.box((30.0, 30.0, 40.0)), rho)
     errors = []
     for resolution in (32, 48, 64):
-        result = waterline(part, resolution=resolution)
+        result = waterline(part, resolution=resolution, bounds=near_neutral_sampling_bounds)
         _check_error_decomposition(result, -20.0, 20.0, exact_root)
         errors.append(result.draft_mm - exact_draft)
         assert result.freeboard_mm < 0.0, "preserve the signed sampled result instead of clamping it"

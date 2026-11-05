@@ -19,6 +19,15 @@ from __future__ import annotations
 import datetime
 import os
 
+import pytest
+
+
+@pytest.fixture
+def near_neutral_sampling_bounds():
+    """Grid origin and span from the historical deep/shallow box counterexample."""
+    return ([-15.263086795001689,-15.263086795001689,-20.36406619385343],
+            [15.263086795001684,15.263086795001684,20.36406619385342])
+
 #: Set both to split collection across runners. Unset (the normal case) and
 #: nothing here does anything at all.
 SHARD_ID_VAR = "SOLVE_SHARD_ID"

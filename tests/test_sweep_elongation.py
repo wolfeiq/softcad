@@ -71,11 +71,14 @@ def _elongations(resolution):
 class TestElongationVariesAcrossASweep:
     """The mechanism. Without this the exponent shift is a coincidence."""
 
-    @pytest.mark.parametrize("resolution,expected,_exponent", MEASURED)
-    def test_the_recorded_elongations_still_hold(self, resolution, expected,
-                                                 _exponent):
+    # With authored bounds, the cell length is 60/resolution and every
+    # thin axis has at least four cells. MEASURED above belongs to the
+    # older sampled grids on which the accompanying exponents were fitted.
+    @pytest.mark.parametrize("resolution,expected",
+                             [(12,[10/3,2.5,2.,2.]), (5,[8.,6.,4.8,4.8])])
+    def test_cell_elongations_on_the_authored_box(self, resolution, expected):
         measured = _elongations(resolution)
-        assert measured == pytest.approx(expected, abs=0.02)
+        assert measured == pytest.approx(expected, rel=1e-6)
 
     @pytest.mark.parametrize("resolution,_expected,_exponent", MEASURED)
     def test_it_is_not_constant(self, resolution, _expected, _exponent):

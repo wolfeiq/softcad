@@ -65,10 +65,10 @@ def test_the_panel_refuses_to_present_an_uncertifiable_sweep_as_an_answer():
 
     assert "analysis.certifiable" in text, "the panel does not branch on certifiable"
     # both arms must exist: a result path and a rejection path
-    assert "not a result" in text, "no rejection path for an uncertifiable sweep"
+    assert "unqualified estimate" in text, "no rejection path for an uncertifiable sweep"
     # the headline element must be inside the certifiable arm only
-    certifiable_arm = text.split("analysis.certifiable ? (")[1].split(") : (")[0]
-    rejected_arm = text.split(") : (")[1].split("</>")[0]
+    certifiable_arm, rejected = text.split("analysis.certifiable ? (")[1].split(") : (", 1)
+    rejected_arm = rejected.split("</>")[0]
     assert "sweep-exponent" in certifiable_arm
     assert "sweep-exponent" not in rejected_arm, (
         "the uncertifiable arm renders the exponent as a headline"

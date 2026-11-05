@@ -69,7 +69,7 @@ class TestTheDefaultPathIsSound:
         mesh, warned = _mesh(None, resolution)
         measured = _measure(mesh)
         assert not warned
-        assert measured["volume"] / NOMINAL_VOLUME == pytest.approx(1.027, abs=0.02)
+        assert measured["volume"] / NOMINAL_VOLUME == pytest.approx(1.0, rel=1e-6)
         assert np.allclose(measured["extent"], DRAWN, rtol=0.02), measured["extent"]
 
     def test_it_is_stable_across_resolution(self):
