@@ -12305,3 +12305,13 @@ and complete frontend check again, then reopened the saved prediction in the
 browser and verified the numeric coordinates and centerline. Physical arm
 qualification, independent operator acceptance and separate slow/solve tiers
 remain outside this default-gate result.
+
+Final handoff for c4627bf: ran the full default gate again on the exact polished
+workbench, 18/18 groups, 2,697 passed, one Windows symlink-privilege skip and
+zero errors/failures. Evidence: .solve-tier/v1-c4627bf. Restored the app at
+127.0.0.1:5173, reopened the numerical pilot and used the actual browser
+Simulate button. Its default zero-pressure case converged in 24 iterations
+with displayed tip (0.00, 0.00, 89.45) mm and two visible solver warnings.
+The source handoff build/softcad-arm-v1-preview.zip includes the pilot and
+matching bench, tooling and experiment exports. The independent specimen
+and physical release gates remain open under #336.
