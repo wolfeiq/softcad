@@ -1137,6 +1137,21 @@ async def export_obj(project_id: str, request: Request):
     return await _coordinated(request, project_id, "export_obj", _build_obj)
 
 
+def _build_arm_packet(project_id):
+    from ..arm_bench import bench_packet
+    try:
+        data = bench_packet(_record(project_id))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return Response(data, media_type='application/zip', headers={
+        'Content-Disposition': f'attachment; filename="{project_id}-arm-bench.zip"'})
+
+
+@router.get("/{project_id}/arm-bench.zip")
+async def export_arm_bench(project_id: str, request: Request):
+    return await _coordinated(request, project_id, "export_arm_bench", _build_arm_packet)
+
+
 @router.post("/{project_id}/undercuts")
 async def check_undercuts(project_id: str, body: MoldRequest, request: Request):
     return await _coordinated(request, project_id, "check_undercuts", _build_undercuts, body)

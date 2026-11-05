@@ -726,6 +726,7 @@ export const useDocStore = create<DocState>((set, get) => {
             faces: Uint32Array.from(msg.faces),
             displacementNormalized: Float32Array.from(msg.displacementNormalized),
             maxDisplacement: msg.maxDisplacement,
+            armPrediction: msg.armPrediction,
             converged: msg.converged,
             steps: msg.steps,
             quality: msg.quality,

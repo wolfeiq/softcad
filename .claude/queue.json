@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 334,
+  "next_id": 335,
   "tasks": [
     {
       "id": 1,
@@ -4637,6 +4637,17 @@
       "status": "done",
       "source": "plan",
       "done_seq": 116
+    },
+    {
+      "id": 334,
+      "seq": 334,
+      "front": true,
+      "kind": "feature",
+      "title": "V1 arm tip observable and revision-bound bench comparison packet",
+      "why": "Make an arm solve usable for comparison: identify the same tip face before/after deformation, preserve convergence and pressure/fixture assumptions, export source plus empty independent measurement template without synthetic evidence.",
+      "status": "done",
+      "source": "plan",
+      "done_seq": 117
     }
   ]
 }

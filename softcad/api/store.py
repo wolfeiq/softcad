@@ -122,6 +122,7 @@ class SolveSnapshot:
     #: rather than trusting that invalidation fired.
     document_json: str
     revision_id: Optional[str] = None
+    arm_prediction: Optional[dict] = None
 
 
 class ProjectRecord:

@@ -12208,3 +12208,26 @@ Validation: 42 focused Python tests passed including cold reload, rejected edit,
 force isolation/sign, coarse mesh refusal and the real preview path. Frontend
 build, lint and check suite passed. No physical tests, converged reference
 deformation benchmark, PINN benchmark or full numerical release gate claimed.
+
+## 2026-11-05 — #334: simulated tip position and new-specimen protocol
+
+The user selected a new physical specimen. Added a lab protocol and editable
+test-plan/specimen/measurement templates to a revision-checked bench ZIP. The
+packet quotes the actual geometry, frame, gravity, chamber identities and
+pressure commands. Protocol precedents are linked in the packet; no settings
+or accuracy figures are borrowed from another robot. Measurements and
+acceptance thresholds are deliberately unfilled.
+
+Arm solves now track a rest-area-weighted distal face center. Incomplete face
+coverage or an offset mesh cap produces an unavailable observable. It uses
+mesh corner positions, including for P2; this is not a continuous-field tip
+estimate. Convergence, warnings and mesh diagnostics travel with the result.
+Edits invalidate it; the source and current prediction export together. This
+packet supports experiments, not specimen manufacture or hardware control.
+
+Validation: all four arm workflow tests passed, including real WebSocket
+solve → ZIP, SHA-256 source identity, rejection of a stale revision, removal
+of a stale prediction, known translated tip and incomplete-cap refusal.
+Frontend production build, lint and existing workflow checks passed. Verified
+the standalone starter ZIP opens with all six entries and no measurements.
+No physical qualification, full release gate or complete v1 is claimed.

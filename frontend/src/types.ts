@@ -240,7 +240,14 @@ export interface ErrorMessage extends ResponseContext {
   message: string
 }
 
+export interface ArmPrediction {
+  tip: { status: 'computed'; rest_mm: number[]; predicted_mm: number[]; displacement_mm: number[]; basis: string; cap_area_fraction: number }
+    | { status: 'unavailable'; reason: string; basis: string; cap_area_fraction: number }
+  quality: string; converged: boolean; iterations: number; tet_count: number; solver_notes: string[]; qualification: string
+}
+
 export interface SolveMessage extends ResponseContext {
+  armPrediction?: ArmPrediction
   type: 'solve'
   vertices: number[]
   faces: number[]

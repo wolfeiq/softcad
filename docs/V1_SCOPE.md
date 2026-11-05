@@ -86,6 +86,15 @@ refuse the solve. A resolved mesh is not a calibrated pressure–shape model.
 Channels, reinforcement, fixtures, independent measurements, PINN and control
 remain open; the other project workflows remain available.
 
+**Bench handoff — #334.** The ArmSetup editor reports the rest-area-weighted
+distal-face center from a current structural solve, or explains why its mesh
+does not support that observable. Download the bench packet before or after a
+solve for the exact source, pressure case, current prediction if available,
+blank specimen/measurement sheets, and [new-specimen protocol](../softcad/protocols/new_arm_specimen.md).
+Cold restart or design edits require a new solve to include a prediction. The
+case file records convergence and mesh limitations. There is no experimental
+dataset, calibrated model or tested pressure rating in this packet.
+
 The user-facing chain is iterative. Fabrication and measurement start early
 to establish the reference model and dataset; they cannot wait until after
 optimization and control. Develop in this order:

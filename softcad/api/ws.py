@@ -1039,18 +1039,30 @@ async def _send_solve(websocket: WebSocket, record: ProjectRecord, msg: dict) ->
     # from the surface faces the client receives. Stamped with the document
     # that produced it so a consumer can check freshness rather than trusting
     # that invalidation fired.
+    faces = outer_surface_faces(mesh.vertices, mesh.tets)
+    observe_mesh(mesh)
+    prediction = None
+    if arm_setup:
+        from ..arm_bench import active_setup, tip_observable
+        setup = active_setup(record.document)
+        if setup is not None:
+            dims = setup.arm().dimensions()
+            prediction = {'tip': tip_observable(mesh.vertices, faces, result.positions, dims['length'], dims['radius']),
+                          'quality': quality, 'converged': bool(result.converged), 'iterations': int(result.iterations),
+                          'tet_count': len(mesh.tets), 'solver_notes': solver_notes,
+                          'mesh_diagnostics': current_mesh_diagnostics(),
+                          'qualification': 'Exploratory simulation; no physical calibration or validation.'}
     record.last_solve = SolveSnapshot(
         mesh=mesh, result=result, quality=quality,
-        document_json=source_json, revision_id=record.revision_id,
+        document_json=source_json, revision_id=record.revision_id, arm_prediction=prediction,
     )
 
-    observe_mesh(mesh)
     magnitude = np.linalg.norm(result.displacement, axis=1)
-    faces = outer_surface_faces(mesh.vertices, mesh.tets)
     peak = float(magnitude.max())
     await websocket.send_json(
         {
             "type": "solve",
+            **({'armPrediction': prediction} if prediction is not None else {}),
             "vertices": result.positions.reshape(-1).round(4).tolist(),
             "faces": faces.reshape(-1).tolist(),
             "displacement": magnitude.round(4).tolist(),

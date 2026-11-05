@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import Slider from './Slider'
+import ArmBench from './ArmBench'
 import SketchCanvas from './SketchCanvas'
 import ExportPanel from './ExportPanel'
 import { ShellParams } from './ShellAuthoring'
@@ -1506,6 +1507,7 @@ function ArmSetupParams({ node, setParam }: { node: FeatureNodeData; setParam: S
       onChange={(v, c) => setParam('gravity', v, c)} />
     <p className="param-note warn">Gravity and payload act along −Z. Pressure ranges are editor controls, not safe operating limits. Structural solves are exploratory: no measured arm calibration, validated pressure envelope, PINN or controller is supplied yet.</p>
     <p className="param-note">Start at zero pressure, then change one chamber at a time. Open Solve &amp; compare for the structural solver. A rejected chamber mesh or an unconverged solve cannot support a positioning prediction.</p>
+    <ArmBench />
   </>
 }
 

@@ -13,9 +13,10 @@
  * which is what allows a preview tier to be quietly authoritative.
  */
 
-import type { MeshDiagnostics } from './types'
+import type { ArmPrediction, MeshDiagnostics } from './types'
 
 export interface SolveData {
+  armPrediction?: ArmPrediction
   revisionId?: string
   vertices: Float32Array
   faces: Uint32Array

@@ -2,8 +2,12 @@
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+import hashlib
+import io
+import json
+import zipfile
 
-from softcad.api import routes, store as storage, ws
+from softcad.api import export, routes, store as storage, ws
 from softcad.api.app import app
 from softcad.api.seeds import pneumatic_arm
 from softcad.sim.boundary import AppliedLoad, AppliedPressure
@@ -79,7 +83,7 @@ def test_independent_pressure_forces_on_resolved_mesh_and_refusal_on_coarse_mesh
 
 def test_arm_pressure_preview_over_wire(tmp_path, monkeypatch):
     fresh = storage.ProjectStore(tmp_path)
-    for module in (storage, routes, ws):
+    for module in (storage, routes, export, ws):
         monkeypatch.setattr(module, 'store', fresh)
     monkeypatch.setattr(ws, 'LIVE_RESOLUTION', (18, 18, 18))
     client = TestClient(app)
@@ -96,3 +100,38 @@ def test_arm_pressure_preview_over_wire(tmp_path, monkeypatch):
         assert result['type'] == 'solve', result.get('message')
         assert result['maxDisplacement'] > 0
         assert np.isfinite(result['vertices']).all()
+        prediction = result['armPrediction']
+        assert prediction['tip']['status'] == 'computed'
+        assert prediction['converged'] == result['converged']
+        assert np.isfinite(prediction['tip']['predicted_mm']).all()
+    expected = {'X-Design-Revision': result['revision_id']}
+    packet = client.get(f'/export/{pid}/arm-bench.zip', headers=expected)
+    assert packet.status_code == 200, packet.text
+    with zipfile.ZipFile(io.BytesIO(packet.content)) as z:
+        case = json.loads(z.read('case.json'))
+        assert case['source_sha256'] == hashlib.sha256(z.read('project.json')).hexdigest()
+        assert case['prediction'] == prediction
+        assert [c['command_kpa'] for c in case['chambers']] == [0, 1., 0]
+        assert case['physical_measurements_in_packet'] == 0
+        assert len(z.read('measurements.csv').splitlines()) == 1
+        assert 'held-out specimen' in z.read('PROTOCOL.md').decode()
+        assert json.loads(z.read('test-plan.json'))['max_held_out_rms_tip_error_mm'] is None
+    with client.websocket_connect(f'/ws/{pid}') as socket:
+        socket.receive_json(); socket.receive_json()
+        socket.send_json(dict(type='set_param', node_id=root, key='pressure_2', value=2., commit=True))
+        socket.receive_json()
+    assert client.get(f'/export/{pid}/arm-bench.zip', headers=expected).status_code == 409
+    updated = client.get(f'/export/{pid}/arm-bench.zip')
+    with zipfile.ZipFile(io.BytesIO(updated.content)) as z:
+        assert json.loads(z.read('case.json'))['prediction'] is None
+
+
+def test_distal_observable_uses_area_not_mesh_node_density_and_refuses_incomplete_cap():
+    from softcad.arm_bench import tip_observable
+    vertices = np.array([[-1., -1., 10.], [1., -1., 10.], [1., 1., 10.], [-1., 1., 10.], [.8, .8, 10.]])
+    faces = np.array([[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]])
+    end = vertices + [3., -2., 1.]
+    result = tip_observable(vertices, faces, end, 10., np.sqrt(4 / np.pi))
+    np.testing.assert_allclose(result['rest_mm'], [0, 0, 10], atol=1e-12)
+    np.testing.assert_allclose(result['predicted_mm'], [3, -2, 11], atol=1e-12)
+    assert tip_observable(vertices, faces[:1], end, 10., 1)['status'] == 'unavailable'
