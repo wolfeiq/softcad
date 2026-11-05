@@ -58,7 +58,11 @@ export default function ArmExperiment({ guided=false }: {guided?:boolean}) {
   const [reviewId,setReviewId] = useState('')
   const activeReview = useRef('')
   const [result,setResult] = useState<Result | null>(null)
+  const outputRef = useRef<HTMLDivElement | null>(null)
   const jobRef = useRef<HttpJob | null>(null)
+  useEffect(() => {
+    if (result) outputRef.current?.scrollIntoView({block:'nearest'})
+  }, [result])
   useEffect(() => {
     const controller = new AbortController()
     setReviewId('')
@@ -179,6 +183,7 @@ export default function ArmExperiment({ guided=false }: {guided?:boolean}) {
     {rows.length>0 && <label>Review a saved result<select value={reviewId} onChange={e=>void review(e.target.value)}>
       <option value="">Select a record</option>{rows.map(r=><option key={r.id} value={r.id}>{r.kind} · {r.id.slice(0,10)}</option>)}
     </select></label>}
+    <div ref={outputRef} className={feedback || result ? 'arm-result' : undefined}>
     {feedback && <p role="status">{feedback}</p>}
     {result?.kind==='workspace' && result.points && <><p>{result.points.length} predicted positions within the fitted pressure range. Select a position to use it as the target.</p>
       <select aria-label="Sampled tip positions" defaultValue="" onChange={e=>setTarget(e.target.value)}><option value="">Choose a sampled target</option>
@@ -193,5 +198,6 @@ export default function ArmExperiment({ guided=false }: {guided?:boolean}) {
     {result?.kind==='schedule' && <p>Predicted endpoint error {result.target_error_mm?.toFixed(2)} mm · final gauge pressures {result.samples?.at(-1)?.pressure_kpa.map(v=>v.toFixed(2)).join(', ')} kPa.</p>}
     {result?.kind==='reference' && <p>{result.converged?'Converged':'Unconverged'} reference solve · {result.comparison_error_mm===undefined ? result.reason : `reference to model gap ${result.comparison_error_mm.toFixed(2)} mm`}</p>}
     {result && <details><summary>Inspect saved values and assumptions</summary><pre className="arm-record-values">{JSON.stringify(result,null,2)}</pre></details>}
+    </div>
   </details>
 }

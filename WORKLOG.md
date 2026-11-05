@@ -12288,3 +12288,20 @@ one reserved load with an effective stiffness of 0.75 times nominal. The
 calibration recovered 0.75 from its five candidates. Held-out disagreement
 fell from 0.17950 mm to zero on the same mesh and generator. This checks the
 implementation and supplies no independent physical evidence.
+
+The full default gate at b82a595 completed all 18 groups: 2,697 passed, one
+Windows symlink-privilege skip, zero failures or errors. Evidence is under
+.solve-tier/v1-b82a595. Generated a source archive with the numerical pilot
+project, unpacked it separately, installed the locked Python dependencies in a
+fresh 3.12 environment and built the frontend from npm ci. The installed UI and
+health endpoint returned 200, all three saved pilot records loaded and its
+revision-bound tooling downloaded successfully. This verifies a fresh
+installation on the development machine.
+
+On the desktop app's narrow browser the prediction was originally below the
+visible controls. The guided form now uses the workbench's colors and spacing
+and scrolls to a completed or reopened result. Ran the production build, lint
+and complete frontend check again, then reopened the saved prediction in the
+browser and verified the numeric coordinates and centerline. Physical arm
+qualification, independent operator acceptance and separate slow/solve tiers
+remain outside this default-gate result.

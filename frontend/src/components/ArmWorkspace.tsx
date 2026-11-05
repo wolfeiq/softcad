@@ -31,7 +31,7 @@ export default function ArmWorkspace({setup}: {setup: FeatureNodeData}) {
         <button onClick={()=>useDocStore.getState().fitView()}>Fit model</button></div>
         <div className="viewport-wrap"><Viewport nominal={step!=='Simulate'}/></div><p className="workspace-view-hint">Drag to rotate · Scroll to zoom</p>
       </section>
-      <section className="workspace-controls"><h2>{step}</h2>
+      <section className="workspace-controls arm-controls"><h2>{step}</h2>
         {step==='Geometry' && geom && <PneumaticArmParams node={geom} setParam={(key,value,commit)=>setParam(geom.id,key,value,commit)}/>}
         {step==='Pressure & payload' && <ArmSetupParams guided node={setup} setParam={(key,value,commit)=>setParam(setup.id,key,value,commit)}/>}
         {step==='Simulate' && <><label>Solve tier <select value={quality} onChange={e=>setQuality(e.target.value as Quality)}>
