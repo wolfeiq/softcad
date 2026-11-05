@@ -12248,3 +12248,13 @@ endpoint check. See docs/V1_SCOPE.md for the three model errors and assumptions.
 The physics-informed model had the highest held-out error. #336 tracks the
 physical builds and independent evidence. The full default gate is tracked
 separately from these focused checks.
+
+## 2026-11-05 — Arm workbench acceptance follow-up
+
+Forward queries now return and plot the assumed centerline, anchored through
+the clamp to the fitted tip, with independent lateral and height scales.
+Fractional sample counts are refused. The full gate stopped in group 3 when
+a controlled os.replace failure in a gate test also affected its own pytest
+reporter. The reporter now keeps its own I/O references; running both
+failure-injection suites and the arm experiment tests under the actual
+reporter passed all 106 tests. The earlier gate remains incomplete.

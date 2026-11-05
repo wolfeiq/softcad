@@ -238,7 +238,7 @@ export default function App() {
       <ProjectJobStatus />
       <div className="workspace-arm-start">
         {armRoot && <button disabled={creating || busy || status!=='connected'} onClick={handleNewSwimmer}>+ New swimmer</button>}
-        <span>{armRoot ? 'Three-chamber arm · Change the geometry or set pressures, then open Solve & compare. Predictions are uncalibrated.' : 'Build a soft arm with three independent pressure chambers.'}</span>
+        <span>{armRoot ? 'Set chamber pressures, then open Simulate to inspect the structural result.' : 'Build a soft arm with three independent pressure chambers.'}</span>
         {armRoot && <button onClick={() => {
           useDocStore.getState().selectNode(armRoot.id); setWorkspace('advanced'); setAdvancedTab('parameters')
         }}>Set pressures &amp; payload</button>}

@@ -1212,9 +1212,13 @@ def _arm_experiment(project_id, body):
             return {**fit_models(plan, parent, body.parent_id, stiffness_scale=scale),
                     'calibration_id': calibration_id}
         if body.action == 'predict':
+            from ..arm_model import centerline
             inputs = body.inputs['loads']
+            tip = predict(parent, inputs)
             return {'kind':'prediction','model_id':body.parent_id,'inputs':inputs,
-                    'predicted_tip_mm':predict(parent, inputs),'evidence_source':parent['evidence_source']}
+                    'predicted_tip_mm':tip,'centerline_mm':centerline(parent,tip),
+                    'shape_basis':'Assumed quadratic transverse bending and uniform axial extension above the clamp. Only tip positions enter the fit.',
+                    'evidence_source':parent['evidence_source']}
         if body.action == 'workspace':
             from ..arm_model import workspace_points
             return workspace_points(parent, body.parent_id, float(body.inputs['payload_g']))
@@ -1225,8 +1229,11 @@ def _arm_experiment(project_id, body):
             if not model.get('plan_id'):
                 raise ValueError('Tracking requires a model linked to a frozen specimen plan.')
             return compare_tracking(record.arm_studies[model['plan_id']],parent,body.parent_id,body.csv)
+        steps = body.inputs['steps']
+        if type(steps) is not int:
+            raise ValueError('The number of schedule samples must be a whole number.')
         return position_plan(parent, body.parent_id, body.inputs['target_mm'], float(body.inputs['payload_g']),
-                             float(body.inputs['duration_s']), int(body.inputs['steps']))
+                             float(body.inputs['duration_s']), steps)
     except (ValueError, TypeError, OverflowError, KeyError, ArithmeticError) as exc:
         raise HTTPException(422, str(exc)) from exc
 

@@ -111,12 +111,16 @@ def test_frozen_plan_to_offline_control_archive_and_cold_reload(lab, monkeypatch
     target = predict(model['entry'],[2.,1.,3.,0])
     predicted = save('predict', model['id'], {'loads':[2.,1.,3.,0]})
     assert predicted.json()['entry']['predicted_tip_mm'] == target
+    line = predicted.json()['entry']['centerline_mm']
+    assert line[0] == [0.,0.,0.] and line[-1] == target
+    assert line[1][0:2] == [0.,0.] and line[1][2] > 0.
     workspace = save('workspace', model['id'], {'payload_g':0})
     assert workspace.status_code == 200, workspace.text
     assert len(workspace.json()['entry']['points']) == 125
     assert save('workspace',model['id'],{'payload_g':.5}).status_code == 422
     assert client.get(base+'/arm-studies/'+model['id']).json()['entry']['evaluation'][0]['trial']=='8'
     result = save('position',model['id'],{'target_mm':target,'payload_g':0,'duration_s':10,'steps':5})
+    assert save('position',model['id'],{'target_mm':target,'payload_g':0,'duration_s':10,'steps':2.5}).status_code == 422
     assert result.status_code==200,result.text
     schedule = result.json()['entry']
     assert schedule['target_error_mm']<.01 and len(schedule['samples'])==5

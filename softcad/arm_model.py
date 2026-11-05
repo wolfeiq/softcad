@@ -130,6 +130,17 @@ def _evaluate(model,u):
     return features(u[None],np.array(model['weights']),np.array(model['bias']))[0]@model['output']+model['origin']
 
 
+def centerline(model, tip):
+    """Kinematic reconstruction from the learned tip under the original shape ansatz."""
+    length = model['context']['dimensions']['length']
+    clamp = model['context']['dimensions']['end_cap'] / 2
+    fraction = np.linspace(0., 1., 21)
+    shape = np.column_stack([tip[0]*fraction**2, tip[1]*fraction**2,
+                             clamp + (tip[2]-clamp)*fraction])
+    # Preserve the actual fixed region between the base and clamp plane.
+    return [[0.,0.,0.], *shape.tolist()]
+
+
 def workspace_points(model, model_id, payload):
     """Sample an interpolated pressure grid at one payload. Preserve pressure-to-tip pairs."""
     import itertools

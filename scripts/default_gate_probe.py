@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 import os
+from json import dump as dump_report
+from os import replace as replace_report
 from pathlib import Path
-import tempfile
+from tempfile import mkstemp as report_tempfile
 import time
 
 import pytest
@@ -12,15 +14,17 @@ import pytest
 
 def _write(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix=path.name + ".", dir=path.parent)
+    # Tests inject I/O failures into shared stdlib modules. Evidence must
+    # still report the test call before pytest tears those fixtures down.
+    fd, name = report_tempfile(prefix=path.name + ".", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(value, stream, indent=2, sort_keys=True, allow_nan=False)
+            dump_report(value, stream, indent=2, sort_keys=True, allow_nan=False)
             stream.flush()
             os.fsync(stream.fileno())
         for attempt in range(7):
             try:
-                os.replace(name, path)
+                replace_report(name, path)
                 break
             except PermissionError as exc:
                 if getattr(exc, "winerror", None) not in (5, 32) or attempt == 6:

@@ -9,7 +9,8 @@ type Result = { kind: Kind; settled?: unknown[]; excluded?: unknown[]; pinn?: { 
   target_error_mm?: number; predicted_tip_mm?: number[]; samples?: { pressure_kpa: number[] }[]; reason?: string;
   comparison_error_mm?: number; converged?: boolean; stiffness_scale?: number; at_search_boundary?: boolean;
   held_out_fitted?: { error_mm:number }[]; rms_mm?: number; final_target_error_mm?: number;
-  evaluation?: {observed_tip_mm:number[]}[]; points?: { pressure_kpa:number[]; tip_mm:number[] }[] }
+  evaluation?: {observed_tip_mm:number[]}[]; points?: { pressure_kpa:number[]; tip_mm:number[] }[];
+  centerline_mm?: number[][] }
 const planFields = [
   ['owner','Experiment owner'], ['fixture_id','Fixture ID'], ['material_batch','Material batch'],
   ['calibration_specimens','Calibration specimen IDs, comma-separated'], ['held_out_specimens','Held-out specimen IDs, comma-separated'],
@@ -22,6 +23,20 @@ function numbers(value: string) {
   const tokens = value.split(',').map(s => s.trim())
   if (tokens.length !== 3 || tokens.some(s => !s || !Number.isFinite(Number(s)))) throw new Error('Enter three comma-separated numbers.')
   return tokens.map(Number)
+}
+
+function CenterlinePlot({points}: {points:number[][]}) {
+  const lateral = Math.max(.001,...points.flatMap(p=>[Math.abs(p[0]),Math.abs(p[1])]))
+  const height = Math.max(.001,...points.map(p=>Math.abs(p[2])))
+  const profile = (axis:number) => points.map(p=>`${125+90*p[axis]/lateral},${135-115*p[2]/height}`).join(' ')
+  return <figure><figcaption>Estimated centerline · X in blue, Y in orange</figcaption>
+    <svg viewBox="0 0 250 155" role="img" aria-label="Lateral position against height above the base">
+      <path d="M35 135 H215 M125 135 V20" fill="none" stroke="currentColor" opacity=".4"/>
+      <polyline points={profile(0)} fill="none" stroke="#438ad6" strokeWidth="2"/>
+      <polyline points={profile(1)} fill="none" stroke="#de7c41" strokeDasharray="4 2" strokeWidth="2"/>
+    </svg>
+    <small>Lateral range ±{lateral.toPrecision(3)} mm · height {height.toFixed(2)} mm. The axes use separate scales. Bending between the measured tip and fixed base follows the assumed beam shape.</small>
+  </figure>
 }
 
 export default function ArmExperiment({ guided=false }: {guided?:boolean}) {
@@ -170,6 +185,7 @@ export default function ArmExperiment({ guided=false }: {guided?:boolean}) {
       {result.points.map((p,i)=><option key={i} value={p.tip_mm.join(', ')}>{p.tip_mm.map(v=>v.toFixed(3)).join(', ')} mm · {p.pressure_kpa.map(v=>v.toFixed(2)).join(', ')} kPa</option>)}</select></>}
     {result?.kind==='tracking' && <p>Measured tracking RMS {result.rms_mm?.toFixed(3)} mm · final distance to target {result.final_target_error_mm?.toFixed(3)} mm.</p>}
     {result?.kind==='prediction' && <p>Predicted tip X, Y, Z · {result.predicted_tip_mm?.map(v=>v.toFixed(3)).join(', ')} mm.</p>}
+    {result?.kind==='prediction' && result.centerline_mm && <CenterlinePlot points={result.centerline_mm}/>}
     {result?.kind==='calibration' && <p>Fitted stiffness {result.stiffness_scale}× nominal. Held-out tip errors (mm) · {result.held_out_fitted?.map(v=>v.error_mm.toFixed(2)).join(', ')}. {result.at_search_boundary && 'The best scale is at the search boundary.'}</p>}
     {result?.kind==='observations' && <p>{result.settled?.length} settled trials · {result.excluded?.length} excluded. Reasons are saved with the data.</p>}
     {result?.kind==='model' && <p>Held-out RMS tip error (mm) · physics-informed {result.pinn?.rms_mm.toFixed(2)}, beam {result.reduced_beam?.rms_mm.toFixed(2)}, data-only {result.data_only?.rms_mm.toFixed(2)}. {result.held_out_tolerances_met==null?'Numerical reference comparison.':`Frozen specimen error and support checks ${result.held_out_tolerances_met?'passed':'failed'}.`}</p>}
