@@ -59,7 +59,12 @@ def _bcs():
 
 
 def _assembled():
-    mesh = tetrahedralize(_beam(), resolution=4)
+    # Freeze the original sampled grid as well as its golden energy.
+    # Recovered by running tight_bounds and _auto_bounds from 054e4d1^.
+    # Today's authored box enclosure has a different volume.
+    bounds = ([-30.28368794326241, -5.0476190476190474, -5.0476190476190474],
+              [30.283687943262404, 5.047619047619044, 5.047619047619044])
+    mesh = tetrahedralize(_beam(), resolution=4, bounds=bounds)
     return mesh, tier2._assemble(mesh, _bcs(), "neo_hookean", None, tier2.DEFAULT_POISSON)
 
 

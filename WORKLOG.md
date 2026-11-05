@@ -12258,3 +12258,12 @@ a controlled os.replace failure in a gate test also affected its own pytest
 reporter. The reporter now keeps its own I/O references; running both
 failure-injection suites and the arm experiment tests under the actual
 reporter passed all 106 tests. The earlier gate remains incomplete.
+
+The next default gate reached group 5 and found two historical beam energy
+regressions. The authored bounds introduced in f2bce29 changed the meshed
+volume. Running both original bounds functions from 054e4d1^ and using that
+mesh with the current solver reproduced the original 1.8555026944595577e-05 J
+exactly. The folded case likewise distinguishes 22164.275563732204 J from
+22164.275563732208 J for the two summation orders. The test now freezes those
+original extents. Both original assertions pass without changing solver
+arithmetic, tolerance or expected energy.
