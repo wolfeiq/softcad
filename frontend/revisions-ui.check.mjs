@@ -118,8 +118,8 @@ function appPanelKeys(mutate) {
   } }).outputText)(dependencies, exports)
   const render = () => { index = 0; return exports.default() }
   const inspect = tree => {
-    const body = find(tree, 'div', item => item.props.className === 'workspace-body')
-    const siblings = body.props.children.filter(child => child && typeof child === 'object')
+    const records = find(tree, 'div', item => item.props.className === 'workspace-records-grid')
+    const siblings = records.props.children.filter(child => child && typeof child === 'object')
     const brief = siblings.filter(child => child.type === components.DesignBriefPanel)
     const history = siblings.filter(child => child.type === components.RevisionHistoryPanel)
     assert.equal(brief.length, 1, 'App must expose one brief panel in the shared workspace')

@@ -470,8 +470,8 @@ await check('modern reports missing input identity require rerun while legacy li
 function appPanels(mutate) {
   const host = harness(state(), {}, mutate, true)
   const inspect = () => {
-    const body = find(host.tree(), 'div', item => item.props.className === 'workspace-body')
-    const siblings = body.props.children.filter(item => item && typeof item === 'object')
+    const records = find(host.tree(), 'div', item => item.props.className === 'workspace-records-grid')
+    const siblings = records.props.children.filter(item => item && typeof item === 'object')
     const panels = ['DesignBriefPanel', 'RevisionHistoryPanel', 'VariantPanel', 'MaterialBatchPanel'].map(name => {
       const matches = siblings.filter(item => item.type === host.components[name])
       assert.equal(matches.length, 1, `App must retain one shared ${name}`)

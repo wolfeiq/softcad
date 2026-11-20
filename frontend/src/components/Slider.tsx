@@ -19,6 +19,7 @@ export default function Slider({ label, value, min, max, step = 0.1, onChange }:
       <span className="slider-label">{label}</span>
       <input
         type="range"
+        aria-label={label}
         min={min}
         max={max}
         step={step}
@@ -29,9 +30,15 @@ export default function Slider({ label, value, min, max, step = 0.1, onChange }:
           onChange(v, false)
         }}
         onPointerUp={(e) => onChange(parseFloat((e.target as HTMLInputElement).value), true)}
+        onKeyUp={(e) => {
+          if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {
+            onChange(parseFloat(e.currentTarget.value), true)
+          }
+        }}
       />
       <input
         type="number"
+        aria-label={`${label} value`}
         className="slider-number"
         min={min}
         max={max}

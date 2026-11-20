@@ -1465,12 +1465,12 @@ function ArmCrossSection({ arm }: { arm: FeatureNodeData }) {
   const radius = Number(arm.params.radius ?? 15)
   const scale = 55 / radius
   return <figure className="arm-section"><svg viewBox="0 0 130 130" role="img" aria-label="Nominal cross section viewed from the tip. Chamber one is on the right, two upper left and three lower left.">
-    <circle cx="65" cy="65" r="55" fill="#4f817c" stroke="#c2e9dd" />
+    <circle cx="65" cy="65" r="55" fill="#f8d9b5" stroke="#bb7840" />
     {[0, 1, 2].map(i => {
       const theta = i * 2 * Math.PI / 3, offset = Number(arm.params.chamber_offset ?? 8) * scale
       const x = 65 + offset * Math.cos(theta), y = 65 - offset * Math.sin(theta)
-      return <g key={i}><circle cx={x} cy={y} r={Number(arm.params.chamber_radius ?? 3.5) * scale} fill="#132731" stroke="#a6e9d4" />
-        <text x={x} y={y} fill="white" dominantBaseline="central" textAnchor="middle" fontSize="11">{i + 1}</text></g>
+      return <g key={i}><circle cx={x} cy={y} r={Number(arm.params.chamber_radius ?? 3.5) * scale} fill="#fffefa" stroke="#bb7840" />
+        <text x={x} y={y} fill="#24231f" dominantBaseline="central" textAnchor="middle" fontSize="11">{i + 1}</text></g>
     })}
   </svg><figcaption>View from tip · +X right, +Y up<br />Body Ø {2 * radius} mm · chamber Ø {2 * Number(arm.params.chamber_radius ?? 3.5)} mm</figcaption></figure>
 }
@@ -1483,7 +1483,7 @@ export function PneumaticArmParams({ node, setParam }: { node: FeatureNodeData; 
   ]
   return <>
     <ArmCrossSection arm={node} />
-    <p className="param-note">Three closed chambers at 0°, 120° and 240° around +Z. The base is at Z = 0. Select Arm pressures, clamp and payload to actuate them independently.</p>
+    <p className="param-note">Three sealed chambers around +Z, spaced 120° apart. The base is at Z = 0.</p>
     {fields.map(([key, label, fallback, max]) => <Slider key={key} label={label} value={(node.params[key] as number) ?? fallback}
       min={0.1} max={max} onChange={(v, c) => setParam(key, v, c)} />)}
     <p className="param-note warn">Uncalibrated starter geometry. No ports, fiber reinforcement or manufacturing allowance are included. A coarse preview can hide small chambers; resolve all walls before interpreting simulation.</p>
@@ -1505,8 +1505,8 @@ export function ArmSetupParams({ node, setParam, guided=false }: { node: Feature
       onChange={(v, c) => setParam('payload_g', v, c)} />
     <Slider label="gravity (m/s²)" value={(node.params.gravity as number) ?? 9.81} min={0} max={20} step={0.01}
       onChange={(v, c) => setParam('gravity', v, c)} />
-    <p className="param-note warn">Gravity and payload act along −Z. Pressure ranges are editor controls, not safe operating limits. Structural solves are exploratory: no measured arm calibration, validated pressure envelope, PINN or controller is supplied yet.</p>
-    <p className="param-note">Start at zero pressure, then change one chamber at a time. Open Solve &amp; compare for the structural solver. A rejected chamber mesh or an unconverged solve cannot support a positioning prediction.</p>
+    <p className="param-note warn">Gravity and payload act along −Z. Pressure ranges are editor controls, not safe operating limits. Physical calibration and a validated pressure envelope are still required. Fast models and positioning schedules are experimental.</p>
+    <p className="param-note">Start at zero pressure, then change one chamber at a time. {guided ? 'Open Simulate for the structural solver.' : 'Open Solve & compare for the structural solver.'} A rejected chamber mesh or an unconverged solve cannot support a positioning prediction.</p>
     {!guided && <ArmBench />}
   </>
 }

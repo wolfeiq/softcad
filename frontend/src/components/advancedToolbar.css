@@ -3,9 +3,9 @@
   padding: 12px 16px;
   max-height: 46vh;
   overflow-y: auto;
-  background: #10202c;
-  border-bottom: 1px solid #2a404e;
-  color: #e4edf1;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
   font-size: 14px;
   line-height: 1.45;
 }
@@ -28,7 +28,7 @@
 
 .advanced-toolbar .advanced-toolbar-hint {
   margin: 0 0 10px;
-  color: #a8bdc9;
+  color: var(--muted);
 }
 
 .advanced-toolbar .advanced-command-groups {
@@ -39,14 +39,14 @@
 
 .advanced-toolbar .advanced-command-group {
   min-width: 0;
-  border: 1px solid #314855;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: #142632;
+  background: var(--surface);
 }
 
 .advanced-toolbar .advanced-command-group[open] {
   grid-column: 1 / -1;
-  border-color: #83e3c0;
+  border-color: var(--border);
 }
 
 .advanced-toolbar .advanced-command-group > summary {
@@ -56,18 +56,18 @@
 }
 
 .advanced-toolbar .advanced-command-group > summary::marker {
-  color: #83e3c0;
+  color: var(--muted);
 }
 
 .advanced-toolbar .advanced-command-group > summary span {
   display: block;
   padding-left: 15px;
-  color: #a8bdc9;
+  color: var(--muted);
   font-weight: 400;
 }
 
 .advanced-toolbar .advanced-command-group[open] > summary {
-  border-bottom: 1px solid #314855;
+  border-bottom: 1px solid var(--border);
 }
 
 .advanced-toolbar .advanced-command-content {
@@ -88,7 +88,7 @@
 .advanced-toolbar .advanced-command-row + .advanced-command-row {
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid #293e4c;
+  border-top: 1px solid var(--border);
 }
 
 .advanced-toolbar .advanced-control-label {
@@ -97,7 +97,7 @@
   gap: 5px;
   min-width: 0;
   max-width: 100%;
-  color: #bdd0da;
+  color: var(--muted);
 }
 
 .advanced-toolbar .advanced-solve-tier {
@@ -106,24 +106,24 @@
 
 .advanced-toolbar .advanced-row-label {
   flex-basis: 100%;
-  color: #bdd0da;
+  color: var(--muted);
 }
 
 .advanced-toolbar .advanced-group-help {
   margin: 0 0 12px;
-  color: #bdd0da;
+  color: var(--muted);
 }
 
 .advanced-toolbar .simulation-preflight {
   margin: 0 0 12px;
   padding: 10px 12px;
-  border: 1px solid #526878;
+  border: 1px solid var(--warning);
   border-radius: 6px;
-  background: #1a2b37;
-  color: #d3e0e8;
+  background: var(--warning-soft);
+  color: var(--warning);
   overflow-wrap: anywhere;
 }
-.advanced-toolbar .simulation-preflight.warning { border-color: #ad8749; background: #302a20; }
+.advanced-toolbar .simulation-preflight.warning { border-color: var(--warning); background: var(--warning-soft); }
 .advanced-toolbar .simulation-preflight p, .advanced-toolbar .simulation-preflight ul { margin: 6px 0; }
 .advanced-toolbar .simulation-preflight ul { padding-left: 22px; }
 .advanced-toolbar .simulation-preflight summary { cursor: pointer; }
@@ -134,10 +134,10 @@
   min-width: 0;
   max-width: 100%;
   padding: 7px 10px;
-  border: 1px solid #3b5665;
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: #1d3341;
-  color: #e4edf1;
+  background: var(--surface);
+  color: var(--text);
   font: inherit;
 }
 
@@ -146,14 +146,14 @@
 }
 
 .toolbar.advanced-toolbar button:hover:not(:disabled) {
-  background: #294858;
-  border-color: #83e3c0;
+  background: var(--surface-hover);
+  border-color: var(--border);
 }
 
 .toolbar.advanced-toolbar button.active {
-  color: #a6f3d8;
-  border-color: #83e3c0;
-  background: #1a403b;
+  color: var(--muted);
+  border-color: var(--accent);
+  background: var(--surface);
 }
 
 .toolbar.advanced-toolbar button:disabled,
@@ -163,7 +163,7 @@
 }
 
 .advanced-toolbar :is(button, select, summary):focus-visible {
-  outline: 2px solid #83e3c0;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 
@@ -189,7 +189,7 @@
 
 .advanced-toolbar .envelope-strip {
   flex-basis: 100%;
-  color: #bdd0da;
+  color: var(--muted);
 }
 
 .advanced-toolbar .envelope-strip summary,
@@ -202,7 +202,7 @@
   white-space: normal;
   overflow-wrap: anywhere;
   font-size: 14px;
-  background: #1d3341;
+  background: var(--surface);
 }
 
 .advanced-toolbar .advanced-visually-hidden {

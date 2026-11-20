@@ -249,7 +249,7 @@ function MeshView({ nominal = false }: { nominal?: boolean }) {
           take effect. */}
       <meshStandardMaterial
         key={showStiffness ? 'stiffness' : 'solid'}
-        color={showStiffness ? '#ffffff' : '#7fa8c9'}
+        color={showStiffness ? '#ffffff' : '#e7a36b'}
         vertexColors={showStiffness}
         side={THREE.DoubleSide}
         roughness={0.5}
@@ -759,7 +759,7 @@ export default function Viewport({ nominal = false }: { nominal?: boolean }) {
         camera.lookAt(0, 0, 10)
       }}
     >
-      <color attach="background" args={['#1b1e24']} />
+      <color attach="background" args={['#eeede7']} />
       <ambientLight intensity={0.6} />
       <directionalLight position={[50, -30, 80]} intensity={1.0} castShadow />
       <directionalLight position={[-40, 30, 20]} intensity={0.3} />
@@ -767,8 +767,8 @@ export default function Viewport({ nominal = false }: { nominal?: boolean }) {
           the Z-up ground plane. */}
       <Grid
         args={[200, 200]}
-        cellColor="#3a3f4a"
-        sectionColor="#565d6b"
+        cellColor="#dedcd3"
+        sectionColor="#bdbab0"
         fadeDistance={250}
         infiniteGrid
         rotation={[Math.PI / 2, 0, 0]}

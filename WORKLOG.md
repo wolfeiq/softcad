@@ -12315,3 +12315,42 @@ with displayed tip (0.00, 0.00, 89.45) mm and two visible solver warnings.
 The source handoff build/softcad-arm-v1-preview.zip includes the pilot and
 matching bench, tooling and experiment exports. The independent specimen
 and physical release gates remain open under #336.
+
+## 2026-11-20 — warm product UI and landing-page walkthrough
+
+Applied the supplied visual direction to the product with locally bundled Inter,
+warm off-white surfaces, charcoal actions and orange accents. Shared CSS tokens
+cover the guided arm, swimmer, advanced CAD, fabrication and records panels.
+The font's OFL notice ships in the built public assets.
+
+The arm workspace has five direct stage controls, next/back actions, a larger
+model view, compact inputs and a displacement legend alongside simulated results.
+Fabricate puts tooling settings and the mold/core download first. Project records
+are grouped beneath the workspace with their existing project-scoped component
+keys. The shared-panel regressions now inspect that records container and retain
+their duplicate-key, project switching and mutation checks. Advanced CAD, swimmer,
+revision, variant, materials, experiment and export entry points are accessible.
+
+Fixed keyboard slider commits and labeled both slider and numeric inputs. In the
+browser, changing arm length from 90 to 90.1 mm with ArrowRight survived reload,
+and Undo restored 90 mm. The separate demo project is pneumatic arm 2,
+3321b8eeefad. Its 1/0/0 kPa case, zero payload and default gravity converged in
+8 iterations on the coarse reference mesh. The displayed tip was
+(-0.05, 0.00, 89.45) mm with 0.56 mm peak displacement and two solver warnings.
+The actual tooling download passed ZIP integrity checking and contained six STLs,
+project/tooling JSON, BOM and assembly instructions. Physical qualification remains
+an open v1 acceptance gate.
+
+Verification covered the 1440 x 1000 desktop and 390 x 844 mobile layouts,
+keyboard input, persistence, undo, stage navigation, advanced shape controls and
+the swimmer flotation setup. Mobile document width matched the 390 px viewport.
+The production build, lint and complete frontend regression checks pass. The
+existing bundle-size advisory is still emitted by Vite. Production dependency
+audit reported zero vulnerabilities after adding Inter.
+
+Created build/ui-demo/softcad-walkthrough.mp4, a 25-second silent draft assembled
+from five real product screenshots, with fades between stages. It shows the
+computed numerical case and an empty measurement import workflow. The file is
+1440 x 1000 at 24 fps, about 0.77 MB, and passed a complete decode check. Screenshot
+sources and a mobile check are in the same directory. This is a screenshot
+walkthrough; live cursor recording and physical test footage are future demo work.

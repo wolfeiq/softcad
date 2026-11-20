@@ -37,20 +37,20 @@ export default function ArmBench({ guided=false }: {guided?: boolean}) {
   }
   const tip = prediction?.tip
   return <section aria-label="Arm tip and bench comparison">
-    <h3>Compare with a specimen</h3>
-    {tip?.status === 'computed' && prediction ? <p>Predicted tip (X, Y, Z): <strong>{tip.predicted_mm.map(x => x.toFixed(2)).join(', ')} mm</strong><br />
-      {prediction.quality} · {prediction.converged ? 'solver converged' : 'not converged'} · uncalibrated. {tip.basis}</p>
-      : <p>{tip?.status === 'unavailable' ? tip.reason : 'Run a structural solve to include a predicted tip position. You can prepare a bench packet before solving.'}</p>}
-    <button disabled={!ready} onClick={() => download()}>Download specimen protocol &amp; bench packet</button>
-    <p className="param-note">Includes the design revision, load case, any current prediction, an unfilled test plan and blank specimen and measurement sheets.</p>
-    <details open={guided || undefined}><summary>Make the reference specimen</summary>
+    <details open={guided || undefined}><summary>Molds, cores &amp; fixture</summary>
       <p>Cast an unreinforced body on three removable cores and bond a separately cast inlet cap. Check fit and sealing on your process.</p>
       <label>Inlet bore radius (mm) <input type="number" min=".25" step=".05" value={port} onChange={e => setPort(e.target.value)} /></label>
       <label>Radial key clearance (mm) <input type="number" min=".05" max="1" step=".05" value={clearance} onChange={e => setClearance(e.target.value)} /></label>
       {changed && <button disabled={!ready || setup?.type!=='ArmSetup' || !(Number(port)>=.25 && Number(clearance)>=.05 && Number(clearance)<=1)}
         onClick={()=>setup && useDocStore.getState().setParam(setup.id,'tooling',{port_radius_mm:Number(port),radial_clearance_mm:Number(clearance)},true)}>Save tooling dimensions</button>}
-      <button disabled={!ready || changed} onClick={() => download(true)}>Download mold, cores and fixture</button>
+      <button className={guided ? 'product-primary' : undefined} disabled={!ready || changed} onClick={() => download(true)}>Download mold, cores and fixture</button>
     </details>
+    <h3>Prepare the bench test</h3>
+    {tip?.status === 'computed' && prediction ? <p>Predicted tip (X, Y, Z): <strong>{tip.predicted_mm.map(x => x.toFixed(2)).join(', ')} mm</strong><br />
+      {prediction.quality} · {prediction.converged ? 'solver converged' : 'not converged'} · uncalibrated. {tip.basis}</p>
+      : <p>{tip?.status === 'unavailable' ? tip.reason : 'Run a structural solve to include a predicted tip position. You can prepare a bench packet before solving.'}</p>}
+    <button disabled={!ready} onClick={() => download()}>Download specimen protocol &amp; bench packet</button>
+    <p className="param-note">Includes the design revision, load case, any current prediction, an unfilled test plan and blank specimen and measurement sheets.</p>
     {error && <p role="alert" className="param-note warn">{error}</p>}
     {!guided && <ArmExperiment />}
   </section>

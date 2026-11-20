@@ -1,14 +1,14 @@
-.shell-authoring { min-width: 0; margin: 14px 0; padding: 12px; border: 1px solid #3b5665; border-radius: 7px; background: #162a35; color: #d5e5ed; }
-.shell-explanation { margin: 8px 0; color: #b1c8d5; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.shell-authoring { min-width: 0; margin: 14px 0; padding: 12px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text); }
+.shell-explanation { margin: 8px 0; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .shell-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 12px 0; }
 .shell-controls label { display: grid; gap: 5px; min-width: 0; font-size: 12px; }
-.shell-controls input, .shell-controls select { box-sizing: border-box; min-width: 0; max-width: 100%; padding: 8px; border: 1px solid #47606e; border-radius: 5px; background: #10212c; color: #e2edf1; font: inherit; }
+.shell-controls input, .shell-controls select { box-sizing: border-box; min-width: 0; max-width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font: inherit; }
 .shell-controls input { width: 170px; }
-.shell-authoring button { padding: 8px 10px; border: 1px solid #638774; border-radius: 5px; background: #254437; color: #d2f1e4; font: inherit; }
+.shell-authoring button { padding: 8px 10px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font: inherit; }
 .shell-authoring :is(input, select, button):disabled { opacity: .5; cursor: not-allowed; }
-.shell-error { color: #ffd29c; font-size: 12px; line-height: 1.5; margin: 8px 0; }
+.shell-error { color: var(--danger); font-size: 12px; line-height: 1.5; margin: 8px 0; }
 .pattern-vector { min-width: 0; font-size: 12px; }
 .pattern-vector .shell-controls { margin: 5px 0 0; }
 .pattern-vector input { width: 90px; }
-.pattern-parameter { padding: 6px 0; border-top: 1px solid #3b5665; }
+.pattern-parameter { padding: 6px 0; border-top: 1px solid var(--border); }
 .shell-authoring > button + button { margin-left: 8px; }

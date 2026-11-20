@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import './App.css'
 import './workspace.css'
+import './productTheme.css'
 import { createProject, listProjects } from './api'
 import { projectBusy, useDocStore } from './store'
 import type { ProjectSummary } from './types'
@@ -197,7 +198,7 @@ export default function App() {
   return (
     <div className={`app workspace-app workspace-${workspace}`}>
       <header className="workspace-header">
-        <a className="workspace-brand" href="#" onClick={(event) => { event.preventDefault(); setWorkspace('guided'); setStep('model') }} aria-label="Softcad home"><span aria-hidden="true">◈</span> softcad</a>
+        <a className="workspace-brand" href="#" onClick={(event) => { event.preventDefault(); setWorkspace('guided'); setStep('model') }} aria-label="Softcad home"><span aria-hidden="true">✳</span> softcad</a>
         <label className="workspace-project"><span className="sr-only">Project</span>
           <select aria-label="Project" value={projectId ?? selectedProject ?? ''} disabled={creating || !projects.length} onChange={(event) => handleSwitchProject(event.target.value)}>
             {!projects.length && <option value="">Loading projects…</option>}
@@ -208,6 +209,7 @@ export default function App() {
           <button onClick={undo} disabled={status !== 'connected' || busy} title="Undo the last model edit">Undo</button>
           <button onClick={redo} disabled={status !== 'connected' || busy} title="Redo a model edit">Redo</button>
         </div>
+        <span className={`workspace-connection-label connection-${status}`} role="status"><span aria-hidden="true" />{status === 'connected' ? 'Connected' : status === 'connecting' ? 'Connecting' : 'Disconnected'}</span>
         <button className="workspace-help-toggle" aria-expanded={help} aria-controls="workspace-help" onClick={() => setHelp(!help)}>How to use</button>
         <button className="workspace-mode" onClick={() => setWorkspace(workspace === 'guided' ? 'advanced' : 'guided')}>{workspace === 'guided' ? 'All tools / Advanced CAD' : 'Guided workspace'}</button>
       </header>
@@ -256,10 +258,6 @@ export default function App() {
           <p>The guided checks cover static flotation. They do not simulate swimming or predict speed. Use Advanced CAD for custom geometry, loads and structural solves.</p>
           </>}
         </aside>}
-        {!unavailableProject && <DesignBriefPanel key={`brief:${projectId ?? selectedProject ?? 'none'}`} />}
-        {!unavailableProject && <RevisionHistoryPanel key={`revisions:${projectId ?? selectedProject ?? 'none'}`} />}
-        {!unavailableProject && <VariantPanel key={`variants:${projectId ?? selectedProject ?? 'none'}`} />}
-        {!unavailableProject && <MaterialBatchPanel key={`materials:${projectId ?? selectedProject ?? 'none'}`} />}
         {workspace === 'guided' && armRoot && <ArmWorkspace key={projectId} setup={armRoot}/>}
         {workspace === 'guided' && !armRoot && <>
           <section className="workspace-intro"><div><p className="workspace-eyebrow">SWIMMER DESIGN</p><h1>Build a body. See how it floats.</h1><p>Start with a hollow hull and tail, then check it in water.</p></div><button className="workspace-new-swimmer" disabled={creating || busy || status !== 'connected'} title="Create a separate swimmer project; keep this design saved" onClick={handleNewSwimmer}>{creating ? 'Creating…' : '+ New swimmer'}</button></section>
@@ -299,6 +297,15 @@ export default function App() {
           </main>
         </div>
         {workspace === 'advanced' && errorMessage && <p className="workspace-error" role="alert">{errorMessage}</p>}
+        {!unavailableProject && <section className="workspace-records" aria-label="Project records">
+          <h2>Project records</h2>
+          <div className="workspace-records-grid">
+            <DesignBriefPanel key={`brief:${projectId ?? selectedProject ?? 'none'}`} />
+            <RevisionHistoryPanel key={`revisions:${projectId ?? selectedProject ?? 'none'}`} />
+            <VariantPanel key={`variants:${projectId ?? selectedProject ?? 'none'}`} />
+            <MaterialBatchPanel key={`materials:${projectId ?? selectedProject ?? 'none'}`} />
+          </div>
+        </section>}
       </div>
     </div>
   )

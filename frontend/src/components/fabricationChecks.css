@@ -1,16 +1,16 @@
 .fabrication-checks {
-  color: #dce6ee;
+  color: var(--text);
   font-size: 13px;
   line-height: 1.55;
 }
 .fabrication-checks section {
   margin-top: 20px;
   padding-top: 16px;
-  border-top: 1px solid #34404d;
+  border-top: 1px solid var(--border);
 }
 .fabrication-checks h3 {
   margin: 0 0 9px;
-  color: #f0f5f8;
+  color: var(--text);
   font-size: 15px;
   font-weight: 650;
 }
@@ -20,44 +20,44 @@
   gap: 6px;
   margin: 12px 0;
 }
-.fabrication-checks label > span { color: #e3ebf1; }
-.fabrication-checks small, .fabrication-checks-hint { color: #aebbc8; }
+.fabrication-checks label > span { color: var(--text); }
+.fabrication-checks small, .fabrication-checks-hint { color: var(--muted); }
 .fabrication-checks input, .fabrication-checks select {
   width: 100%;
   min-width: 0;
   min-height: 38px;
   padding: 8px 10px;
-  border: 1px solid #425266;
+  border: 1px solid var(--border);
   border-radius: 6px;
-  color: #edf3f6;
-  background: #182430;
+  color: var(--text);
+  background: var(--surface);
   font: inherit;
 }
-.fabrication-checks input::placeholder { color: #95a5b6; }
+.fabrication-checks input::placeholder { color: var(--muted); }
 .fabrication-checks input:focus-visible, .fabrication-checks select:focus-visible,
 .fabrication-checks button:focus-visible, .fabrication-checks summary:focus-visible {
-  outline: 2px solid #83e3c0;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.fabrication-checks summary { padding: 6px 0; color: #bfcfda; cursor: pointer; }
-.fabrication-checks details p { color: #aebbc8; }
+.fabrication-checks summary { padding: 6px 0; color: var(--muted); cursor: pointer; }
+.fabrication-checks details p { color: var(--muted); }
 .fabrication-checks .export-button { min-height: 40px; font-size: 13px; line-height: 1.4; }
 .fabrication-checks-result {
   margin: 12px 0;
   padding: 12px;
-  border: 1px solid #3a4b5a;
+  border: 1px solid var(--border);
   border-radius: 7px;
-  background: #172631;
+  background: var(--surface);
   overflow-wrap: anywhere;
 }
-.fabrication-checks-result.warning { border-color: #8b7048; background: #30291f; }
+.fabrication-checks-result.warning { border-color: var(--warning); background: var(--warning-soft); }
 .fabrication-checks-result strong { font-size: 14px; }
 .fabrication-checks-result dl { margin: 12px 0; }
 .fabrication-checks-result dl > div { margin: 8px 0; }
-.fabrication-checks-result dt { color: #aebfcc; font-size: 12px; }
+.fabrication-checks-result dt { color: var(--muted); font-size: 12px; }
 .fabrication-checks-result dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
 .fabrication-checks-result p { margin-bottom: 0; }
-.fabrication-checks-error { padding: 10px; color: #ffcabf; background: #402824; border-radius: 6px; }
+.fabrication-checks-error { padding: 10px; color: var(--danger); background: var(--danger-soft); border-radius: 6px; }
 .mold-recipe code { overflow-wrap: anywhere; }
 .mold-recipe .mold-compensation-toggle { display: inline-flex; align-items: center; gap: 8px; }
 .mold-recipe .mold-compensation-toggle input[type='checkbox'] {
@@ -68,7 +68,7 @@
   padding: 0;
   flex: 0 0 16px;
 }
-.mold-recipe .mold-pin { border: 1px solid #425266; border-radius: 6px; margin: 12px 0; padding: 10px; }
+.mold-recipe .mold-pin { border: 1px solid var(--border); border-radius: 6px; margin: 12px 0; padding: 10px; }
 .mold-recipe .mold-pin legend { padding: 0 6px; }
 .dlp-calibration textarea {
   box-sizing: border-box;
@@ -76,17 +76,17 @@
   min-width: 0;
   resize: vertical;
   padding: 8px 10px;
-  border: 1px solid #425266;
+  border: 1px solid var(--border);
   border-radius: 6px;
-  color: #edf3f6;
-  background: #182430;
+  color: var(--text);
+  background: var(--surface);
   font: inherit;
 }
-.dlp-calibration textarea:focus-visible { outline: 2px solid #83e3c0; outline-offset: 2px; }
+.dlp-calibration textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .dlp-calibration .mold-compensation-toggle { display: inline-flex; align-items: center; gap: 8px; }
 .dlp-calibration .mold-compensation-toggle input[type='checkbox'] {
   width: 16px; height: 16px; min-height: 16px; margin: 0; padding: 0; flex: 0 0 16px;
 }
 .dlp-calibration code { overflow-wrap: anywhere; }
 .dlp-calibration table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.dlp-calibration td, .dlp-calibration th { padding: 4px 6px; border-bottom: 1px solid #34404d; text-align: right; }
+.dlp-calibration td, .dlp-calibration th { padding: 4px 6px; border-bottom: 1px solid var(--border); text-align: right; }

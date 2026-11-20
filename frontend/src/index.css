@@ -1,3 +1,26 @@
+:root {
+  font-family: 'Inter Variable', Inter, sans-serif;
+  color-scheme: light;
+  --page: #f5f4f0;
+  --surface: #fffefa;
+  --surface-soft: #eeede7;
+  --surface-hover: #e8e6df;
+  --text: #24231f;
+  --muted: #66665e;
+  --border: #dcdad2;
+  --border-strong: #b4b1a7;
+  --accent: #ef7d0b;
+  --accent-ink: #a44b00;
+  --accent-soft: #fff0df;
+  --success: #386349;
+  --success-soft: #e9f2eb;
+  --warning: #805217;
+  --warning-soft: #fff4df;
+  --danger: #b23c30;
+  --danger-soft: #fff0ec;
+  --overlay: rgb(255 254 250 / 95%);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -12,5 +35,7 @@ body,
 }
 
 body {
-  font: 14px/1.4 -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font: 14px/1.5 'Inter Variable', Inter, sans-serif;
+  background: var(--page);
+  color: var(--text);
 }
