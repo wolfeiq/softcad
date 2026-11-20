@@ -12354,3 +12354,11 @@ computed numerical case and an empty measurement import workflow. The file is
 1440 x 1000 at 24 fps, about 0.77 MB, and passed a complete decode check. Screenshot
 sources and a mobile check are in the same directory. This is a screenshot
 walkthrough; live cursor recording and physical test footage are future demo work.
+
+## 2026-11-20 — emerald cosmetic accents
+
+Added a restrained emerald palette to the brand mark, workspace switch, active
+arm stage, viewport header, chamber diagram card and project record disclosures.
+The lighter emerald surfaces pair with the existing orange input controls.
+Verified the live interface at desktop and narrow widths and built the production
+frontend successfully. Screenshot is build/ui-demo/emerald-workspace.jpg.
