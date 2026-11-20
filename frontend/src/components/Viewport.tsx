@@ -745,7 +745,7 @@ function Scene() {
   return isNominalMoldView(false, { comparison, animation, showSolved, solve }) ? <MeshView /> : <SolvedView />
 }
 
-export default function Viewport({ nominal = false }: { nominal?: boolean }) {
+export default function Viewport({ nominal = false, studio = false }: { nominal?: boolean; studio?: boolean }) {
   return (
     <Canvas
       camera={{ position: [70, -70, 55], up: [0, 0, 1], fov: 45, near: 0.1, far: 2000 }}
@@ -759,7 +759,7 @@ export default function Viewport({ nominal = false }: { nominal?: boolean }) {
         camera.lookAt(0, 0, 10)
       }}
     >
-      <color attach="background" args={['#eeede7']} />
+      <color attach="background" args={[studio ? '#163e34' : '#eeede7']} />
       <ambientLight intensity={0.6} />
       <directionalLight position={[50, -30, 80]} intensity={1.0} castShadow />
       <directionalLight position={[-40, 30, 20]} intensity={0.3} />
@@ -767,8 +767,10 @@ export default function Viewport({ nominal = false }: { nominal?: boolean }) {
           the Z-up ground plane. */}
       <Grid
         args={[200, 200]}
-        cellColor="#dedcd3"
-        sectionColor="#bdbab0"
+        cellSize={studio ? 10 : 1}
+        sectionSize={studio ? 50 : 10}
+        cellColor={studio ? '#245346' : '#dedcd3'}
+        sectionColor={studio ? '#3b6c5c' : '#bdbab0'}
         fadeDistance={250}
         infiniteGrid
         rotation={[Math.PI / 2, 0, 0]}

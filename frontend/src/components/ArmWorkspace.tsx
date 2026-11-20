@@ -8,6 +8,16 @@ import ArmExperiment from './ArmExperiment'
 import StiffnessLegend from './StiffnessLegend'
 
 const steps = ['Geometry', 'Pressure & payload', 'Simulate', 'Fabricate', 'Measure & control'] as const
+const stepIcons = [
+  'M12 3 3 8v8l9 5 9-5V8ZM3 8l9 5 9-5M12 13v8M7.5 5.5l9 5',
+  'M4 17a9 9 0 1 1 16 0M12 13l4-5M7 17h10M12 4v2M5 8l2 1M19 8l-2 1',
+  'm9 5 10 7-10 7ZM4 5v14',
+  'M4 9h16v11H4ZM7 9V4h10v5M8 14h8M12 9v5',
+  'M3 17h3l3-10 6 14 3-10h3M3 3v18h18',
+]
+function StepIcon({ index }: { index: number }) {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={stepIcons[index]} /></svg>
+}
 const descriptions = {
   Geometry: 'Size the body and its three independent chambers.',
   'Pressure & payload': 'Set the loads for your next simulation.',
@@ -43,8 +53,12 @@ export default function ArmWorkspace({ setup }: { setup: FeatureNodeData }) {
       <span className="workspace-badge">Experimental model</span>
     </section>
     <nav className="arm-navigation" aria-label="Arm workflow">
-      {steps.map(name => <button key={name} aria-pressed={step === name}
-        aria-controls="arm-step-panel" onClick={() => setStep(name)}>{name}</button>)}
+      {steps.map((name, index) => <button key={name} aria-pressed={step === name}
+        aria-controls="arm-step-panel" onClick={() => setStep(name)}>
+        <span className="arm-nav-icon"><StepIcon index={index} /></span>
+        <span className="arm-nav-label"><small aria-hidden="true">STEP {String(index + 1).padStart(2, '0')}</small>{name}</span>
+        <span className="arm-nav-arrow" aria-hidden="true">↗</span>
+      </button>)}
     </nav>
     <main className={`workspace-layout arm-layout arm-step-${stepIndex}`}>
       <section className="workspace-preview" aria-label="Arm model preview">
@@ -53,11 +67,11 @@ export default function ArmWorkspace({ setup }: { setup: FeatureNodeData }) {
             <span>{step === 'Simulate' && solve ? 'Predicted deformation' : 'Undeformed geometry'} · mm</span></div>
           <button disabled={!mesh} onClick={() => useDocStore.getState().fitView()}>Fit model</button>
         </div>
-        <div className="viewport-wrap"><Viewport nominal={step !== 'Simulate'} />{step === 'Simulate' && <StiffnessLegend />}</div>
+        <div className="viewport-wrap"><Viewport studio nominal={step !== 'Simulate'} />{step === 'Simulate' && <StiffnessLegend />}</div>
         <p className="workspace-view-hint">Drag to rotate <span>·</span> Scroll to zoom <span>·</span> Right-drag to pan</p>
       </section>
       <section className="workspace-controls arm-controls" id="arm-step-panel" aria-label={step}>
-        <header className="arm-panel-heading"><h2>{step}</h2><p>{descriptions[step]}</p></header>
+        <header className="arm-panel-heading"><span className="arm-panel-icon"><StepIcon index={stepIndex} /></span><div><h2>{step}</h2><p>{descriptions[step]}</p></div></header>
         {step === 'Geometry' && geom && <PneumaticArmParams node={geom} setParam={(key, value, commit) => setParam(geom.id, key, value, commit)} />}
         {step === 'Pressure & payload' && <ArmSetupParams guided node={setup} setParam={(key, value, commit) => setParam(setup.id, key, value, commit)} />}
         {step === 'Simulate' && <div className="arm-simulation">

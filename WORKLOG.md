@@ -12362,3 +12362,18 @@ arm stage, viewport header, chamber diagram card and project record disclosures.
 The lighter emerald surfaces pair with the existing orange input controls.
 Verified the live interface at desktop and narrow widths and built the production
 frontend successfully. Screenshot is build/ui-demo/emerald-workspace.jpg.
+
+## 2026-11-20 — emerald studio workspace
+
+Strengthened the product visual design with an emerald model stage, a quieter
+10 mm / 50 mm viewing grid, icon-led workflow navigation, larger typography,
+softly elevated cream panels and clearer two-row parameter controls. The dark
+stage is opt-in for the guided arm; advanced scientific views keep their existing
+backgrounds and colour scales. No geometry, solver or persistence behaviour changed.
+
+Production build, lint and the full frontend regression suite pass. Vite still
+reports the existing bundle-size advisory. Verified stage navigation, fabrication
+and measurement controls, advanced CAD access, and project records. At 390 px,
+the document width remains 390 px and workflow steps scroll within their rail.
+Desktop preview: build/ui-demo/emerald-studio-workspace.jpg. Preserved the unrelated
+untracked sites/ directory and all current project inputs.
