@@ -1465,12 +1465,12 @@ function ArmCrossSection({ arm }: { arm: FeatureNodeData }) {
   const radius = Number(arm.params.radius ?? 15)
   const scale = 55 / radius
   return <figure className="arm-section"><svg viewBox="0 0 130 130" role="img" aria-label="Nominal cross section viewed from the tip. Chamber one is on the right, two upper left and three lower left.">
-    <circle cx="65" cy="65" r="55" fill="#f8d9b5" stroke="#bb7840" />
+    <circle cx="65" cy="65" r="55" fill="var(--accent)" stroke="var(--emerald-border)" />
     {[0, 1, 2].map(i => {
       const theta = i * 2 * Math.PI / 3, offset = Number(arm.params.chamber_offset ?? 8) * scale
       const x = 65 + offset * Math.cos(theta), y = 65 - offset * Math.sin(theta)
-      return <g key={i}><circle cx={x} cy={y} r={Number(arm.params.chamber_radius ?? 3.5) * scale} fill="#fffefa" stroke="#bb7840" />
-        <text x={x} y={y} fill="#24231f" dominantBaseline="central" textAnchor="middle" fontSize="11">{i + 1}</text></g>
+      return <g key={i}><circle cx={x} cy={y} r={Number(arm.params.chamber_radius ?? 3.5) * scale} fill="var(--surface)" stroke="var(--emerald-border)" />
+        <text x={x} y={y} fill="var(--text)" dominantBaseline="central" textAnchor="middle" fontSize="11">{i + 1}</text></g>
     })}
   </svg><figcaption>View from tip · +X right, +Y up<br />Body Ø {2 * radius} mm · chamber Ø {2 * Number(arm.params.chamber_radius ?? 3.5)} mm</figcaption></figure>
 }

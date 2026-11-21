@@ -12377,3 +12377,14 @@ and measurement controls, advanced CAD access, and project records. At 390 px,
 the document width remains 390 px and workflow steps scroll within their rail.
 Desktop preview: build/ui-demo/emerald-studio-workspace.jpg. Preserved the unrelated
 untracked sites/ directory and all current project inputs.
+
+## 2026-11-21 — forest and weathered mint reference
+
+Applied the supplied visual reference to the product: near-black forest surfaces,
+weathered mint text and controls, subdued green borders, and a mint nominal mesh.
+Kept bundled Inter with adjusted heading size, tracking and weight. Cross-section
+colours now use theme tokens; warning/error colours remain distinct and scientific
+result colour scales are unchanged. No features or project inputs were removed.
+Production build and lint pass (existing bundle-size advisory). Visually checked
+narrow and desktop guided workspace and advanced CAD. Screenshot:
+build/ui-demo/forest-mint-workspace.jpg. Untracked sites/ work preserved.

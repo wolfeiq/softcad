@@ -249,7 +249,7 @@ function MeshView({ nominal = false }: { nominal?: boolean }) {
           take effect. */}
       <meshStandardMaterial
         key={showStiffness ? 'stiffness' : 'solid'}
-        color={showStiffness ? '#ffffff' : '#e7a36b'}
+        color={showStiffness ? '#ffffff' : '#a5c9ae'}
         vertexColors={showStiffness}
         side={THREE.DoubleSide}
         roughness={0.5}
@@ -759,7 +759,7 @@ export default function Viewport({ nominal = false, studio = false }: { nominal?
         camera.lookAt(0, 0, 10)
       }}
     >
-      <color attach="background" args={[studio ? '#163e34' : '#eeede7']} />
+      <color attach="background" args={[studio ? '#101e16' : '#132219']} />
       <ambientLight intensity={0.6} />
       <directionalLight position={[50, -30, 80]} intensity={1.0} castShadow />
       <directionalLight position={[-40, 30, 20]} intensity={0.3} />
@@ -769,8 +769,8 @@ export default function Viewport({ nominal = false, studio = false }: { nominal?
         args={[200, 200]}
         cellSize={studio ? 10 : 1}
         sectionSize={studio ? 50 : 10}
-        cellColor={studio ? '#245346' : '#dedcd3'}
-        sectionColor={studio ? '#3b6c5c' : '#bdbab0'}
+        cellColor={studio ? '#1e3827' : '#263d2e'}
+        sectionColor={studio ? '#34543e' : '#3b5945'}
         fadeDistance={250}
         infiniteGrid
         rotation={[Math.PI / 2, 0, 0]}
