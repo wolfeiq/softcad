@@ -299,7 +299,7 @@ function FlotationResult({ analysis, projectId, onEditModel }: {
       </div>
       <div className="swimmer-flow-exports">
         {identityRequired && !analysis.revision_id ? <p>Run the check again to export a report with its input revision.</p> : <>
-          <a href={`${report}.html?${query}`} target="_blank" rel="noreferrer">Open full report ↗</a>
+          <a href={`${report}.html?${query}`} target="_blank" rel="noreferrer">Open full report</a>
           <a href={`${report}.md?${query}`} target="_blank" rel="noreferrer">Save Markdown</a>
         </>}
         <p>Reports include the measurements and their limits.</p>

@@ -182,7 +182,7 @@ export default function GuidedModelPanel({ onCreateSwimmer, creating, onContinue
 
       {errorMessage && <p className="guided-field-error" role="alert">{errorMessage}</p>}
       {hasBody && <div className="guided-model-next">
-        <button type="button" className="guided-model-primary" disabled={disabled || invalid} onClick={onContinue}>Next: check flotation <span aria-hidden="true">→</span></button>
+        <button type="button" className="guided-model-primary" disabled={disabled || invalid} onClick={onContinue}>Next: check flotation</button>
         <p>{invalid ? 'Fix the highlighted dimension before continuing.' : 'The next step checks this model. It does not change your design.'}</p>
         {model && <button type="button" className="guided-inline-button" disabled={disabled} onClick={onAdvanced}>Open Advanced CAD</button>}
       </div>}

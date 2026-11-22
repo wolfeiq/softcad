@@ -39,7 +39,7 @@ function ReportLinks({ projectId, revisionId }: { projectId: string; revisionId?
   if (revisionId) query.set('expected_revision_id', revisionId)
   if (identityRequired && !revisionId) return <p className="rod-panel-warning">Run the analysis again to export a report with its input revision.</p>
   return <div className="rod-panel-exports">
-    <a href={`${base}.html?${query}`} target="_blank" rel="noreferrer">Open full rod report ↗</a>
+    <a href={`${base}.html?${query}`} target="_blank" rel="noreferrer">Open full rod report</a>
     <a href={`${base}.md?${query}`} target="_blank" rel="noreferrer">Save Markdown</a>
   </div>
 }

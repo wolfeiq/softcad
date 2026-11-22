@@ -12388,3 +12388,14 @@ result colour scales are unchanged. No features or project inputs were removed.
 Production build and lint pass (existing bundle-size advisory). Visually checked
 narrow and desktop guided workspace and advanced CAD. Screenshot:
 build/ui-demo/forest-mint-workspace.jpg. Untracked sites/ work preserved.
+
+## 2026-11-22 — slim raven and emerald UI
+
+Applied light (300) Inter Variable typography with regular (400) emphasis,
+neutral raven-black backgrounds, and emerald interaction accents. Removed
+container borders/shadows, decorative gradients and navigation/report arrow
+ornaments. Native input boundaries and keyboard focus outlines stay usable;
+scientific colour legends retain their data scales. Existing features remain.
+Build, lint and diff whitespace checks pass; existing Vite bundle-size advisory
+remains. Visually checked guided and advanced workspaces. Preview:
+build/ui-demo/raven-emerald-workspace.jpg. Untracked sites/ preserved.

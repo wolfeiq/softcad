@@ -57,7 +57,6 @@ export default function ArmWorkspace({ setup }: { setup: FeatureNodeData }) {
         aria-controls="arm-step-panel" onClick={() => setStep(name)}>
         <span className="arm-nav-icon"><StepIcon index={index} /></span>
         <span className="arm-nav-label"><small aria-hidden="true">STEP {String(index + 1).padStart(2, '0')}</small>{name}</span>
-        <span className="arm-nav-arrow" aria-hidden="true">↗</span>
       </button>)}
     </nav>
     <main className={`workspace-layout arm-layout arm-step-${stepIndex}`}>
@@ -101,7 +100,7 @@ export default function ArmWorkspace({ setup }: { setup: FeatureNodeData }) {
         <footer className="arm-step-footer">
           {stepIndex > 0 && <button onClick={() => setStep(steps[stepIndex - 1])}>Back</button>}
           {stepIndex < steps.length - 1 && <button className="product-primary" onClick={() => setStep(steps[stepIndex + 1])}>
-            {steps[stepIndex + 1]} <span aria-hidden="true">↗</span>
+            {steps[stepIndex + 1]}
           </button>}
         </footer>
       </section>

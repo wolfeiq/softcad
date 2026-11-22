@@ -759,7 +759,7 @@ export default function Viewport({ nominal = false, studio = false }: { nominal?
         camera.lookAt(0, 0, 10)
       }}
     >
-      <color attach="background" args={[studio ? '#101e16' : '#132219']} />
+      <color attach="background" args={['#111315']} />
       <ambientLight intensity={0.6} />
       <directionalLight position={[50, -30, 80]} intensity={1.0} castShadow />
       <directionalLight position={[-40, 30, 20]} intensity={0.3} />
@@ -769,8 +769,8 @@ export default function Viewport({ nominal = false, studio = false }: { nominal?
         args={[200, 200]}
         cellSize={studio ? 10 : 1}
         sectionSize={studio ? 50 : 10}
-        cellColor={studio ? '#1e3827' : '#263d2e'}
-        sectionColor={studio ? '#34543e' : '#3b5945'}
+        cellColor="#202b27"
+        sectionColor="#30463b"
         fadeDistance={250}
         infiniteGrid
         rotation={[Math.PI / 2, 0, 0]}

@@ -1,28 +1,28 @@
 :root {
   font-family: 'Inter Variable', Inter, sans-serif;
   color-scheme: dark;
-  --page: #0a120e;
-  --surface: #101e17;
-  --surface-soft: #16271d;
-  --surface-hover: #20372a;
-  --text: #d3e5d8;
-  --muted: #9eb9a7;
-  --border: #2b4032;
-  --border-strong: #6b927a;
-  --accent: #a4cdb4;
-  --accent-ink: #b5d8c1;
-  --accent-soft: #213d2c;
-  --emerald: #a4cdb4;
-  --emerald-dark: #9cc5ac;
-  --emerald-soft: #172e21;
-  --emerald-border: #35513f;
+  --page: #0b0c0e;
+  --surface: #111315;
+  --surface-soft: #171a1c;
+  --surface-hover: #202724;
+  --text: #d9dfdc;
+  --muted: #a1ada7;
+  --border: #303936;
+  --border-strong: #557466;
+  --accent: #35c58e;
+  --accent-ink: #67d9ad;
+  --accent-soft: #123429;
+  --emerald: #35c58e;
+  --emerald-dark: #35c58e;
+  --emerald-soft: #12291f;
+  --emerald-border: #27523e;
   --success: #a0d2ac;
   --success-soft: #172f22;
   --warning: #e0c28c;
   --warning-soft: #30291b;
   --danger: #efa49a;
   --danger-soft: #351f1d;
-  --overlay: rgb(16 30 23 / 96%);
+  --overlay: rgb(17 19 21 / 96%);
 }
 
 * {
