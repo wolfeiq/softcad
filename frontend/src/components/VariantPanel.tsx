@@ -196,7 +196,7 @@ export default function VariantPanel() {
   }
 
   return <details className="revision-history variant-panel">
-    <summary>Design variants <small>Explore alternatives & switch saved inputs</small></summary>
+    <summary><svg className="record-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 4v12a4 4 0 0 0 4 4h7M6 8h8a4 4 0 0 0 4-4M3 4h6M15 20h5M15 4h5" /></svg><span>Design variants <small>Explore alternatives & switch saved inputs</small></span></summary>
     <div className="revision-history-content">
       <p>A variant keeps an editable feature tree and design brief. Edits are saved to the active variant. Calculations and fitted material records are not copied into a variant.</p>
       <div className="variant-active">

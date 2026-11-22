@@ -202,3 +202,35 @@
 .workspace-app .workspace-controls { background: var(--surface); }
 .workspace-app .workspace-preview-heading { border: 0; }
 .workspace-app .arm-controls input:not([type=range]):not([type=checkbox]) { background: var(--page); }
+/* Record library: calm surfaces with luminous emerald icons. */
+.workspace-records { margin-top: 48px; padding-bottom: 16px; }
+.workspace-records > h2 { color: var(--text); font-size: 22px; letter-spacing: -.6px; margin-bottom: 22px; }
+.workspace-records-grid { gap: 14px; }
+.workspace-records-grid > details { border-radius: 16px; background: #121719; transition: background 160ms ease; }
+.workspace-records-grid > details:hover, .workspace-records-grid > details[open] { background: #151e1b; }
+.workspace-records-grid > details > summary { display: grid; grid-template-columns: 28px minmax(0, 1fr) 16px; align-items: start; column-gap: 14px; padding: 24px 20px; min-height: 142px; list-style: none; font-size: 14px; line-height: 1.4; }
+.workspace-records-grid > details > summary::-webkit-details-marker { display: none; }
+.workspace-records-grid > details > summary::after { content: '+'; grid-column: 3; grid-row: 1; color: var(--emerald); font-size: 20px; line-height: 1; }
+.workspace-records-grid > details[open] > summary::after { content: '−'; }
+.workspace-records-grid > details[open] > summary { min-height: 0; }
+.workspace-records-grid > details > summary small { margin: 9px 0 0; font-size: 11px; line-height: 1.65; max-width: 28em; }
+.workspace-records-grid .design-brief-summary-status { grid-column: 2; margin: 10px 0 0; font-size: 10px; color: var(--muted); }
+.record-icon { width: 26px; height: 26px; color: var(--emerald); filter: drop-shadow(0 0 7px #35c58e45); }
+.workspace-records-grid > details > summary:hover .record-icon { filter: drop-shadow(0 0 9px #35c58e80); }
+
+/* Solid progress fill, with glow kept local to the track and thumb. */
+.workspace-app .slider-track { position: relative; display: block; flex: 1; min-width: 0; height: 28px; }
+.workspace-app .slider-rail { position: absolute; left: 8px; right: 8px; top: 12px; height: 4px; background: #2b3430; border-radius: 10px; pointer-events: none; }
+.workspace-app .slider-fill { display: block; width: var(--slider-progress); height: 100%; border-radius: inherit; background: var(--emerald); box-shadow: 0 0 8px #35c58e55 !important; }
+.workspace-app .slider-track input[type=range] { appearance: none; -webkit-appearance: none; position: relative; display: block; width: 100%; height: 28px; margin: 0; padding: 0; background: transparent; cursor: pointer; border: 0; }
+.workspace-app .slider-track input[type=range]::-webkit-slider-runnable-track { height: 4px; background: transparent; }
+.workspace-app .slider-track input[type=range]::-moz-range-track { height: 4px; background: transparent; }
+.workspace-app .slider-track input[type=range]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; border: 3px solid #6fe1b4; background: #193e2e; box-shadow: 0 0 10px #35c58e75; transition: box-shadow 140ms ease; }
+.workspace-app .slider-track input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 16px; height: 16px; border-radius: 50%; border: 3px solid #6fe1b4; background: #193e2e; box-shadow: 0 0 10px #35c58e75; }
+.workspace-app .slider-track input[type=range]:is(:hover, :focus-visible)::-webkit-slider-thumb { box-shadow: 0 0 0 5px #35c58e18, 0 0 16px #35c58e99; }
+.workspace-app .arm-controls .slider-track { grid-row: 2; grid-column: 1 / -1; }
+.workspace-app .slider-number { color: #8be7c1; }
+.workspace-app .slider-row:focus-within .slider-label { color: #8be7c1; }
+@media (max-width: 1100px) and (min-width: 761px) { .workspace-records-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .workspace-records-grid > details > summary { padding: 20px 16px; column-gap: 10px; } }
+@media (prefers-reduced-motion: reduce) { .workspace-records-grid > details, .workspace-app .slider-track input[type=range]::-webkit-slider-thumb { transition: none; } }

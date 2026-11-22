@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, type CSSProperties } from 'react'
 
 interface SliderProps {
   label: string
@@ -13,10 +13,13 @@ export default function Slider({ label, value, min, max, step = 0.1, onChange }:
   const [local, setLocal] = useState(value)
 
   useEffect(() => setLocal(value), [value])
+  const progress = max > min ? Math.min(100, Math.max(0, (local - min) / (max - min) * 100)) : 0
 
   return (
     <label className="slider-row">
       <span className="slider-label">{label}</span>
+      <span className="slider-track" style={{ '--slider-progress': `${progress}%` } as CSSProperties}>
+      <span className="slider-rail" aria-hidden="true"><span className="slider-fill" /></span>
       <input
         type="range"
         aria-label={label}
@@ -36,6 +39,7 @@ export default function Slider({ label, value, min, max, step = 0.1, onChange }:
           }
         }}
       />
+      </span>
       <input
         type="number"
         aria-label={`${label} value`}

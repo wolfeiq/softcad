@@ -138,7 +138,7 @@ export default function DesignBriefPanel() {
     .map(([key, target]) => ({ key, unit: target.unit }))]
 
   return <details className="design-brief">
-    <summary><span>Design brief <small>Requirements & environment</small></span>
+    <summary><svg className="record-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 3h12v18H6ZM9 7h6M9 11h6M9 15h3" /></svg><span>Design brief <small>Requirements & environment</small></span>
       <span className="design-brief-summary-status">{pendingEdits ? 'Saving design…' : editing ? 'Unsaved edits' : brief ? 'Saved' : 'Not specified'}</span></summary>
     <div className="design-brief-content">
       <p>Save what this design should do. Requirements are not achieved results. Applying the brief preserves the geometry and makes a new input revision.</p>

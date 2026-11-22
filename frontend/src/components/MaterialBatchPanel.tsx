@@ -257,7 +257,7 @@ export default function MaterialBatchPanel() {
   const comparisonReport = (format: 'html' | 'md') => `/export/${encodeURIComponent(projectId!)}/report.${format}?${new URLSearchParams({ kind: 'material_table', expected_revision_id: comparison?.revision_id ?? '' })}`
   const csvStale = !!preview && !previewCurrent
   return <details className="material-batches revision-history">
-    <summary>Material batches and curve fits</summary>
+    <summary><svg className="record-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 3h6M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3M7 15h10" /></svg><span>Material batches and curve fits<small>Specimens, measurements &amp; fitted properties</small></span></summary>
     <p>Import your test rows, review the units, save an immutable batch revision, then fit and review a material law. No measurements are provided automatically.</p>
     <p>Material data is saved with this project, separately from design Undo, checkpoints and variants. Importing or reviewing it does not change the part or assign a material.</p>
     <p className="material-identity">Catalog revision: {catalogValue?.catalog_revision_id ?? (loading ? 'Loading…' : 'Unavailable — refresh to load')}</p>

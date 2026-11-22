@@ -12399,3 +12399,15 @@ scientific colour legends retain their data scales. Existing features remain.
 Build, lint and diff whitespace checks pass; existing Vite bundle-size advisory
 remains. Visually checked guided and advanced workspaces. Preview:
 build/ui-demo/raven-emerald-workspace.jpg. Untracked sites/ preserved.
+
+## 2026-11-22 — luminous sliders and project record library
+
+Restyled project records as spacious borderless disclosure cards with emerald
+line icons, consistent descriptions and plus/minus indicators. Narrow desktop
+uses two columns; small phones retain one. Shared sliders now show a solid,
+value-derived emerald fill and glowing ring handles with hover/focus emphasis.
+Native range controls, labels, numeric input and existing commit handlers remain.
+No decorative gradients added. Full frontend checks, build, lint and diff checks
+pass; Vite retains its existing bundle advisory. Verified record expansion and
+slider rendering in the live app. Screenshots: build/ui-demo/emerald-records.jpg
+and build/ui-demo/emerald-sliders.jpg. Untracked sites/ preserved.

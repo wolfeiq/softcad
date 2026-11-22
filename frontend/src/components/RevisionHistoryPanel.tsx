@@ -185,7 +185,7 @@ export default function RevisionHistoryPanel() {
   }
 
   return <details className="revision-history">
-    <summary>Saved revisions <small>Checkpoints, comparison & restore</small></summary>
+    <summary><svg className="record-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 6v5h5M4 11a8 8 0 1 1 2 7M12 7v5l3 2" /></svg><span>Saved revisions <small>Checkpoints, comparison & restore</small></span></summary>
     <div className="revision-history-content">
       <p>Keep named checkpoints of the feature tree, design brief and saved fabrication settings. These snapshots are separate from editable design variants and exclude calculation results and fitted material records. Variants are not merged automatically.</p>
       <p className="design-brief-revision">Current input revision: <code>{revisionId ?? 'Unavailable — reconnect to load the design'}</code></p>
