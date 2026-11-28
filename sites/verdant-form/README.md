@@ -10,9 +10,14 @@ From this directory, run `./start_preview.ps1` and open `http://127.0.0.1:4173/`
 
 ## Publishing and pilot form
 
-Treat `dist/` as the current site source when preparing a deployment. The form uses [Netlify Forms](https://docs.netlify.com/manage/forms/setup/) with a honeypot and a thank-you page. After deploying to a Netlify site, enable form detection and verify that `research-pilot` appears in the Netlify dashboard. The form collects an email address, team or lab, project description, and the step that takes the most effort. No Netlify site is connected to this checkout, so submission has not been verified end to end.
+The site is hosted on Vercel. `vercel.json` publishes `dist/` as static files, and `api/pilot-signup.js` runs as a Vercel Function at `/api/pilot-signup`. The function validates the form, filters spam with a honeypot, rate-limits per IP, and saves each email address as a contact in [Resend](https://resend.com). No email is sent.
 
-**Font licensing:** The local `dist/assets/perandory-*.otf` files are preview fonts marked **Personal Use Only**. They are for local design testing and must not be committed or published with this site. Supply a properly licensed webfont before deployment for the exact typography. Without it, the CSS falls back to Georgia. See `dist/FONT_PREVIEW_LICENSE.txt` and `dist/assets/perandory-preview-license.txt`.
+Deploy from this folder: connect it to a Vercel project through Git, or run `npx vercel --prod`. In Vercel (Project → Settings → Environment Variables) set:
+
+- `RESEND_API_KEY` (required)
+- `RESEND_SEGMENT_ID` (optional): a segment to add every sign-up to
+
+Not yet verified end to end on a live deploy.
 
 ## Numerical example
 

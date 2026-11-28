@@ -8,8 +8,18 @@ if (form && ['localhost', '127.0.0.1'].includes(location.hostname)) {
   form.addEventListener('submit', event => {
     event.preventDefault();
     document.querySelector('#form-status').textContent =
-      'this local preview cannot receive pilot requests. deploy this site to netlify to enable the form.';
+      'this local preview cannot send pilot requests. deploy the site to vercel to enable the form.';
   });
+}
+{
+  const signup = new URLSearchParams(location.search).get('signup');
+  const messages = {
+    invalid: 'please check your email address and try again.',
+    limit: 'too many requests from this connection. please try again in a few minutes.',
+    error: 'something went wrong sending your request. please try again, or email info@eiq-mail.com.',
+  };
+  const status = document.querySelector('#form-status');
+  if (signup && messages[signup] && status) status.textContent = messages[signup];
 }
 
 const canvas = document.querySelector('#model-canvas');
@@ -76,21 +86,24 @@ let ready = false;
 let frame = 0;
 let points = [];
 let range = 1;
+let targetProgress = 0;
+let renderedProgress = 0;
+let lastFrameTime = 0;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const mix = (a, b, amount) => a + (b - a) * amount;
 
 function updateWaypoints() {
   range = Math.max(1, document.documentElement.scrollHeight - innerHeight);
-  const mobile = innerWidth <= 680;
+  const mobile = innerWidth <= 1000;
   const positions = mobile
-    ? [[52, 80, 1, 1], [50, 24, .48, .48], [50, 18, .53, .42], [50, 18, .54, .48], [52, 60, .7, .65], [55, 50, 1, 1]]
-    : [[76, 51, 1, 1], [50, 73, .62, .42], [85, 50, .7, .55], [84, 84, .5, .5], [18, 50, .78, .65], [76, 52, 1, 1]];
+    ? [[52, 80, 1], [52, 70, .6], [52, 70, .6], [52, 70, .6], [52, 70, .6], [52, 70, .6]]
+    : [[76, 51, 1], [50, 73, .62], [85, 50, .7], [84, 84, .5], [76, 54, .9], [76, 52, 1]];
   const ids = ['top', 'cards', 'journey', 'product', 'pilot'];
   const at = [0, ...ids.slice(1).map(id => {
     const section = document.getElementById(id);
     return clamp((section.offsetTop - innerHeight * .35) / range, 0, 1);
   }), clamp((document.querySelector('footer').offsetTop - innerHeight * .55) / range, 0, 1)];
-  points = positions.map((values, index) => ({ at: at[index], x: values[0], y: values[1], scale: values[2], opacity: values[3] }));
+  points = positions.map((values, index) => ({ at: at[index], x: values[0], y: values[1], scale: values[2] }));
 }
 
 function stateFor(progress) {
@@ -105,23 +118,35 @@ function stateFor(progress) {
     x: mix(start.x, end.x, amount),
     y: mix(start.y, end.y, amount),
     scale: mix(start.scale, end.scale, amount),
-    opacity: mix(start.opacity, end.opacity, amount),
   };
 }
 
-function draw() {
+function draw(time = performance.now()) {
   frame = 0;
-  const progress = clamp(scrollY / range, 0, 1);
-  const state = reducedMotion.matches ? stateFor(0) : stateFor(progress);
+  const elapsed = lastFrameTime ? Math.min(64, time - lastFrameTime) : 16;
+  lastFrameTime = time;
+  if (reducedMotion.matches) {
+    renderedProgress = 0;
+  } else {
+    const smoothing = 1 - Math.exp(-elapsed / 85);
+    renderedProgress = mix(renderedProgress, targetProgress, smoothing);
+    if (Math.abs(targetProgress - renderedProgress) < .00005) renderedProgress = targetProgress;
+  }
+  const state = stateFor(renderedProgress);
   stage.style.setProperty('--crystal-dx', ((state.x - 50) * innerWidth / 100).toFixed(1) + 'px');
   stage.style.setProperty('--crystal-dy', ((state.y - 50) * innerHeight / 100).toFixed(1) + 'px');
   stage.style.setProperty('--crystal-scale', state.scale.toFixed(3));
-  stage.style.setProperty('--crystal-opacity', state.opacity.toFixed(3));
-  if (!ready || document.hidden) return;
-  pivot.rotation.y = .38 + (reducedMotion.matches ? 0 : progress * Math.PI * 4);
-  renderer.render(scene, camera);
+  stage.style.setProperty('--crystal-opacity', '1');
+  if (ready && !document.hidden) {
+    pivot.rotation.y = .38 + (reducedMotion.matches ? 0 : renderedProgress * Math.PI * 4);
+    renderer.render(scene, camera);
+  }
+  if (!reducedMotion.matches && Math.abs(targetProgress - renderedProgress) >= .00005) requestDraw();
 }
-function requestDraw() { if (!frame) frame = requestAnimationFrame(draw); }
+function requestDraw() {
+  targetProgress = clamp(scrollY / range, 0, 1);
+  if (!frame) frame = requestAnimationFrame(draw);
+}
 function resize() {
   const width = Math.max(1, Math.round(canvas.clientWidth));
   renderer.setSize(width, width, false);
