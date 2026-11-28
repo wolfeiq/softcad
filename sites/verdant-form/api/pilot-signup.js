@@ -37,7 +37,7 @@ export async function POST(req) {
   try { form = await req.formData(); } catch { return redirect('/?signup=error#pilot'); }
 
   // Honeypot: bots fill the hidden field. Pretend success, store nothing.
-  if (clean(form.get('extra-field'), 100)) return redirect('/thanks.html');
+  if (clean(form.get('extra-field'), 100)) return redirect('/?signup=success#pilot');
 
   const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || req.headers.get('x-real-ip') || 'unknown';
   if (rateLimited(ip)) return redirect('/?signup=limit#pilot');
@@ -56,5 +56,5 @@ export async function POST(req) {
     console.error(err.message);
     return redirect('/?signup=error#pilot');
   }
-  return redirect('/thanks.html');
+  return redirect('/?signup=success#pilot');
 }

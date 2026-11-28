@@ -14,6 +14,7 @@ if (form && ['localhost', '127.0.0.1'].includes(location.hostname)) {
 {
   const signup = new URLSearchParams(location.search).get('signup');
   const messages = {
+    success: 'thanks, we received your request.',
     invalid: 'please check your email address and try again.',
     limit: 'too many requests from this connection. please try again in a few minutes.',
     error: 'something went wrong sending your request. please try again, or email info@eiq-mail.com.',
