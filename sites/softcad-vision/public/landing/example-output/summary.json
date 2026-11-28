@@ -1,0 +1,13 @@
+{
+  "project": "819197c71af6",
+  "model": "20a38c9dc5853822e91317992edb3f0dc3f05d51f4656dd1dc97cd0567938c9f",
+  "reference_cases": 11,
+  "rms_tip_error_mm": {
+    "pinn": 0.28033608845678487,
+    "data_only": 0.06249755997754334,
+    "reduced_beam": 0.1510275900169738
+  },
+  "refined_converged": true,
+  "refined_endpoint_gap_mm": 0.017388007427956337,
+  "evidence": "numerical_reference"
+}

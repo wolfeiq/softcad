@@ -1,7 +1,7 @@
 [project]
 name = "softcad"
 version = "0.1.0"
-description = "A general-purpose CAD tool for soft robotics: parametric feature-tree authoring over a JAX-compiled implicit-field kernel."
+description = "An engineering workspace for soft robots, connecting parametric design, simulation, fabrication outputs, and experiment records."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

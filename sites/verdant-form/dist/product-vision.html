@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080f0d">
+  <meta name="description" content="softcad's product vision: a calibrated design–build–test loop for soft robots, from actuator to assembled system.">
+  <title>softcad / product vision</title>
+  <link rel="stylesheet" href="styles.css?v=55">
+</head>
+<body>
+  <main class="document page-pad">
+    <a href="./">back to softcad</a>
+    <p class="eyebrow">softcad / product vision</p>
+    <h1>every build should teach the model how to design the next one.</h1>
+
+    <p>soft robots are still mostly built by trial and error. a team designs a chamber, simulates it, molds or prints it, tests it, and it doesn’t behave as predicted. was the material batch different, the wall thinner than in cad, or the model wrong at high pressure? usually nobody can tell, so the team changes something and builds again.</p>
+    <p>the same gaps show up across the field: design and manufacturing are treated as separate steps even though they depend on each other, design tools ignore how parts are actually made, simulations rarely match real prototypes, data is scattered and unstandardized, and results are hard to reproduce from one lab to the next.</p>
+
+    <h2 class="doc-h2">the insight</h2>
+    <p>open tools already carry a parametric design through simulation and optimization to a mold. what’s missing is the way back: from the physical specimen to a better model. a trustworthy soft-robot model doesn’t come from a better simulator alone. it comes from calibrating against reality, build after build, with every build linked to exactly how it was designed and made.</p>
+
+    <h2 class="doc-h2">the product</h2>
+    <div class="document-grid">
+      <section><h2>record</h2><p>every specimen is linked to its design revision, material batch, process settings, tooling, simulation and measured behaviour. when anything changes, softcad knows which results are out of date.</p></section>
+      <section><h2>calibrate</h2><p>measurements flow back into the model. material and process parameters are refit with honest uncertainty, so predictions reflect what your lab actually produces.</p></section>
+      <section><h2>explain</h2><p>when a prototype surprises you, softcad separates model error from fabrication variation, so you know whether to fix the design, the process or the model.</p></section>
+      <section><h2>recommend</h2><p>give it a target behaviour. softcad proposes the next geometry or process change, or the single test that would most reduce uncertainty, within your manufacturing constraints.</p></section>
+      <section><h2>scale up</h2><p>calibrated actuators compose into calibrated modules, and modules into robots. when a robot misbehaves, you trace the cause down: robot, module or component.</p></section>
+      <section><h2>share</h2><p>every project produces standardized, labelled design-to-measurement data, ready for reproducibility packages, benchmarks and physics-informed models.</p></section>
+    </div>
+
+    <h2 class="doc-h2">where it starts</h2>
+    <p>the first route is a three-chamber pneumatic arm in cast or printed elastomer, measured on the bench. it is narrow on purpose: calibration only works where physics and process are constrained. from there: more actuator families and fabrication routes, then robot-level evaluation of grippers, arms and swimmers, then, with consent, pooled data across labs so each new team starts from calibrated priors.</p>
+
+    <h2 class="doc-h2">what we’ll prove first</h2>
+    <p>in pilots with real lab projects: the number of builds needed to reach a target compared with the lab’s usual workflow; whether prediction error falls as calibration data accumulates; and whether softcad identifies the right cause when we introduce deliberate variations.</p>
+
+    <p class="note">this is the product vision, not the current capability set. today’s prototype covers design, numerical prediction, mold export, material fitting and specimen records for the arm. as-built calibration, mismatch attribution and recommendations are in development or planned. <a href="v1_scope.md">read the current prototype scope</a>.</p>
+  <p class="note"><a href="privacy.html">privacy policy</a> · <a href="privacy.html#impressum">impressum</a></p></main>
+</body>
+</html>

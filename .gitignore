@@ -13,3 +13,21 @@ projects/
 # tetgen debug output, written next to the CWD when a solve drops elements
 _skipped.*
 .solve-tier/
+
+# Local research-site output is the checked-in static site. Other build output
+# still follows the global dist/ rule above.
+!sites/verdant-form/dist/
+!sites/verdant-form/dist/**
+
+# Local-only preview material and generated publication copies.
+sites/verdant-form/dist/assets/perandory-*.otf
+sites/verdant-form/backup-*/
+sites/verdant-form/release/
+sites/verdant-form/release-softcad/
+sites/verdant-form/release-softcad-current/
+sites/verdant-form/*.zip
+sites/verdant-form/*.log
+sites/verdant-form/*test*.png
+sites/verdant-form/interpolation_test.png
+sites/verdant-form/source/*.blend1
+tmp/

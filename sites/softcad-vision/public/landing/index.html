@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080f0d">
+  <meta name="description" content="softcad is building a calibrated design-build-test loop for soft actuators. connect each physical build to its model, learn from measurements, and decide what to build next.">
+  <title>softcad / make every build inform the next one</title>
+  <link rel="preload" href="assets/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/mint_fluorite_fallback.png" as="image">
+  <link rel="stylesheet" href="styles.css?v=33">
+  <script type="importmap">{"imports":{"three":"./assets/vendor/three.module.js"}}</script>
+  <script type="module" src="main.js?v=30"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">skip to content</a>
+  <div class="crystal-stage" aria-hidden="true">
+    <div class="crystal-halo"></div>
+    <div class="crystal-object"><img class="crystal-fallback" src="assets/mint_fluorite_fallback.png" alt=""><canvas id="model-canvas"></canvas></div>
+  </div>
+  <main id="main">
+    <section class="scene hero" id="top" aria-labelledby="hero-title">
+      <div class="scene-inner"><div class="copy hero-copy">
+        <p class="kicker">softcad / product vision / early prototype</p>
+        <h1 id="hero-title">make every soft-robot build inform the next one.</h1>
+        <p>you design an actuator for a target movement. then a wall cures thinner than planned, a material batch behaves differently, and the measured bend no longer matches the model. which assumption failed—and what should you build next?</p>
+        <p>softcad is being built as a calibrated design–build–test workspace for soft actuators. it connects the design, the actual specimen, its simulation and its measurements, then uses that evidence to refine the model and guide the next experiment.</p>
+        <div class="actions"><a class="action" href="#pilot-form">join the early prototype</a><a class="action secondary" href="#workflow">see the product vision</a></div>
+        <p class="fine">first pilot: multi-chamber pneumatic arms. the learning and next-build loop is our product goal; its physical performance still needs to be proven.</p>
+      </div></div>
+    </section>
+
+    <section class="scene change" id="change" aria-labelledby="change-title">
+      <div class="scene-inner change-layout">
+        <div class="copy change-copy">
+          <p class="kicker">the research problem</p>
+          <h2 id="change-title">the robot you tested is not quite the robot you designed.</h2>
+          <p>change a chamber wall to reach a target bend. the mesh and pressure response change with it. the mold must change too. the next silicone batch, cure or printed layer direction may change the physical response again.</p>
+          <p>soft-robot research faces coupled design and manufacturing decisions, build-to-build variation, a gap between simulated and physical behavior, sparse noisy measurements and performance that can drift over cycles. these are the problems a design–build–test loop must confront—not hide inside a cleaner cad file.</p>
+          <p class="fine">research context: <a class="text-link" href="https://doi.org/10.1021/acsnano.6c13106" target="_blank" rel="noopener noreferrer">emerging frontiers and technological challenges in soft robotics</a>, especially sections 4.3, 5.1, 5.3, 6.2 and 8.2.</p>
+        </div>
+        <div class="iteration-visual" aria-label="illustrative diagram showing how a chamber edit affects a soft arm project">
+          <div class="visual-top"><span>one chamber edit / several consequences</span><span>illustrative diagram</span></div>
+          <div class="arm-comparison">
+            <div class="arm-view"><span>previous / 3.5 mm</span><svg viewBox="0 0 220 220" role="img" aria-label="previous three-chamber arm cross-section"><circle class="arm-body" cx="110" cy="110" r="91"/><circle class="arm-cavity old" cx="110" cy="62" r="24"/><circle class="arm-cavity old" cx="69" cy="134" r="24"/><circle class="arm-cavity old" cx="151" cy="134" r="24"/></svg></div>
+            <span class="change-arrow" aria-hidden="true">→</span>
+            <div class="arm-view"><span>revised / <output id="diameter-value" for="diameter">4.0 mm</output></span><svg viewBox="0 0 220 220" role="img" aria-label="revised three-chamber arm cross-section"><circle class="arm-body" cx="110" cy="110" r="91"/><circle class="arm-cavity current" cx="110" cy="62" r="28"/><circle class="arm-cavity current" cx="69" cy="134" r="28"/><circle class="arm-cavity current" cx="151" cy="134" r="28"/></svg></div>
+          </div>
+          <label class="diameter-control" for="diameter"><span>explore chamber size</span><input id="diameter" type="range" min="3.5" max="4.8" step="0.1" value="4.0" aria-describedby="diagram-note"><span>4.8 mm</span></label>
+          <div class="consequence-grid"><div><span>01 / design</span><p>revise cavity and mesh</p></div><div><span>02 / process</span><p>regenerate core and mold</p></div><div><span>03 / model</span><p>update material and pressure case</p></div><div><span>04 / evidence</span><p>test the actual specimen</p></div></div>
+          <p class="fine" id="diagram-note">this shows dependencies, not a calculated deformation or performance result.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="scene workflow" id="workflow" aria-labelledby="workflow-title">
+      <div class="scene-inner">
+        <div class="workflow-intro copy"><p class="kicker">the product vision</p><h2 id="workflow-title">from a target behavior to a better next build.</h2><p>softcad will make the physical specimen part of the model. each revision carries its geometry, material and process record, prediction and measured result. calibration and uncertainty turn those results into a next design or a more informative test.</p></div>
+        <div class="workflow-layout">
+          <figure class="product-capture"><img src="assets/current-arm-workspace.jpg" width="874" height="665" loading="lazy" alt="current softcad prototype showing its three-chamber arm workspace"><figcaption>current early prototype / the six-stage loop beside it describes the intended product</figcaption></figure>
+          <div class="workflow-stages" aria-label="planned design-build-test loop"><div><span>01 / target</span><p>define the motion, load and pressure limits the actuator must meet.</p></div><div><span>02 / design</span><p>revise geometry and choose a fabrication route with its constraints.</p></div><div><span>03 / predict</span><p>simulate with measured batch and as-built inputs; show uncertainty and limits.</p></div><div><span>04 / build + test</span><p>export tooling and protocol; record what was made and how it behaved.</p></div><div><span>05 / calibrate</span><p>refit supported parameters and check error on separate specimens.</p></div><div><span>06 / decide</span><p>suggest the next build—or the test that will reduce uncertainty most.</p></div></div>
+        </div>
+        <div class="record-strip"><figure><img src="assets/current-project-records.jpg" width="874" height="665" loading="lazy" alt="current softcad project records showing saved revisions, variants and material batches"><figcaption>current prototype / saved project records</figcaption></figure><div class="copy"><p class="kicker">what exists now</p><p>the early prototype has a guided three-chamber arm, numerical structural predictions, nominal fabrication exports, saved revisions, material curve fits and an experiment archive. these are the foundations for linking the bench back to the model.</p><p class="fine">as-built calibration, reliable mismatch attribution and automatic next-build recommendations remain development and pilot work. physical accuracy and fewer-build outcomes have not been established.</p><p><a class="text-link" href="example-project.html">inspect a numerical example and its limits</a></p></div></div>
+      </div>
+    </section>
+
+    <section class="scene range" id="range" aria-labelledby="range-title">
+      <div class="scene-inner">
+        <div class="range-intro copy"><p class="kicker">what the full loop connects</p><h2 id="range-title">one project from design intent to physical evidence.</h2><p>the vision starts with one constrained actuator family so its predictions can be checked. the same evidence structure can later support other soft actuators and fabrication routes where the models are validated.</p></div>
+        <div class="feature-map" aria-label="planned product capabilities">
+          <div><span class="feature-icon" aria-hidden="true">◇</span><span>specimen identity</span><p>link each build to its design, material batch, mold or print settings, fixture and test.</p></div>
+          <div><span class="feature-icon" aria-hidden="true">◉</span><span>as-built inputs</span><p>use measured dimensions and process information where they change predicted behavior.</p></div>
+          <div><span class="feature-icon" aria-hidden="true">⌁</span><span>calibrated model</span><p>fit supported parameters from tests, expose uncertainty and check separate trials.</p></div>
+          <div><span class="feature-icon" aria-hidden="true">▱</span><span>mismatch diagnosis</span><p>use repeat builds to ask whether the model missed the physics or the specimens varied.</p></div>
+          <div><span class="feature-icon" aria-hidden="true">∿</span><span>next-build guidance</span><p>propose a feasible geometry or process change, or an experiment that teaches more.</p></div>
+          <div><span class="feature-icon" aria-hidden="true">◌</span><span>lifetime evidence</span><p>track drift over cycles and export labelled design, process and measurement data.</p></div>
+        </div>
+        <div class="validation-band"><span>first pilot</span><p>multi-chamber pneumatic arms; a defined motion, pressure range, payload and fabrication process</p><span>what we will test</span><p>builds to target / physical prediction error across iterations / whether mismatch causes can be identified</p></div>
+        <p class="fine range-note">advanced cad and static swimmer flotation tools also exist in the prototype. the calibrated loop above is the product direction, not a claim that every actuator is supported today.</p>
+      </div>
+    </section>
+
+    <section class="scene comparison" id="comparison" aria-labelledby="comparison-title">
+      <div class="scene-inner">
+        <div class="comparison-intro copy"><p class="kicker">workflow matrix / first guided pilot</p><h2 id="comparison-title">strong solvers exist. the missing link is often the physical build.</h2><p>sofa, cushion, comsol and pyelastica offer valuable modeling paths. softcad’s intended contribution is the connected record from design and fabrication to specimen measurement, calibrated model and next-build decision. this matrix shows the current prototype against published tool workflows; it does not rank solver accuracy.</p></div>
+        <p class="matrix-swipe fine">scroll sideways to compare all tools →</p>
+        <div class="matrix-scroll" tabindex="0" aria-label="competitor feature matrix, scroll horizontally to see all tools">
+          <table class="comparison-matrix">
+            <thead><tr><th scope="col">workflow stage</th><th scope="col" class="softcad-col">softcad / research preview</th><th scope="col"><a href="https://www.sofa-framework.org/applications/plugins/softrobots/" target="_blank" rel="noopener noreferrer">sofa + softrobots</a></th><th scope="col"><a href="https://www.sofa-framework.org/applications/plugins/cushion-soft-robotics-simulation-in-grasshopper/" target="_blank" rel="noopener noreferrer">cushion + grasshopper</a></th><th scope="col"><a href="https://www.comsol.com/model/parameter-estimation-of-hyperelastic-materials-112461" target="_blank" rel="noopener noreferrer">comsol multiphysics</a></th><th scope="col"><a href="https://docs.cosseratrods.org/en/latest/overview/welcome_page.html" target="_blank" rel="noopener noreferrer">pyelastica</a></th></tr></thead>
+            <tbody>
+              <tr><th scope="row">robot geometry</th><td class="softcad-col">guided arm + advanced cad</td><td>mechanical model and scene</td><td>parametric grasshopper model</td><td>general 3d geometry</td><td>rod assemblies in code</td></tr>
+              <tr><th scope="row">actuation + response</th><td class="softcad-col">three chamber pressures; coarse hyperelastic solve</td><td>direct and inverse fem; interactive control</td><td>pneumatic or tendon actuation; sofa solve</td><td>nonlinear solid mechanics</td><td>rod dynamics and forces</td></tr>
+              <tr><th scope="row">material calibration</th><td class="softcad-col">csv curve fits + diagnostics</td><td class="not-shown">not shown in cited workflow</td><td class="not-shown">not shown in cited workflow</td><td>hyperelastic parameter estimation</td><td>material properties set in code</td></tr>
+              <tr><th scope="row">casting handoff</th><td class="softcad-col">arm molds, cores, fixture + bill of materials</td><td class="not-shown">not shown in cited workflow</td><td class="not-shown">not shown in cited workflow</td><td class="not-shown">not shown in cited workflow</td><td class="not-shown">not shown in cited workflow</td></tr>
+              <tr><th scope="row">prototype evidence</th><td class="softcad-col">frozen plans, measurements + prediction comparison</td><td class="not-shown">not shown in cited workflow</td><td class="not-shown">not shown in cited workflow</td><td>experimental data for material fit</td><td>scripted post-processing</td></tr>
+              <tr><th scope="row">revision identity</th><td class="softcad-col">checkpoints, variants + stale-result guards; lineage partial</td><td class="not-shown">not shown in cited workflow</td><td class="not-shown">not shown in cited workflow</td><td class="not-shown">not shown in cited workflow</td><td class="not-shown">not shown in cited workflow</td></tr>
+              <tr><th scope="row">inverse positioning</th><td class="softcad-col">experimental; physical tracking unvalidated</td><td>inverse fem control</td><td>actuation protocols in simulation</td><td class="not-shown">not shown in cited example</td><td class="not-shown">not shown in cited workflow</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="fine matrix-note">“not shown” means the linked source does not describe that stage, not that the tool cannot do it. the calibration-to-next-build loop is softcad’s vision, not a validated comparative advantage. <a href="v1_scope.md">prototype scope and limits</a>.</p>
+      </div>
+    </section>
+
+    <section class="scene pilot" id="pilot" aria-labelledby="pilot-title">
+      <div class="scene-inner"><div class="copy pilot-copy"><p class="kicker">join the early prototype</p><h2 id="pilot-title">bring a real actuator and a behavior you need it to reach.</h2><p>we are starting with multi-chamber pneumatic arms. tell us the target, the next build you are considering and where prediction or fabrication currently breaks down. together we can test whether a calibrated loop reduces the number of builds needed to reach that target.</p><p>the prototype already supports guided arm setup, numerical examples, fabrication exports and experiment records. physical accuracy, process-aware calibration and recommendations need pilot evidence.</p><p><a class="text-link" href="example-project.html">inspect the numerical arm example</a></p></div>
+        <form id="pilot-form" name="research-pilot" method="post" action="thanks.html" data-netlify="true" netlify-honeypot="extra-field"><input type="hidden" name="form-name" value="research-pilot"><p class="hidden-field"><label>leave this field empty <input name="extra-field" autocomplete="off"></label></p><p>request early prototype access</p><label>email <input type="email" name="email" autocomplete="email" required placeholder="you@lab.edu"></label><label>team or lab <input type="text" name="team" autocomplete="organization" required placeholder="your team or lab"></label><label>what are you building? <textarea name="project" rows="3" required placeholder="tell us about the prototype and its target behavior"></textarea></label><label>which step takes the most effort? <select name="hardest_step" required><option value="" disabled selected>choose a step</option><option value="design and revision">design and revision</option><option value="model setup">model setup</option><option value="simulation">simulation</option><option value="fabrication handoff">fabrication handoff</option><option value="measurements and comparison">measurements and comparison</option></select></label><button type="submit" class="action">join the early prototype</button><p id="form-status" role="status" aria-live="polite"></p><p class="fine">we’ll follow up about a short research conversation or guided demo.</p></form>
+      </div>
+    </section>
+  </main>
+  <footer><p>softcad / early research prototype</p><p>design · build · test · learn</p></footer>
+  <p class="model-status" id="model-status" role="status" aria-live="polite">loading 3d form…</p>
+</body>
+</html>

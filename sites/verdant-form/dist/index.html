@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080f0d">
+  <meta name="description" content="softcad is a calibrated design–build–test loop for soft robots: every specimen you build and measure makes the model more accurate and informs the next build.">
+  <title>softcad / every build should teach the next one</title>
+  <link rel="preload" href="assets/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/perandory-regular.otf" as="font" type="font/otf" crossorigin>
+  <link rel="preload" href="assets/mint_fluorite_fallback.png" as="image">
+  <link rel="stylesheet" href="styles.css?v=69">
+  <script type="importmap">{"imports":{"three":"./assets/vendor/three.module.js"}}</script>
+  <script type="module" src="main.js?v=48"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">skip to content</a>
+  <div class="atmosphere" aria-hidden="true"></div>
+  <canvas id="moss-background" aria-hidden="true"></canvas>
+  <div class="crystal-stage" aria-hidden="true">
+    <div class="crystal-halo"></div>
+    <div class="crystal-object"><img class="crystal-fallback" src="assets/mint_fluorite_fallback.png" alt=""><canvas id="model-canvas"></canvas></div>
+  </div>
+  <main id="main">
+    <section class="scene hero" id="top" aria-labelledby="hero-title">
+      <div class="scene-inner">
+        <h1 id="hero-title" class="hero-title">softcad</h1>
+        <div class="hero-thesis">
+          <p class="hero-line">every soft robot you build should <em>teach the model</em> how to design the next one.</p>
+          <p class="hero-sub">softcad is a calibrated design–build–test loop for soft robots. it links each specimen to how it was designed, made and measured, then uses that evidence to sharpen the model and plan the next build.</p>
+          <div class="actions"><a class="action" href="#pilot">join the pilot</a><a class="action secondary" href="#problem">see the problem</a></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="scene cards-section" id="cards" aria-labelledby="problem">
+      <div class="scene-inner">
+        <h2 id="problem" class="section-label">the problem: soft robots are still built by trial and error</h2>
+        <div class="card-strip intro-strip">
+          <article class="pipeline-card"><div class="card-copy"><p class="card-line">across the field, getting soft-robot simulations to match real prototypes is still an unsolved problem.</p></div></article>
+          <article class="pipeline-card"><div class="card-copy"><p class="card-line">design and manufacturing are still treated as separate steps, even though material, fabrication and function depend on each other.</p></div></article>
+          <article class="pipeline-card"><div class="card-copy"><p class="card-line">reproducing results across labs is hard, and quality control for soft robots barely exists.</p></div></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="scene journey-section" id="journey" aria-labelledby="loop-title">
+      <div class="scene-inner">
+        <div class="scale">
+          <div class="scale-panel">
+            <div class="scale-copy">
+              <h2>from actuator to robot</h2>
+            </div>
+            <ol class="scale-steps">
+              <li><span>component</span><p>actuators and chambers, calibrated on the bench</p></li>
+              <li><span>module</span><p>arms and fingers, predicted from calibrated parts</p></li>
+              <li><span>robot</span><p>grippers and swimmers, judged on the task</p></li>
+            </ol>
+          </div>
+        </div>
+        <div class="journey-heading"><h2 id="loop-title" class="product-intro">the product: one loop, from target to next build</h2><p class="legend"><span class="tag tag-now">today</span> in the prototype · <span class="tag tag-dev">in development</span> · <span class="tag tag-vision">vision</span></p></div>
+        <div class="journey-scroll" tabindex="0" aria-label="seven-step design–build–test loop, scroll horizontally if needed"><ol class="journey-track">
+          <li><span class="journey-number">01 / target</span><h3>describe</h3><p>bend, force, reach or buoyancy<br>pressure · payload · environment</p><span class="tag tag-now">today</span></li>
+          <li><span class="journey-number">02 / design</span><h3>design and simulate</h3><p>geometry · chambers · revisions<br>structural prediction</p><span class="tag tag-now">today</span></li>
+          <li><span class="journey-number">03 / make</span><h3>prepare fabrication</h3><p>molds · cores · fixtures<br>process settings</p><span class="tag tag-now">today</span></li>
+          <li><span class="journey-number">04 / record</span><h3>record what was built</h3><p>material batch · cure · measured walls<br>linked to its exact revision</p><span class="tag tag-now">today</span></li>
+          <li><span class="journey-number">05 / measure</span><h3>test the specimen</h3><p>bench protocol · response curves<br>drift over cycles</p><span class="tag tag-dev">in development</span></li>
+          <li><span class="journey-number">06 / learn</span><h3>calibrate and explain</h3><p>refit material and process parameters<br>model error vs. fabrication variation</p><span class="tag tag-dev">in development</span></li>
+          <li><span class="journey-number">07 / next</span><h3>recommend</h3><p>next design or process change<br>or the test that teaches the most</p><span class="tag tag-vision">vision</span></li>
+        </ol></div>
+      </div>
+    </section>
+
+    <section class="scene product-section" id="product" aria-label="current softcad prototype">
+      <div class="scene-inner product-layout product-row">
+        <div class="why-softcad"><h2>the forward half of this loop already exists. the feedback half doesn’t.</h2><p>together, open tools such as sofa, cushion and design-optimization toolboxes can take a parametric design through simulation and optimization, in some cases all the way to a mold. none of them is built to track what was actually made, what it measured, and why it differed from the prediction. design tools also often don’t account for how parts are made, such as print direction, residual stress and creep, which leaves designers to trial and error. softcad is designed to own that missing half and to work alongside the tools labs already use.</p></div>
+        <figure class="product-shot"><img src="assets/current-arm-workspace.jpg" width="874" height="665" loading="lazy" alt="current softcad prototype showing the three-chamber pneumatic arm workspace"><figcaption>current research prototype / three-chamber arm workspace</figcaption></figure>
+        <article class="product-copy answer-current"><h2>what works today</h2><p>a guided workspace for a three-chamber pneumatic arm: geometry, chamber pressures and payload, structural prediction, mold and core export, material fitting, and specimen records tied to each revision.</p></article>
+      </div>
+    </section>
+
+    <section class="scene pilot-section" id="pilot" aria-labelledby="pilot-title">
+      <div class="scene-inner pilot-layout">
+        <div class="pilot-copy"><h2 id="pilot-title">join the research pilot</h2><p>we’re looking for labs and small r&amp;d teams who build and test soft actuators. bring a real project, ideally a multi-chamber pneumatic actuator, and help test whether a calibrated loop gets you to your target in fewer builds.</p></div>
+        <form id="pilot-form" name="research-pilot" method="post" action="thanks.html" data-netlify="true" netlify-honeypot="extra-field"><input type="hidden" name="form-name" value="research-pilot"><p class="hidden-field"><label>leave this field empty <input name="extra-field" autocomplete="off"></label></p><label>email <input type="email" name="email" autocomplete="email" required placeholder="you@lab.edu"></label><label>team or lab <input type="text" name="team" autocomplete="organization" required placeholder="your team or lab"></label><label>what are you building? <textarea name="project" rows="3" required placeholder="your prototype and target behaviour"></textarea></label><label>where do you lose the most time? <select name="hardest_step" required><option value="" disabled selected>choose one</option><option value="explaining why a prototype differed from simulation">explaining why a prototype differed from simulation</option><option value="reproducing an earlier specimen">reproducing an earlier specimen</option><option value="keeping cad, simulation and molds in sync">keeping cad, simulation and molds in sync</option><option value="model setup and material fitting">model setup and material fitting</option><option value="deciding what to change next">deciding what to change next</option></select></label><p class="form-legal">we use your details only to follow up on the pilot. see our <a href="privacy.html">privacy policy</a>.</p><button type="submit" class="action">request access</button><p id="form-status" role="status" aria-live="polite"></p></form>
+      </div>
+    </section>
+  </main>
+  <footer><p>softcad / research preview</p><nav class="footer-links" aria-label="legal"><a href="privacy.html">privacy policy</a><a href="privacy.html#impressum">impressum</a></nav></footer>
+  <p class="model-status" id="model-status" role="status" aria-live="polite">loading 3d form…</p>
+</body>
+</html>

@@ -1,0 +1,1545 @@
+{
+  "schema_version": 4,
+  "name": "Numerical arm pilot",
+  "revision_id": "4f92c1b5717c46bc913e30df414c4dfd",
+  "document": {
+    "schema_version": 1,
+    "brief": {
+      "schema_version": 1,
+      "morphology": null,
+      "environment": null,
+      "fabrication": null,
+      "targets": {},
+      "tether": null,
+      "tether_length_m": null,
+      "water": null,
+      "depth_m": null,
+      "current_m_s": null,
+      "mission_duration_s": null,
+      "notes": ""
+    },
+    "root": "5c31fd69cd62",
+    "order": [
+      "9e423937b0bf",
+      "2f01dfbe47e4",
+      "5c31fd69cd62"
+    ],
+    "nodes": [
+      {
+        "id": "9e423937b0bf",
+        "type": "PneumaticArm",
+        "name": "Arm geometry \u2014 three closed chambers",
+        "params": {
+          "length": 90.0,
+          "radius": 15.0,
+          "chamber_radius": 3.5,
+          "chamber_offset": 8.0,
+          "end_cap": 5.0
+        },
+        "inputs": []
+      },
+      {
+        "id": "2f01dfbe47e4",
+        "type": "MaterialAssign",
+        "name": "Arm silicone \u2014 datasheet, not calibrated",
+        "params": {
+          "preset": "ecoflex_00_30"
+        },
+        "inputs": [
+          "9e423937b0bf"
+        ]
+      },
+      {
+        "id": "5c31fd69cd62",
+        "type": "ArmSetup",
+        "name": "Arm pressures, clamp and payload",
+        "params": {
+          "pressure_1": 0.0,
+          "pressure_2": 0.0,
+          "pressure_3": 0.0,
+          "payload_g": 0.0,
+          "gravity": 9.81
+        },
+        "inputs": [
+          "2f01dfbe47e4"
+        ]
+      }
+    ]
+  },
+  "revisions": [],
+  "active_variant_id": "ebec67dfd20e4cb89f78295a7fa5225e",
+  "variants": [
+    {
+      "id": "ebec67dfd20e4cb89f78295a7fa5225e",
+      "name": "Main",
+      "created_at": "2026-11-22T11:08:30.274274Z",
+      "source_revision_id": "4f92c1b5717c46bc913e30df414c4dfd",
+      "source_variant_id": null,
+      "source_checkpoint_id": null,
+      "head_revision_id": "4f92c1b5717c46bc913e30df414c4dfd",
+      "document": {
+        "schema_version": 1,
+        "brief": {
+          "schema_version": 1,
+          "morphology": null,
+          "environment": null,
+          "fabrication": null,
+          "targets": {},
+          "tether": null,
+          "tether_length_m": null,
+          "water": null,
+          "depth_m": null,
+          "current_m_s": null,
+          "mission_duration_s": null,
+          "notes": ""
+        },
+        "root": "5c31fd69cd62",
+        "order": [
+          "9e423937b0bf",
+          "2f01dfbe47e4",
+          "5c31fd69cd62"
+        ],
+        "nodes": [
+          {
+            "id": "9e423937b0bf",
+            "type": "PneumaticArm",
+            "name": "Arm geometry \u2014 three closed chambers",
+            "params": {
+              "length": 90.0,
+              "radius": 15.0,
+              "chamber_radius": 3.5,
+              "chamber_offset": 8.0,
+              "end_cap": 5.0
+            },
+            "inputs": []
+          },
+          {
+            "id": "2f01dfbe47e4",
+            "type": "MaterialAssign",
+            "name": "Arm silicone \u2014 datasheet, not calibrated",
+            "params": {
+              "preset": "ecoflex_00_30"
+            },
+            "inputs": [
+              "9e423937b0bf"
+            ]
+          },
+          {
+            "id": "5c31fd69cd62",
+            "type": "ArmSetup",
+            "name": "Arm pressures, clamp and payload",
+            "params": {
+              "pressure_1": 0.0,
+              "pressure_2": 0.0,
+              "pressure_3": 0.0,
+              "payload_g": 0.0,
+              "gravity": 9.81
+            },
+            "inputs": [
+              "2f01dfbe47e4"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "arm_studies": {
+    "20a38c9dc5853822e91317992edb3f0dc3f05d51f4656dd1dc97cd0567938c9f": {
+      "kind": "model",
+      "observations_id": null,
+      "plan_id": null,
+      "context": {
+        "arm_id": "9e423937b0bf",
+        "dimensions": {
+          "length": 90.0,
+          "radius": 15.0,
+          "chamber_radius": 3.5,
+          "chamber_offset": 8.0,
+          "end_cap": 5.0
+        },
+        "tooling": {
+          "port_radius_mm": 1.0,
+          "radial_clearance_mm": 0.2
+        },
+        "material": "ecoflex_00_30",
+        "E_pa": 68900.0,
+        "density_kg_m3": 1070.0,
+        "gravity": 9.81,
+        "construction": "unreinforced-bonded-arm-v1"
+      },
+      "scale": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "origin": [
+        0.0,
+        0.0,
+        90.0
+      ],
+      "weights": [
+        [
+          -0.04522677111287467,
+          2.4717356452477097,
+          1.2000313796063844,
+          -0.4155127477896795,
+          -0.4157959289686733,
+          0.29607534296074206,
+          -0.33224331752518954,
+          1.603493007933028,
+          -1.2724576421018243,
+          -1.8538664187034013,
+          -0.385375310446328,
+          0.43294414520475705
+        ],
+        [
+          2.1404800480867427,
+          -0.4776892811957998,
+          1.0569082370419176,
+          -0.5479420229134733,
+          0.9972126910450912,
+          -0.9450049930328839,
+          2.1142003309062782,
+          -1.9778108399936987,
+          -0.29900220771919944,
+          1.5320812490164117,
+          1.5222101995010595,
+          0.41193946978467827
+        ],
+        [
+          -0.2082090745641376,
+          -1.401496415750502,
+          0.45569227806499485,
+          0.23670429354080544,
+          0.5819423112388695,
+          0.45953493300785975,
+          0.05003989364307789,
+          0.058168077865975686,
+          0.7105428148748237,
+          2.816510693686957,
+          0.4730776000735509,
+          -1.0570223859604024
+        ],
+        [
+          -1.3730375203031209,
+          0.31552086411107755,
+          0.4506915976825416,
+          0.3764926346195027,
+          -0.4102631615572591,
+          1.3995362755462726,
+          -0.25224162304466985,
+          -0.012476324855594663,
+          -0.6691534618363771,
+          -0.5046278470487864,
+          -1.0183162044210985,
+          0.2538444491013753
+        ]
+      ],
+      "bias": [
+        -0.9528802351507165,
+        0.026785408288919905,
+        0.3599982202546844,
+        0.025292641412367065,
+        -0.9471004799123451,
+        0.3458151587564896,
+        0.2743853342023841,
+        0.05434856186093545,
+        -0.6129039258649246,
+        -0.1254546965279096,
+        -0.9501836778368199,
+        -0.9571125978683546
+      ],
+      "output": [
+        [
+          2.4807166043542,
+          -3.3696105018775677,
+          -0.9436528625358898
+        ],
+        [
+          4.397795335358451,
+          -1.4992326047613327,
+          -0.6655588159720783
+        ],
+        [
+          -4.287831869577016,
+          6.6480365441199885,
+          -0.2051103246829898
+        ],
+        [
+          -1.6710297694663572,
+          0.11366736142583418,
+          0.5525100901235666
+        ],
+        [
+          -6.372680161348399e-14,
+          -1.141309269314661e-13,
+          7.91033905045424e-15
+        ],
+        [
+          0.8197922326733545,
+          -0.44865632820670803,
+          0.052412538571743196
+        ],
+        [
+          -0.3996101795084852,
+          -0.5145681006557673,
+          -0.10487792817213601
+        ],
+        [
+          0.2830509549413631,
+          0.2682345878068292,
+          -0.10406895963792477
+        ],
+        [
+          6.840850720118694,
+          1.0788755215735049,
+          -1.377900789575377
+        ],
+        [
+          3.9428654443790867,
+          -1.8268350407758907,
+          -1.2438094500840886
+        ],
+        [
+          -3.3640716776276047,
+          3.1737531645137738,
+          0.285912672646471
+        ],
+        [
+          1.4013276766138243,
+          -1.1730650947893444,
+          -0.08980811346120013
+        ],
+        [
+          -0.07855074369832249,
+          0.09682638013274668,
+          0.0488632495091848
+        ],
+        [
+          -0.9956290070750682,
+          -1.1344625193976992,
+          0.010887951273298294
+        ],
+        [
+          0.03999824354317194,
+          -0.18483273610782566,
+          -0.11346616528572967
+        ],
+        [
+          -0.829306788790588,
+          -0.6303991819878949,
+          0.7349220889197201
+        ],
+        [
+          -0.5068924310033914,
+          0.3687311824437579,
+          -0.05582897402213466
+        ]
+      ],
+      "data_only_output": [
+        [
+          0.004134241829551515,
+          -0.002063879985421766,
+          -0.2014064291516292
+        ],
+        [
+          -0.02035764354094403,
+          0.0015434269307550677,
+          -0.009567624351752957
+        ],
+        [
+          0.0038402078796343792,
+          -0.00353101948167318,
+          -0.0643982935680456
+        ],
+        [
+          0.020851708822466633,
+          0.028132793280461102,
+          -0.006918091543872476
+        ],
+        [
+          -3.469446951953614e-18,
+          -2.7755575615628914e-17,
+          -5.551115123125783e-16
+        ],
+        [
+          0.0025137351332252342,
+          -0.005845504798317695,
+          0.04904388961791148
+        ],
+        [
+          -0.003364901590215044,
+          0.0035754655585068006,
+          0.05552433624444877
+        ],
+        [
+          0.0014964764907247265,
+          0.0004519280630466249,
+          -0.10650305359403132
+        ],
+        [
+          0.01017819911363235,
+          0.00897162475358015,
+          0.020360565317622623
+        ],
+        [
+          0.0011844818113583492,
+          0.001387392484844175,
+          0.09779039256074734
+        ],
+        [
+          -0.015418761010797057,
+          0.005136389687621416,
+          -0.025341126525463643
+        ],
+        [
+          -0.0029220655264275844,
+          -0.004627032121469624,
+          -0.1160389170680344
+        ],
+        [
+          -0.018553005080658807,
+          0.003814970179742609,
+          0.05492089534730414
+        ],
+        [
+          0.00426331294394343,
+          0.012333288408001028,
+          0.06958798888253219
+        ],
+        [
+          0.002873375835203796,
+          0.0016927255927584504,
+          0.028137921489232214
+        ],
+        [
+          -0.004075959852339055,
+          -0.0045495810346231486,
+          0.06813686829961159
+        ],
+        [
+          -0.010380119163762077,
+          -0.0043354303521264854,
+          0.10876077340701779
+        ]
+      ],
+      "calibration_inputs": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          1.0,
+          0.0
+        ],
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          1.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          1.0,
+          1.0,
+          1.0,
+          0.0
+        ]
+      ],
+      "held_out_trial_ids": [
+        [
+          "numerical mesh r1",
+          "9"
+        ],
+        [
+          "numerical mesh r1",
+          "10"
+        ],
+        [
+          "numerical mesh r1",
+          "11"
+        ]
+      ],
+      "held_out_inside_support": [
+        true,
+        true,
+        true
+      ],
+      "pinn": {
+        "rms_mm": 0.28033608845678487,
+        "worst_mm": 0.36971908644574847,
+        "median_mm": 0.23730008314514184,
+        "per_trial_mm": [
+          0.23730008314514184,
+          0.36971908644574847,
+          0.20678838248504414
+        ]
+      },
+      "reduced_beam": {
+        "rms_mm": 0.1510275900169738,
+        "worst_mm": 0.18010844369989454,
+        "median_mm": 0.13634528786712982,
+        "per_trial_mm": [
+          0.13634528786712982,
+          0.18010844369989454,
+          0.13190492721440242
+        ]
+      },
+      "stiffness_scale": 1.0,
+      "evaluation": [
+        {
+          "specimen": "numerical mesh r1",
+          "trial": "9",
+          "inputs": [
+            0.2,
+            0.6,
+            0.4,
+            0.0
+          ],
+          "observed_tip_mm": [
+            0.021802228247446875,
+            -0.003824993449832344,
+            89.45617137996132
+          ],
+          "predicted_tip_mm": [
+            0.22722883027215238,
+            -0.11750048518481634,
+            89.49065504595094
+          ],
+          "signed_error_mm": [
+            0.2054266020247055,
+            -0.113675491734984,
+            0.03448366598962593
+          ],
+          "uncertainty_mm": null
+        },
+        {
+          "specimen": "numerical mesh r1",
+          "trial": "10",
+          "inputs": [
+            0.75,
+            0.25,
+            0.5,
+            0.0
+          ],
+          "observed_tip_mm": [
+            -0.014143523376114686,
+            0.012755965387749072,
+            89.45833932982012
+          ],
+          "predicted_tip_mm": [
+            -0.35441292107940625,
+            0.1560120584222463,
+            89.47800228171981
+          ],
+          "signed_error_mm": [
+            -0.34026939770329157,
+            0.14325609303449724,
+            0.01966295189969003
+          ],
+          "uncertainty_mm": null
+        },
+        {
+          "specimen": "numerical mesh r1",
+          "trial": "11",
+          "inputs": [
+            0.4,
+            0.35,
+            0.7,
+            0.0
+          ],
+          "observed_tip_mm": [
+            0.011993739056144627,
+            0.01662665690971275,
+            89.45808100633656
+          ],
+          "predicted_tip_mm": [
+            -0.014507758815752647,
+            0.22023386973698103,
+            89.48264131223934
+          ],
+          "signed_error_mm": [
+            -0.026501497871897275,
+            0.2036072128272683,
+            0.024560305902781465
+          ],
+          "uncertainty_mm": null
+        }
+      ],
+      "data_only": {
+        "rms_mm": 0.06249755997754334,
+        "worst_mm": 0.07063025211056916,
+        "median_mm": 0.06725901604095454,
+        "per_trial_mm": [
+          0.06725901604095454,
+          0.04696197671989481,
+          0.07063025211056916
+        ]
+      },
+      "base_position_residual_mm": 0.0,
+      "equilibrium_residual_rms_equivalent_mm": 0.11701047658171179,
+      "derivative_check_max_abs": 2.7199220653528755e-10,
+      "mean_inference_ms": 46.5659995097667,
+      "elapsed_s": 0.09345419995952398,
+      "hardware": "AMD64 Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+      "evidence_source": "numerical_reference",
+      "held_out_tolerances_met": null,
+      "status": "experimental_offline",
+      "architecture": "12 fixed tanh hidden units, fitted output layer; clamped quadratic transverse and affine axial shape, linearized equilibrium residual. Single upright geometry.",
+      "reference_cases": [
+        {
+          "pressures_kpa": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "payload_g": 0.0,
+          "result": {
+            "converged": true,
+            "iterations": 24,
+            "tet_count": 3456,
+            "gradient_norm_N": 7.90994568055308e-09,
+            "tip": {
+              "basis": "Distal face, rest-area-weighted triangle corner positions in the fixed-base frame; mm. Quadratic midside displacement is not used.",
+              "cap_face_count": 78,
+              "cap_area_fraction": 0.9886159294653692,
+              "status": "computed",
+              "rest_mm": [
+                3.0503625740123107e-16,
+                2.6944869403775413e-16,
+                90.00000000000003
+              ],
+              "predicted_mm": [
+                0.003202665747834947,
+                0.002039310809721982,
+                89.4460183640008
+              ],
+              "displacement_mm": [
+                0.0032026657478346422,
+                0.0020393108097217128,
+                -0.5539816359992216
+              ]
+            },
+            "refinement": 1,
+            "component_selection": {
+              "schema_version": 1,
+              "policy": "largest_face_connected_by_tet_count",
+              "component_count": 1,
+              "candidate_tet_count": 3456,
+              "retained_tet_count": 3456,
+              "discarded_tet_count": 0,
+              "candidate_volume_mm3": 54577.452213158744,
+              "retained_volume_mm3": 54577.452213158744,
+              "discarded_volume_mm3": 0.0,
+              "scope": "all_observed_tetrahedra",
+              "basis": "centroid-selected background tetrahedra before component filtering"
+            },
+            "stiffness_scale": 1.0,
+            "basis": "Conforming extruded polygonal arm, Tier 2 linear tetrahedra, static prescribed pressure on undeformed chamber normals."
+          },
+          "solver_notes": []
+        },
+        {
+          "pressures_kpa": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "payload_g": 0.0,
+          "result": {
+            "converged": true,
+            "iterations": 7,
+            "tet_count": 3456,
+            "gradient_norm_N": 2.3822555624445994e-08,
+            "tip": {
+              "basis": "Distal face, rest-area-weighted triangle corner positions in the fixed-base frame; mm. Quadratic midside displacement is not used.",
+              "cap_face_count": 78,
+              "cap_area_fraction": 0.9886159294653692,
+              "status": "computed",
+              "rest_mm": [
+                3.0503625740123107e-16,
+                2.6944869403775413e-16,
+                90.00000000000003
+              ],
+              "predicted_mm": [
+                0.03089009710113286,
+                0.04132572985661701,
+                89.45423221215044
+              ],
+              "displacement_mm": [
+                0.030890097101132555,
+                0.04132572985661674,
+                -0.5457677878495844
+              ]
+            },
+            "refinement": 1,
+            "component_selection": {
+              "schema_version": 1,
+              "policy": "largest_face_connected_by_tet_count",
+              "component_count": 1,
+              "candidate_tet_count": 3456,
+              "retained_tet_count": 3456,
+              "discarded_tet_count": 0,
+              "candidate_volume_mm3": 54577.452213158744,
+              "retained_volume_mm3": 54577.452213158744,
+              "discarded_volume_mm3": 0.0,
+              "scope": "all_observed_tetrahedra",
+              "basis": "centroid-selected background tetrahedra before component filtering"
+            },
+            "stiffness_scale": 1.0,
+            "basis": "Conforming extruded polygonal arm, Tier 2 linear tetrahedra, static prescribed pressure on undeformed chamber normals."
+          },
+          "solver_notes": []
+        },
+        {
+          "pressures_kpa": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "payload_g": 0.0,
+          "result": {
+            "converged": true,
+            "iterations": 8,
+            "tet_count": 3456,
+            "gradient_norm_N": 2.41477811666797e-08,
+            "tip": {
+              "basis": "Distal face, rest-area-weighted triangle corner positions in the fixed-base frame; mm. Quadratic midside displacement is not used.",
+              "cap_face_count": 78,
+              "cap_area_fraction": 0.9886159294653692,
+              "status": "computed",
+              "rest_mm": [
+                3.0503625740123107e-16,
+                2.6944869403775413e-16,
+                90.00000000000003
+              ],
+              "predicted_mm": [
+                0.03368613425721353,
+                -0.034351854489672456,
+                89.45462745763668
+              ],
+              "displacement_mm": [
+                0.03368613425721322,
+                -0.03435185448967273,
+                -0.5453725423633529
+              ]
+            },
+            "refinement": 1,
+            "component_selection": {
+              "schema_version": 1,
+              "policy": "largest_face_connected_by_tet_count",
+              "component_count": 1,
+              "candidate_tet_count": 3456,
+              "retained_tet_count": 3456,
+              "discarded_tet_count": 0,
+              "candidate_volume_mm3": 54577.452213158744,
+              "retained_volume_mm3": 54577.452213158744,
+              "discarded_volume_mm3": 0.0,
+              "scope": "all_observed_tetrahedra",
+              "basis": "centroid-selected background tetrahedra before component filtering"
+            },
+            "stiffness_scale": 1.0,
+            "basis": "Conforming extruded polygonal arm, Tier 2 linear tetrahedra, static prescribed pressure on undeformed chamber normals."
+          },
+          "solver_notes": []
+        },
+        {
+          "pressures_kpa": [
+            0.0,
+            1.0,
+            1.0
+          ],
+          "payload_g": 0.0,
+          "result": {
+            "converged": true,
+            "iterations": 24,
+            "tet_count": 3456,
+            "gradient_norm_N": 7.289033503802672e-08,
+            "tip": {
+              "basis": "Distal face, rest-area-weighted triangle corner positions in the fixed-base frame; mm. Quadratic midside displacement is not used.",
+              "cap_face_count": 78,
+              "cap_area_fraction": 0.9886159294653692,
+              "status": "computed",
+              "rest_mm": [
+                3.0503625740123107e-16,
+                2.6944869403775413e-16,
+                90.00000000000003
+              ],
+              "predicted_mm": [
+                0.0585406806674718,
+                0.0042278178921700315,
+                89.4628414864841
+              ],
+              "displacement_mm": [
+                0.05854068066747149,
+                0.004227817892169762,
+                -0.5371585135159336
+              ]
+            },
+            "refinement": 1,
+            "component_selection": {
+              "schema_version": 1,
+              "policy": "largest_face_connected_by_tet_count",
+              "component_count": 1,
+              "candidate_tet_count": 3456,
+              "retained_tet_count": 3456,
+              "discarded_tet_count": 0,
+              "candidate_volume_mm3": 54577.452213158744,
+              "retained_volume_mm3": 54577.452213158744,
+              "discarded_volume_mm3": 0.0,
+              "scope": "all_observed_tetrahedra",
+              "basis": "centroid-selected background tetrahedra before component filtering"
+            },
+            "stiffness_scale": 1.0,
+            "basis": "Conforming extruded polygonal arm, Tier 2 linear tetrahedra, static prescribed pressure on undeformed chamber normals."
+          },
+          "solver_notes": []
+        },
+        {
+          "pressures_kpa": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "payload_g": 0.0,
+          "result": {
+            "converged": true,
+            "iterations": 8,
+            "tet_count": 3456,
+            "gradient_norm_N": 2.2506735523820172e-08,
+            "tip": {
+              "basis": "Distal face, rest-area-weighted triangle corner positions in the fixed-base frame; mm. Quadratic midside displacement is not used.",
+              "cap_face_count": 78,
+              "cap_area_fraction": 0.9886159294653692,
+              "status": "computed",
+              "rest_mm": [
+                3.0503625740123107e-16,
+                2.6944869403775413e-16,
+                90.00000000000003
+              ],
+              "predicted_mm": [
+                -0.04901683159951453,
+                0.0026795289963042735,
+                89.45393203170511
+              ],
+              "displacement_mm": [
+                -0.04901683159951484,
+                0.002679528996304004,
+                -0.5460679682949205
+              ]
+            },
+            "refinement": 1,
+            "component_selection": {
+              "schema_version": 1,
+              "policy": "largest_face_connected_by_tet_count",
+              "component_count": 1,
+              "candidate_tet_count": 3456,
+              "retained_tet_count": 3456,
+              "discarded_tet_count": 0,
+              "candidate_volume_mm3": 54577.452213158744,
+              "retained_volume_mm3": 54577.452213158744,
+              "discarded_volume_mm3": 0.0,
+              "scope": "all_observed_tetrahedra",
+              "basis": "centroid-selected background tetrahedra before component filtering"
+            },
+            "stiffness_scale": 1.0,
+            "basis": "Conforming extruded polygonal arm, Tier 2 linear tetrahedra, static prescribed pressure on undeformed chamber normals."
+          },
+          "solver_notes": []
+        },
+        {
+          "pressures_kpa": [
+            1.0,
+            0.0,
+            1.0
+          ],
+          "payload_g": 0.0,
+          "result": {
+            "converged": true,
+            "iterations": 7,
+            "tet_count": 3456,
+            "gradient_norm_N": 4.936240640205216e-08,
+            "tip": {
+              "basis": "Distal face, rest-area-weighted triangle corner positions in the fixed-base frame; mm. Quadratic midside displacement is not used.",
+              "cap_face_count": 78,
+              "cap_area_fraction": 0.9886159294653692,
+              "status": "computed",
+              "rest_mm": [
+                3.0503625740123107e-16,
+                2.6944869403775413e-16,
+                90.00000000000003
+              ],
+              "predicted_mm": [
+                -0.01993495033485941,
+                0.039375108087507445,
+                89.46216766223714
+              ],
+              "displacement_mm": [
+                -0.019934950334859716,
+                0.039375108087507174,
+                -0.5378323377628931
+              ]
+            },
+            "refinement": 1,
+            "component_selection": {
+              "schema_version": 1,
+              "policy": "largest_face_connected_by_tet_count",
+              "component_count": 1,
+              "candidate_tet_count": 3456,
+              "retained_tet_count": 3456,
+              "discarded_tet_count": 0,
+              "candidate_volume_mm3": 54577.452213158744,
+              "retained_volume_mm3": 54577.452213158744,
+              "discarded_volume_mm3": 0.0,
+              "scope": "all_observed_tetrahedra",
+              "basis": "centroid-selected background tetrahedra before component filtering"
+            },
+            "stiffness_scale": 1.0,
+            "basis": "Conforming extruded polygonal arm, Tier 2 linear tetrahedra, static prescribed pressure on undeformed chamber normals."
+          },
+          "solver_notes": []
+        },
+        {
+          "pressures_kpa": [
+            1.0,
+            1.0,
+            0.0
+          ],
+          "payload_g": 0.0,
+          "result": {
+            "converged": true,
+            "iterations": 7,
+            "tet_count": 3456,
+            "gradient_norm_N": 5.511276719107136e-08,
+            "tip": {
+              "basis": "Distal face, rest-area-weighted triangle corner positions in the fixed-base frame; mm. Quadratic midside displacement is not used.",
+              "cap_face_count": 78,
+              "cap_area_fraction": 0.9886159294653692,
+              "status": "computed",
+              "rest_mm": [
+                3.0503625740123107e-16,
+                2.6944869403775413e-16,
+                90.00000000000003
+              ],
+              "predicted_mm": [
+                -0.01749648927903844,
+                -0.0322516499735987,
+                89.46256076884718
+              ],
+              "displacement_mm": [
+                -0.017496489279038744,
+                -0.03225164997359897,
+                -0.5374392311528453
+              ]
+            },
+            "refinement": 1,
+            "component_selection": {
+              "schema_version": 1,
+              "policy": "largest_face_connected_by_tet_count",
+              "component_count": 1,
+              "candidate_tet_count": 3456,
+              "retained_tet_count": 3456,
+              "discarded_tet_count": 0,
+              "candidate_volume_mm3": 54577.452213158744,
+              "retained_volume_mm3": 54577.452213158744,
+              "discarded_volume_mm3": 0.0,
+              "scope": "all_observed_tetrahedra",
+              "basis": "centroid-selected background tetrahedra before component filtering"
+            },
+            "stiffness_scale": 1.0,
+            "basis": "Conforming extruded polygonal arm, Tier 2 linear tetrahedra, static prescribed pressure on undeformed chamber normals."
+          },
+          "solver_notes": []
+        },
+        {
+          "pressures_kpa": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "payload_g": 0.0,
+          "result": {
+            "converged": true,
+            "iterations": 40,
+            "tet_count": 3456,
+            "gradient_norm_N": 1.1238854917469517e-07,
+            "tip": {
+              "basis": "Distal face, rest-area-weighted triangle corner positions in the fixed-base frame; mm. Quadratic midside displacement is not used.",
+              "cap_face_count": 78,
+              "cap_area_fraction": 0.9886159294653692,
+              "status": "computed",
+              "rest_mm": [
+                3.0503625740123107e-16,
+                2.6944869403775413e-16,
+                90.00000000000003
+              ],
+              "predicted_mm": [
+                0.008740592259261246,
+                0.003913205812786357,
+                89.47079287903752
+              ],
+              "displacement_mm": [
+                0.008740592259260941,
+                0.003913205812786087,
+                -0.5292071209625107
+              ]
+            },
+            "refinement": 1,
+            "component_selection": {
+              "schema_version": 1,
+              "policy": "largest_face_connected_by_tet_count",
+              "component_count": 1,
+              "candidate_tet_count": 3456,
+              "retained_tet_count": 3456,
+              "discarded_tet_count": 0,
+              "candidate_volume_mm3": 54577.452213158744,
+              "retained_volume_mm3": 54577.452213158744,
+              "discarded_volume_mm3": 0.0,
+              "scope": "all_observed_tetrahedra",
+              "basis": "centroid-selected background tetrahedra before component filtering"
+            },
+            "stiffness_scale": 1.0,
+            "basis": "Conforming extruded polygonal arm, Tier 2 linear tetrahedra, static prescribed pressure on undeformed chamber normals."
+          },
+          "solver_notes": [
+            "invalid value encountered in multiply",
+            "the minimisation stopped on its iteration cap (40), not on its tolerance: the residual is 1.73e-08 in scaled units against a `tolerance` of 1e-08, a factor of 2. **Read that factor, not this warning.** Hitting the cap does not by itself mean the answer is wrong: on one mesh swept over load, solves at 5 N and 20 N both ran the full 1500 iterations and stopped at residuals of 1.1e-07 and 5.5e-07, sitting exactly on the smooth trend their uncapped neighbours set. They found the answer and failed to notice. What does mean trouble is stopping far from tolerance \u2014 1.4x on a part that was essentially done against 10900x on one that was 43% from where four times the budget put it. Raising `max_iterations` is the remedy, and there is no rule for how much: on that same mesh the count ran 8, 27, 1500, 22, 1500, 462 as the load rose, so it is neither a function of size nor of load."
+          ]
+        },
+        {
+          "pressures_kpa": [
+            0.2,
+            0.6,
+            0.4
+          ],
+          "payload_g": 0.0,
+          "result": {
+            "converged": true,
+            "iterations": 22,
+            "tet_count": 3456,
+            "gradient_norm_N": 2.7606180020376605e-08,
+            "tip": {
+              "basis": "Distal face, rest-area-weighted triangle corner positions in the fixed-base frame; mm. Quadratic midside displacement is not used.",
+              "cap_face_count": 78,
+              "cap_area_fraction": 0.9886159294653692,
+              "status": "computed",
+              "rest_mm": [
+                3.0503625740123107e-16,
+                2.6944869403775413e-16,
+                90.00000000000003
+              ],
+              "predicted_mm": [
+                0.021802228247446875,
+                -0.003824993449832344,
+                89.45617137996132
+              ],
+              "displacement_mm": [
+                0.02180222824744657,
+                -0.0038249934498326135,
+                -0.5438286200387097
+              ]
+            },
+            "refinement": 1,
+            "component_selection": {
+              "schema_version": 1,
+              "policy": "largest_face_connected_by_tet_count",
+              "component_count": 1,
+              "candidate_tet_count": 3456,
+              "retained_tet_count": 3456,
+              "discarded_tet_count": 0,
+              "candidate_volume_mm3": 54577.452213158744,
+              "retained_volume_mm3": 54577.452213158744,
+              "discarded_volume_mm3": 0.0,
+              "scope": "all_observed_tetrahedra",
+              "basis": "centroid-selected background tetrahedra before component filtering"
+            },
+            "stiffness_scale": 1.0,
+            "basis": "Conforming extruded polygonal arm, Tier 2 linear tetrahedra, static prescribed pressure on undeformed chamber normals."
+          },
+          "solver_notes": []
+        },
+        {
+          "pressures_kpa": [
+            0.75,
+            0.25,
+            0.5
+          ],
+          "payload_g": 0.0,
+          "result": {
+            "converged": true,
+            "iterations": 7,
+            "tet_count": 3456,
+            "gradient_norm_N": 3.794824991908604e-08,
+            "tip": {
+              "basis": "Distal face, rest-area-weighted triangle corner positions in the fixed-base frame; mm. Quadratic midside displacement is not used.",
+              "cap_face_count": 78,
+              "cap_area_fraction": 0.9886159294653692,
+              "status": "computed",
+              "rest_mm": [
+                3.0503625740123107e-16,
+                2.6944869403775413e-16,
+                90.00000000000003
+              ],
+              "predicted_mm": [
+                -0.014143523376114686,
+                0.012755965387749072,
+                89.45833932982012
+              ],
+              "displacement_mm": [
+                -0.014143523376114991,
+                0.012755965387748803,
+                -0.5416606701799083
+              ]
+            },
+            "refinement": 1,
+            "component_selection": {
+              "schema_version": 1,
+              "policy": "largest_face_connected_by_tet_count",
+              "component_count": 1,
+              "candidate_tet_count": 3456,
+              "retained_tet_count": 3456,
+              "discarded_tet_count": 0,
+              "candidate_volume_mm3": 54577.452213158744,
+              "retained_volume_mm3": 54577.452213158744,
+              "discarded_volume_mm3": 0.0,
+              "scope": "all_observed_tetrahedra",
+              "basis": "centroid-selected background tetrahedra before component filtering"
+            },
+            "stiffness_scale": 1.0,
+            "basis": "Conforming extruded polygonal arm, Tier 2 linear tetrahedra, static prescribed pressure on undeformed chamber normals."
+          },
+          "solver_notes": []
+        },
+        {
+          "pressures_kpa": [
+            0.4,
+            0.35,
+            0.7
+          ],
+          "payload_g": 0.0,
+          "result": {
+            "converged": true,
+            "iterations": 25,
+            "tet_count": 3456,
+            "gradient_norm_N": 4.5105396265198664e-08,
+            "tip": {
+              "basis": "Distal face, rest-area-weighted triangle corner positions in the fixed-base frame; mm. Quadratic midside displacement is not used.",
+              "cap_face_count": 78,
+              "cap_area_fraction": 0.9886159294653692,
+              "status": "computed",
+              "rest_mm": [
+                3.0503625740123107e-16,
+                2.6944869403775413e-16,
+                90.00000000000003
+              ],
+              "predicted_mm": [
+                0.011993739056144627,
+                0.01662665690971275,
+                89.45808100633656
+              ],
+              "displacement_mm": [
+                0.011993739056144322,
+                0.01662665690971248,
+                -0.5419189936634723
+              ]
+            },
+            "refinement": 1,
+            "component_selection": {
+              "schema_version": 1,
+              "policy": "largest_face_connected_by_tet_count",
+              "component_count": 1,
+              "candidate_tet_count": 3456,
+              "retained_tet_count": 3456,
+              "discarded_tet_count": 0,
+              "candidate_volume_mm3": 54577.452213158744,
+              "retained_volume_mm3": 54577.452213158744,
+              "discarded_volume_mm3": 0.0,
+              "scope": "all_observed_tetrahedra",
+              "basis": "centroid-selected background tetrahedra before component filtering"
+            },
+            "stiffness_scale": 1.0,
+            "basis": "Conforming extruded polygonal arm, Tier 2 linear tetrahedra, static prescribed pressure on undeformed chamber normals."
+          },
+          "solver_notes": []
+        }
+      ],
+      "design_revision": "4f92c1b5717c46bc913e30df414c4dfd",
+      "source": {
+        "schema_version": 1,
+        "brief": {
+          "schema_version": 1,
+          "morphology": null,
+          "environment": null,
+          "fabrication": null,
+          "targets": {},
+          "tether": null,
+          "tether_length_m": null,
+          "water": null,
+          "depth_m": null,
+          "current_m_s": null,
+          "mission_duration_s": null,
+          "notes": ""
+        },
+        "root": "5c31fd69cd62",
+        "order": [
+          "9e423937b0bf",
+          "2f01dfbe47e4",
+          "5c31fd69cd62"
+        ],
+        "nodes": [
+          {
+            "id": "9e423937b0bf",
+            "type": "PneumaticArm",
+            "name": "Arm geometry \u2014 three closed chambers",
+            "params": {
+              "length": 90.0,
+              "radius": 15.0,
+              "chamber_radius": 3.5,
+              "chamber_offset": 8.0,
+              "end_cap": 5.0
+            },
+            "inputs": []
+          },
+          {
+            "id": "2f01dfbe47e4",
+            "type": "MaterialAssign",
+            "name": "Arm silicone \u2014 datasheet, not calibrated",
+            "params": {
+              "preset": "ecoflex_00_30"
+            },
+            "inputs": [
+              "9e423937b0bf"
+            ]
+          },
+          {
+            "id": "5c31fd69cd62",
+            "type": "ArmSetup",
+            "name": "Arm pressures, clamp and payload",
+            "params": {
+              "pressure_1": 0.0,
+              "pressure_2": 0.0,
+              "pressure_3": 0.0,
+              "payload_g": 0.0,
+              "gravity": 9.81
+            },
+            "inputs": [
+              "2f01dfbe47e4"
+            ]
+          }
+        ]
+      },
+      "total_study_seconds": 75.99548009992577,
+      "qualification": "Held-out cases use the same numerical reference discretization. Independent specimens and mesh sensitivity remain separate checks."
+    },
+    "7914b37285d28797477a32734e7ae49004dc5ee6574b0740cd9931be6e7bffa0": {
+      "kind": "schedule",
+      "model_id": "20a38c9dc5853822e91317992edb3f0dc3f05d51f4656dd1dc97cd0567938c9f",
+      "target_mm": [
+        0.011993739056144627,
+        0.01662665690971275,
+        89.45808100633656
+      ],
+      "payload_g": 0.0,
+      "predicted_tip_mm": [
+        0.0011420033341960623,
+        0.015295831209879263,
+        89.44167637494024
+      ],
+      "target_error_mm": 0.019714035519680862,
+      "samples": [
+        {
+          "time_s": 0.0,
+          "pressure_kpa": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "predicted_tip_mm": [
+            0.002262881339358924,
+            0.00016785663596002864,
+            89.44211312586827
+          ]
+        },
+        {
+          "time_s": 1.0,
+          "pressure_kpa": [
+            6.1887189166488075e-19,
+            5.97849769226569e-19,
+            0.0025260715918106248
+          ],
+          "predicted_tip_mm": [
+            0.0021367174782842002,
+            0.0017204838508763087,
+            89.44208088394056
+          ]
+        },
+        {
+          "time_s": 2.0,
+          "pressure_kpa": [
+            1.2377437833297615e-18,
+            1.195699538453138e-18,
+            0.0050521431836212495
+          ],
+          "predicted_tip_mm": [
+            0.0020138076312481434,
+            0.0032640781107620698,
+            89.44204591910885
+          ]
+        },
+        {
+          "time_s": 3.0000000000000004,
+          "pressure_kpa": [
+            1.8566156749946424e-18,
+            1.7935493076797075e-18,
+            0.007578214775431875
+          ],
+          "predicted_tip_mm": [
+            0.0018941048278994232,
+            0.004798706238854644,
+            89.44200829888143
+          ]
+        },
+        {
+          "time_s": 4.0,
+          "pressure_kpa": [
+            2.475487566659523e-18,
+            2.391399076906276e-18,
+            0.010104286367242499
+          ],
+          "predicted_tip_mm": [
+            0.0017775619214783211,
+            0.0063244359047538445,
+            89.44196809126858
+          ]
+        },
+        {
+          "time_s": 5.0,
+          "pressure_kpa": [
+            3.0943594583244037e-18,
+            2.989248846132845e-18,
+            0.012630357959053123
+          ],
+          "predicted_tip_mm": [
+            0.001664131602435004,
+            0.007841335580792363,
+            89.44192536475359
+          ]
+        },
+        {
+          "time_s": 6.000000000000001,
+          "pressure_kpa": [
+            3.713231349989285e-18,
+            3.587098615359415e-18,
+            0.01515642955086375
+          ],
+          "predicted_tip_mm": [
+            0.001553766412203117,
+            0.009349474497777455,
+            89.44188018826338
+          ]
+        },
+        {
+          "time_s": 7.000000000000001,
+          "pressure_kpa": [
+            4.332103241654166e-18,
+            4.1849483845859835e-18,
+            0.017682501142674376
+          ],
+          "predicted_tip_mm": [
+            0.0014464187570951692,
+            0.010848922600121658,
+            89.44183263113877
+          ]
+        },
+        {
+          "time_s": 8.0,
+          "pressure_kpa": [
+            4.950975133319046e-18,
+            4.782798153812552e-18,
+            0.020208572734484998
+          ],
+          "predicted_tip_mm": [
+            0.0013420409223294238,
+            0.012339750500415025,
+            89.44178276310433
+          ]
+        },
+        {
+          "time_s": 9.0,
+          "pressure_kpa": [
+            5.569847024983927e-18,
+            5.3806479230391216e-18,
+            0.022734644326295624
+          ],
+          "predicted_tip_mm": [
+            0.0012405850861744172,
+            0.013822029433467775,
+            89.44173065423797
+          ]
+        },
+        {
+          "time_s": 10.0,
+          "pressure_kpa": [
+            6.188718916648807e-18,
+            5.97849769226569e-18,
+            0.025260715918106247
+          ],
+          "predicted_tip_mm": [
+            0.0011420033341960623,
+            0.015295831209879263,
+            89.44167637494024
+          ]
+        }
+      ],
+      "status": "offline_candidate",
+      "pressure_source": "Ideal tracking of prescribed quasi-static pressures. Verify with independent reference and hardware trials."
+    },
+    "33f9699f5582b7982280e9cd612a49e9426f8a11a5adafafa8bfe66d9ba90446": {
+      "kind": "reference",
+      "schedule_id": "7914b37285d28797477a32734e7ae49004dc5ee6574b0740cd9931be6e7bffa0",
+      "source": {
+        "schema_version": 1,
+        "brief": {
+          "schema_version": 1,
+          "morphology": null,
+          "environment": null,
+          "fabrication": null,
+          "targets": {},
+          "tether": null,
+          "tether_length_m": null,
+          "water": null,
+          "depth_m": null,
+          "current_m_s": null,
+          "mission_duration_s": null,
+          "notes": ""
+        },
+        "root": "5c31fd69cd62",
+        "order": [
+          "9e423937b0bf",
+          "2f01dfbe47e4",
+          "5c31fd69cd62"
+        ],
+        "nodes": [
+          {
+            "id": "9e423937b0bf",
+            "type": "PneumaticArm",
+            "name": "Arm geometry \u2014 three closed chambers",
+            "params": {
+              "length": 90.0,
+              "radius": 15.0,
+              "chamber_radius": 3.5,
+              "chamber_offset": 8.0,
+              "end_cap": 5.0
+            },
+            "inputs": []
+          },
+          {
+            "id": "2f01dfbe47e4",
+            "type": "MaterialAssign",
+            "name": "Arm silicone \u2014 datasheet, not calibrated",
+            "params": {
+              "preset": "ecoflex_00_30"
+            },
+            "inputs": [
+              "9e423937b0bf"
+            ]
+          },
+          {
+            "id": "5c31fd69cd62",
+            "type": "ArmSetup",
+            "name": "Arm pressures, clamp and payload",
+            "params": {
+              "pressure_1": 6.188718916648807e-18,
+              "pressure_2": 5.97849769226569e-18,
+              "pressure_3": 0.025260715918106247,
+              "payload_g": 0.0,
+              "gravity": 9.81
+            },
+            "inputs": [
+              "2f01dfbe47e4"
+            ]
+          }
+        ]
+      },
+      "converged": true,
+      "iterations": 7,
+      "tet_count": 18360,
+      "gradient_norm_N": 8.752258772738082e-09,
+      "tip": {
+        "basis": "Distal face, rest-area-weighted triangle corner positions in the fixed-base frame; mm. Quadratic midside displacement is not used.",
+        "cap_face_count": 234,
+        "cap_area_fraction": 0.9971466573496369,
+        "status": "computed",
+        "rest_mm": [
+          0.0,
+          -9.27441665128325e-16,
+          90.0
+        ],
+        "predicted_mm": [
+          -0.006860291681751779,
+          -0.00010168514938745633,
+          89.44278207234845
+        ],
+        "displacement_mm": [
+          -0.006860291681751779,
+          -0.00010168514938652889,
+          -0.5572179276515499
+        ]
+      },
+      "refinement": 2,
+      "component_selection": {
+        "schema_version": 1,
+        "policy": "largest_face_connected_by_tet_count",
+        "component_count": 1,
+        "candidate_tet_count": 18360,
+        "retained_tet_count": 18360,
+        "discarded_tet_count": 0,
+        "candidate_volume_mm3": 54435.01508971817,
+        "retained_volume_mm3": 54435.01508971817,
+        "discarded_volume_mm3": 0.0,
+        "scope": "all_observed_tetrahedra",
+        "basis": "centroid-selected background tetrahedra before component filtering"
+      },
+      "stiffness_scale": 1.0,
+      "basis": "Conforming extruded polygonal arm, Tier 2 linear tetrahedra, static prescribed pressure on undeformed chamber normals.",
+      "solver_notes": [],
+      "physical_validation": "awaiting bench measurements",
+      "comparison_error_mm": 0.017388007427956337
+    }
+  },
+  "material_catalog": {
+    "schema_version": 1,
+    "revision_id": "f13180847e044487baa157c6b6424dfb",
+    "batches": [],
+    "fits": [],
+    "reviewed_fit_ids": []
+  }
+}

@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 960" role="img" aria-labelledby="title desc">
+  <title id="title">softcad product loop</title>
+  <desc id="desc">The softcad product vision flows from a target through design, prediction, fabrication and physical testing, then learns from measurements to decide the next build or test. A shared project record connects every stage.</desc>
+  <defs>
+    <style>
+      text{font-family:Inter,"Segoe UI",Arial,sans-serif;font-weight:300;fill:#d5ebdc}
+      .brand{font-size:17px;font-weight:400;letter-spacing:.025em}
+      .meta{font-size:14px;fill:#88a898;letter-spacing:.025em}
+      .title{font-size:43px;letter-spacing:-.035em}
+      .subtitle{font-size:17px;fill:#a5c1af}
+      .number{font-size:14px;fill:#91b59d;letter-spacing:.12em}
+      .stage{font-size:30px;letter-spacing:-.025em}
+      .detail{font-size:16px;fill:#a8c3b0}
+      .spine{font-size:20px}
+      .spine-detail{font-size:15px;fill:#9fbca9}
+      .rule{stroke:#3d6450;stroke-width:1.5}
+      .path{fill:none;stroke:#8bb99a;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 1 L8 5 L1 9" fill="none" stroke="#8bb99a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <rect width="1600" height="960" fill="#0b1511"/>
+  <text x="92" y="77" class="brand">softcad</text>
+  <text x="1508" y="77" class="meta" text-anchor="end">product vision / first route: pneumatic arm</text>
+
+  <text x="92" y="168" class="title">from target to next build.</text>
+  <text x="92" y="207" class="subtitle">one traceable project for the design, the model, the physical specimen and the next decision.</text>
+
+  <g transform="translate(92 0)">
+    <path class="rule" d="M0 282 H286"/>
+    <text x="0" y="318" class="number">01 / intent</text>
+    <text x="0" y="369" class="stage">define the target</text>
+    <text x="0" y="410" class="detail">motion · force · payload</text>
+    <text x="0" y="435" class="detail">pressure · environment</text>
+  </g>
+  <g transform="translate(445 0)">
+    <path class="rule" d="M0 282 H286"/>
+    <text x="0" y="318" class="number">02 / model</text>
+    <text x="0" y="369" class="stage">design the robot</text>
+    <text x="0" y="410" class="detail">geometry · material batches</text>
+    <text x="0" y="435" class="detail">chambers · internals · actuation</text>
+  </g>
+  <g transform="translate(798 0)">
+    <path class="rule" d="M0 282 H286"/>
+    <text x="0" y="318" class="number">03 / physics</text>
+    <text x="0" y="369" class="stage">predict response</text>
+    <text x="0" y="410" class="detail">fast + reference simulations</text>
+    <text x="0" y="435" class="detail">limits · safety · control</text>
+  </g>
+  <g transform="translate(1151 0)">
+    <path class="rule" d="M0 282 H286"/>
+    <text x="0" y="318" class="number">04 / fabrication</text>
+    <text x="0" y="369" class="stage">prepare the build</text>
+    <text x="0" y="410" class="detail">molds · cores · print files</text>
+    <text x="0" y="435" class="detail">fixtures · instructions · test plan</text>
+  </g>
+
+  <path class="path" d="M389 358 H430" marker-end="url(#arrow)"/>
+  <path class="path" d="M742 358 H783" marker-end="url(#arrow)"/>
+  <path class="path" d="M1095 358 H1136" marker-end="url(#arrow)"/>
+  <path class="path" d="M1294 478 V567" marker-end="url(#arrow)"/>
+
+  <g transform="translate(1151 0)">
+    <path class="rule" d="M0 605 H286"/>
+    <text x="0" y="641" class="number">05 / evidence</text>
+    <text x="0" y="692" class="stage">test the specimen</text>
+    <text x="0" y="733" class="detail">as-built measurements</text>
+    <text x="0" y="758" class="detail">response · cycles · failures</text>
+  </g>
+  <g transform="translate(798 0)">
+    <path class="rule" d="M0 605 H286"/>
+    <text x="0" y="641" class="number">06 / calibration</text>
+    <text x="0" y="692" class="stage">learn from the test</text>
+    <text x="0" y="733" class="detail">fit · uncertainty · mismatch</text>
+    <text x="0" y="758" class="detail">check against separate trials</text>
+  </g>
+  <g transform="translate(445 0)">
+    <path class="rule" d="M0 605 H286"/>
+    <text x="0" y="641" class="number">07 / iteration</text>
+    <text x="0" y="692" class="stage">choose what’s next</text>
+    <text x="0" y="733" class="detail">a feasible design change</text>
+    <text x="0" y="758" class="detail">or a more informative test</text>
+  </g>
+
+  <path class="path" d="M1140 681 H1099" marker-end="url(#arrow)"/>
+  <path class="path" d="M787 681 H746" marker-end="url(#arrow)"/>
+  <path class="path" d="M588 590 V496" marker-end="url(#arrow)"/>
+  <text x="606" y="552" class="meta">iterate</text>
+
+  <path class="rule" d="M92 833 H1508"/>
+  <text x="92" y="877" class="spine">one shared project record</text>
+  <text x="92" y="911" class="spine-detail">revisions · material batches · process settings · solver limits · specimens · measurements · reports</text>
+  <text x="1508" y="877" class="meta" text-anchor="end">first: three-chamber pneumatic arm</text>
+  <text x="1508" y="911" class="meta" text-anchor="end">then: other actuators and environments, once validated</text>
+</svg>

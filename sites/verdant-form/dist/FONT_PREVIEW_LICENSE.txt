@@ -1,0 +1,3 @@
+Perandory is by Kulture Type.
+The included font is for local design testing only. See assets/perandory-preview-license.txt.
+Obtain the appropriate webfont license from https://kulture.gumroad.com/l/onpto before publishing this site with Perandory.

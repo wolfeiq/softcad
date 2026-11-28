@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#080f0d"><title>softcad / numerical arm pilot</title><link rel="stylesheet" href="styles.css?v=29"></head>
+<body>
+<main class="document page-pad">
+  <a href="./">back to softcad</a>
+  <p class="eyebrow">inspectable example / numerical only</p>
+  <h1>three-chamber arm pilot</h1>
+  <p>this example exercises a connected arm workflow through the softcad api. it demonstrates a reproducible numerical chain, not agreement with a physical prototype.</p>
+  <div class="document-grid">
+    <section><h2>assumptions</h2><p>straight 90 mm unreinforced arm, three independently pressurized sealed cavities, fixed base, gravity, zero tip payload, 0–1 kpa per chamber. the nominal construction is two-pour bonded silicone. ports are idealized as sealed pressure surfaces; actual adhesion, leaks, fit and fixture compliance require a build.</p></section>
+    <section><h2>solver and model settings</h2><p>eight coarse-mesh structural cases supply training, with three interior cases reserved for evaluation. reference fitting searches five effective stiffness scales on calibration specimens only. the experimental physics-informed network uses a clamped-beam equilibrium residual and 12 fixed tanh units. the data-only network and reduced beam remain comparison baselines. solver warnings are retained per case.</p></section>
+    <section><h2>numerical results</h2><p>rms tip discrepancy against the three reserved cases: physics-informed network 0.28034 mm; data-only network 0.06250 mm; reduced beam 0.15103 mm. the physics-informed network was worst on these held-out numerical cases. at one optimized endpoint, a refined structural calculation differed from the fast prediction by 0.01739 mm.</p></section>
+    <section><h2>known limitations</h2><p>the learned model is restricted to one geometry, material and construction and the convex hull of observed pressure/payload cases. a design change requires rebuilding or revalidating it. physical accuracy, tooling fit, repeatability, prototype tracking and hands-on setup time await independent trials. no comparative ease-of-use claim is established.</p></section>
+  </div>
+  <p>reproduce from the repository environment with <code>python -m scripts.arm_pilot build/arm-pilot</code>. source and release gates are documented in <a href="v1_scope.md" download>the v1 scope</a>. <a href="arm_pilot.py" download>download the pilot script</a>.</p>
+  <p><a href="example-output/summary.json" download>download run summary</a> · <a href="example-output/arm-studies.zip" download>download arm studies</a> · <a href="example-output/arm-bench.zip" download>download bench packet</a></p>
+  <p class="note">the archive contains numerical case data and blank specimen/measurement sheets. it does not contain physical measurements.</p>
+<p class="note"><a href="privacy.html">privacy policy</a> · <a href="privacy.html#impressum">impressum</a></p></main>
+</body>
+</html>
