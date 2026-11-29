@@ -9,6 +9,8 @@
 
 Softcad is an engineering workspace for soft robots. It brings a performance target, an editable design, simulation inputs and results, fabrication outputs, and prototype measurements into a revision-aware project. The first guided workflow is a **three-chamber pneumatic arm** for researchers and small R&D teams. Advanced CAD and a separate static swimmer flotation workflow are also available.
 
+The repository currently has **2,897 collected tests (2,698 default, 199 marked `slow`/`solve`)**. Collection is an inventory, not a passing release gate or evidence of physical accuracy; current validation and remaining checks are recorded in [WORKLOG.md](WORKLOG.md).
+
 The longer-term goal is a **calibrated design–build–test loop**: record what was actually made, use each specimen to test and improve the model, then choose a better next design or experiment. This is the product vision, not a claim that the full loop is physically validated today. See the [v1 scope](docs/V1_SCOPE.md), [full product vision](PRODUCT.md), and [completion plan](docs/COMPLETION_PLAN.md).
 
 ## Why this exists
@@ -29,6 +31,8 @@ Softcad's product bet is to keep **the design, its model, the physical specimen,
 | **Other workflows** | Static swimmer flotation checks and broader CAD, material, meshing and export tools. | Swimming or locomotion predictions and other actuator workflows, each qualified separately. |
 
 The arm's starter material and geometry are **not a calibrated physical specimen**. Numerical examples demonstrate the software path; they do not establish physical accuracy, controller tracking, tooling fit, or a reduction in fabrication iterations. [Read the pilot's assumptions and results](docs/V1_SCOPE.md).
+
+**Not built:** `softcad/sketch/constraints.py` contains the `ConstraintSolver` stub, and `softcad/mesh/dual_contour.py` contains the `dual_contour` stub. Both APIs are exported but currently raise `NotImplementedError`; sketches use literal coordinate loops and preview meshing uses marching cubes.
 
 ### Screenshots
 
@@ -86,8 +90,8 @@ A qualified pipeline for supported soft robots, from target and design through s
 
 For an existing installation with a built frontend, start it again with:
 
-```powershell
-./.venv/Scripts/python.exe -m softcad
+```bash
+uv run python -m softcad
 ```
 
 To explore the arm, choose **+ New three-chamber arm**, edit **Geometry**, set **Pressure & payload**, then run a structural calculation in **Simulate**. **Fabricate** prepares nominal tooling and a bench packet. **Measure & control** contains experiment and experimental positioning workflows. Read each result's warnings and applicability before using it for a build.
